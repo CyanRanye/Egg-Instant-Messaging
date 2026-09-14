@@ -1,0 +1,121 @@
+package com.im.pivot.handler;
+
+import com.im.common.result.R;
+import jakarta.servlet.http.HttpServletRequest;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+/**
+ * 全局异常处理类
+ */
+@Slf4j
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+
+    /**
+     * 业务异常处理
+     */
+    @ExceptionHandler(BusinessException.class)
+    public R<String> handleBusinessException(BusinessException e, HttpServletRequest request) {
+        return R.badRequest(e.getMessage());
+    }
+
+    /**
+     * 认证失败处理
+     */
+    @ExceptionHandler(UnauthorizedException.class)
+    public R<String> handleUnauthorizedException(UnauthorizedException e, HttpServletRequest request) {
+        log.warn("[认证失败] {} - URI: {}", e.getMessage(), request.getRequestURI());
+        return R.unauthorized(e.getMessage());
+    }
+
+    /**
+     * 参数异常处理
+     */
+    @ExceptionHandler(IllegalArgumentException.class)
+    public R<String> handleIllegalArgumentException(IllegalArgumentException e, HttpServletRequest request) {
+        return R.badRequest(e.getMessage());
+    }
+
+    /**
+     * 设备验证失败处理
+     */
+    @ExceptionHandler(DeviceValidationException.class)
+    public R<String> handleDeviceValidationException(DeviceValidationException e, HttpServletRequest request) {
+        log.warn("[设备验证失败] {} - URI: {}", e.getMessage(), request.getRequestURI());
+        return R.unauthorized(e.getMessage());
+    }
+
+    /**
+     * 权限不足处理
+     */
+    @ExceptionHandler(ForbiddenException.class)
+    public R<String> handleForbiddenException(ForbiddenException e, HttpServletRequest request) {
+        log.warn("[权限不足] {} - URI: {}", e.getMessage(), request.getRequestURI());
+        return R.forbidden(e.getMessage());
+    }
+
+    /**
+     * 账号锁定处理（密码错误次数过多）
+     */
+    @ExceptionHandler(AccountLockedException.class)
+    public R<String> handleAccountLockedException(AccountLockedException e, HttpServletRequest request) {
+        log.warn("[账号锁定] {} - URI: {}", e.getMessage(), request.getRequestURI());
+        return R.forbidden(e.getMessage());
+    }
+
+    /**
+     * 未知异常处理
+     */
+    @ExceptionHandler(Exception.class)
+    public R<String> handleException(Exception e, HttpServletRequest request) {
+        log.error("[未知异常] URI: {}, 错误: {}", request.getRequestURI(), e.getMessage(), e);
+        return R.error("未知异常、未知参数或者页面永久移动");
+    }
+
+    /**
+     * 业务异常
+     */
+    public static class BusinessException extends RuntimeException {
+        public BusinessException(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * 认证失败异常
+     */
+    public static class UnauthorizedException extends RuntimeException {
+        public UnauthorizedException(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * 设备验证失败异常
+     */
+    public static class DeviceValidationException extends RuntimeException {
+        public DeviceValidationException(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * 权限不足异常
+     */
+    public static class ForbiddenException extends RuntimeException {
+        public ForbiddenException(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * 账号锁定异常（密码错误次数过多）
+     */
+    public static class AccountLockedException extends RuntimeException {
+        public AccountLockedException(String message) {
+            super(message);
+        }
+    }
+}

@@ -1,0 +1,12 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 8.0+ 自适应图标（Adaptive Icon）
+
+  由系统根据启动器样式裁成圆形 / 圆角方形 / 方形等形状。
+  前景图案已按安全区（108dp 中约 72dp）规范生成，
+  各密度位图位于 mipmap-*dpi/ic_launcher_foreground.png
+-->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@mipmap/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+</adaptive-icon>

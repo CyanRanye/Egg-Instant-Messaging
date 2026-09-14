@@ -1,0 +1,235 @@
+package com.im.pivot.controller;
+
+import com.im.common.crypto.EncryptedApi;
+import com.im.pivot.repository.GroupRepository;
+import com.im.pivot.repository.UserRepository;
+import com.im.pivot.entity.ChatGroupMessage;
+import com.im.pivot.entity.Group;
+import com.im.pivot.entity.User;
+import com.im.pivot.repository.ChatGroupMessageRepository;
+import com.im.pivot.service.IpRegionService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.format.annotation.DateTimeFormat;
+import com.im.common.result.R;
+import org.springframework.web.bind.annotation.*;
+import java.time.LocalDateTime;
+import java.util.*;
+import java.util.stream.Collectors;
+
+/**
+ * 群聊控制器
+ */
+@RestController
+@RequestMapping("/api/group-chat")
+@RequiredArgsConstructor
+public class GroupChatController {
+    private final ChatGroupMessageRepository messageRepository;
+    private final GroupRepository groupRepository;
+    private final UserRepository userRepository;
+    private final IpRegionService ipRegionService;
+
+    // 获取用户所有群聊的最新消息摘要
+    @GetMapping("/summary")
+    @EncryptedApi
+    public R<List<Map<String, Object>>> getGroupChatSummary(
+            @RequestHeader("X-Username") String username) {
+
+        // 获取用户加入的所有群聊
+        List<Group> groups = groupRepository.findByMembersContaining(username);
+
+        // 一次 SQL 批量取每个群的最新一条消息（窗口函数按群分组取最新行），同时收集 senderId
+        Set<Long> allSenderIds = new HashSet<>();
+        Map<Long, ChatGroupMessage> groupLatestMap = new HashMap<>();
+
+        if (!groups.isEmpty()) {
+            List<Long> groupIds = groups.stream().map(Group::getId).collect(Collectors.toList());
+            for (ChatGroupMessage latest : messageRepository.findLatestByGroupIds(groupIds)) {
+                groupLatestMap.put(latest.getGroupId(), latest);
+                allSenderIds.add(latest.getSenderId());
+            }
+        }
+
+        // 批量查询所有涉及的用户名
+        Map<Long, String> usernameCache = userRepository.findAllById(allSenderIds)
+                .stream().collect(Collectors.toMap(User::getId, User::getUsername));
+
+        List<Map<String, Object>> summary = groups.stream().map(group -> {
+            Map<String, Object> groupInfo = new HashMap<>();
+            groupInfo.put("groupId", group.getId());
+            groupInfo.put("groupName", group.getName());
+            groupInfo.put("totalMembers", group.getTotalMembers());
+
+            ChatGroupMessage latest = groupLatestMap.get(group.getId());
+            if (latest != null) {
+                groupInfo.put("lastMessage", latest.getContent());
+                groupInfo.put("lastMessageTime", latest.getSentTime());
+                groupInfo.put("lastSender", usernameCache.getOrDefault(latest.getSenderId(), "未知用户"));
+            } else {
+                groupInfo.put("lastMessage", "暂无消息");
+                groupInfo.put("lastMessageTime", group.getCreatedAt());
+                groupInfo.put("lastSender", "");
+            }
+
+            groupInfo.put("hasNewMessage", false);
+
+            return groupInfo;
+        }).collect(Collectors.toList());
+
+        return R.ok(summary);
+    }
+
+    // 分页获取群聊历史消息（最新的在前）
+    @GetMapping("/history/{groupId}")
+    @EncryptedApi
+    public R<Map<String, Object>> getGroupChatHistory(
+            @RequestHeader("X-Username") String username,
+            @PathVariable Long groupId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size) {
+
+        // 验证用户是否是该群成员
+        Optional<Group> groupOpt = groupRepository.findById(groupId);
+        if (!groupOpt.isPresent() || !groupOpt.get().getMembers().contains(username)) {
+            return R.forbidden("无权访问该群聊历史消息");
+        }
+        String groupName = groupOpt.get().getName();
+
+        size = Math.min(size, 50);
+        Pageable pageable = PageRequest.of(page, size);
+        Page<ChatGroupMessage> messagePage = messageRepository.findConversationByPage(groupId, pageable);
+
+        List<ChatGroupMessage> messages = messagePage.getContent();
+        Map<Long, String> usernameCache = buildUsernameCache(messages);
+
+        String finalGroupName = groupName;
+        List<Map<String, Object>> content = messages.stream()
+                .map(msg -> convertToMap(msg, usernameCache, finalGroupName))
+                .collect(Collectors.toList());
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("content", content);
+        response.put("totalElements", messagePage.getTotalElements());
+        response.put("totalPages", messagePage.getTotalPages());
+        response.put("currentPage", messagePage.getNumber());
+        response.put("pageSize", messagePage.getSize());
+        response.put("hasNext", messagePage.hasNext());
+        response.put("hasPrevious", messagePage.hasPrevious());
+
+        return R.ok(response);
+    }
+
+    // 获取更早的消息记录（上拉加载）
+    @GetMapping("/history/{groupId}/older")
+    @EncryptedApi
+    public R<Map<String, Object>> getOlderMessages(
+            @RequestHeader("X-Username") String username,
+            @PathVariable Long groupId,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime beforeTime,
+            @RequestParam(required = false) Long lastDisplayedId,
+            @RequestParam(defaultValue = "10") int size) {
+
+        // 验证用户是否是该群成员
+        Optional<Group> groupOpt = groupRepository.findById(groupId);
+        if (!groupOpt.isPresent() || !groupOpt.get().getMembers().contains(username)) {
+            return R.forbidden("无权访问");
+        }
+        String groupName = groupOpt.get().getName();
+
+        size = Math.min(size, 50);
+        Pageable pageable = PageRequest.of(0, size);
+
+        List<ChatGroupMessage> olderMessages;
+        if (lastDisplayedId != null) {
+            olderMessages = messageRepository.findConversationBeforeTimeWithTiebreaker(
+                    groupId, beforeTime, lastDisplayedId, pageable);
+        } else {
+            olderMessages = messageRepository.findConversationBeforeTime(
+                    groupId, beforeTime, pageable).getContent();
+        }
+
+        Map<Long, String> usernameCache = buildUsernameCache(olderMessages);
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("content", olderMessages.stream()
+                .map(msg -> convertToMap(msg, usernameCache, groupName)).collect(Collectors.toList()));
+        response.put("hasMore", olderMessages.size() == size);
+
+        return R.ok(response);
+    }
+
+    // 获取更新的消息（下拉刷新）
+    @GetMapping("/history/{groupId}/newer")
+    @EncryptedApi
+    public R<Map<String, Object>> getNewerMessages(
+            @RequestHeader("X-Username") String username,
+            @PathVariable Long groupId,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime afterTime) {
+
+        Optional<Group> groupOpt = groupRepository.findById(groupId);
+        if (!groupOpt.isPresent() || !groupOpt.get().getMembers().contains(username)) {
+            return R.forbidden("无权访问");
+        }
+        String groupName = groupOpt.get().getName();
+
+        List<ChatGroupMessage> messages = messageRepository.findConversationAfterTime(groupId, afterTime);
+
+        Map<Long, String> usernameCache = buildUsernameCache(messages);
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("content", messages.stream()
+                .map(msg -> convertToMap(msg, usernameCache, groupName)).collect(Collectors.toList()));
+        response.put("hasMore", false);
+
+        return R.ok(response);
+    }
+
+    // 获取群聊消息总数
+    @GetMapping("/history/{groupId}/count")
+    @EncryptedApi
+    public R<Map<String, Object>> getCount(
+            @RequestHeader("X-Username") String username,
+            @PathVariable Long groupId) {
+
+        Optional<Group> groupOpt = groupRepository.findById(groupId);
+        if (!groupOpt.isPresent() || !groupOpt.get().getMembers().contains(username)) {
+            return R.forbidden("无权访问");
+        }
+
+        long count = messageRepository.countConversation(groupId);
+        return R.ok(Collections.singletonMap("count", count));
+    }
+
+    // ---- 批量查询辅助方法 ----
+
+    /**
+     * 从消息列表中收集所有唯一的 senderId，批量查询用户名
+     * 将 N 次单查降为 1 次 IN 查询
+     */
+    private Map<Long, String> buildUsernameCache(List<ChatGroupMessage> messages) {
+        if (messages.isEmpty()) return Collections.emptyMap();
+        Set<Long> senderIds = messages.stream()
+                .map(ChatGroupMessage::getSenderId)
+                .collect(Collectors.toSet());
+        return userRepository.findAllById(senderIds)
+                .stream().collect(Collectors.toMap(User::getId, User::getUsername));
+    }
+
+    // 消息实体转Map（带用户名缓存，避免N+1）
+    private Map<String, Object> convertToMap(ChatGroupMessage msg, Map<Long, String> usernameCache, String groupName) {
+        Map<String, Object> map = new HashMap<>();
+        map.put("id", msg.getId());
+        map.put("senderId", msg.getSenderId());
+        map.put("groupId", msg.getGroupId());
+        map.put("sender", usernameCache.getOrDefault(msg.getSenderId(), "未知用户"));
+        map.put("groupName", groupName);
+        map.put("content", msg.getContent());
+        map.put("imagePath", msg.getImagePath());
+        map.put("sentTime", msg.getSentTime().toString());
+        // 历史消息显示发送者当前 IP 属地（登录时记录在 Redis，无需改库）
+        map.put("ipRegion", ipRegionService.getByUsername(usernameCache.get(msg.getSenderId())));
+        return map;
+    }
+}

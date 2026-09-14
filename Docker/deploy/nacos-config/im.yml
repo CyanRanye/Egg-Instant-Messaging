@@ -1,0 +1,132 @@
+# EIM 业务服务配置(Nacos 命名空间: cyanranye / DataId: im.yml / Group: DEFAULT_GROUP)
+# 说明: 容器化部署下主机名均使用 Docker 服务名;含 ${XX} 的值由 compose 环境变量注入。
+server:
+  port: 8080
+  # 原配置为 127.0.0.1(仅本机网关可达);容器内必须改为 0.0.0.0 供网关跨容器访问
+  address: 0.0.0.0
+
+# refreshToken HttpOnly Cookie 的 Secure 属性策略
+# 背景: Secure Cookie 只在 HTTPS 响应中才会被浏览器/WebView 写入。
+#   若前端页面走 http(如 Nginx 80 端口、Vite 用 http 起的开发服务器),
+#   带 Secure 的 Set-Cookie 会被静默丢弃,表现为"登录成功但冷启动掉登录态"。
+# 取值:
+#   auto  (默认) 跟随请求协议;反代场景读 X-Forwarded-Proto,HTTPS 才加 Secure
+#   true  始终加 Secure(生产走 HTTPS 时最安全,推荐)
+#   false 始终不加(仅限内网 http 调试)
+cookie:
+  secure: auto
+
+spring:
+  application:
+    name: im
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: jdbc:mysql://mysql:3306/im?useUnicode=true&characterEncoding=UTF-8&serverTimezone=UTC
+    username: ${MYSQL_USER}
+    password: ${MYSQL_PASSWORD}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      connection-timeout: 30000
+      maximum-pool-size: 100
+      minimum-idle: 10
+      idle-timeout: 300000
+      max-lifetime: 540000
+  mail:
+    host: smtp.163.com
+    port: 465
+    username: ${MAIL_USERNAME}
+    password: ${MAIL_PASSWORD}
+    protocol: smtp
+    default-encoding: UTF-8
+    properties:
+      mail:
+        smtp:
+          auth: true
+          ssl:
+            enable: true
+            socketFactory: javax.net.ssl.SSLSocketFactory
+          timeout: 5000
+          connectiontimeout: 5000
+          writetimeout: 5000
+  data:
+    redis:
+      enabled: true
+      host: redis
+      port: 6379
+      password:
+      database: 0
+      connect-timeout: 5000ms
+      timeout: 5000ms
+      lettuce:
+        pool:
+          max-active: 500
+          max-idle: 30
+          min-idle: 20
+          max-wait: 10000ms
+        shutdown-timeout: 20000ms
+  jpa:
+    hibernate:
+      ddl-auto: none
+    show-sql: false
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: Asia/Shanghai
+        globally_quoted_identifiers: true
+        dialect: org.hibernate.dialect.MySQLDialect
+  servlet:
+    multipart:
+      max-file-size: 500MB
+      max-request-size: 500MB
+
+logging:
+  charset:
+    console: UTF-8
+
+# 上传目录(已映射命名卷 im-uploads 到 /app/uploads)
+file:
+  upload-dir: uploads/
+
+# 百度地图 AK(可选)
+baidu:
+  ak: ${BAIDU_AK}
+
+# AI 对话 Key(可选)
+ai:
+  api-key: ${AI_API_KEY}
+
+# 邮件验证码策略
+verify-code:
+  expire-seconds: 300
+  resend-interval-seconds: 60
+  daily-limit: 10
+  length: 6
+
+# Auth 服务调用(容器内通过服务名)
+auth:
+  service:
+    url: http://im-auth:8081
+  internal-secret: ${INTERNAL_SECRET}
+
+# RocketMQ(容器内通过服务名)
+rocketmq:
+  name-server: rocketmq-namesrv:9876
+  producer:
+    group: im-chat-producer
+    send-message-timeout: 3000
+    retry-times-when-send-failed: 2
+    retry-times-when-send-async-failed: 2
+  startup-check:
+    enabled: true
+    timeout-millis: 10000
+
+# RSA 私钥(单行 PKCS#8 Base64)
+rsa-key:
+  private-key: ${RSA_PRIVATE_KEY}
+
+# SFU 媒体服务(容器内通过服务名)
+im:
+  sfu:
+    url: ws://sfu-server:3350

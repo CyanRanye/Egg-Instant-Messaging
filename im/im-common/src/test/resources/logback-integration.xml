@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  集成测试专用配置：写入 target 工作目录下的 uploads-test/im-business/
+  LOG_FILE_ENABLED 由测试代码注入（模拟真实 XML 里的硬编码开关）
+-->
+<configuration>
+    <property name="MODULE_NAME" value="im-business"/>
+    <property name="LOG_HOME" value="uploads-test/${MODULE_NAME}"/>
+
+    <condition class="com.im.common.log.LogFileEnabledCondition"/>
+    <if>
+        <then>
+            <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+                <rollingPolicy class="com.im.common.log.DayWindowRollingPolicy">
+                    <directory>${LOG_HOME}</directory>
+                    <dateFormat>yyyy-MM-dd</dateFormat>
+                </rollingPolicy>
+                <triggeringPolicy class="com.im.common.log.DayWindowTriggeringPolicy">
+                    <dateFormat>yyyy-MM-dd</dateFormat>
+                </triggeringPolicy>
+                <encoder>
+                    <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{50} - %msg%n</pattern>
+                </encoder>
+            </appender>
+            <root level="INFO">
+                <appender-ref ref="FILE"/>
+            </root>
+        </then>
+        <else>
+            <root level="INFO"/>
+        </else>
+    </if>
+</configuration>

@@ -1,0 +1,2342 @@
+<template>
+  <div class="pc-layout">
+    <div class="pc-sidebar">
+      <div class="pc-sidebar-top">
+        <div class="pc-sidebar-header">
+          <h2>消息</h2>
+          <div class="pc-header-actions">
+            <button class="pc-icon-btn" :class="{ active: soundEnabled }" @click="toggleSoundPanel" title="消息通知">
+              <i :class="soundEnabled ? 'fas fa-volume-up' : 'fas fa-volume-mute'"></i>
+            </button>
+          </div>
+        </div>
+        <div class="pc-search-box">
+          <i class="fas fa-search pc-search-icon"></i>
+          <input
+            v-model="searchKeyword"
+            type="text"
+            placeholder="搜索好友..."
+            autocomplete="off"
+          />
+        </div>
+      </div>
+
+      <div class="pc-contact-list">
+        <div
+          v-for="contact in sortedContacts"
+          :key="contact.username"
+          class="pc-contact-item"
+          :class="{ active: currentContact === contact.username }"
+          @click="selectContact(contact)"
+        >
+          <div class="pc-contact-avatar" :style="getAvatarStyle(contact.username)">
+            <template v-if="!avatarCache[contact.username]">
+              {{ getAvatarLetter(contact.username) }}
+            </template>
+          </div>
+          <div class="pc-contact-body">
+            <div class="pc-contact-row">
+              <span class="pc-contact-name">{{ contact.username }}</span>
+              <span class="pc-contact-time">{{ contact.lastMessageTime || '' }}</span>
+            </div>
+            <div class="pc-contact-row">
+              <span class="pc-contact-preview">{{ contact.lastMessage || '暂无消息' }}</span>
+              <span
+                v-if="unreadCounts[contact.username] > 0"
+                class="pc-unread-badge"
+              >{{ unreadCounts[contact.username] > 99 ? '99+' : unreadCounts[contact.username] }}</span>
+            </div>
+          </div>
+        </div>
+        <div v-if="filteredContacts.length === 0" class="pc-empty-list">
+          <i class="fas fa-user-friends"></i>
+          <p>{{ searchKeyword ? '未找到匹配的联系人' : '暂无好友' }}</p>
+        </div>
+      </div>
+
+      <div v-if="soundPanelVisible" class="pc-sound-panel" @click.stop>
+        <div class="pc-sound-panel-header">
+          <span>消息通知声音</span>
+          <button class="pc-icon-btn-sm" @click="soundPanelVisible = false">
+            <i class="fas fa-times"></i>
+          </button>
+        </div>
+        <div class="pc-sound-options">
+          <label
+            v-for="option in soundOptions"
+            :key="option.value"
+            class="pc-sound-option"
+            :class="{ selected: soundSetting === option.value }"
+          >
+            <input
+              type="radio"
+              :value="option.value"
+              v-model="soundSetting"
+              @change="onSoundChange"
+            />
+            <span class="pc-sound-label">{{ option.label }}</span>
+            <button
+              v-if="option.value !== 'off'"
+              class="pc-preview-btn"
+              @click.prevent="previewSound(option.value)"
+              title="试听"
+            >
+              <i class="fas fa-play"></i>
+            </button>
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <div class="pc-chat-area">
+      <div v-if="!currentContact" class="pc-chat-empty">
+        <div class="pc-empty-icon">
+          <i class="fas fa-comments"></i>
+        </div>
+        <h3>EIM 即时通讯</h3>
+        <p>选择一位好友开始私聊</p>
+      </div>
+
+      <div v-else class="pc-chat-window">
+        <div class="pc-chat-header">
+          <div class="pc-chat-header-left">
+            <div class="pc-contact-avatar pc-avatar-sm" :style="getAvatarStyle(currentContact)">
+              <template v-if="!avatarCache[currentContact]">
+                {{ getAvatarLetter(currentContact) }}
+              </template>
+            </div>
+            <div class="pc-chat-header-info">
+              <div class="pc-chat-header-name">{{ currentContact }}</div>
+              <div class="pc-chat-header-status">
+                <span class="pc-status-dot" :class="currentContactOnline ? 'online' : 'offline'"></span>
+                {{ currentContactOnline ? '在线' : '离线' }}
+              </div>
+            </div>
+          </div>
+          <div class="pc-chat-header-right">
+            <div v-if="isTyping" class="pc-typing-hint">
+              <span class="pc-typing-dots">
+                <span></span><span></span><span></span>
+              </span>
+              正在输入...
+            </div>
+          </div>
+        </div>
+
+        <div class="pc-message-list" ref="chatMessagesRef" @scroll="handleScroll">
+          <div v-if="isLoadingMore" class="pc-loading-hint">
+            <i class="fas fa-spinner fa-spin"></i> 加载历史消息...
+          </div>
+          <div v-if="isLoading" class="pc-loading-hint">
+            <i class="fas fa-spinner fa-spin"></i> 加载中...
+          </div>
+
+          <template v-for="(msg, index) in messages" :key="msg.id || index">
+            <div v-if="msg.type === 'divider'" class="pc-date-divider">
+              <span>{{ msg.text }}</span>
+            </div>
+            <div
+              v-else
+              class="pc-message-wrapper"
+              :class="msg.type"
+            >
+              <div class="pc-avatar-spacer">
+                <div class="pc-contact-avatar pc-avatar-xs" :style="getAvatarStyle(msg.type === 'sent' ? currentUser : (msg.sender || currentContact))">
+                  <template v-if="!avatarCache[msg.type === 'sent' ? currentUser : (msg.sender || currentContact)]">
+                    {{ getAvatarLetter(msg.type === 'sent' ? currentUser : (msg.sender || currentContact)) }}
+                  </template>
+                </div>
+              </div>
+
+              <div v-if="msg.ipRegion" class="pc-message-ip-region">IP属地：{{ msg.ipRegion }}</div>
+
+              <div
+                class="pc-message-bubble"
+                :class="{
+                  sent: msg.type === 'sent',
+                  received: msg.type === 'received',
+                  recalled: msg.recalled
+                }"
+              >
+                <template v-if="msg.recalled">
+                  <div class="pc-recalled-content">
+                    <i class="fas fa-ban"></i>
+                    {{ msg.recalledText }}
+                  </div>
+                </template>
+                <template v-else>
+                  <div v-if="msg.imageUrl" class="pc-image-container">
+                    <a :href="msg.imageUrl" target="_blank" rel="noopener noreferrer">
+                      <img
+                        :src="msg.imageUrl"
+                        class="pc-message-image"
+                        @load="onImageLoad($event, msg)"
+                        @error="onImageError($event, msg)"
+                        alt="图片消息"
+                      />
+                    </a>
+                    <div v-if="msg.imageLoading" class="pc-image-loading">
+                      <i class="fas fa-spinner fa-spin"></i>
+                    </div>
+                  </div>
+                  <div v-if="msg.content" class="pc-message-text" v-html="msg.content"></div>
+                  <div class="pc-message-meta">
+                    <span class="pc-message-time">{{ msg.time }}</span>
+                    <span v-if="msg.type === 'sent'" class="pc-message-status">
+                      <template v-if="msg.isRead">
+                        <i class="fas fa-check-double pc-read"></i>
+                      </template>
+                      <template v-else>
+                        <i class="fas fa-check"></i> 已送达
+                      </template>
+                    </span>
+                  </div>
+                </template>
+              </div>
+              <button
+                v-if="msg.type === 'sent' && !msg.recalled && canRecall(msg)"
+                class="pc-recall-btn"
+                @click.stop="recallMessage(msg)"
+                title="撤回消息"
+              >
+                <i class="fas fa-undo-alt"></i>
+              </button>
+            </div>
+          </template>
+        </div>
+
+        <div class="pc-input-area">
+          <div class="pc-input-toolbar">
+            <button class="pc-toolbar-btn" @click="triggerFileInput" title="发送图片">
+              <i class="fas fa-image"></i>
+            </button>
+          </div>
+          <div class="pc-input-row">
+            <textarea
+              v-model="messageText"
+              class="pc-input-field"
+              placeholder="输入消息..."
+              rows="1"
+              @keydown="handleKeydown"
+              @input="onInputChange"
+              ref="messageInputRef"
+            ></textarea>
+            <button
+              v-if="isSpeechSupported"
+              class="pc-voice-btn"
+              :class="{ 'pc-voice-active': isVoiceRecording }"
+              @mousedown.prevent="startVoiceRecognition"
+              @mouseup="stopVoiceRecognition"
+              @mouseleave="stopVoiceRecognition"
+              @touchstart.prevent="startVoiceRecognition"
+              @touchend="stopVoiceRecognition"
+              @touchcancel="stopVoiceRecognition"
+              :title="isVoiceRecording ? '松手停止识别' : '长按开始语音输入'"
+            >
+              <i class="fas fa-microphone"></i>
+            </button>
+            <button
+              class="pc-send-btn"
+              :disabled="!messageText.trim()"
+              @click="sendMessage"
+              title="发送"
+            >
+              <i class="fas fa-paper-plane"></i>
+            </button>
+          </div>
+          <transition name="pc-voice-fade">
+            <div v-if="isVoiceRecording" class="pc-voice-overlay">
+              <div class="pc-voice-wave">
+                <span v-for="n in 20" :key="n" class="pc-wave-bar" :style="{ animationDelay: (n * 0.08) + 's' }"></span>
+              </div>
+              <div class="pc-voice-text">
+                <template v-if="interimText">
+                  <span class="pc-voice-final">{{ interimText.final }}</span>
+                  <span class="pc-voice-interim">{{ interimText.interim }}</span>
+                </template>
+                <span v-else class="pc-voice-hint">
+                  <i class="fas fa-microphone"></i>
+                  正在聆听...
+                </span>
+              </div>
+              <div class="pc-voice-tip">松手结束录音</div>
+            </div>
+          </transition>
+          <input
+            type="file"
+            ref="fileInputRef"
+            style="display: none"
+            accept="image/*,.zip"
+            @change="handleFileSelect"
+          />
+        </div>
+      </div>
+    </div>
+
+    <transition name="pc-toast">
+      <div v-if="errorMessage" class="pc-error-toast">
+        <i class="fas fa-exclamation-circle"></i>
+        {{ errorMessage }}
+      </div>
+    </transition>
+  </div>
+</template>
+
+<script setup>
+import { ref, computed, onMounted, onUnmounted, nextTick, reactive, inject, watch } from 'vue'
+import { api } from '@/js/common/api-client.js'
+import { getCachedPublicIp } from '@/js/common/ip-client.js'
+import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
+import { useMessagePopupStore } from '@/stores/messagePopup.js'
+
+const API_BASE_URL = window.location.origin.replace(/^http:/, 'https:')
+
+const contacts = ref([])
+const searchKeyword = ref('')
+const currentContact = ref(null)
+const currentContactId = ref(null)
+const currentUserId = ref(null)
+const currentContactOnline = ref(false)
+const messages = ref([])
+const messageText = ref('')
+const isTyping = ref(false)
+const errorMessage = ref('')
+const isLoading = ref(false)
+const isLoadingMore = ref(false)
+const chatMessagesRef = ref(null)
+const fileInputRef = ref(null)
+const messageInputRef = ref(null)
+
+const isVoiceRecording = ref(false)
+const isSpeechSupported = ref(!!(window.SpeechRecognition || window.webkitSpeechRecognition))
+const interimText = ref({ final: '', interim: '' })
+let recognition = null
+
+function startVoiceRecognition() {
+  if (isVoiceRecording.value) return
+
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
+  if (!SpeechRecognition) {
+    showError('当前浏览器不支持语音识别功能')
+    return
+  }
+
+  interimText.value = { final: '', interim: '' }
+  recognition = new SpeechRecognition()
+  recognition.lang = 'zh-CN'
+  recognition.continuous = true
+  recognition.interimResults = true
+
+  recognition.onresult = (event) => {
+    let interimTranscript = ''
+    let finalTranscript = ''
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const transcript = event.results[i][0].transcript
+      if (event.results[i].isFinal) {
+        finalTranscript += transcript
+      } else {
+        interimTranscript += transcript
+      }
+    }
+    if (finalTranscript) {
+      messageText.value += finalTranscript
+    }
+    interimText.value = {
+      final: messageText.value,
+      interim: interimTranscript
+    }
+  }
+
+  recognition.onerror = (event) => {
+    console.error('语音识别错误:', event.error)
+    isVoiceRecording.value = false
+    interimText.value = { final: '', interim: '' }
+    if (event.error === 'not-allowed') {
+      showError('请允许使用麦克风权限')
+    } else if (event.error === 'no-speech') {
+      showError('未检测到语音输入')
+    }
+  }
+
+  recognition.onend = () => {
+    isVoiceRecording.value = false
+  }
+
+  try {
+    recognition.start()
+    isVoiceRecording.value = true
+  } catch (e) {
+    console.error('启动语音识别失败:', e)
+    showError('启动语音识别失败')
+  }
+}
+
+function stopVoiceRecognition() {
+  if (recognition && isVoiceRecording.value) {
+    recognition.stop()
+    isVoiceRecording.value = false
+    interimText.value = { final: '', interim: '' }
+    nextTick(() => autoResize())
+  }
+}
+
+const avatarCache = reactive({})
+const unreadCounts = reactive({})
+
+const chatTargetUser = inject('chatTargetUser', null)
+
+watch([chatTargetUser, contacts], ([newUser, newContacts]) => {
+  if (!newUser || !newContacts || !newContacts.length) return
+  const contact = newContacts.find(c => c.username === newUser)
+  if (contact) {
+    selectContact(contact)
+  }
+})
+
+const popupStore = useMessagePopupStore()
+
+let socket = null
+let currentUser = ''
+let reconnectAttempts = 0
+let typingTimeout = null
+let hasMoreHistory = true
+let lastDisplayedMessageId = null
+let oldestMessageTime = null
+let newestMessageTime = null
+let isAtBottom = true
+
+const MAX_RECONNECT_ATTEMPTS = 5
+const RECONNECT_DELAY = 3000
+const PAGE_SIZE = 10
+
+const soundEnabled = ref(true)
+const soundPanelVisible = ref(false)
+const soundSetting = ref('chime')
+let audioContext = null
+
+const soundOptions = [
+  { value: 'chime', label: '清脆铃声' },
+  { value: 'ding', label: '经典提示' },
+  { value: 'soft', label: '柔和提示' },
+  { value: 'off', label: '关闭声音' }
+]
+
+function initAudioContext() {
+  if (!audioContext) {
+    audioContext = new (window.AudioContext || window.webkitAudioContext)()
+  }
+  if (audioContext.state === 'suspended') {
+    audioContext.resume()
+  }
+}
+
+function playChime() {
+  initAudioContext()
+  const ctx = audioContext
+  const now = ctx.currentTime
+  const frequencies = [880, 1108.73, 1318.51]
+  frequencies.forEach((freq, i) => {
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.type = 'sine'
+    osc.frequency.value = freq
+    gain.gain.setValueAtTime(0.3, now + i * 0.1)
+    gain.gain.exponentialRampToValueAtTime(0.01, now + i * 0.1 + 0.3)
+    osc.connect(gain)
+    gain.connect(ctx.destination)
+    osc.start(now + i * 0.1)
+    osc.stop(now + i * 0.1 + 0.3)
+  })
+}
+
+function playDing() {
+  initAudioContext()
+  const ctx = audioContext
+  const now = ctx.currentTime
+  const osc = ctx.createOscillator()
+  const gain = ctx.createGain()
+  osc.type = 'triangle'
+  osc.frequency.setValueAtTime(800, now)
+  osc.frequency.setValueAtTime(1000, now + 0.05)
+  gain.gain.setValueAtTime(0.3, now)
+  gain.gain.exponentialRampToValueAtTime(0.01, now + 0.4)
+  osc.connect(gain)
+  gain.connect(ctx.destination)
+  osc.start(now)
+  osc.stop(now + 0.4)
+}
+
+function playSoft() {
+  initAudioContext()
+  const ctx = audioContext
+  const now = ctx.currentTime
+  const osc = ctx.createOscillator()
+  const gain = ctx.createGain()
+  osc.type = 'sine'
+  osc.frequency.setValueAtTime(600, now)
+  osc.frequency.linearRampToValueAtTime(800, now + 0.15)
+  gain.gain.setValueAtTime(0.2, now)
+  gain.gain.exponentialRampToValueAtTime(0.01, now + 0.5)
+  osc.connect(gain)
+  gain.connect(ctx.destination)
+  osc.start(now)
+  osc.stop(now + 0.5)
+}
+
+function playMessageSound() {
+  if (!soundEnabled.value) return
+  switch (soundSetting.value) {
+    case 'chime': playChime(); break
+    case 'ding': playDing(); break
+    case 'soft': playSoft(); break
+    case 'off': break
+    default: playChime()
+  }
+}
+
+function syncSoundToPopupStore() {
+  popupStore.updateSoundSettings({
+    soundEnabled: soundEnabled.value,
+    soundSetting: soundSetting.value
+  })
+}
+
+function previewSound(value) {
+  const prevEnabled = soundEnabled.value
+  const prevSetting = soundSetting.value
+  soundEnabled.value = true
+  soundSetting.value = value
+  switch (value) {
+    case 'chime': playChime(); break
+    case 'ding': playDing(); break
+    case 'soft': playSoft(); break
+  }
+  soundEnabled.value = prevEnabled
+  soundSetting.value = prevSetting
+}
+
+function onSoundChange() {
+  if (soundSetting.value === 'off') {
+    soundEnabled.value = false
+  } else {
+    soundEnabled.value = true
+  }
+  localStorage.setItem('eim_sound_setting', soundSetting.value)
+  localStorage.setItem('eim_sound_enabled', soundEnabled.value ? '1' : '0')
+  syncSoundToPopupStore()
+}
+
+function toggleSoundPanel() {
+  soundPanelVisible.value = !soundPanelVisible.value
+}
+
+function loadSoundSettings() {
+  const saved = localStorage.getItem('eim_sound_setting')
+  const enabled = localStorage.getItem('eim_sound_enabled')
+  if (saved) {
+    soundSetting.value = saved
+  }
+  if (enabled !== null) {
+    soundEnabled.value = enabled === '1'
+    if (enabled === '0') {
+      soundSetting.value = 'off'
+    }
+  }
+  syncSoundToPopupStore()
+}
+
+function getAccessToken() {
+    return _getAccessToken()
+}
+
+function getCurrentUsername() {
+  try {
+    const token = getAccessToken()
+    if (!token) return '匿名用户'
+    const payload = token.split('.')[1]
+    const decoded = JSON.parse(atob(payload))
+    return decoded.sub || '匿名用户'
+  } catch (e) {
+    return '匿名用户'
+  }
+}
+
+function sanitize(str) {
+  if (!str) return ''
+  return window.DOMPurify.sanitize(String(str))
+}
+
+const filteredContacts = computed(() => {
+  if (!searchKeyword.value) return contacts.value
+  const kw = searchKeyword.value.toLowerCase()
+  return contacts.value.filter(c => c.username.toLowerCase().includes(kw))
+})
+
+const sortedContacts = computed(() => {
+  const list = [...filteredContacts.value]
+  list.sort((a, b) => {
+    const aUnread = unreadCounts[a.username] || 0
+    const bUnread = unreadCounts[b.username] || 0
+    if (aUnread > 0 && bUnread === 0) return -1
+    if (bUnread > 0 && aUnread === 0) return 1
+    if (a.online && !b.online) return -1
+    if (!a.online && b.online) return 1
+    return 0
+  })
+  return list
+})
+
+function getAvatarLetter(username) {
+  return username ? username.charAt(0).toUpperCase() : ''
+}
+
+function getAvatarStyle(username) {
+  if (avatarCache[username]) {
+    return { backgroundImage: `url(${avatarCache[username]})`, backgroundSize: 'cover', backgroundPosition: 'center' }
+  }
+  return {}
+}
+
+async function fetchUserAvatar(username) {
+  if (avatarCache[username] !== undefined) return avatarCache[username]
+  try {
+    const response = await api.get(`/profile/by-username?username=${encodeURIComponent(username)}`)
+    if (response.ok) {
+      const profile = await response.json()
+      const url = profile.avatar ? `${API_BASE_URL}/uploads/${profile.avatar}` : null
+      avatarCache[username] = url
+      return url
+    }
+  } catch (e) {
+    console.error(`获取用户 ${username} 头像失败:`, e)
+  }
+  avatarCache[username] = null
+  return null
+}
+
+function formatTime(timeString) {
+  const now = new Date()
+  const messageDate = new Date(timeString)
+  if (isSameDay(now, messageDate)) {
+    return messageDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  } else if (isYesterday(messageDate, now)) {
+    return `昨天 ${messageDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+  } else if (now.getFullYear() === messageDate.getFullYear()) {
+    return `${messageDate.getMonth() + 1}月${messageDate.getDate()}日 ${messageDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+  }
+  return `${messageDate.getFullYear()}年${messageDate.getMonth() + 1}月${messageDate.getDate()}日 ${messageDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+}
+
+function isSameDay(date1, date2) {
+  return date1.getFullYear() === date2.getFullYear() &&
+    date1.getMonth() === date2.getMonth() &&
+    date1.getDate() === date2.getDate()
+}
+
+function isYesterday(date, now) {
+  const yesterday = new Date(now)
+  yesterday.setDate(yesterday.getDate() - 1)
+  return isSameDay(date, yesterday)
+}
+
+function toLocalDateTimeString(date) {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  const hours = String(date.getHours()).padStart(2, '0')
+  const minutes = String(date.getMinutes()).padStart(2, '0')
+  const seconds = String(date.getSeconds()).padStart(2, '0')
+  return `${year}-${month}-${day}T${hours}:${minutes}:${seconds}`
+}
+
+function getDateDividerText(date) {
+  const now = new Date()
+  const msgDate = new Date(date)
+  if (isSameDay(now, msgDate)) return '今天'
+  if (isYesterday(msgDate, now)) return '昨天'
+  if (now.getFullYear() === msgDate.getFullYear()) return `${msgDate.getMonth() + 1}月${msgDate.getDate()}日`
+  return `${msgDate.getFullYear()}年${msgDate.getMonth() + 1}月${msgDate.getDate()}日`
+}
+
+function shouldInsertDateDivider(messagesList, msgDate) {
+  if (messagesList.length === 0) return true
+  const lastMsg = messagesList[messagesList.length - 1]
+  if (lastMsg.type === 'divider') return false
+  if (!lastMsg.timestamp) return false
+  return !isSameDay(new Date(lastMsg.timestamp), new Date(msgDate))
+}
+
+function addMessageToView(sender, content, time, isRead, messageId, tp, ipRegion, prepend = false) {
+  const msgDate = new Date(time)
+  const isCurrentUser = sender === currentUser
+
+  const msgObj = {
+    id: messageId || Date.now(),
+    tempId: messageId,
+    type: isCurrentUser ? 'sent' : 'received',
+    sender: sender,
+    content: sanitize(content || ''),
+    imageUrl: null,
+    imageLoading: false,
+    time: formatTime(time),
+    isRead: isRead || false,
+    recalled: false,
+    ipRegion: ipRegion || '',
+    timestamp: msgDate.getTime()
+  }
+
+  if (tp && typeof tp === 'string' && tp.trim() !== '') {
+    const cleanTp = sanitize(tp)
+    msgObj.imageUrl = cleanTp.startsWith('http')
+      ? cleanTp.replace(/^http:/, 'https:')
+      : `${API_BASE_URL}/uploads/${cleanTp.replace(/^\/+/, '')}`
+    msgObj.imageLoading = true
+  }
+
+  if (prepend) {
+    const dateDividerText = getDateDividerText(msgDate)
+    const firstMsg = messages.value[0]
+    let needDivider = true
+    if (firstMsg) {
+      if (firstMsg.type === 'divider') {
+        needDivider = false
+      } else if (firstMsg.timestamp && isSameDay(new Date(firstMsg.timestamp), msgDate)) {
+        needDivider = false
+      }
+    }
+    if (needDivider) {
+      messages.value.unshift({ id: 'divider-' + Date.now() + Math.random(), type: 'divider', text: dateDividerText })
+    }
+    messages.value.unshift(msgObj)
+  } else {
+    if (shouldInsertDateDivider(messages.value, time)) {
+      messages.value.push({ id: 'divider-' + Date.now() + Math.random(), type: 'divider', text: getDateDividerText(msgDate) })
+    }
+    messages.value.push(msgObj)
+  }
+}
+
+function scrollToBottom(smooth = true) {
+  nextTick(() => {
+    if (chatMessagesRef.value) {
+      chatMessagesRef.value.scrollTo({
+        top: chatMessagesRef.value.scrollHeight,
+        behavior: smooth ? 'smooth' : 'auto'
+      })
+    }
+  })
+}
+
+function showError(msg) {
+  errorMessage.value = msg
+  setTimeout(() => {
+    errorMessage.value = ''
+  }, 3000)
+}
+
+function initWebSocket() {
+  if (socket) socket.close()
+
+  const token = getAccessToken()
+  const publicIp = getCachedPublicIp()
+  const wsUrl = `wss://${window.location.hostname}:8443/wss/private-chat?token=${token}${publicIp ? '&cip=' + publicIp : ''}`
+  socket = new WebSocket(wsUrl)
+
+  socket.onopen = () => {
+    reconnectAttempts = 0
+    updateUnreadBadges()
+    if (currentContact.value) {
+      sendSocketMessage({ type: 'mark_as_read', contact: currentContact.value })
+    }
+  }
+
+  socket.onmessage = (event) => {
+    try {
+      const rawMessage = JSON.parse(event.data)
+      const message = {
+        ...rawMessage,
+        sender: sanitize(rawMessage.sender),
+        receiver: sanitize(rawMessage.receiver),
+        content: sanitize(rawMessage.content),
+        tp: sanitize(rawMessage.tp),
+        messageId: sanitize(String(rawMessage.messageId || ''))
+      }
+
+      switch (message.type) {
+        case 'message':
+          if (message.receiver === currentUser || message.sender === currentContact.value) {
+            addMessageToView(
+              message.sender,
+              message.content,
+              message.time || new Date().toISOString(),
+              message.isRead || false,
+              message.id || Date.now(),
+              message.tp,
+              message.ipRegion
+            )
+            scrollToBottom()
+            if (message.sender !== currentUser) {
+              playMessageSound()
+              updateContactLastMessage(message.sender, message.content, message.time)
+              if (message.sender === currentContact.value) {
+                api.post(`/v1/private-messages/mark-all-as-read?contactId=${currentContactId.value}`, {})
+              } else {
+                triggerMessagePopup(message)
+              }
+            }
+          } else if (message.receiver === currentUser) {
+            updateContactLastMessage(message.sender, message.content, message.time)
+            playMessageSound()
+            triggerMessagePopup(message)
+          }
+          updateUnreadBadges()
+          break
+        case 'unread_count':
+          updateUnreadBadges()
+          break
+        case 'typing':
+          if (currentContact.value && currentContact.value === message.sender) {
+            isTyping.value = true
+            clearTimeout(typingTimeout)
+            typingTimeout = setTimeout(() => { isTyping.value = false }, 3000)
+          }
+          break
+        case 'typing_end':
+          isTyping.value = false
+          break
+        case 'recall':
+          updateUnreadBadges()
+          if (currentContact.value && (message.sender === currentContact.value || message.sender === currentUser)) {
+            const idx = messages.value.findIndex(m => String(m.id) === String(message.messageId))
+            if (idx > -1) {
+              const isSelf = message.sender === currentUser
+              messages.value[idx].recalled = true
+              messages.value[idx].recalledText = isSelf ? '你撤回了一条消息' : `${message.sender} 撤回了一条消息`
+            }
+          }
+          break
+        case 'status_update':
+          if (message.username === currentContact.value) {
+            currentContactOnline.value = message.online
+          }
+          updateContactStatus(message.username, message.online)
+          break
+        case 'message_ack':
+          const ackMsg = messages.value.find(m => m.tempId === message.clientId || String(m.id) === String(message.id))
+          if (ackMsg && message.time) {
+            ackMsg.id = message.id
+            ackMsg.tempId = null
+            ackMsg.time = formatTime(message.time)
+            ackMsg.timestamp = new Date(message.time).getTime()
+            if (message.ipRegion) ackMsg.ipRegion = message.ipRegion
+          }
+          break
+        default:
+          console.warn('未知的消息类型:', message.type)
+      }
+    } catch (e) {
+      console.error('解析消息失败:', e, event.data)
+    }
+  }
+
+  async function triggerMessagePopup(message) {
+    let avatar = null
+    try {
+      const response = await api.get(`/profile/by-username?username=${encodeURIComponent(message.sender)}`)
+      if (response.ok) {
+        const profile = await response.json()
+        if (profile.avatar) {
+          avatar = `https://${window.location.hostname}:8443/uploads/${profile.avatar}`
+        }
+      }
+    } catch (e) {
+      console.error('获取头像用于弹窗失败:', e)
+    }
+
+    const displayContent = message.content
+      ? (message.content.length > 50 ? message.content.substring(0, 50) + '...' : message.content)
+      : '[图片消息]'
+
+    popupStore.showPopup({
+      sender: message.sender,
+      senderUsername: message.sender,
+      avatar: avatar,
+      content: displayContent,
+      timestamp: message.time || new Date().toISOString()
+    })
+  }
+
+  socket.onclose = (event) => {
+    if (event.code !== 1000 && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+      const delay = RECONNECT_DELAY * Math.pow(2, reconnectAttempts)
+      setTimeout(() => {
+        reconnectAttempts++
+        initWebSocket()
+      }, delay)
+    } else {
+      showError('连接已断开，请刷新页面重试')
+    }
+  }
+
+  socket.onerror = () => {
+    showError('连接服务器失败，正在重试...')
+  }
+}
+
+function sendSocketMessage(message) {
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    const cleanMessage = {
+      ...message,
+      receiver: sanitize(message.receiver || ''),
+      content: sanitize(message.content || ''),
+      tp: sanitize(message.tp || ''),
+      sender: sanitize(message.sender || '')
+    }
+    socket.send(JSON.stringify(cleanMessage))
+  } else {
+    showError('连接已断开，正在尝试重新连接...')
+    initWebSocket()
+  }
+}
+
+function handleKeydown(e) {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault()
+    sendMessage()
+  }
+}
+
+function sendMessage() {
+  const content = messageText.value.trim()
+  if (!content || !currentContact.value) return
+
+  const messageId = Date.now()
+  const timestamp = new Date().toISOString()
+
+  sendSocketMessage({
+    type: 'message',
+    receiver: currentContact.value,
+    senderId: currentUserId.value,
+    receiverId: currentContactId.value,
+    content: content,
+    id: messageId,
+    time: timestamp
+  })
+
+  addMessageToView(currentUser, content, timestamp, false, messageId, undefined, '')
+  updateContactLastMessage(currentContact.value, content, timestamp)
+  messageText.value = ''
+  scrollToBottom()
+  nextTick(() => autoResize())
+
+  clearTimeout(typingTimeout)
+  sendSocketMessage({ type: 'typing_end', contact: currentContact.value })
+}
+
+function onInputChange() {
+  autoResize()
+  onTyping()
+}
+
+function autoResize() {
+  const el = messageInputRef.value
+  if (!el) return
+  el.style.height = 'auto'
+  const lineHeight = parseFloat(getComputedStyle(el).lineHeight) || 22
+  const maxHeight = lineHeight * 5
+  el.style.height = Math.min(el.scrollHeight, maxHeight) + 'px'
+  el.style.overflowY = el.scrollHeight > maxHeight ? 'auto' : 'hidden'
+}
+
+function onTyping() {
+  if (currentContact.value) {
+    clearTimeout(typingTimeout)
+    sendSocketMessage({ type: 'typing', contact: currentContact.value })
+    typingTimeout = setTimeout(() => {
+      sendSocketMessage({ type: 'typing_end', contact: currentContact.value })
+    }, 2000)
+  }
+}
+
+function triggerFileInput() {
+  fileInputRef.value?.click()
+}
+
+async function handleFileSelect(e) {
+  const file = e.target.files[0]
+  if (!file) return
+
+  try {
+    const validImageTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
+    if (!file.type || !validImageTypes.includes(file.type.toLowerCase())) {
+      showError('仅支持以下图片格式: JPEG, PNG, GIF, WEBP')
+      return
+    }
+
+    const maxSize = 20 * 1024 * 1024
+    if (file.size > maxSize) {
+      showError(`图片大小不能超过${maxSize / 1024 / 1024}MB`)
+      return
+    }
+
+    const processedFile = await processImageFile(file)
+    const response = await uploadChatImage(processedFile)
+    if (response.success) {
+      const messageId = Date.now()
+      const timestamp = new Date().toISOString()
+
+      sendSocketMessage({
+        type: 'message',
+        receiver: currentContact.value,
+        senderId: currentUserId.value,
+        receiverId: currentContactId.value,
+        content: '',
+        tp: sanitize(response.path),
+        id: messageId,
+        time: timestamp
+      })
+
+      addMessageToView(currentUser, '', timestamp, false, messageId, response.path, '')
+      scrollToBottom()
+    } else {
+      showError(response.message || '图片上传失败')
+    }
+  } catch (error) {
+    console.error('文件上传失败:', error)
+    showError('图片上传失败: ' + (error.message || '未知错误'))
+  } finally {
+    e.target.value = ''
+  }
+}
+
+function processImageFile(file) {
+  return new Promise((resolve) => {
+    if (file.size <= 2 * 1024 * 1024) {
+      resolve(file)
+      return
+    }
+    const img = new Image()
+    const reader = new FileReader()
+    reader.onload = (e) => {
+      img.src = e.target.result
+      img.onload = () => {
+        const canvas = document.createElement('canvas')
+        const ctx = canvas.getContext('2d')
+        let width = img.width
+        let height = img.height
+        const maxDimension = 1024
+        if (width > height && width > maxDimension) {
+          height *= maxDimension / width
+          width = maxDimension
+        } else if (height > maxDimension) {
+          width *= maxDimension / height
+          height = maxDimension
+        }
+        canvas.width = width
+        canvas.height = height
+        ctx.drawImage(img, 0, 0, width, height)
+        canvas.toBlob((blob) => {
+          const compressedFile = new File([blob], sanitize(file.name), { type: 'image/jpeg', lastModified: Date.now() })
+          resolve(compressedFile)
+        }, 'image/jpeg', 0.7)
+      }
+    }
+    reader.readAsDataURL(file)
+  })
+}
+
+async function uploadChatImage(file) {
+  const formData = new FormData()
+  formData.append('file', file)
+  const response = await api.post('/v1/files/upload-chat-image', formData)
+  const result = await response.json()
+  if (!response.ok) throw new Error(result.error || result.message || '上传失败')
+  return { success: true, path: sanitize(result.path) }
+}
+
+async function loadContacts() {
+  try {
+    const response = await api.post('/v1/contacts/list', {})
+    if (!response.ok) throw new Error('网络响应不正常')
+    const data = await response.json()
+    contacts.value = (data || []).map(c => ({
+      ...c,
+      username: sanitize(c.username),
+      lastMessage: '',
+      lastMessageTime: ''
+    }))
+    contacts.value.forEach(c => fetchUserAvatar(c.username))
+  } catch (error) {
+    console.error('加载联系人失败:', error)
+    showError('加载联系人失败')
+  }
+}
+
+function updateContactLastMessage(username, content, time) {
+  const contact = contacts.value.find(c => c.username === username)
+  if (contact) {
+    contact.lastMessage = content || '[图片]'
+    contact.lastMessageTime = formatTime(time)
+    if (currentContact.value !== username) {
+      if (!unreadCounts[username]) unreadCounts[username] = 0
+      unreadCounts[username]++
+    }
+  }
+}
+
+async function selectContact(contact) {
+  currentContact.value = contact.username
+  currentContactId.value = contact.id || null
+  currentContactOnline.value = contact.online
+  await fetchUserAvatar(contact.username)
+
+  // 如果没有 contact.id，通过 profile 接口获取
+  if (!currentContactId.value) {
+    try {
+      const resp = await api.get(`/profile/by-username?username=${encodeURIComponent(contact.username)}`)
+      if (resp.ok) {
+        const profile = await resp.json()
+        currentContactId.value = profile.id
+        contact.id = profile.id
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  messages.value = []
+  hasMoreHistory = true
+  isLoading.value = false
+  oldestMessageTime = null
+  newestMessageTime = null
+
+  await loadChatHistory(currentContactId.value)
+
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    sendSocketMessage({ type: 'mark_as_read', contact: currentContact.value })
+  }
+  unreadCounts[contact.username] = 0
+  updateUnreadBadges()
+  scrollToBottom()
+
+  nextTick(() => {
+    messageInputRef.value?.focus()
+  })
+}
+
+async function loadChatHistory(contact) {
+  isLoading.value = true
+  try {
+    const response = await api.get(`/v1/private-messages/history?contactId=${contact}&page=0&size=${PAGE_SIZE}`)
+    if (!response.ok) throw new Error('网络响应不正常')
+    const data = await response.json()
+    const msgs = data.content || []
+    const sorted = [...msgs].sort((a, b) => {
+      const timeA = new Date(a.sentTime).getTime()
+      const timeB = new Date(b.sentTime).getTime()
+      if (timeA !== timeB) return timeA - timeB
+      return (a.id || 0) - (b.id || 0)
+    })
+
+    sorted.forEach(msg => {
+      addMessageToView(
+        sanitize(msg.sender),
+        msg.content || '',
+        msg.sentTime,
+        msg.isRead,
+        msg.id,
+        msg.tp,
+        msg.ipRegion
+      )
+    })
+
+    if (msgs.length > 0) {
+      newestMessageTime = new Date(msgs[0].sentTime).toISOString()
+      oldestMessageTime = new Date(msgs[msgs.length - 1].sentTime).toISOString()
+      lastDisplayedMessageId = msgs[msgs.length - 1].id
+      hasMoreHistory = data.hasNext || msgs.length === PAGE_SIZE
+      api.post(`/v1/private-messages/mark-all-as-read?contactId=${contact}`, {})
+    } else {
+      hasMoreHistory = false
+    }
+  } catch (error) {
+    console.error('加载聊天历史失败:', error)
+    showError('加载聊天历史失败')
+  } finally {
+    isLoading.value = false
+  }
+}
+
+async function loadOlderMessages() {
+  if (!currentContact.value || !oldestMessageTime || isLoadingMore.value || !hasMoreHistory) return
+  isLoadingMore.value = true
+
+  const container = chatMessagesRef.value
+  const scrollHeightBefore = container ? container.scrollHeight : 0
+  const scrollTopBefore = container ? container.scrollTop : 0
+
+  try {
+    const beforeTime = encodeURIComponent(toLocalDateTimeString(new Date(oldestMessageTime)))
+    const response = await api.get(`/v1/private-messages/history/older?contactId=${currentContactId.value}&beforeTime=${beforeTime}&lastDisplayedId=${lastDisplayedMessageId}&size=${PAGE_SIZE}`)
+    if (!response.ok) throw new Error('网络响应不正常')
+    const data = await response.json()
+    const msgs = data.content || []
+
+    if (msgs.length > 0) {
+      const sorted = [...msgs].sort((a, b) => {
+        const timeA = new Date(a.sentTime).getTime()
+        const timeB = new Date(b.sentTime).getTime()
+        if (timeA !== timeB) return timeA - timeB
+        return (a.id || 0) - (b.id || 0)
+      })
+      for (let i = sorted.length - 1; i >= 0; i--) {
+        const msg = sorted[i]
+        addMessageToView(
+          sanitize(msg.sender),
+          msg.content || '',
+          msg.sentTime,
+          msg.isRead,
+          msg.id,
+          msg.tp,
+          msg.ipRegion,
+          true
+        )
+      }
+      const lastMsg = msgs[msgs.length - 1]
+      oldestMessageTime = new Date(lastMsg.sentTime).toISOString()
+      lastDisplayedMessageId = lastMsg.id
+      hasMoreHistory = data.hasMore || msgs.length === PAGE_SIZE
+
+      nextTick(() => {
+        if (container) {
+          const scrollHeightAfter = container.scrollHeight
+          container.scrollTop = scrollTopBefore + (scrollHeightAfter - scrollHeightBefore)
+        }
+      })
+    }
+  } catch (error) {
+    console.error('加载历史消息失败:', error)
+    showError('加载历史消息失败')
+  } finally {
+    isLoadingMore.value = false
+  }
+}
+
+async function loadNewerMessages() {
+  if (!currentContact.value || !newestMessageTime || isLoading.value) return
+  isLoading.value = true
+  try {
+    const afterTime = encodeURIComponent(toLocalDateTimeString(new Date(newestMessageTime)))
+    const response = await api.get(`/v1/private-messages/history/newer?contactId=${currentContactId.value}&afterTime=${afterTime}`)
+    if (!response.ok) throw new Error('网络响应不正常')
+    const msgs = await response.json()
+    if (msgs.length > 0) {
+      const sorted = [...msgs].sort((a, b) => {
+        const timeA = new Date(a.sentTime).getTime()
+        const timeB = new Date(b.sentTime).getTime()
+        if (timeA !== timeB) return timeA - timeB
+        return (a.id || 0) - (b.id || 0)
+      })
+      sorted.forEach(msg => {
+        addMessageToView(
+          sanitize(msg.sender),
+          msg.content || '',
+          msg.sentTime,
+          msg.isRead,
+          msg.id,
+          msg.tp,
+          msg.ipRegion
+        )
+      })
+      const lastMsg = sorted[sorted.length - 1]
+      newestMessageTime = new Date(lastMsg.sentTime).toISOString()
+      api.post(`/v1/private-messages/mark-all-as-read?contactId=${currentContactId.value}`, {})
+    }
+  } catch (error) {
+    console.error('加载新消息失败:', error)
+  } finally {
+    isLoading.value = false
+  }
+}
+
+function handleScroll() {
+  const container = chatMessagesRef.value
+  if (!container || !currentContact.value) return
+
+  const scrollTop = container.scrollTop
+  const scrollHeight = container.scrollHeight
+  const clientHeight = container.clientHeight
+
+  isAtBottom = scrollTop >= scrollHeight - clientHeight - 10
+
+  if (scrollTop < 50 && hasMoreHistory && !isLoadingMore.value) {
+    loadOlderMessages()
+  }
+}
+
+async function updateUnreadBadges() {
+  try {
+    const response = await api.get('/v1/private-messages/unread-counts')
+    if (response.ok) {
+      const counts = await response.json()
+      Object.entries(counts).forEach(([contact, count]) => {
+        unreadCounts[contact] = count
+      })
+    }
+  } catch (error) {
+    console.error('获取未读消息计数失败:', error)
+  }
+}
+
+function updateContactStatus(username, online) {
+  const contact = contacts.value.find(c => c.username === username)
+  if (contact) {
+    contact.online = online
+  }
+}
+
+const RECALL_TIME_LIMIT = 2 * 60 * 1000
+
+function canRecall(msg) {
+  return msg.type === 'sent' && !msg.recalled && msg.timestamp && (Date.now() - msg.timestamp <= RECALL_TIME_LIMIT)
+}
+
+async function recallMessage(msg) {
+  if (!currentContact.value || !msg || msg.recalled) return
+
+  msg.recalled = true
+  msg.recalledText = '你撤回了一条消息'
+
+  sendSocketMessage({
+    type: 'recall',
+    messageId: msg.id,
+    receiver: currentContact.value,
+    senderId: currentUserId.value
+  })
+}
+
+function onImageLoad(event, msg) {
+  event.target.style.opacity = '1'
+  if (msg) msg.imageLoading = false
+}
+
+function onImageError(event, msg) {
+  if (msg) msg.imageLoading = false
+}
+
+function closeSoundPanel(e) {
+  if (soundPanelVisible.value && !e.target.closest('.pc-sound-panel') && !e.target.closest('.pc-icon-btn')) {
+    soundPanelVisible.value = false
+  }
+}
+
+onMounted(async () => {
+  const token = getAccessToken()
+  if (!token) {
+    window.location.href = '/login'
+    return
+  }
+  currentUser = getCurrentUsername()
+  // 获取当前用户 ID
+  try {
+    const profileResp = await api.get('/profile')
+    if (profileResp.ok) {
+      const profile = await profileResp.json()
+      currentUserId.value = profile.id
+    }
+  } catch (e) {
+    console.error('获取用户信息失败:', e)
+  }
+  fetchUserAvatar(currentUser)
+  loadSoundSettings()
+  await loadContacts()
+  initWebSocket()
+  document.addEventListener('click', closeSoundPanel)
+  popupStore.inPrivateChat = true
+})
+
+onUnmounted(() => {
+  document.removeEventListener('click', closeSoundPanel)
+  clearTimeout(typingTimeout)
+  popupStore.inPrivateChat = false
+  if (socket) socket.close(1000)
+  setTimeout(() => {
+    popupStore.resumePopupWebSocket()
+  }, 500)
+  if (audioContext) {
+    audioContext.close()
+    audioContext = null
+  }
+})
+</script>
+
+<style scoped>
+.pc-layout {
+  display: flex;
+  height: 100%;
+  width: 100%;
+  background: #f0f2f5;
+  overflow: hidden;
+}
+
+.pc-sidebar {
+  width: 320px;
+  min-width: 280px;
+  max-height: 100%;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid #e8eaed;
+  position: relative;
+  z-index: 2;
+}
+
+.pc-sidebar-top {
+  flex-shrink: 0;
+}
+
+.pc-sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid #f0f2f5;
+}
+
+.pc-sidebar-header h2 {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: #1a1a1a;
+  margin: 0;
+}
+
+.pc-header-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.pc-icon-btn {
+  width: 36px;
+  height: 36px;
+  border: none;
+  background: transparent;
+  border-radius: 50%;
+  cursor: pointer;
+  color: #5f6368;
+  font-size: 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s;
+}
+
+.pc-icon-btn:hover {
+  background: #f0f2f5;
+  color: #1a73e8;
+}
+
+.pc-icon-btn.active {
+  color: #1a73e8;
+}
+
+.pc-search-box {
+  padding: 10px 16px;
+  position: relative;
+  border-bottom: 1px solid #f0f2f5;
+}
+
+.pc-search-icon {
+  position: absolute;
+  left: 28px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #9aa0a6;
+  font-size: 0.85rem;
+  pointer-events: none;
+}
+
+.pc-search-box input {
+  width: 100%;
+  padding: 10px 14px 10px 36px;
+  border: none;
+  border-radius: 8px;
+  background: #f0f2f5;
+  outline: none;
+  font-size: 0.9rem;
+  color: #1a1a1a;
+  transition: all 0.2s;
+}
+
+.pc-search-box input::placeholder {
+  color: #9aa0a6;
+}
+
+.pc-search-box input:focus {
+  background: #e8eaed;
+}
+
+.pc-contact-list {
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #c4c4c4 transparent;
+}
+
+.pc-contact-list::-webkit-scrollbar {
+  width: 5px;
+}
+
+.pc-contact-list::-webkit-scrollbar-thumb {
+  background: #c4c4c4;
+  border-radius: 10px;
+}
+
+.pc-contact-item {
+  display: flex;
+  align-items: center;
+  padding: 12px 16px;
+  cursor: pointer;
+  transition: all 0.15s;
+  gap: 12px;
+  position: relative;
+}
+
+.pc-contact-item:hover {
+  background: #f5f6f8;
+}
+
+.pc-contact-item.active {
+  background: #e8f0fe;
+}
+
+.pc-contact-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 1.1rem;
+  flex-shrink: 0;
+  background-size: cover;
+  background-position: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.pc-contact-body {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.pc-contact-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pc-contact-name {
+  font-weight: 600;
+  font-size: 0.95rem;
+  color: #1a1a1a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pc-contact-time {
+  font-size: 0.72rem;
+  color: #9aa0a6;
+  flex-shrink: 0;
+}
+
+.pc-contact-preview {
+  font-size: 0.82rem;
+  color: #5f6368;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+
+.pc-unread-badge {
+  background: #ea4335;
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 700;
+  min-width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  flex-shrink: 0;
+}
+
+.pc-empty-list {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 20px;
+  color: #9aa0a6;
+}
+
+.pc-empty-list i {
+  font-size: 2.5rem;
+  margin-bottom: 12px;
+  opacity: 0.5;
+}
+
+.pc-empty-list p {
+  font-size: 0.9rem;
+  margin: 0;
+}
+
+.pc-sound-panel {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: #fff;
+  border-top: 1px solid #e8eaed;
+  box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.08);
+  padding: 16px;
+  z-index: 10;
+  animation: pcSlideUp 0.2s ease;
+}
+
+.pc-sound-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: #1a1a1a;
+}
+
+.pc-icon-btn-sm {
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  border-radius: 50%;
+  cursor: pointer;
+  color: #5f6368;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s;
+}
+
+.pc-icon-btn-sm:hover {
+  background: #f0f2f5;
+}
+
+.pc-sound-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pc-sound-option {
+  display: flex;
+  align-items: center;
+  padding: 8px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.15s;
+  gap: 10px;
+}
+
+.pc-sound-option:hover {
+  background: #f5f6f8;
+}
+
+.pc-sound-option.selected {
+  background: #e8f0fe;
+}
+
+.pc-sound-option input[type="radio"] {
+  accent-color: #1a73e8;
+  cursor: pointer;
+}
+
+.pc-sound-label {
+  flex: 1;
+  font-size: 0.88rem;
+  color: #1a1a1a;
+}
+
+.pc-preview-btn {
+  width: 30px;
+  height: 30px;
+  border: none;
+  background: #f0f2f5;
+  border-radius: 50%;
+  cursor: pointer;
+  color: #5f6368;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.7rem;
+  transition: all 0.2s;
+}
+
+.pc-preview-btn:hover {
+  background: #1a73e8;
+  color: #fff;
+}
+
+.pc-chat-area {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: #f0f2f5;
+  overflow: hidden;
+}
+
+.pc-chat-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: #fff;
+  margin: 16px;
+  border-radius: 16px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+.pc-empty-icon {
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #e8f0fe 0%, #d2e3fc 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 20px;
+}
+
+.pc-empty-icon i {
+  font-size: 2.5rem;
+  color: #1a73e8;
+}
+
+.pc-chat-empty h3 {
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: #1a1a1a;
+  margin: 0 0 8px;
+}
+
+.pc-chat-empty p {
+  font-size: 0.9rem;
+  color: #5f6368;
+  margin: 0;
+}
+
+.pc-chat-window {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #fff;
+  margin: 16px;
+  margin-left: 0;
+  border-radius: 16px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  overflow: hidden;
+}
+
+.pc-chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px;
+  border-bottom: 1px solid #f0f2f5;
+  background: #fff;
+  flex-shrink: 0;
+}
+
+.pc-chat-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.pc-avatar-sm {
+  width: 40px;
+  height: 40px;
+  font-size: 0.95rem;
+}
+
+.pc-avatar-xs {
+  width: 32px;
+  height: 32px;
+  font-size: 0.8rem;
+}
+
+.pc-chat-header-info {
+  display: flex;
+  flex-direction: column;
+}
+
+.pc-chat-header-name {
+  font-weight: 600;
+  font-size: 1rem;
+  color: #1a1a1a;
+}
+
+.pc-chat-header-status {
+  font-size: 0.78rem;
+  color: #5f6368;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pc-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.pc-status-dot.online {
+  background: #34a853;
+  box-shadow: 0 0 4px rgba(52, 168, 83, 0.4);
+}
+
+.pc-status-dot.offline {
+  background: #9aa0a6;
+}
+
+.pc-chat-header-right {
+  display: flex;
+  align-items: center;
+}
+
+.pc-typing-hint {
+  display: flex;
+  align-items: center;
+  font-size: 0.8rem;
+  color: #1a73e8;
+  gap: 6px;
+}
+
+.pc-typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.pc-typing-dots span {
+  width: 5px;
+  height: 5px;
+  background: #1a73e8;
+  border-radius: 50%;
+  animation: pcBounce 1.4s infinite both;
+}
+
+.pc-typing-dots span:nth-child(2) { animation-delay: 0.2s; }
+.pc-typing-dots span:nth-child(3) { animation-delay: 0.4s; }
+
+.pc-message-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 20px;
+  background: #f8f9fb;
+  scrollbar-width: thin;
+  scrollbar-color: #c4c4c4 transparent;
+}
+
+.pc-message-list::-webkit-scrollbar {
+  width: 5px;
+}
+
+.pc-message-list::-webkit-scrollbar-thumb {
+  background: #c4c4c4;
+  border-radius: 10px;
+}
+
+.pc-loading-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  color: #9aa0a6;
+  font-size: 0.82rem;
+  gap: 8px;
+  width: 100%;
+}
+
+.pc-date-divider {
+  text-align: center;
+  margin: 16px 0;
+  position: relative;
+}
+
+.pc-date-divider span {
+  background: #fff;
+  padding: 4px 14px;
+  border-radius: 12px;
+  font-size: 0.75rem;
+  color: #9aa0a6;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  display: inline-block;
+}
+
+.pc-message-wrapper {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  margin-bottom: 8px;
+  gap: 8px;
+  animation: pcMsgIn 0.2s ease;
+}
+
+.pc-message-wrapper.sent {
+  flex-direction: row-reverse;
+}
+
+.pc-message-wrapper.received {
+  justify-content: flex-start;
+}
+
+.pc-avatar-spacer {
+  flex-shrink: 0;
+}
+
+.pc-message-bubble {
+  max-width: 65%;
+  padding: 10px 14px;
+  border-radius: 16px;
+  position: relative;
+  word-break: break-word;
+  line-height: 1.5;
+}
+
+.pc-message-bubble.sent {
+  background: linear-gradient(135deg, #1a73e8 0%, #4285f4 100%);
+  color: #fff;
+  border-bottom-right-radius: 4px;
+  box-shadow: 0 1px 4px rgba(26, 115, 232, 0.2);
+}
+
+.pc-message-bubble.received {
+  background: #fff;
+  color: #1a1a1a;
+  border-bottom-left-radius: 4px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
+.pc-message-bubble.recalled {
+  background: #f0f2f5 !important;
+  color: #9aa0a6 !important;
+  box-shadow: none !important;
+  border-radius: 12px !important;
+}
+
+.pc-recalled-content {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-style: italic;
+  font-size: 0.85rem;
+}
+
+.pc-message-text {
+  font-size: 0.93rem;
+  line-height: 1.55;
+}
+
+.pc-message-text :deep(a) {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.pc-message-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.pc-message-time {
+  font-size: 0.68rem;
+  opacity: 0.8;
+}
+
+.pc-message-ip-region {
+  width: 100%;
+  font-size: 0.62rem;
+  opacity: 0.7;
+  color: #9aa0a6;
+  margin-bottom: 2px;
+  padding: 0 2px;
+}
+
+.pc-message-wrapper.sent .pc-message-ip-region {
+  text-align: right;
+}
+
+.pc-message-bubble.sent .pc-message-time {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.pc-message-bubble.received .pc-message-time {
+  color: #9aa0a6;
+}
+
+.pc-message-status {
+  font-size: 0.68rem;
+  opacity: 0.8;
+  display: flex;
+  align-items: center;
+}
+
+.pc-message-status .pc-read {
+  color: #a4d1ff;
+}
+
+.pc-image-container {
+  position: relative;
+  margin: 4px 0;
+  border-radius: 10px;
+  overflow: hidden;
+  max-width: 280px;
+  cursor: pointer;
+}
+
+.pc-message-image {
+  width: 100%;
+  max-height: 260px;
+  display: block;
+  object-fit: cover;
+  border-radius: 10px;
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+
+.pc-image-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.05);
+  color: #5f6368;
+  font-size: 1.2rem;
+}
+
+.pc-input-area {
+  flex-shrink: 0;
+  position: relative;
+  border-top: 1px solid #f0f2f5;
+  background: #fff;
+  padding: 8px 16px 12px;
+}
+
+.pc-input-toolbar {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.pc-toolbar-btn {
+  width: 34px;
+  height: 34px;
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  color: #5f6368;
+  font-size: 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s;
+}
+
+.pc-toolbar-btn:hover {
+  background: #f0f2f5;
+  color: #1a73e8;
+}
+
+.pc-input-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.pc-input-field {
+  flex: 1;
+  padding: 10px 14px;
+  border: 1px solid #e8eaed;
+  border-radius: 12px;
+  outline: none;
+  font-size: 0.93rem;
+  font-family: inherit;
+  color: #1a1a1a;
+  background: #f8f9fb;
+  resize: none;
+  overflow-y: hidden;
+  line-height: 1.5;
+  transition: all 0.2s;
+}
+
+.pc-input-field::placeholder {
+  color: #9aa0a6;
+}
+
+.pc-input-field:focus {
+  border-color: #1a73e8;
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(26, 115, 232, 0.08);
+}
+
+.pc-send-btn {
+  width: 42px;
+  height: 42px;
+  border: none;
+  background: linear-gradient(135deg, #1a73e8 0%, #4285f4 100%);
+  color: #fff;
+  border-radius: 12px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.1rem;
+  transition: all 0.2s;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(26, 115, 232, 0.25);
+}
+
+.pc-send-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(26, 115, 232, 0.35);
+}
+
+.pc-send-btn:disabled {
+  background: #e8eaed;
+  color: #9aa0a6;
+  box-shadow: none;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.pc-recall-btn {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  border-radius: 50%;
+  cursor: pointer;
+  color: #9aa0a6;
+  font-size: 0.78rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+  opacity: 0;
+  margin: 0 2px;
+}
+
+.pc-message-wrapper:hover .pc-recall-btn {
+  opacity: 1;
+}
+
+.pc-recall-btn:hover {
+  background: rgba(0, 0, 0, 0.06);
+  color: #ea4335;
+}
+
+.pc-error-toast {
+  position: fixed;
+  top: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #ea4335;
+  color: #fff;
+  padding: 10px 24px;
+  border-radius: 10px;
+  font-size: 0.88rem;
+  box-shadow: 0 4px 16px rgba(234, 67, 53, 0.3);
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.pc-toast-enter-active {
+  animation: pcSlideDown 0.3s ease;
+}
+
+.pc-toast-leave-active {
+  animation: pcSlideDown 0.3s ease reverse;
+}
+
+@keyframes pcMsgIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes pcBounce {
+  0%, 80%, 100% { transform: scale(0.6); opacity: 0.4; }
+  40% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes pcSlideUp {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+@keyframes pcSlideDown {
+  from { opacity: 0; transform: translate(-50%, -16px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+@keyframes pcScaleIn {
+  from { transform: scale(0.92); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+.pc-voice-btn {
+  width: 38px;
+  height: 38px;
+  border: none;
+  background: #f0f2f5;
+  border-radius: 50%;
+  cursor: pointer;
+  color: #5f6368;
+  font-size: 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: all 0.2s;
+}
+
+.pc-voice-btn:hover {
+  background: #e8eaed;
+  color: #1a73e8;
+}
+
+.pc-voice-btn.pc-voice-active {
+  color: #fff;
+  background: #ea4335;
+  animation: pcVoicePulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pcVoicePulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(234, 67, 53, 0.5);
+  }
+  50% {
+    box-shadow: 0 0 0 10px rgba(234, 67, 53, 0);
+  }
+}
+
+.pc-voice-overlay {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.12);
+  padding: 20px 24px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  z-index: 100;
+}
+
+.pc-voice-wave {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 40px;
+}
+
+.pc-wave-bar {
+  width: 3px;
+  background: linear-gradient(to top, #1a73e8, #4285f4);
+  border-radius: 2px;
+  animation: pcWaveAnim 0.6s ease-in-out infinite alternate;
+}
+
+@keyframes pcWaveAnim {
+  0% {
+    height: 6px;
+    opacity: 0.4;
+  }
+  50% {
+    height: 32px;
+    opacity: 1;
+  }
+  100% {
+    height: 10px;
+    opacity: 0.6;
+  }
+}
+
+.pc-voice-text {
+  font-size: 0.95rem;
+  line-height: 1.6;
+  text-align: center;
+  min-height: 24px;
+  word-break: break-all;
+  max-height: 72px;
+  overflow-y: auto;
+  width: 100%;
+}
+
+.pc-voice-final {
+  color: #1a1a1a;
+  font-weight: 500;
+}
+
+.pc-voice-interim {
+  color: #9aa0a6;
+}
+
+.pc-voice-hint {
+  color: #9aa0a6;
+  font-size: 0.9rem;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pc-voice-tip {
+  font-size: 0.72rem;
+  color: #9aa0a6;
+  background: #f0f2f5;
+  padding: 3px 12px;
+  border-radius: 10px;
+}
+
+.pc-voice-fade-enter-active,
+.pc-voice-fade-leave-active {
+  transition: all 0.25s ease;
+}
+
+.pc-voice-fade-enter-from,
+.pc-voice-fade-leave-to {
+  opacity: 0;
+  transform: translateY(8px);
+}
+</style>

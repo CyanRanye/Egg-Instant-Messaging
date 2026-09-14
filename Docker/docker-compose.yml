@@ -1,0 +1,251 @@
+# ============================================================
+# EIM 即时通讯平台 · Docker Compose 一键部署
+#
+# 组件:
+#   基础设施   MySQL 8 / Redis 7 / Nacos 2.4 / RocketMQ 5.3
+#   后端微服务 im-auth :8081 / im-business :8080 / im-gateway :8443(HTTPS)
+#   流媒体     sfu-server(mediasoup) WS:3350 + RTC UDP:40000-49999
+#   前端       im-frontend(Vue3 构建产物 + Nginx)
+#
+# 启动前:
+#   1. cp .env.example .env,填写 JWT_SECRET / INTERNAL_SECRET / RSA_PRIVATE_KEY
+#      (另可生成: openssl rand -base64 64 / openssl rand -hex 32)
+#   2. docker compose up -d --build
+#
+# 访问:
+#   前端页面     http://宿主机IP/
+#   应用网关     https://宿主机IP:8443  (自签证书,浏览器需手动信任)
+#   Nacos 控制台 http://宿主机IP:8848/nacos (无鉴权,仅内网/本机使用)
+#
+# 注意:
+#   a) 前端的 WebSocket 与资源地址硬编码为 主机名:8443,因此 8443 端口固定暴露
+#   b) 直播可用性依赖 SFU_ANNOUNCED_IP(浏览器可达的宿主机 IP),仅本机演示可留 127.0.0.1
+#   c) 业务配置全部托管在 Nacos(命名空间 cyanranye),由 nacos-init 自动发布,
+#      如需改配置请直接修改 deploy/nacos-config/*.yml 后重建 nacos-init
+# ============================================================
+name: eim
+
+networks:
+  eim-net:
+    driver: bridge
+
+volumes:
+  mysql-data:
+  redis-data:
+  nacos-data:
+  nacos-logs:
+  rocketmq-namesrv-logs:
+  rocketmq-broker-logs:
+  rocketmq-broker-store:
+  im-uploads:
+
+services:
+  # ---------------- 基础设施 ----------------
+  mysql:
+    image: mysql:8.0
+    container_name: eim-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root123456}
+      MYSQL_DATABASE: im
+      MYSQL_USER: ${MYSQL_USER:-eim}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-eim123456}
+      TZ: Asia/Shanghai
+    command:
+      - "--character-set-server=utf8mb4"
+      - "--collation-server=utf8mb4_0900_ai_ci"
+      - "--default-time-zone=+08:00"
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ../数据库表文件/im.sql:/docker-entrypoint-initdb.d/im.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p$${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    restart: unless-stopped
+    networks: [eim-net]
+
+  redis:
+    image: redis:7-alpine
+    container_name: eim-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    restart: unless-stopped
+    networks: [eim-net]
+
+  nacos:
+    image: nacos/nacos-server:v2.4.3
+    container_name: eim-nacos
+    environment:
+      MODE: standalone
+      NACOS_AUTH_ENABLE: "false"
+      TZ: Asia/Shanghai
+    ports:
+      - "8848:8848"
+      - "9848:9848"
+    volumes:
+      - nacos-data:/home/nacos/data
+      - nacos-logs:/home/nacos/logs
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8848/nacos/v1/console/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+    networks: [eim-net]
+
+  # 等 Nacos 就绪后创建命名空间 cyanranye,并发布 im/im-auth/im-gateway 三份配置
+  nacos-init:
+    image: curlimages/curl:8.8.0
+    container_name: eim-nacos-init
+    entrypoint: ["/bin/sh", "-c", "tr -d '\\r' < /init.sh | sh"]
+    volumes:
+      - ./deploy/nacos-init.sh:/init.sh:ro
+      - ./deploy/nacos-config:/config:ro
+    depends_on:
+      nacos:
+        condition: service_healthy
+    networks: [eim-net]
+
+  rocketmq-namesrv:
+    image: apache/rocketmq:5.3.1
+    container_name: eim-rocketmq-namesrv
+    command: sh mqnamesrv
+    ports:
+      - "9876:9876"
+    volumes:
+      - rocketmq-namesrv-logs:/home/rocketmq/logs
+    restart: unless-stopped
+    networks: [eim-net]
+
+  rocketmq-broker:
+    image: apache/rocketmq:5.3.1
+    container_name: eim-rocketmq-broker
+    command: sh mqbroker -n rocketmq-namesrv:9876 -c /home/rocketmq/conf/broker.conf
+    environment:
+      JAVA_OPT_EXT: "-Xms512m -Xmx512m -Xmn256m"
+      TZ: Asia/Shanghai
+    depends_on:
+      rocketmq-namesrv:
+        condition: service_started
+    ports:
+      - "10909:10909"
+      - "10911:10911"
+      - "10912:10912"
+    volumes:
+      # 注意: 镜像内默认配置目录带版本号,换镜像 tag 时需同步修改此处路径
+      - ./deploy/rocketmq/broker.conf:/home/rocketmq/rocketmq-5.3.1/conf/broker.conf:ro
+      - rocketmq-broker-logs:/home/rocketmq/logs
+      - rocketmq-broker-store:/home/rocketmq/store
+    restart: unless-stopped
+    networks: [eim-net]
+
+  # ---------------- 后端微服务 ----------------
+  im-auth:
+    build:
+      context: ../im
+      dockerfile: im-auth/Dockerfile
+    container_name: eim-im-auth
+    environment:
+      TZ: Asia/Shanghai
+      JAVA_OPTS: "-Xms256m -Xmx256m"
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_SECRET: ${INTERNAL_SECRET}
+    depends_on:
+      nacos-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    networks: [eim-net]
+
+  im-business:
+    build:
+      context: ../im
+      dockerfile: im-business/Dockerfile
+    container_name: eim-im-business
+    environment:
+      TZ: Asia/Shanghai
+      JAVA_OPTS: "-Xms512m -Xmx768m"
+      MYSQL_USER: ${MYSQL_USER:-eim}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-eim123456}
+      INTERNAL_SECRET: ${INTERNAL_SECRET}
+      RSA_PRIVATE_KEY: ${RSA_PRIVATE_KEY}
+      MAIL_USERNAME: ${MAIL_USERNAME}
+      MAIL_PASSWORD: ${MAIL_PASSWORD}
+      AI_API_KEY: ${AI_API_KEY}
+      BAIDU_AK: ${BAIDU_AK}
+    volumes:
+      - im-uploads:/app/uploads
+    depends_on:
+      mysql:
+        condition: service_healthy
+      rocketmq-namesrv:
+        condition: service_started
+      nacos-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    networks: [eim-net]
+
+  im-gateway:
+    build:
+      context: ../im
+      dockerfile: im-gateway/Dockerfile
+    container_name: eim-im-gateway
+    environment:
+      TZ: Asia/Shanghai
+      JAVA_OPTS: "-Xms256m -Xmx256m"
+      # keystore.p12 已打入 jar(classpath:cert/),此处为其密码与别名
+      KEYSTORE_PASSWORD: ${KEYSTORE_PASSWORD:-123456}
+      KEYSTORE_ALIAS: ${KEYSTORE_ALIAS:-mydomain}
+    ports:
+      - "8443:8443"
+    depends_on:
+      nacos-init:
+        condition: service_completed_successfully
+      im-auth:
+        condition: service_started
+      im-business:
+        condition: service_started
+    restart: unless-stopped
+    networks: [eim-net]
+
+  # ---------------- 流媒体 / 前端 ----------------
+  sfu-server:
+    build:
+      context: ../im/sfu-server
+    container_name: eim-sfu-server
+    environment:
+      SFU_WS_PORT: "3350"
+      SFU_RTC_MIN_PORT: "40000"
+      SFU_RTC_MAX_PORT: "49999"
+      SFU_LISTEN_IP: "127.0.0.1"
+      # 浏览器通过该地址直连本容器映射出的 RTC UDP 端口
+      SFU_ANNOUNCED_IP: ${SFU_ANNOUNCED_IP:-127.0.0.1}
+    ports:
+      - "3350:3350"
+      - "40000-49999:40000-49999/udp"
+    restart: unless-stopped
+    networks: [eim-net]
+
+  im-frontend:
+    build:
+      context: ../im-frontend
+    container_name: eim-im-frontend
+    ports:
+      - "80:80"
+    depends_on:
+      im-gateway:
+        condition: service_started
+    restart: unless-stopped
+    networks: [eim-net]

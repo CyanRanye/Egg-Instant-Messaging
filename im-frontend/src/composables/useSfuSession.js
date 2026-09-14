@@ -1,0 +1,135 @@
+/**
+ * SFU 媒体会话模块（mediasoup-client）
+ *
+ * 用途：
+ *  - createSfuRequester：把浏览器 <-> Spring <-> sfu-server 的信令封装成 request/response，
+ *    信令消息类型为 sfu_xxx，响应通过 requestId 匹配（sfu_response），
+ *    Node 主动事件由业务组件自行用 handleSfuMessage 分发。
+ *  - 提供设备/发送接收 transport/生产消费的若干工具函数，Host 与 Viewer 复用。
+ */
+import { Device } from 'mediasoup-client'
+
+/**
+ * 创建 SFU 信令请求器
+ * @param {{ socket: WebSocket, roomId: String }} opts
+ */
+export function createSfuRequester({ socket, roomId, requestTimeout = 15000 }) {
+  const pending = new Map()
+  let seq = 0
+
+  function request(type, payload) {
+    const requestId = `fe-${Date.now()}-${++seq}`
+    return new Promise((resolve, reject) => {
+      pending.set(requestId, { resolve, reject })
+      try {
+        socket.send(JSON.stringify({ type: `sfu_${type}`, roomId, requestId, payload: payload ?? {} }))
+      } catch (e) {
+        pending.delete(requestId)
+        reject(new Error('信令通道不可用: ' + e.message))
+        return
+      }
+      setTimeout(() => {
+        if (pending.has(requestId)) {
+          pending.delete(requestId)
+          reject(new Error(`SFU 信令超时: ${type}`))
+        }
+      }, requestTimeout)
+    })
+  }
+
+  /**
+   * 处理一条来自服务器的消息；
+   * 返回 true 表示已消费（sfu_response），false 表示非 SFU 消息或需要外部处理的 sfu_event
+   */
+  function handleSfuMessage(message) {
+    if (message.type === 'sfu_response') {
+      const item = pending.get(message.requestId)
+      if (item) {
+        pending.delete(message.requestId)
+        if (message.ok) item.resolve(message.data ?? {})
+        else item.reject(new Error(message.error || 'SFU 服务错误'))
+      }
+      return true
+    }
+    if (message.type === 'sfu_event') return 'event'
+    return false
+  }
+
+  return { request, handleSfuMessage }
+}
+
+/** 获取 Router 能力并创建 Device（fail 时抛错） */
+export async function createMediasoupDevice(sfu) {
+  const { rtpCapabilities } = await sfu.request('get_router_rtp_capabilities')
+  const device = new Device()
+  await device.load({ routerRtpCapabilities: rtpCapabilities })
+  return device
+}
+
+async function createTransportParams(sfu, transportId, iceParameters, iceCandidates, dtlsParameters) {
+  return { id: transportId, iceParameters, iceCandidates, dtlsParameters }
+}
+
+/** 创建发送 Transport（主播推流用），绑定 connect/produce 信令回调 */
+export async function createSendTransport(sfu, device) {
+  const data = await sfu.request('create_webrtc_transport', {})
+  const transport = device.createSendTransport(await createTransportParams(sfu, data.transportId, data.iceParameters, data.iceCandidates, data.dtlsParameters))
+
+  transport.on('connect', async ({ dtlsParameters }, callback, errback) => {
+    try {
+      await sfu.request('connect_transport', { transportId: transport.id, dtlsParameters })
+      callback()
+    } catch (e) { errback(e) }
+  })
+
+  transport.on('produce', async ({ kind, rtpParameters, appData }, callback, errback) => {
+    try {
+      const { id } = await sfu.request('produce', { transportId: transport.id, kind, rtpParameters, appData })
+      callback({ id })
+    } catch (e) { errback(e) }
+  })
+
+  transport.on('connectionstatechange', (state) => {
+    if (state === 'failed') console.warn('[sfu] 发送 transport 连接失败')
+  })
+
+  return transport
+}
+
+/** 创建接收 Transport（观众拉流用），绑定 connect 信令回调 */
+export async function createRecvTransport(sfu, device) {
+  const data = await sfu.request('create_webrtc_transport', {})
+  const transport = device.createRecvTransport(await createTransportParams(sfu, data.transportId, data.iceParameters, data.iceCandidates, data.dtlsParameters))
+
+  transport.on('connect', async ({ dtlsParameters }, callback, errback) => {
+    try {
+      await sfu.request('connect_transport', { transportId: transport.id, dtlsParameters })
+      callback()
+    } catch (e) { errback(e) }
+  })
+
+  return transport
+}
+
+/** 在发送 Transport 上生产一路流（返回值含 producer 及其 getStats） */
+export async function produceTrack(sfu, transport, track, { kind, encodings, codecOptions } = {}) {
+  const producer = await transport.produce({ track, encodings, codecOptions, appData: { kind } })
+  return producer
+}
+
+/** 关闭 producer（close_producer 信令） */
+export function closeProducer(sfu, producer) {
+  if (producer && !producer.closed) producer.close()
+  if (producer && producer.id) {
+    sfu.request('close_producer', { producerId: producer.id }).catch(() => {})
+  }
+}
+
+export default {
+  createSfuRequester,
+  createMediasoupDevice,
+  createSendTransport,
+  createRecvTransport,
+  produceTrack,
+  closeProducer,
+}

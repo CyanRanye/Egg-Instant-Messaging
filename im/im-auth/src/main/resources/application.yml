@@ -1,0 +1,17 @@
+spring:
+  application:
+    name: im-auth
+  output:
+    ansi:
+      enabled: always
+  cloud:
+    nacos:
+      config:
+        server-addr: 127.0.0.1:8848
+        namespace: cyanranye
+        file-extension: yml
+      discovery:
+        server-addr: 127.0.0.1:8848
+        namespace: cyanranye
+  config:
+    import: nacos:im-auth

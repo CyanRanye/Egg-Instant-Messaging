@@ -1,0 +1,22 @@
+spring:
+  application:
+    name: im-gateway
+  output:
+    ansi:
+      enabled: always
+  config:
+    import: nacos:im-gateway
+  cloud:
+    nacos:
+      config:
+        server-addr: 127.0.0.1:8848
+        namespace: cyanranye
+        file-extension: yml
+      discovery:
+        server-addr: 127.0.0.1:8848
+        namespace: cyanranye
+    sentinel:
+      transport:
+        dashboard: localhost:8070
+        port: 8719
+      eager: true

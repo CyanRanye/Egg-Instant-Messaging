@@ -1,0 +1,356 @@
+/**
+ * 直播 SFU 媒体服务（mediasoup）
+ *  - 仅作为媒体面：Router / WebRtcTransport / Producer / Consumer 均在 Worker 内
+ *  - 作为内部 WS Server，仅接受 Spring Boot（内部通道）的连接
+ *  - 浏览器端媒体信令统一由 Spring 全中转，本服务不直接对浏览器开放信令
+ *  - 客户端媒体信令统一由 Spring 全中转，本服务不直接对客户端开放信令
+ *
+ * 内部信封协议：
+ *  请求（Spring -> Node）: { requestId, sessionId, roomId, type, payload }
+ *  响应（Node -> Spring）: { requestId, ok: true, data } | { requestId, ok: false, error }
+ *  推送（Node -> Spring）: { event: 'node', type, roomId, username, data }
+ */
+import mediasoup from 'mediasoup';
+import { WebSocketServer } from 'ws';
+
+const INTERNAL_WS_PORT = Number(process.env.SFU_WS_PORT || 3350);
+const LISTEN_IP = process.env.SFU_LISTEN_IP || '127.0.0.1';// 绑定媒体 UDP 端口的网卡,局域网\公网环境必填真实IP
+const ANNOUNCED_IP = process.env.SFU_ANNOUNCED_IP || ''; // 局域网\公网环境必填真实IP
+const RTC_MIN_PORT = Number(process.env.SFU_RTC_MIN_PORT || 40000);
+const RTC_MAX_PORT = Number(process.env.SFU_RTC_MAX_PORT || 49999);
+
+const worker = await mediasoup.createWorker({
+  rtcMinPort: RTC_MIN_PORT,
+  rtcMaxPort: RTC_MAX_PORT,
+  logLevel: 'debug',
+  logTags: ['info', 'ice', 'dtls', 'rtp', 'srtp', 'rtcp'],
+});
+console.log(`[sfu] mediasoup worker pid=${worker.pid}`);
+
+/** mediaCodecs 用官方推荐全量，前端用标准 H264/VP8/VP9 + Opus */
+const mediaCodecs = [
+  { kind: 'audio', mimeType: 'audio/opus', clockRate: 48000, channels: 2 },
+  { kind: 'video', mimeType: 'video/VP8', clockRate: 90000, parameters: { 'x-google-start-bitrate': 1000 } },
+  { kind: 'video', mimeType: 'video/VP9', clockRate: 90000, parameters: { 'profile-id': 2, 'x-google-start-bitrate': 1000 } },
+  { kind: 'video', mimeType: 'video/H264', clockRate: 90000, parameters: { 'packetization-mode': 1, 'profile-level-id': '4d0032', 'level-asymmetry-allowed': 1, 'x-google-start-bitrate': 1000 } },
+];
+
+/** roomId -> { router, transports: Map, producers: Map, consumers: Map, sessions: Map<username, socket> } */
+const rooms = new Map();
+/** 房间创建中的 Promise 缓存，防止并发首个请求重复建 Router */
+const pendingRooms = new Map();
+
+async function getOrCreateRoom(roomId, socket) {
+  if (rooms.has(roomId)) return rooms.get(roomId);
+  if (pendingRooms.has(roomId)) return pendingRooms.get(roomId);
+  const creating = (async () => {
+    const router = await worker.createRouter({ mediaCodecs });
+    const room = {
+      roomId,
+      router,
+      transports: new Map(),
+      producers: new Map(),
+      consumers: new Map(),
+      sessions: new Map(),
+      created: Date.now(),
+    };
+    rooms.set(roomId, room);
+    console.log(`[sfu] 房间 ${roomId} 已创建 (router)`);
+    return room;
+  })();
+  pendingRooms.set(roomId, creating);
+  try {
+    return await creating;
+  } finally {
+    pendingRooms.delete(roomId);
+  }
+}
+
+/** 通知 Node 主动事件给指定房间内某 username（事件经内部通道由 Spring 路由回浏览器） */
+function pushToUser(roomId, username, type, data) {
+  const room = rooms.get(roomId);
+  if (!room) return;
+  const socket = room.sessions.get(username);
+  if (!socket || socket.readyState !== 1) return;
+  socket.send(JSON.stringify({ event: 'node', type, roomId, username, data }));
+}
+
+function pushToRoom(roomId, type, data) {
+  const room = rooms.get(roomId);
+  if (!room) return;
+  for (const username of room.sessions.keys()) {
+    pushToUser(roomId, username, type, data);
+  }
+}
+
+// ==================== 信令处理 ====================
+async function handleGetRouterRtpCapabilities(room, payload) {
+  return { rtpCapabilities: room.router.rtpCapabilities };
+}
+
+async function handleCreateWebRtcTransport(room, payload, username) {
+  const transport = await room.router.createWebRtcTransport({
+    // listenIps: [{ ip: '127.0.0.1' }],
+    listenIps: ANNOUNCED_IP ? [{ ip: LISTEN_IP, announcedIp: ANNOUNCED_IP }] : [{ ip: LISTEN_IP }],
+    enableUdp: true,
+    enableTcp: true,
+    preferUdp: true,
+    initialAvailableOutgoingBitrate: 1000000,// 初始可用出站码率，单位：bps
+    maxSctpMessageSize: 262144,// 最大 SCTP 消息大小，单位：字节
+    // 开启分数统计，用于观测 RTP 收发
+    score: true,
+    producerScore: true,
+    consumerScore: true,
+  });
+  transport.appData = { username };
+  bindTransportEvents(room, transport.id, transport);
+  room.transports.set(transport.id, transport);
+  console.log(`[sfu] ${username} 创建 transport ${transport.id.slice(0, 8)} (房间 ${room.roomId})`);
+  return {
+    transportId: transport.id,
+    iceParameters: transport.iceParameters,
+    iceCandidates: transport.iceCandidates,
+    dtlsParameters: transport.dtlsParameters,
+  };
+}
+
+async function handleConnectTransport(room, payload) {
+  const { transportId, dtlsParameters } = payload ?? {};
+  const transport = room.transports.get(transportId);
+  if (!transport) throw new Error('transport 不存在');
+  await transport.connect({ dtlsParameters });
+  return {};
+}
+
+async function handleProduce(room, payload, username) {
+  const { transportId, kind, rtpParameters } = payload ?? {};
+  const transport = room.transports.get(transportId);
+  if (!transport) throw new Error('transport 不存在');
+  const producer = await transport.produce({ kind, rtpParameters });
+  producer.appData = { username };
+  room.producers.set(producer.id, producer);
+  console.log(`[sfu] ${username} 推流 producer ${producer.id.slice(0, 8)} kind=${kind} (房间 ${room.roomId})`);
+
+  producer.on('transportclose', () => {
+    room.producers.delete(producer.id);
+    // 通知该主播：自己的流被关闭（可忽略）
+  });
+  producer.on('close', () => {
+    room.producers.delete(producer.id);
+  });
+
+  // RTP 收发观测：producerScore>0 表示服务端确实在收到主播的媒体包
+  producer.on('producerscore', (score) => {
+    console.log(`[sfu] producer ${producer.id.slice(0, 8)} score=${JSON.stringify(score)}`);
+  });
+  // 硬统计：每 10 秒打印主播推送上行的字节数（100% 判断 RTP 是否真实到达服务端）
+  const producerStatsTimer = setInterval(async () => {
+    try {
+      const stats = await producer.getStats();
+      // mediasoup RtpStreamStats 用 byteCount 表示累计字节数（非 bytesSent）
+      const sent = stats.reduce((a, s) => a + (s.byteCount || s.bytesSent || 0), 0);
+      const bps = stats.reduce((a, s) => a + (s.bitrate || 0), 0);
+      console.log(`[sfu] producer ${producer.id.slice(0, 8)} bytes=${sent} bitrate=${bps}`);
+    } catch (e) {}
+  }, 10000);
+  producer.on('close', () => clearInterval(producerStatsTimer));
+
+  // 通知房间内其他用户：有新的 Producer 可订阅
+  for (const [other, socket] of room.sessions) {
+    if (other === username) continue;
+    pushToUser(room.roomId, other, 'new_producer', {
+      producerId: producer.id,
+      kind: producer.kind,
+      producerUsername: username,
+    });
+  }
+  return { id: producer.id };
+}
+
+async function handleConsume(room, payload, username) {
+  const { transportId, producerId, rtpCapabilities } = payload ?? {};
+  const transport = room.transports.get(transportId);
+  if (!transport) throw new Error('transport 不存在');
+  const producer = room.producers.get(producerId);
+  if (!producer) throw new Error('producer 不存在或已关闭');
+
+  if (!room.router.canConsume({ producerId, rtpCapabilities })) {
+    throw new Error('客户端 rtpCapabilities 与该 producer 不兼容');
+  }
+  const consumer = await transport.consume({ producerId, rtpCapabilities, paused: false });
+  room.consumers.set(consumer.id, consumer);
+  consumer.appData = { username };
+  console.log(`[sfu] ${username} 订阅 consumer ${consumer.id} <- producer ${producerId} (房间 ${room.roomId})`);
+
+  consumer.on('transportclose', () => room.consumers.delete(consumer.id));
+  consumer.on('producerclose', () => {
+    room.consumers.delete(consumer.id);
+  });
+
+  // RTP 收发观测：consumerScore>0 表示服务端正在把媒体包转发给观众
+  consumer.on('consumerscore', (score) => {
+    console.log(`[sfu] consumer ${consumer.id.slice(0, 8)} score=${JSON.stringify(score)}`);
+  });
+  // 硬统计：每 10 秒打印服务端下发给观众的字节数（判断转发是否真正进行）
+  const consumerStatsTimer = setInterval(async () => {
+    try {
+      const stats = await consumer.getStats();
+      const sent = stats.reduce((a, s) => a + (s.byteCount || s.bytesSent || 0), 0);
+      const bps = stats.reduce((a, s) => a + (s.bitrate || 0), 0);
+      console.log(`[sfu] consumer ${consumer.id.slice(0, 8)} bytes=${sent} bitrate=${bps}`);
+    } catch (e) {}
+  }, 10000);
+  consumer.on('close', () => clearInterval(consumerStatsTimer));
+
+  // 通知 per-producer 的订阅变化（可让主播侧了解被订阅情况；前端可忽略）
+  pushToUser(room.roomId, producer.appData.username, 'consumer_added', {
+    consumerId: consumer.id,
+    username,
+  });
+
+  return {
+    producerId,
+    id: consumer.id,
+    kind: consumer.kind,
+    rtpParameters: consumer.rtpParameters,
+  };
+}
+
+async function handleResume(room, payload) {
+  const { consumerId } = payload ?? {};
+  const consumer = room.consumers.get(consumerId);
+  if (!consumer) throw new Error('consumer 不存在');
+  await consumer.resume();
+  console.log(`[sfu] consumer ${consumerId.slice(0, 8)} 已 resume`);
+  return {};
+}
+
+async function handleCloseProducer(room, payload) {
+  const { producerId } = payload ?? {};
+  const producer = room.producers.get(producerId);
+  if (producer) {
+    producer.close();
+    room.producers.delete(producerId);
+  }
+  return {};
+}
+
+/** 用户离开房间：关闭其名下所有 transport（级联 producer/consumer 清理）并移除会话 */
+async function handleLeaveRoom(room, payload, username) {
+  for (const [id, transport] of [...room.transports]) {
+    if (transport.appData?.username === username) {
+      transport.close();
+      room.transports.delete(id);
+    }
+  }
+  room.sessions.delete(username);
+  return {};
+}
+
+/** 拉取当前房间内可订阅的 Producer 列表（不含自己，供晚进房的观众补齐画面） */
+async function handleGetProducers(room, payload, username) {
+  const producers = [];
+  for (const producer of room.producers.values()) {
+    if (producer.appData?.username === username) continue;
+    producers.push({
+      id: producer.id,
+      kind: producer.kind,
+      username: producer.appData?.username,
+    });
+  }
+  return { producers };
+}
+
+async function handleCloseRoom(roomId) {
+  const room = rooms.get(roomId);
+  if (!room) return;
+  // 通知房间内所有人直播结束，随后销毁 Router 触发全部 transport/producer/consumer 清理
+  pushToRoom(roomId, 'stream_ended', { reason: 'host_left' });
+  await room.router.close();
+  rooms.delete(roomId);
+  console.log(`[sfu] 房间 ${roomId} 已关闭并销毁 (router 数: ${rooms.size})`);
+}
+
+function bindTransportEvents(room, transportId, transport) {
+  transport.on('close', () => room.transports.delete(transportId));
+  // ---- 媒体面状态观测 ----
+  transport.on('icestatechange', (state) => console.log(`[sfu] transport ${transportId.slice(0, 8)} ICE: ${state}`));
+  transport.on('dtlsstatechange', (state) => console.log(`[sfu] transport ${transportId.slice(0, 8)} DTLS: ${state}`));
+  transport.on('connectionstatechange', (state) => console.log(`[sfu] transport ${transportId.slice(0, 8)} CONN: ${state}`));
+  transport.on('sctpstatechange', () => {});
+}
+
+// ==================== 内部 WS 服务 ====================
+
+const wss = new WebSocketServer({ port: INTERNAL_WS_PORT });
+console.log(`[sfu] 内部信令 WS 监听 ws://0.0.0.0:${INTERNAL_WS_PORT}`);
+
+wss.on('connection', (socket) => {
+  console.log('[sfu] Spring 内部通道已连接');
+
+  socket.on('message', async (raw) => {
+    let msg;
+    try {
+      msg = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
+    // 服务端管理类请求（不带 sessionId 视为 Spring 直接调用）
+    if (msg.type === 'close_room') {
+      await handleCloseRoom(msg.roomId);
+      socket.send(JSON.stringify({ requestId: msg.requestId, ok: true, data: {} }));
+      return;
+    }
+
+    const { requestId, sessionId: username, roomId, type, payload } = msg;
+    if (requestId == null || username == null || roomId == null || type == null) {
+      socket.send(JSON.stringify({ requestId, ok: false, error: '消息缺少 requestId/sessionId/roomId/type' }));
+      return;
+    }
+
+    let room;
+    try {
+      room = await getOrCreateRoom(roomId, socket);
+      room.sessions.set(username, socket);
+      console.log(`[sfu] << 请求 type=${type} user=${username} room=${roomId}`);
+
+      const handler = {
+        get_router_rtp_capabilities: handleGetRouterRtpCapabilities,
+        create_webrtc_transport: handleCreateWebRtcTransport,
+        connect_transport: handleConnectTransport,
+        produce: handleProduce,
+        consume: handleConsume,
+        resume: handleResume,
+        close_producer: handleCloseProducer,
+        leave_room: handleLeaveRoom,
+        get_producers: handleGetProducers,
+      }[type];
+
+      if (!handler) {
+        socket.send(JSON.stringify({ requestId, ok: false, error: `未知信令类型: ${type}` }));
+        return;
+      }
+      const data = await handler(room, payload, username);
+      socket.send(JSON.stringify({ requestId, ok: true, data: data ?? {} }));
+    } catch (err) {
+      socket.send(JSON.stringify({ requestId, ok: false, error: err.message || 'sfu 内部错误' }));
+    }
+  });
+
+  socket.on('close', () => {
+    // Spring 连接整体断开：清理它持有的所有房间会话（延迟处理，避免重连竞态）
+    for (const room of rooms.values()) {
+      for (const [username, s] of [...room.sessions]) {
+        if (s === socket) room.sessions.delete(username);
+      }
+    }
+    console.log('[sfu] Spring 内部通道断开');
+  });
+});
+
+process.on('SIGINT', async () => {
+  await worker.close();
+  process.exit(0);
+});
+
+console.log('[sfu] EIM SFU 服务启动完成');

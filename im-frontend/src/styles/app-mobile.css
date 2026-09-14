@@ -1,0 +1,150 @@
+/**
+ * APP 端移动端适配层
+ * ============================================================
+ * 解决的问题
+ * ------------------------------------------------------------
+ * APP 端复用 Web 端的业务页面（私聊 / 群聊 / 语音通话 / 通讯录），
+ * 但这些都是按桌面宽屏设计的：
+ *
+ *   - PrivateChat / GroupChat 是「320px 侧栏 + 聊天区」双栏布局，
+ *     在 360~430px 的手机屏上侧栏就吃掉 80% 宽度，聊天区被压成一条缝
+ *   - ContactsAndGroups 用 min-height:100vh，底部会被 Tab 栏盖住
+ *   - Phone 用 height:100vh，同理
+ *
+ * 方案：只在 APP 端（html.app-shell）生效的样式覆盖，
+ *       Web / Electron 端一个字节都不受影响。
+ *
+ * 双栏 → 单栏的切换靠 body 上的两个状态类：
+ *   .app-has-active-chat  当前选中了某个会话/群，显示聊天区
+ *   默认（无该类）        显示列表区
+ */
+
+/* ============================================================
+ * 1. 全局：APP 壳基础约束
+ * ============================================================ */
+
+html.app-shell,
+html.app-shell body {
+  height: 100%;
+  overflow: hidden;
+  /* 禁止长按选中 / 双击缩放带来的「网页感」 */
+  -webkit-tap-highlight-color: transparent;
+}
+
+html.app-shell body {
+  /* 底部 Tab 栏高度（含安全区），由 AppMain 注入同值变量 */
+  --app-tabbar-h: 56px;
+}
+
+/* 通用：让页面撑满可用高度而不是视口高度
+   （Tab 栏占掉的高度要减掉，否则内容底部会被遮住） */
+html.app-shell .app-page-host {
+  height: 100%;
+  overflow: hidden;
+}
+
+/* ============================================================
+ * 2. 群聊：双栏 → 单栏
+ * ------------------------------------------------------------
+ * 私聊已经改为 APP 端独立组件（AppPrivateChat），自包含列表+聊天，
+ * 自己就是单栏结构，不再需要这里的适配。
+ * 群聊目前仍复用 Web 端的 GroupChat.vue（桌面双栏），
+ * 因此保留下面这段把它压成单栏可切换。
+ * ============================================================ */
+
+@media (max-width: 768px) {
+  /* ---- 群聊 ---- */
+  html.app-shell .gc-layout {
+    position: relative;
+    display: block;
+    height: 100%;
+  }
+
+  html.app-shell .gc-sidebar {
+    width: 100%;
+    min-width: 0;
+    height: 100%;
+    max-height: 100%;
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  html.app-shell.app-has-active-group .gc-sidebar {
+    transform: translateX(-100%);
+    pointer-events: none;
+  }
+
+  html.app-shell .gc-chat-area {
+    width: 100%;
+    height: 100%;
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+  }
+
+  /* 空状态留出底部 Tab 栏空间 */
+  html.app-shell .gc-chat-empty {
+    padding-bottom: 72px;
+    box-sizing: border-box;
+  }
+}
+
+/* ============================================================
+ * 3. 通讯录 / 语音通话：视口高度 → 容器高度
+ * ============================================================ */
+
+html.app-shell .contacts-groups-page {
+  /* min-height:100vh 会让内容撑出容器，被底部 Tab 遮住 */
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+html.app-shell .voice-call-page {
+  /* height:100vh 同理，改为跟随父容器（父容器已扣除 Tab 栏） */
+  height: 100%;
+}
+
+/* ============================================================
+ * 4. 触摸友好：放宽点击热区与滚动惯性
+ * ============================================================ */
+
+html.app-shell .pc-contact-item,
+html.app-shell .gc-group-item,
+html.app-shell .contact-row,
+html.app-shell .main-tab-item,
+html.app-shell .sub-tab-item,
+html.app-shell .filter-btn {
+  /* 移动端最小可点区域约 44px */
+  min-height: 44px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html.app-shell .pc-contact-list,
+html.app-shell .gc-group-list,
+html.app-shell .contact-groups,
+html.app-shell .group-list {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+/* 移动端隐藏桌面专用的滚动条视觉 */
+html.app-shell ::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+/* ============================================================
+ * 5. 字号线宽微调：桌面 13px 在手机上偏小
+ * ============================================================ */
+
+@media (max-width: 768px) {
+  html.app-shell .pc-contact-name,
+  html.app-shell .gc-group-name,
+  html.app-shell .contact-name {
+    font-size: 15px;
+  }
+}

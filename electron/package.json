@@ -1,0 +1,57 @@
+{
+  "name": "EIM-Pivot",
+  "version": "5.26.09.08",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win",
+    "postinstall": "electron-builder install-app-deps"
+  },
+  "devDependencies": {
+    "electron": "^34.2.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.im.electron",
+    "productName": "EIM即时通讯平台",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "**/*",
+      "!**/*.map",
+      "!**/*.log"
+    ],
+    "asar": true,
+    "win": {
+      "target": "nsis",
+      "icon": "resources/icon.ico",
+      "requestedExecutionLevel": "requireAdministrator"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "deleteAppDataOnUninstall": true,
+      "uninstallDisplayName": "卸载 EIM即时通讯平台",
+      "installerIcon": "resources/icon.ico",
+      "uninstallerIcon": "resources/icon.ico"
+    },
+    "extraFiles": [
+      {
+        "from": "vendor/elevate.exe",
+        "to": "elevate.exe"
+      }
+    ]
+  },
+  "dependencies": {
+    "bonjour-service": "^1.3.0",
+    "electron-store": "^10.0.1",
+    "extendable-media-recorder": "^9.2.29",
+    "extendable-media-recorder-wav-encoder": "^7.0.131",
+    "fluent-ffmpeg": "^2.1.3",
+    "multicast-dns": "^7.2.5"
+  }
+}

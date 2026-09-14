@@ -1,0 +1,17 @@
+{
+  "name": "eim-sfu-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "EIM 直播 SFU 媒体服务（mediasoup）",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "mediasoup": "^3.14.15",
+    "ws": "^8.18.0"
+  }
+}

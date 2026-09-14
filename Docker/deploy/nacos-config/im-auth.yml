@@ -1,0 +1,16 @@
+# EIM 认证服务配置(Nacos 命名空间: cyanranye / DataId: im-auth.yml / Group: DEFAULT_GROUP)
+server:
+  port: 8081
+
+jwt:
+  secret-key: ${JWT_SECRET}
+  access-token-expiration: 1800000
+  refresh-token-expiration: 604800000
+
+auth:
+  # 内部服务共享密钥: 调用本服务签发 Token 时需携带 X-Internal-Secret 头
+  internal-secret: ${INTERNAL_SECRET}
+
+logging:
+  charset:
+    console: UTF-8

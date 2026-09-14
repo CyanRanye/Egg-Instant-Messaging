@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  =====================================================================
+  EIM 即时通讯平台 - im-gateway 日志配置（logback-spring.xml）
+  =============================================================================
+  ① 日志级别：修改下方 LOG_LEVEL 即可（TRACE < DEBUG < INFO < WARN < ERROR < OFF）
+     已开启 scan，修改保存后约 30 秒自动生效，无需重启。
+  ② 控制台颜色：改 CONSOLE_PATTERN 中 %clr(内容){颜色} 的颜色值即可自定义。
+     可用颜色：faint/red/green/yellow/blue/magenta/cyan/white；
+     级别自动着色：%clr(%5p)（INFO 绿 / WARN 黄 / ERROR 红）。
+  ③ 文件日志按固定 8 小时窗口分割（每天 3 个文件）：
+       0-8 点   → {日期}-1.log
+       8-16 点  → {日期}-2.log
+       16-24 点 → {日期}-3.log
+     目录结构：uploads/los/im-gateway/{日期}/{日期}-{窗口}.log
+     启动时直接写入当前时刻所属窗口的文件（如 15 点启动 → {日期}-2.log）。
+  ④ 日志文件生成开关：在 im-common 的 com.im.common.log.LogConfig 中修改 LOG_FILE_ENABLED 即可全模块统一控制
+  =====================================================================
+-->
+<configuration scan="true" scanPeriod="30 seconds" debug="false">
+
+    <!-- ① 日志级别：改这里即可调整整个模块的打印级别 -->
+    <property name="LOG_LEVEL" value="INFO"/>
+
+    <!-- ② 模块名：决定 uploads/ 下的日志目录名 -->
+    <property name="MODULE_NAME" value="im-gateway"/>
+
+    <!-- 日志根目录：los/im-gateway（los = logs，与上传文件区分） -->
+    <property name="LOG_HOME" value="los/${MODULE_NAME}"/>
+
+    <!-- 彩色日志依赖的渲染类（Spring Boot 自带） -->
+    <conversionRule conversionWord="clr" class="org.springframework.boot.logging.logback.ColorConverter"/>
+
+    <!-- 控制台彩色日志格式：%clr(内容){颜色}，级别自动按等级着色 -->
+    <property name="CONSOLE_PATTERN"
+              value="%clr(%d{yyyy-MM-dd HH:mm:ss.SSS}){faint} %clr(%5p) %clr([%15.15t]){faint} %clr(%-40.40logger{39}){cyan} %clr(:){faint} %m%n"/>
+
+    <!-- ==================== 控制台（彩色） ==================== -->
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>${CONSOLE_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <!-- 项目自身代码按 LOG_LEVEL 输出 -->
+    <logger name="com.im" level="${LOG_LEVEL}"/>
+
+    <!-- ==================== 文件日志（固定 8 小时窗口滚动） ==================== -->
+    <!-- ④ 统一日志开关：在 im-common 的 com.im.common.log.LogConfig 修改 LOG_FILE_ENABLED 即可全模块生效 -->
+    <condition class="com.im.common.log.LogFileEnabledCondition"/>
+    <if>
+        <then>
+            <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+                <!-- 滚动策略：文件名为 uploads/los/im-gateway/{日期}/{日期}-{窗口}.log -->
+                <rollingPolicy class="com.im.common.log.DayWindowRollingPolicy">
+                    <directory>${LOG_HOME}</directory>
+                    <dateFormat>yyyy-MM-dd</dateFormat>
+                </rollingPolicy>
+                <!-- 触发策略：跨窗口 / 跨天自动切换文件 -->
+                <triggeringPolicy class="com.im.common.log.DayWindowTriggeringPolicy">
+                    <dateFormat>yyyy-MM-dd</dateFormat>
+                </triggeringPolicy>
+                <encoder>
+                    <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{50} - %msg%n</pattern>
+                    <charset>UTF-8</charset>
+                </encoder>
+            </appender>
+            <root level="${LOG_LEVEL}">
+                <appender-ref ref="CONSOLE"/>
+                <appender-ref ref="FILE"/>
+            </root>
+        </then>
+        <else>
+            <root level="${LOG_LEVEL}">
+                <appender-ref ref="CONSOLE"/>
+            </root>
+        </else>
+    </if>
+</configuration>

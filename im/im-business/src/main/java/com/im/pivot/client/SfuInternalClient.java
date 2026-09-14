@@ -1,0 +1,236 @@
+package com.im.pivot.client;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+import org.springframework.web.socket.TextMessage;
+import org.springframework.web.socket.WebSocketSession;
+import org.springframework.web.socket.client.standard.StandardWebSocketClient;
+import org.springframework.web.socket.handler.AbstractWebSocketHandler;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * SFU 内部通道客户端
+ *  - 与 sfu-server（mediasoup）维持一条长连接，断线自动指数退避重连
+ *  - 将客户端的媒体信令以请求-响应方式转发给 sfu-server，并按内部 requestId 匹配应答
+ *  - 将 sfu-server 主动推送的事件（new_producer / stream_ended 等）回调给业务层
+ * 客户端 session 与房间的归属关系完全由 LiveStreamHandler 维护。
+ */
+@Slf4j
+@Component
+public class SfuInternalClient extends AbstractWebSocketHandler {
+
+    private static final long RECONNECT_BASE_MS = 1000;
+    private static final long RECONNECT_MAX_MS = 30_000;
+    private static final long REQUEST_TIMEOUT_SECONDS = 10;
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final AtomicLong seq = new AtomicLong();
+    private final ConcurrentHashMap<String, CompletableFuture<JsonNode>> pending = new ConcurrentHashMap<>();
+
+    @Value("${im.sfu.url:ws://127.0.0.1:3350}")
+    private String sfuUrl;
+
+    /** Node 主动事件回调：(roomId, username, type, data) */
+    private volatile SfuEventConsumer eventConsumer;
+
+    private volatile WebSocketSession session;
+    private volatile boolean running = true;
+
+    @PostConstruct
+    public void start() {
+        Thread thread = new Thread(this::connectLoop, "sfu-internal-client");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    @PreDestroy
+    public void stop() {
+        running = false;
+        WebSocketSession current = session;
+        session = null;
+        synchronized (this) {
+            notifyAll();
+        }
+        try {
+            if (current != null && current.isOpen()) current.close();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * 注册 Node 事件回调（业务层：LiveStreamHandler 收到后路由回对应浏览器 session）
+     */
+    public void setEventConsumer(SfuEventConsumer consumer) {
+        this.eventConsumer = consumer;
+    }
+
+    /** 连接事件回调 */
+    public void setConnectionListener(java.util.function.Consumer<Boolean> listener) {
+        this.connectionListener = listener;
+    }
+
+    private volatile java.util.function.Consumer<Boolean> connectionListener;
+
+    private void connectLoop() {
+        long backoff = RECONNECT_BASE_MS;
+        while (running) {
+            try {
+                WebSocketSession newSession = new StandardWebSocketClient()
+                        .execute(this, sfuUrl)
+                        .get(10, TimeUnit.SECONDS);
+                synchronized (this) {
+                    session = newSession;
+                }
+                backoff = RECONNECT_BASE_MS;
+                java.util.function.Consumer<Boolean> listener = connectionListener;
+                if (listener != null) listener.accept(true);
+                log.info("SFU 内部通道已连接: {}", sfuUrl);
+
+                // 等待连接断开（afterConnectionClosed 中唤醒）
+                synchronized (this) {
+                    while (running && session == newSession) {
+                        this.wait();
+                    }
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            } catch (Exception e) {
+                log.warn("SFU 内部通道连接失败，{}ms 后重试: {}", backoff, e.getMessage());
+                try {
+                    Thread.sleep(backoff);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                backoff = Math.min(backoff * 2, RECONNECT_MAX_MS);
+            }
+        }
+    }
+
+    @Override
+    protected void handleTextMessage(WebSocketSession wsSession, TextMessage message) throws Exception {
+        JsonNode root = objectMapper.readTree(message.getPayload());
+
+        // 请求响应：按内部 requestId 匹配
+        String requestId = root.path("requestId").asText(null);
+        if (requestId != null && !requestId.isEmpty()) {
+            CompletableFuture<JsonNode> future = pending.remove(requestId);
+            if (future != null) {
+                if (root.path("ok").asBoolean(false)) {
+                    future.complete(root.path("data"));
+                } else {
+                    future.completeExceptionally(new IllegalStateException(root.path("error").asText("未知 SFU 错误")));
+                }
+            }
+            return;
+        }
+
+        // Node 主动事件
+        if ("node".equals(root.path("event").asText())) {
+            SfuEventConsumer consumer = eventConsumer;
+            if (consumer != null) {
+                consumer.accept(
+                        root.path("roomId").asText(null),
+                        root.path("username").asText(null),
+                        root.path("type").asText(null),
+                        root.path("data")
+                );
+            }
+        }
+    }
+
+    @Override
+    public void handleTransportError(WebSocketSession wsSession, Throwable exception) throws Exception {
+        log.warn("SFU 内部通道传输错误: {}", exception.getMessage());
+        // 连接断开逻辑由 afterConnectionClosed 统一处理（触发重连）
+        if (wsSession != null && wsSession.isOpen()) {
+            wsSession.close();
+        }
+    }
+
+    @Override
+    public void afterConnectionClosed(WebSocketSession wsSession, org.springframework.web.socket.CloseStatus status) throws Exception {
+        log.warn("SFU 内部通道断开: {}", status);
+        synchronized (this) {
+            if (session != null && session.equals(wsSession)) {
+                session = null;
+            }
+            this.notifyAll(); // 唤醒 connectLoop 进入重连
+        }
+        java.util.function.Consumer<Boolean> listener = connectionListener;
+        if (listener != null) listener.accept(false);
+    }
+
+    /**
+     * 转发浏览器媒体信令到 sfu-server，返回其 data 内容
+     */
+    public CompletableFuture<JsonNode> request(String roomId, String username, String type, Object payload) {
+        WebSocketSession current = session;
+        if (current == null || !current.isOpen()) {
+            return CompletableFuture.failedFuture(new IllegalStateException("SFU 内部通道未连接"));
+        }
+        String requestId = "srv-" + seq.incrementAndGet();
+
+        Map<String, Object> envelope = new HashMap<>();
+        envelope.put("requestId", requestId);
+        envelope.put("sessionId", username);
+        envelope.put("roomId", roomId);
+        envelope.put("type", type);
+        envelope.put("payload", payload);
+
+        CompletableFuture<JsonNode> future = new CompletableFuture<>();
+        pending.put(requestId, future);
+        try {
+            synchronized (current) {
+                current.sendMessage(new TextMessage(objectMapper.writeValueAsString(envelope)));
+            }
+        } catch (Exception e) {
+            pending.remove(requestId);
+            return CompletableFuture.failedFuture(e);
+        }
+        return future.orTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    }
+
+    /**
+     * 通知 sfu-server 关闭整个房间的媒体链路（直播结束时调用，fire-and-forget）
+     */
+    public void closeRoom(String roomId) {
+        WebSocketSession current = session;
+        if (current == null || !current.isOpen()) return;
+        String requestId = "srv-" + seq.incrementAndGet();
+        Map<String, Object> envelope = new HashMap<>();
+        envelope.put("requestId", requestId);
+        envelope.put("sessionId", "server");
+        envelope.put("roomId", roomId);
+        envelope.put("type", "close_room");
+        try {
+            synchronized (current) {
+                current.sendMessage(new TextMessage(objectMapper.writeValueAsString(envelope)));
+            }
+        } catch (Exception e) {
+            log.warn("通知 sfu-server 关闭房间 {} 失败: {}", roomId, e.getMessage());
+        }
+    }
+
+    /**
+     * 通知 sfu-server 该用户离开房间并清理其媒体资源（fire-and-forget）
+     */
+    public void leaveRoom(String roomId, String username) {
+        request(roomId, username, "leave_room", null)
+                .exceptionally(ex -> {
+                    log.debug("通知 sfu-server 用户 {} 离开房间 {} 失败: {}", username, roomId, ex.getMessage());
+                    return null;
+                });
+    }
+}

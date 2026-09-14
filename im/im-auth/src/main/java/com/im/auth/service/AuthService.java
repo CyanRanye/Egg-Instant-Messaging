@@ -1,0 +1,60 @@
+package com.im.auth.service;
+
+import com.im.auth.util.JwtTokenUtil;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * 认证服务
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class AuthService {
+    private final JwtTokenUtil jwtTokenUtil;
+    private static final DateTimeFormatter DTF = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    public String validateToken(String token) {
+        if (jwtTokenUtil.validateToken(token)) {
+            return jwtTokenUtil.getUsernameFromToken(token);
+        }
+        return null;
+    }
+
+    public Map<String, String> generateTokens(String username) {
+        String accessToken = jwtTokenUtil.generateAccessToken(username);
+        String refreshToken = jwtTokenUtil.generateRefreshToken(username);
+        Map<String, String> tokens = new HashMap<>();
+        tokens.put("accessToken", accessToken);
+        tokens.put("refreshToken", refreshToken);
+        return tokens;
+    }
+
+    public Map<String, String> refreshToken(String refreshToken) {
+        if (jwtTokenUtil.validateToken(refreshToken)) {
+            String username = jwtTokenUtil.getUsernameFromToken(refreshToken);
+            String newAccessToken = jwtTokenUtil.generateAccessToken(username);
+            String newRefreshToken = jwtTokenUtil.generateRefreshToken(username);
+
+            String now = LocalDateTime.now().format(DTF);
+            log.info("[Token轮换] 用户: {} | 新accessToken: {}... | 新refreshToken: {}... | 时间: {}",
+                    username,
+                    newAccessToken.substring(Math.max(0, newAccessToken.length() - 20)),
+                    newRefreshToken.substring(Math.max(0, newRefreshToken.length() - 20)),
+                    now);
+
+            Map<String, String> tokens = new HashMap<>();
+            tokens.put("accessToken", newAccessToken);
+            tokens.put("refreshToken", newRefreshToken);
+            tokens.put("username", username);
+            return tokens;
+        }
+        log.warn("[Token轮换] 失败 - refreshToken无效");
+        return null;
+    }
+}

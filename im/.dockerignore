@@ -1,0 +1,10 @@
+# Maven 构建产物
+**/target/
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+# 临时文件
+*.log
+.DS_Store

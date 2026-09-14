@@ -1,0 +1,175 @@
+# im-gateway（网关配置）
+```yaml
+server:
+  port: 8443
+  address: "::"
+  ssl:
+    enabled: true
+    enabled-protocols: TLSv1.3,TLSv1.2
+    ciphers: >-
+      TLS_AES_256_GCM_SHA384,
+      TLS_AES_128_GCM_SHA256,
+      TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+      TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+      TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+      TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+      TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+      TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
+    key-store-type: PKCS12
+    key-store: classpath:cert/keystore.p12
+    key-store-password: xxxxxxxx
+    key-alias: xxxxxxx
+# Redis配置（IP黑名单缓存）
+spring:
+  data:
+    redis:
+      host: localhost              # 与业务层保持同一 Redis 实例
+      port: 6379                   # Redis服务器端口
+      password:
+      database: 0                  # 数据库索引，须与 im-business 一致
+      timeout: 5000ms              # 命令执行超时
+# 日志配置
+logging:
+  charset:
+    console: UTF-8    # 控制台输出使用UTF-8编码，防止中文乱码
+```
+# im-auth（认证配置）
+```yaml
+server:
+  port: 8081
+jwt:
+  secret-key: xxxxxxx
+  access-token-expiration: 1800000
+  refresh-token-expiration: 604800000
+# 日志配置
+logging:
+  charset:
+    console: UTF-8    # 控制台输出使用UTF-8编码，防止中文乱码
+auth:
+  internal-secret: xxxxxxxxxxx
+```
+# im（业务配置）
+```yaml
+server:
+  port: 8080
+  address: "127.0.0.1"
+  # Nacos 注册为 localhost，网关可正常转发
+spring:
+  cloud:
+    nacos:
+      discovery:
+        ip: 127.0.0.1
+  application:
+    name: im
+  # 开启虚拟线程
+  threads:
+    virtual:
+      enabled: true
+  # SQL配置
+  datasource:
+    url: jdbc:mysql://localhost:3306/im?useUnicode=true&characterEncoding=UTF-8&serverTimezone=UTC
+    username: xxxxxxxxxx
+    password: xxxxxxxxxx
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    # HikariCP连接池
+    hikari:
+      connection-timeout: 30000  # 30秒连接获取超时
+      maximum-pool-size: 100     # 最大连接数
+      minimum-idle: 10           # 最小空闲连接数
+      idle-timeout: 300000       # 5分钟空闲连接超时时间
+      max-lifetime: 540000       # 9分钟连接的最大生命周期
+  # 邮件配置
+  mail:
+    host: smtp.163.com
+    port: 465
+    username: xxxxxxxxx
+    password: xxxxxxxxx
+    protocol: smtp
+    default-encoding: UTF-8
+    properties:
+      mail:
+        smtp:
+          auth: true
+          ssl:
+            enable: true
+            socketFactory: javax.net.ssl.SSLSocketFactory
+          timeout: 5000
+          connectiontimeout: 5000
+          writetimeout: 5000
+  # Redis配置
+  data:
+    redis:
+      enabled: true
+      host: localhost              # Redis服务器地址
+      port: 6379                   # Redis服务器端口
+      password:
+      database: 0                  # 数据库索引
+      connect-timeout: 5000ms      # 连接超时
+      timeout: 5000ms              # 命令执行超时
+      lettuce:
+        pool:
+          max-active: 500          # 最大活跃连接数
+          max-idle: 30             # 最大空闲连接
+          min-idle: 20             # 最小空闲连接
+          max-wait: 10000ms        # 最大等待时间
+        shutdown-timeout: 20000ms  # 关闭超时时间
+  # JPA配置
+  jpa:
+    hibernate:
+      ddl-auto: none
+    show-sql: false
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: Asia/Shanghai
+        globally_quoted_identifiers: true
+        dialect: org.hibernate.dialect.MySQLDialect
+  servlet:
+    # 上传文件配置
+    multipart:
+      max-file-size: 500MB # 最大文件大小
+      max-request-size: 500MB # 最大请求大小
+# 日志配置
+logging:
+  charset:
+    console: UTF-8    # 控制台输出使用UTF-8编码，防止中文乱码
+# 文件上传总夹
+file:
+  upload-dir: uploads/
+# 百度地图AK配置
+baidu:
+  ak: xxxxxxxxxxxxx
+# AI对话key配置
+ai:
+  api-key: xxxxxxxxxxxx
+# 邮件验证码相关配置
+verify-code:
+  expire-seconds: 300                 # 验证码 5 分钟过期
+  resend-interval-seconds: 60         # 同一邮箱 60 秒内不允许重发
+  daily-limit: 10                     # 同一邮箱每天最多发 10 次
+  length: 6                           # 验证码长度
+# Auth服务地址
+auth:
+  service:
+    url: http://localhost:8081
+  # 内部服务共享密钥：调用 im-auth 签发 Token 时携带X-Internal-Secret 头
+  internal-secret: xxxxxxxxxxxxx
+# RocketMQ 配置
+rocketmq:
+  name-server: 127.0.0.1:9876
+  producer:
+    group: im-chat-producer # 生产者组名
+    send-message-timeout: 3000 # 发送消息超时时间
+    retry-times-when-send-failed: 2 # 发送失败重试次数
+    retry-times-when-send-async-failed: 2 # 异步发送失败重试次数
+  startup-check:
+    enabled: true # 启动检查是否启用
+    timeout-millis: 5000 # 启动检查超时时间    
+# RSA 私钥
+rsa-key:
+  private-key: xxxxxxxxxxx
+# SFU 媒体服务地址（Node.js mediasoup 服务）
+im:
+  sfu:
+    url: ws://127.0.0.1:3350
+```

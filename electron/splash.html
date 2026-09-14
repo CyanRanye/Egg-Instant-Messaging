@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EIM即时通讯平台</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: linear-gradient(135deg, #f0f5ff 0%, #f6ffed 50%, #e6f7ff 100%);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+            overflow: hidden;
+            user-select: none;
+            -webkit-app-region: drag;
+            position: relative;
+        }
+
+        .bg-decoration {
+            position: absolute;
+            border-radius: 50%;
+            filter: blur(80px);
+            opacity: 0.3;
+            pointer-events: none;
+        }
+
+        .bg-decoration:nth-child(1) {
+            width: 260px;
+            height: 260px;
+            background: rgba(24, 144, 255, 0.15);
+            top: -60px;
+            right: -80px;
+        }
+
+        .bg-decoration:nth-child(2) {
+            width: 200px;
+            height: 200px;
+            background: rgba(82, 196, 26, 0.12);
+            bottom: -40px;
+            left: -60px;
+        }
+
+        .bg-decoration:nth-child(3) {
+            width: 160px;
+            height: 160px;
+            background: rgba(114, 46, 209, 0.08);
+            top: 40%;
+            left: 10%;
+        }
+
+        .main-content {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            animation: fadeInUp 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+            position: relative;
+            z-index: 1;
+        }
+
+        .logo-wrapper {
+            position: relative;
+        }
+
+        .logo-glow {
+            position: absolute;
+            width: 72px;
+            height: 72px;
+            border-radius: 16px;
+            background: rgba(24, 144, 255, 0.2);
+            filter: blur(16px);
+            top: 4px;
+            left: 0;
+            animation: glowPulse 2s ease-in-out infinite;
+        }
+
+        .logo {
+            width: 72px;
+            height: 72px;
+            border-radius: 16px;
+            overflow: hidden;
+            box-shadow: 0 4px 24px rgba(24, 144, 255, 0.25);
+            position: relative;
+            z-index: 1;
+            transition: transform 0.3s ease;
+        }
+
+        .logo:hover {
+            transform: scale(1.05);
+        }
+
+        .logo img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .app-name {
+            font-size: 22px;
+            font-weight: 700;
+            color: #1a1a2e;
+            margin-top: 28px;
+            letter-spacing: 2px;
+            background: linear-gradient(135deg, #1a1a2e 0%, #43436b 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .divider {
+            width: 40px;
+            height: 3px;
+            border-radius: 2px;
+            background: linear-gradient(90deg, #1890ff, #52c41a);
+            margin-top: 20px;
+            animation: dividerPulse 2s ease-in-out infinite;
+        }
+
+        .loading {
+            margin-top: 48px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #1890ff;
+            animation: dotWave 1.2s ease-in-out infinite;
+        }
+
+        .dot:nth-child(1) { animation-delay: 0s; }
+        .dot:nth-child(2) { animation-delay: 0.15s; }
+        .dot:nth-child(3) { animation-delay: 0.3s; }
+        .dot:nth-child(4) { animation-delay: 0.45s; }
+
+        @keyframes fadeInUp {
+            from {
+                opacity: 0;
+                transform: translateY(24px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        @keyframes glowPulse {
+            0%, 100% {
+                opacity: 0.4;
+                transform: scale(1);
+            }
+            50% {
+                opacity: 0.8;
+                transform: scale(1.15);
+            }
+        }
+
+        @keyframes dividerPulse {
+            0%, 100% {
+                opacity: 0.6;
+                transform: scaleX(1);
+            }
+            50% {
+                opacity: 1;
+                transform: scaleX(1.3);
+            }
+        }
+
+        @keyframes dotWave {
+            0%, 60%, 100% {
+                transform: translateY(0);
+                opacity: 0.3;
+            }
+            30% {
+                transform: translateY(-12px);
+                opacity: 1;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="bg-decoration"></div>
+    <div class="bg-decoration"></div>
+    <div class="bg-decoration"></div>
+    <div class="main-content">
+        <div class="logo-wrapper">
+            <div class="logo-glow"></div>
+            <div class="logo">
+                <img src="resources/图标.png" alt="EIM">
+            </div>
+        </div>
+        <div class="app-name">EIM 即时通讯平台</div>
+        <div class="divider"></div>
+        <div class="loading">
+            <div class="dot"></div>
+            <div class="dot"></div>
+            <div class="dot"></div>
+            <div class="dot"></div>
+        </div>
+    </div>
+</body>
+</html>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  网络安全配置
+
+  开发阶段：前端页面与网关均使用自签名证书（HTTPS），且可能存在
+  明文流量（HTTP / WS），因此这里放行全部明文流量并信任用户证书，
+  配合 SelfSignedTrustManager 完成运行时无条件信任。
+
+  生产阶段：应将 cleartextTrafficPermitted 置为 false，
+  并移除对用户证书的信任，改为只信任正式 CA 证书。
+-->
+<network-security-config>
+
+    <!-- 默认配置：允许明文流量，信任系统 CA 与用户自签 CA -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system"/>
+            <!-- 开发阶段：信任用户手动安装的自签名根证书 -->
+            <certificates src="user"/>
+        </trust-anchors>
+    </base-config>
+
+    <!-- 开发阶段：对任意域名均放行明文流量（真机直连开发机 IP） -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">localhost</domain>
+        <domain includeSubdomains="true">10.0.2.2</domain>
+        <domain includeSubdomains="true">127.0.0.1</domain>
+    </domain-config>
+
+</network-security-config>

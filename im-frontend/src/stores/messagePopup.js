@@ -1,0 +1,355 @@
+import { reactive, ref } from 'vue'
+import { defineStore } from 'pinia'
+import { api } from '@/js/common/api-client.js'
+import { getCachedPublicIp } from '@/js/common/ip-client.js'
+import { getAccessToken, ensureAccessToken } from '@/js/common/token-manager.js'
+import { wsBaseUrl, avatarUrl as buildAvatarUrl } from '@/js/common/app-asset.js'
+
+export const useMessagePopupStore = defineStore('messagePopup', () => {
+  const popupData = reactive({
+    visible: false,
+    sender: '',
+    senderUsername: '',
+    avatar: null,
+    content: '',
+    timestamp: ''
+  })
+
+  let hideTimer = null
+
+  const soundEnabled = ref(true)
+  const soundSetting = ref('chime')
+  let audioContext = null
+
+  const soundOptions = [
+    { value: 'chime', label: '清脆铃声' },
+    { value: 'ding', label: '经典提示' },
+    { value: 'soft', label: '柔和提示' },
+    { value: 'off', label: '关闭声音' }
+  ]
+
+  const pendingChatUser = ref(null)
+  const electronFlashActive = ref(false)
+  const dndEnabled = ref(false)
+  const inPrivateChat = ref(false)
+
+  function initAudioContext() {
+    if (!audioContext) {
+      audioContext = new (window.AudioContext || window.webkitAudioContext)()
+    }
+    if (audioContext.state === 'suspended') {
+      audioContext.resume()
+    }
+  }
+
+  function playChime() {
+    initAudioContext()
+    const ctx = audioContext
+    const now = ctx.currentTime
+    const frequencies = [880, 1108.73, 1318.51]
+    frequencies.forEach((freq, i) => {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = 'sine'
+      osc.frequency.value = freq
+      gain.gain.setValueAtTime(0.3, now + i * 0.1)
+      gain.gain.exponentialRampToValueAtTime(0.01, now + i * 0.1 + 0.3)
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+      osc.start(now + i * 0.1)
+      osc.stop(now + i * 0.1 + 0.3)
+    })
+  }
+
+  function playDing() {
+    initAudioContext()
+    const ctx = audioContext
+    const now = ctx.currentTime
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.type = 'triangle'
+    osc.frequency.setValueAtTime(800, now)
+    osc.frequency.setValueAtTime(1000, now + 0.05)
+    gain.gain.setValueAtTime(0.3, now)
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.4)
+    osc.connect(gain)
+    gain.connect(ctx.destination)
+    osc.start(now)
+    osc.stop(now + 0.4)
+  }
+
+  function playSoft() {
+    initAudioContext()
+    const ctx = audioContext
+    const now = ctx.currentTime
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(600, now)
+    osc.frequency.linearRampToValueAtTime(800, now + 0.15)
+    gain.gain.setValueAtTime(0.2, now)
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.5)
+    osc.connect(gain)
+    gain.connect(ctx.destination)
+    osc.start(now)
+    osc.stop(now + 0.5)
+  }
+
+  function playMessageSound() {
+    if (!soundEnabled.value) return
+    switch (soundSetting.value) {
+      case 'chime': playChime(); break
+      case 'ding': playDing(); break
+      case 'soft': playSoft(); break
+      case 'off': break
+      default: playChime()
+    }
+  }
+
+  function stopElectronFlash() {
+    if (electronFlashActive.value && window.electronAPI) {
+      window.electronAPI.flashFrame(false)
+      electronFlashActive.value = false
+    }
+  }
+
+  function loadDndSetting() {
+    const saved = localStorage.getItem('eim_dnd_enabled')
+    if (saved !== null) {
+      dndEnabled.value = saved === '1'
+    }
+  }
+
+  function saveDndSetting() {
+    localStorage.setItem('eim_dnd_enabled', dndEnabled.value ? '1' : '0')
+    if (window.electronAPI && window.electronAPI.setSettings) {
+      window.electronAPI.setSettings({ dndEnabled: dndEnabled.value })
+    }
+  }
+
+  function toggleDnd() {
+    dndEnabled.value = !dndEnabled.value
+    saveDndSetting()
+    if (!dndEnabled.value) {
+      stopElectronFlash()
+    }
+  }
+
+  async function showPopup(data) {
+    if (dndEnabled.value && !inPrivateChat.value) return
+
+    popupData.sender = data.sender
+    popupData.senderUsername = data.senderUsername
+    popupData.avatar = data.avatar || null
+    popupData.content = data.content
+    popupData.timestamp = data.timestamp || new Date().toISOString()
+    popupData.visible = true
+
+    const isElectron = !!(window.electronAPI)
+    if (isElectron) {
+      try {
+        const state = await window.electronAPI.getWindowState()
+        if (!state.visible) {
+          window.electronAPI.showTrayNotification({
+            title: data.senderUsername || data.sender,
+            body: data.content || '[图片消息]'
+          })
+        } else if (state.minimized) {
+          window.electronAPI.flashFrame(true)
+          electronFlashActive.value = true
+        }
+      } catch (e) {
+        console.error('Electron 窗口状态获取失败:', e)
+      }
+    }
+    playMessageSound()
+
+    if (hideTimer) {
+      clearTimeout(hideTimer)
+    }
+    hideTimer = setTimeout(() => {
+      hidePopup()
+    }, 2000)
+  }
+
+  function hidePopup() {
+    popupData.visible = false
+    if (hideTimer) {
+      clearTimeout(hideTimer)
+      hideTimer = null
+    }
+  }
+
+  function updateSoundSettings(settings) {
+    if (settings.soundEnabled !== undefined) {
+      soundEnabled.value = settings.soundEnabled
+    }
+    if (settings.soundSetting !== undefined) {
+      soundSetting.value = settings.soundSetting
+    }
+  }
+
+  function loadSoundSettings() {
+    const saved = localStorage.getItem('eim_sound_setting')
+    const enabled = localStorage.getItem('eim_sound_enabled')
+    if (saved) {
+      soundSetting.value = saved
+    }
+    if (enabled !== null) {
+      soundEnabled.value = enabled === '1'
+      if (enabled === '0') {
+        soundSetting.value = 'off'
+      }
+    }
+    loadDndSetting()
+  }
+
+  function setPendingChatUser(username) {
+    pendingChatUser.value = username
+  }
+
+  function clearPendingChatUser() {
+    pendingChatUser.value = null
+  }
+
+  let popupWs = null
+  let popupWsReconnectAttempts = 0
+  const POPUP_WS_MAX_RECONNECT = 5
+  const POPUP_WS_RECONNECT_DELAY = 3000
+
+  function getCurrentUsernameFromToken() {
+    try {
+      const token = getAccessToken()
+      if (!token) return ''
+      const payload = token.split('.')[1]
+      const decoded = JSON.parse(atob(payload))
+      return decoded.sub || ''
+    } catch (e) {
+      return ''
+    }
+  }
+
+  async function initPopupWebSocket() {
+    if (popupWs) {
+      popupWs.close(1000)
+      popupWs = null
+    }
+
+    // 内存无 token 时先尝试静默续期，而不是直接 return 放弃。
+    // APP 端冷启动必然处于「内存无 token」状态，原先的直接返回
+    // 会导致消息弹窗在冷启动后永远连不上，且没有任何报错。
+    let token = getAccessToken()
+    if (!token) {
+      try {
+        token = await ensureAccessToken()
+      } catch (e) {
+        console.warn('[弹窗WS] 续期失败，暂不建立连接:', e)
+      }
+    }
+    if (!token) {
+      console.warn('[弹窗WS] 无可用 token，跳过连接（待登录后再试）')
+      return
+    }
+
+    const publicIp = getCachedPublicIp()
+    const wsUrl = `${wsBaseUrl()}/wss/private-chat?token=${token}${publicIp ? '&cip=' + publicIp : ''}`
+    popupWs = new WebSocket(wsUrl)
+
+    popupWs.onmessage = async (event) => {
+      try {
+        const message = JSON.parse(event.data)
+        if (message.type !== 'message') return
+
+        const currentUser = getCurrentUsernameFromToken()
+        if (message.receiver !== currentUser) return
+        if (message.sender === currentUser) return
+
+        let avatar = null
+        try {
+          const response = await api.get(`/profile/by-username?username=${encodeURIComponent(message.sender)}`)
+          if (response.ok) {
+            const profile = await response.json()
+            if (profile.avatar) {
+              avatar = buildAvatarUrl(profile.avatar)
+            }
+          }
+        } catch (e) {
+          console.error('获取头像用于弹窗失败:', e)
+        }
+
+        const displayContent = message.content
+          ? (message.content.length > 50 ? message.content.substring(0, 50) + '...' : message.content)
+          : '[图片消息]'
+
+        showPopup({
+          sender: message.sender,
+          senderUsername: message.sender,
+          avatar: avatar,
+          content: displayContent,
+          timestamp: message.time || new Date().toISOString()
+        })
+      } catch (e) {
+        console.error('解析弹窗消息失败:', e)
+      }
+    }
+
+    popupWs.onclose = (event) => {
+      if (popupSuspended.value) return
+      if (event.code !== 1000 && popupWsReconnectAttempts < POPUP_WS_MAX_RECONNECT) {
+        const delay = POPUP_WS_RECONNECT_DELAY * Math.pow(2, popupWsReconnectAttempts)
+        setTimeout(() => {
+          popupWsReconnectAttempts++
+          initPopupWebSocket()
+        }, delay)
+      }
+    }
+
+    popupWs.onerror = () => {
+      console.error('弹窗消息连接失败，正在重试...')
+    }
+  }
+
+  function closePopupWebSocket() {
+    if (popupWs) {
+      popupWs.close(1000)
+      popupWs = null
+    }
+  }
+
+  const popupSuspended = ref(false)
+
+  function suspendPopupWebSocket() {
+    popupSuspended.value = true
+    closePopupWebSocket()
+  }
+
+  function resumePopupWebSocket() {
+    popupSuspended.value = false
+    popupWsReconnectAttempts = 0
+    initPopupWebSocket()
+  }
+
+  return {
+    popupData,
+    soundEnabled,
+    soundSetting,
+    soundOptions,
+    pendingChatUser,
+    electronFlashActive,
+    dndEnabled,
+    inPrivateChat,
+    showPopup,
+    hidePopup,
+    stopElectronFlash,
+    updateSoundSettings,
+    loadSoundSettings,
+    playMessageSound,
+    toggleDnd,
+    setPendingChatUser,
+    clearPendingChatUser,
+    initPopupWebSocket,
+    closePopupWebSocket,
+    suspendPopupWebSocket,
+    resumePopupWebSocket
+  }
+})
