@@ -28,10 +28,107 @@ spring:
       password:
       database: 0                  # 数据库索引，须与 im-business 一致
       timeout: 5000ms              # 命令执行超时
+  # Sentinel 限流/降级规则 → Nacos 动态下发(规则内容见下方两个 DataId)
+  cloud:
+    sentinel:
+      datasource:
+        gw-flow:                   # 网关路由维度限流规则(im-gateway-flow-rules.json)
+          nacos:
+            server-addr: 127.0.0.1:8848
+            namespace: cyanranye
+            group-id: DEFAULT_GROUP
+            data-id: im-gateway-flow-rules.json
+            data-type: json
+            rule-type: gw-flow
+        degrade:                   # 熔断降级规则(im-gateway-degrade-rules.json)
+          nacos:
+            server-addr: 127.0.0.1:8848
+            namespace: cyanranye
+            group-id: DEFAULT_GROUP
+            data-id: im-gateway-degrade-rules.json
+            data-type: json
+            rule-type: degrade
 # 日志配置
 logging:
   charset:
     console: UTF-8    # 控制台输出使用UTF-8编码，防止中文乱码
+```
+# im-gateway 限流规则（DataId: im-gateway-flow-rules.json / 命名空间 cyanranye / group DEFAULT_GROUP / type=json）
+```json
+[
+  {
+    "resource": "im-business",
+    "count": 100,
+    "intervalSec": 1
+  },
+  {
+    "resource": "im-business",
+    "count": 50,
+    "intervalSec": 1,
+    "burst": 10,
+    "paramItem": {
+      "parseStrategy": 2,
+      "fieldName": "X-Username"
+    }
+  },
+  {
+    "resource": "login_route",
+    "count": 20,
+    "intervalSec": 1
+  },
+  {
+    "resource": "auth_route",
+    "count": 30,
+    "intervalSec": 1
+  },
+  {
+    "resource": "file_upload_route",
+    "count": 30,
+    "intervalSec": 1
+  },
+  {
+    "resource": "file_download_route",
+    "count": 30,
+    "intervalSec": 1
+  },
+  {
+    "resource": "websocket_route",
+    "count": 200,
+    "intervalSec": 1
+  },
+  {
+    "resource": "ai_route",
+    "count": 20,
+    "intervalSec": 1
+  }
+]
+```
+# im-gateway 降级规则（DataId: im-gateway-degrade-rules.json / 命名空间 cyanranye / group DEFAULT_GROUP / type=json）
+```json
+[
+  {
+    "resource": "im-business",
+    "grade": 3,
+    "count": 2000,
+    "slowRatioThreshold": 0.5,
+    "timeWindow": 10,
+    "minRequestAmount": 10
+  },
+  {
+    "resource": "auth_route",
+    "grade": 1,
+    "count": 0.5,
+    "timeWindow": 10,
+    "minRequestAmount": 10
+  },
+  {
+    "resource": "file_upload_route",
+    "grade": 2,
+    "count": 5,
+    "timeWindow": 10,
+    "minRequestAmount": 5
+  }
+]
 ```
 # im-auth（认证配置）
 ```yaml

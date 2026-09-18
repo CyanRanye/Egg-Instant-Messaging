@@ -47,6 +47,12 @@
             <artifactId>sentinel-spring-cloud-gateway-adapter</artifactId>
             <version>1.8.9</version>
         </dependency>
+        <!-- Sentinel Nacos 数据源：限流/降级规则由 Nacos 动态下发 -->
+        <dependency>
+            <groupId>com.alibaba.csp</groupId>
+            <artifactId>sentinel-datasource-nacos</artifactId>
+            <version>1.8.9</version>
+        </dependency>
         <!-- Redis 缓存驱动（IP 黑名单网关校验） -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

@@ -1,0 +1,47 @@
+[
+  {
+    "resource": "im-business",
+    "count": 100,
+    "intervalSec": 1
+  },
+  {
+    "resource": "im-business",
+    "count": 50,
+    "intervalSec": 1,
+    "burst": 10,
+    "paramItem": {
+      "parseStrategy": 2,
+      "fieldName": "X-Username"
+    }
+  },
+  {
+    "resource": "login_route",
+    "count": 20,
+    "intervalSec": 1
+  },
+  {
+    "resource": "auth_route",
+    "count": 30,
+    "intervalSec": 1
+  },
+  {
+    "resource": "file_upload_route",
+    "count": 30,
+    "intervalSec": 1
+  },
+  {
+    "resource": "file_download_route",
+    "count": 30,
+    "intervalSec": 1
+  },
+  {
+    "resource": "websocket_route",
+    "count": 200,
+    "intervalSec": 1
+  },
+  {
+    "resource": "ai_route",
+    "count": 20,
+    "intervalSec": 1
+  }
+]

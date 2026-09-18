@@ -7,7 +7,10 @@ spring:
   config:
     import: nacos:im-gateway
   cloud:
+    # nacos登录配置
     nacos:
+      username: nacos
+      password: Hr544551
       config:
         server-addr: 127.0.0.1:8848
         namespace: cyanranye

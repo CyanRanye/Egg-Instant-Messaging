@@ -28,14 +28,18 @@ curl -s -X POST "$BASE/nacos/v1/console/namespaces" \
   --data-urlencode "namespaceDesc=EIM" >/dev/null 2>&1 || true
 
 echo "[nacos-init] 发布 Nacos 配置..."
-for f in /config/*.yml; do
+for f in /config/*.yml /config/*.json; do
   dataId=$(basename "$f")
+  case "$f" in
+    *.yml)  type="yaml" ;;
+    *.json) type="json" ;;
+  esac
   echo "[nacos-init]   发布 $dataId"
   curl -s -X POST "$BASE/nacos/v1/cs/configs" \
     --data-urlencode "tenant=cyanranye" \
     --data-urlencode "dataId=$dataId" \
     --data-urlencode "group=DEFAULT_GROUP" \
-    --data-urlencode "type=yaml" \
+    --data-urlencode "type=$type" \
     --data-urlencode "content=$(cat "$f")" >/dev/null || true
 done
 
