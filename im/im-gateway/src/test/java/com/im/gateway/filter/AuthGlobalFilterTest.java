@@ -2,12 +2,14 @@ package com.im.gateway.filter;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.cloud.client.loadbalancer.reactive.ReactorLoadBalancerExchangeFilterFunction;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.ExchangeFunction;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -39,7 +41,10 @@ class AuthGlobalFilterTest {
     @BeforeEach
     void setUp() {
         exchangeFunction = mock(ExchangeFunction.class);
-        filter = new AuthGlobalFilter(WebClient.builder().exchangeFunction(exchangeFunction).build());
+        AuthGlobalFilter built = new AuthGlobalFilter(mock(ReactorLoadBalancerExchangeFilterFunction.class));
+        ReflectionTestUtils.setField(built, "webClient",
+                WebClient.builder().exchangeFunction(exchangeFunction).build());
+        filter = built;
     }
 
     private MockServerWebExchange exchange(String path) {
