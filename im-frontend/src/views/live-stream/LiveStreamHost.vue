@@ -274,6 +274,8 @@ let localStream = null
 let streamStartTime = null
 let timerInterval = null
 let reconnectAttempts = 0
+let reconnectTimer = null
+let manuallyClosed = false
 let lastBitrateAdjustmentTime = 0
 let lastHeartbeatTime = Date.now()
 let heartbeatInterval = null
@@ -466,6 +468,7 @@ async function startStream() {
 
     manualBitrate = preBitrate.value * 1024
     isManualBitrateMode.value = true
+    manuallyClosed = false
     initWebSocket()
     updateBitrateDisplay(manualBitrate)
     updateNetworkQualityIndicator()
@@ -502,6 +505,8 @@ function initWebSocket() {
   socket.onopen = () => {
     connectionState = 2
     reconnectAttempts = 0
+    // 重新建立连接后，允许后续真实掉线时再次自动重连
+    manuallyClosed = false
     startHeartbeat()
     startBandwidthMonitoring()
     if (localStream && props.roomId) {
@@ -526,6 +531,8 @@ function initWebSocket() {
     connectionState = 0
     stopHeartbeat()
     stopBandwidthMonitoring()
+    // 主动结束直播/退出页面时不自动重连
+    if (manuallyClosed) return
     handleReconnect()
   }
 
@@ -724,7 +731,10 @@ function handleReconnect() {
   if (connectionState === 3 || reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) return
   connectionState = 3
   const delay = Math.min(3000 * Math.pow(2, reconnectAttempts), 30000)
-  setTimeout(async () => {
+  clearTimeout(reconnectTimer)
+  reconnectTimer = setTimeout(async () => {
+    // 排队重连期间若已被手动关闭，则放弃本次重连
+    if (manuallyClosed) return
     if (connectionState !== 2) {
       reconnectAttempts++
       try {
@@ -1261,6 +1271,13 @@ function confirmEndStream() {
   showEndConfirm.value = true
 }
 
+// 标记为“主动关闭”，终止任一排队中的自动重连，避免结束/退出后 WSS 重连保持存活
+function manualClose() {
+  manuallyClosed = true
+  clearTimeout(reconnectTimer)
+  reconnectTimer = null
+}
+
 function endStream() {
   showEndConfirm.value = false
   if (socket && socket.readyState === WebSocket.OPEN) {
@@ -1277,6 +1294,7 @@ function endStream() {
   stopHeartbeat()
   stopBandwidthMonitoring()
   connectionState = 0
+  manualClose()
   if (socket) {
     socket.close()
     socket = null
@@ -1396,6 +1414,7 @@ onUnmounted(() => {
     window.removeEventListener('beforeunload', beforeUnloadHandler)
     beforeUnloadHandler = null
   }
+  manualClose()
   closeSfuResources()
   if (socket) socket.close()
   clearInterval(timerInterval)
