@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.client.SfuInternalClient;
 import com.im.pivot.model.LiveStreamMessage;
+import com.im.pivot.monitor.WsChannelMonitor;
+import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.service.RedisMessagePublisher;
 import com.im.pivot.service.RedisMessageSubscriber;
 import jakarta.annotation.PostConstruct;
@@ -29,7 +31,7 @@ import java.util.concurrent.TimeUnit;
  */
 @Component
 @RequiredArgsConstructor
-public class LiveStreamHandler extends TextWebSocketHandler {
+public class LiveStreamHandler extends TextWebSocketHandler implements WsChannelMonitor {
     private static final ObjectMapper STATIC_MAPPER = new ObjectMapper();
     private final RedisMessagePublisher redisMessagePublisher;
     private final RedisMessageSubscriber redisMessageSubscriber;
@@ -137,8 +139,14 @@ public class LiveStreamHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
+        SessionRegistry.get().register(channel(), session);
         String username = (String) session.getAttributes().get("username");
         sessionToUser.put(session, username);
+    }
+
+    @Override
+    public String channel() {
+        return "/wss/live-stream";
     }
 
     @Override
@@ -188,6 +196,7 @@ public class LiveStreamHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws IOException {
+        SessionRegistry.get().unregister(channel(), session);
         String roomId = sessionToRoom.get(session);
         if (roomId == null) return;
 
@@ -291,6 +300,7 @@ public class LiveStreamHandler extends TextWebSocketHandler {
 
         // 更新房间数据
         liveRooms.put(roomId, session);
+        SessionRegistry.get().setRole(channel(), session.getId(), "host");
         audiences.put(roomId, new ConcurrentHashMap<>());
         roomInfos.put(roomId, roomInfo);
         sessionToRoom.put(session, roomId);
@@ -317,6 +327,7 @@ public class LiveStreamHandler extends TextWebSocketHandler {
 
         // 添加到观众列表
         audiences.get(roomId).put(username, session);
+        SessionRegistry.get().setRole(channel(), session.getId(), "audience");
         sessionToRoom.put(session, roomId);
 
         // 更新观众数量
@@ -486,6 +497,7 @@ public class LiveStreamHandler extends TextWebSocketHandler {
 
 
     private void handleLeaveRoom(WebSocketSession session) throws IOException {
+        SessionRegistry.get().setRole(channel(), session.getId(), null);
         String roomId = sessionToRoom.get(session);
         if (roomId == null) return;
 

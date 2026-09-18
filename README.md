@@ -78,6 +78,7 @@
 | 管理后台 | 用户管理、封禁、公告发布、举报审核、反馈处理、数据看板(Chart.js) |
 | 公告系统 | 版本化更新公告(FEATURE / BUGFIX / IMPROVEMENT) |
 | IP黑名单 | 动态封禁客户端IP |
+| 服务监控 | 服务器 CPU / 内存 / 磁盘 / JVM 堆 + 各 WebSocket 通道实时连接数 |
 
 ---
 
@@ -203,6 +204,19 @@ flowchart TB
 
 所有端点统一经网关 `?token=` 参数认证,握手时由 `AuthHandshakeInterceptor` 校验并注入用户名与客户端 IP。
 
+### 服务监控(运维能力)
+
+平台内置**服务监控接口**,供管理后台监控服务器与 WebSocket 运行状态。沿用既有 Java WebSocket 9 个端点统一接入,所有采集均使用**原生 JDK API**,零第三方依赖。
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /api/monitor/server` | 服务器 CPU 使用率、物理内存总量 / 可用、各磁盘分区容量与可用,以及 JVM 内存(堆 used / committed / max、非堆)与 GC 统计 |
+| `GET /api/monitor/ws` | 各 WebSocket 通道实时连接数与总数,直播通道额外附"主播 / 观众"细分 |
+
+- **鉴权**:两个接口统一挂载在 `JwtAuthInterceptor` 上,需携带合法 `Authorization: Bearer <token>`,与现有后台接口规则一致,缺失 / 无效均拒绝(fail-closed)。
+- **真实连接统计**:`SessionRegistry` 在各端点的 `afterConnectionEstablished` / `afterConnectionClosed` 统一按 `sessionId` 登记 / 注销,得到不受账号去重、业务状态影响的**真实连接数**(建立 +1、断开 -1);直播通道在 create / join / leave 时额外同步 `host` / `audience` 角色用于细分。
+- **数据展示**:管理后台「服务监控」页(默认落地页)每 5 秒自动刷新,支持手动刷新;卡片式展示 CPU / 内存 / 磁盘 / JVM 堆与 GC,表格展示各 WebSocket 通道连接数。
+
 ---
 
 ## 四、微服务模块
@@ -212,7 +226,7 @@ flowchart TB
 | `im-common` | - | 公共库:统一响应体 `R`、分页结果 `PageResult`、统一异常、自定义日志滚动策略 |
 | `im-gateway` | 8443(HTTPS) | 统一入口:JWT 认证全局过滤器、IP 黑名单过滤(Redis)、Sentinel 限流、HSTS、客户端真实 IP 解析与透传、剥离伪造内部密钥头 |
 | `im-auth` | 8081 | 认证:登录 / 注册 / 邮箱验证码、JWT 签发与校验、内部服务密钥校验 |
-| `im-business` | 8080 | 业务核心:用户 / 好友 / 群组 / 消息 / 朋友圈 / 日程 / 文件 / AI / IP 黑名单管理 / 后台管理等 REST API,以及全部 WebSocket 信令端点 |
+| `im-business` | 8080 | 业务核心:用户 / 好友 / 群组 / 消息 / 朋友圈 / 日程 / 文件 / AI / IP 黑名单管理 / 服务监控 / 后台管理等 REST API,以及全部 WebSocket 信令端点 |
 | `sfu-server` | 3350 | 流媒体服务(Node.js + mediasoup):WebRTC SFU 媒体中转、多人房间管理、Producer/Consumer 带宽自适应、媒体面 UDP |
 
 > 模块间通过 Nacos 服务发现通信;`im-business` 调用 `im-auth` 签发 Token 时携带 `X-Internal-Secret` 内部密钥,**且网关会主动剥离外部请求伪造的该请求头**,防止越权调用。`sfu-server` 作为独立媒体服务,负责所有 WebRTC 音视频/直播的媒体流中转,信令由 `im-business` 的 WebSocket 端点协调。

@@ -3,6 +3,8 @@ package com.im.pivot.handler;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.service.IpRegionService;
 import com.im.pivot.service.OnlineUserService;
+import com.im.pivot.monitor.WsChannelMonitor;
+import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.service.RedisMessagePublisher;
 import com.im.pivot.service.SensitiveWordService;
 import com.im.pivot.service.RedisMessageSubscriber;
@@ -35,7 +37,7 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class ChatWebSocketHandler extends TextWebSocketHandler {
+public class ChatWebSocketHandler extends TextWebSocketHandler implements WsChannelMonitor {
     private static final ConcurrentHashMap<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
     private static final String WORLD_CHAT_KEY = "world:chat:messages";
     private final RedisTemplate<String, Object> redisTemplate;
@@ -84,6 +86,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
+        SessionRegistry.get().register(channel(), session);
         String username = getUsernameFromSession(session);
 
         // 检测是否被顶号（新设备登录了同一个账号）。
@@ -134,6 +137,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws Exception {
+        SessionRegistry.get().unregister(channel(), session);
         String username = getUsernameFromSession(session);
         // 按引用移除：同一账号可能在新设备上建立了新连接（顶号），
         // 旧连接关闭时不能误删新设备已注册的 session
@@ -202,5 +206,10 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     private void cacheMessage(String message) {
         redisTemplate.opsForList().rightPush(WORLD_CHAT_KEY, message);
         redisTemplate.expire(WORLD_CHAT_KEY, 2, TimeUnit.MINUTES);
+    }
+
+    @Override
+    public String channel() {
+        return "/wss/chat";
     }
 }

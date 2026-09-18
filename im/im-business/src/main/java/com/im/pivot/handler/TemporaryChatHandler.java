@@ -3,6 +3,8 @@ package com.im.pivot.handler;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.model.*;
+import com.im.pivot.monitor.WsChannelMonitor;
+import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.service.RedisMessagePublisher;
 import com.im.pivot.service.RedisMessageSubscriber;
 import com.im.pivot.service.SensitiveWordService;
@@ -21,7 +23,7 @@ import java.util.stream.Collectors;
  */
 @Component
 @RequiredArgsConstructor
-public class TemporaryChatHandler extends TextWebSocketHandler {
+public class TemporaryChatHandler extends TextWebSocketHandler implements WsChannelMonitor {
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final RedisMessagePublisher redisMessagePublisher;
     private final RedisMessageSubscriber redisMessageSubscriber;
@@ -45,6 +47,11 @@ public class TemporaryChatHandler extends TextWebSocketHandler {
                 }
             }
         });
+    }
+
+    @Override
+    public void afterConnectionEstablished(WebSocketSession session) throws Exception {
+        SessionRegistry.get().register(channel(), session);
     }
 
     @Override
@@ -333,6 +340,7 @@ public class TemporaryChatHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws Exception {
+        SessionRegistry.get().unregister(channel(), session);
         try {
             handleLeaveRoom(session);
         } finally {
@@ -424,5 +432,10 @@ public class TemporaryChatHandler extends TextWebSocketHandler {
         if (!found) {
             redisMessagePublisher.publishToUser("temporary_chat", targetUsername, jsonMessage);
         }
+    }
+
+    @Override
+    public String channel() {
+        return "/wss/lts-chat";
     }
 }

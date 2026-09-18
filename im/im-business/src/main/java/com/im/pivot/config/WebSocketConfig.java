@@ -55,7 +55,8 @@ public class WebSocketConfig implements WebSocketConfigurer {
                 .setAllowedOriginPatterns("https://*:5173")
                 .addInterceptors(authHandshakeInterceptor);
         // 聊天匹配配置
-        registry.addHandler(new AnonymousChatHandler(matchService, redisMessagePublisher, redisMessageSubscriber, ipRegionService, sensitiveWordService), "/wss/anonymous-chat")
+        AnonymousChatHandler anonymousChatHandler = new AnonymousChatHandler(matchService, redisMessagePublisher, redisMessageSubscriber, ipRegionService, sensitiveWordService);
+        registry.addHandler(anonymousChatHandler, "/wss/anonymous-chat")
                 .setAllowedOriginPatterns("https://*:5173")
                 .addInterceptors(authHandshakeInterceptor);
         // 聊天室配置

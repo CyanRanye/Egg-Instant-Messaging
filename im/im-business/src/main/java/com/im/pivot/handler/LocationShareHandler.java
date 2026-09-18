@@ -3,6 +3,8 @@ package com.im.pivot.handler;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.service.RedisMessagePublisher;
 import com.im.pivot.service.RedisMessageSubscriber;
+import com.im.pivot.monitor.WsChannelMonitor;
+import com.im.pivot.monitor.SessionRegistry;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -27,7 +29,7 @@ import java.util.concurrent.TimeUnit;
  */
 @Slf4j
 @Component
-public class LocationShareHandler extends TextWebSocketHandler {
+public class LocationShareHandler extends TextWebSocketHandler implements WsChannelMonitor {
     private static final String BAIDU_IP_LOCATION_URL = "https://api.map.baidu.com/location/ip";
     private static final String BAIDU_REVERSE_GEO_URL = "https://api.map.baidu.com/reverse_geocoding/v3";
 
@@ -81,6 +83,7 @@ public class LocationShareHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
+        SessionRegistry.get().register(channel(), session);
         String username = (String) session.getAttributes().get("username");
         if (username == null) {
             session.close(CloseStatus.NOT_ACCEPTABLE.withReason("未认证"));
@@ -183,6 +186,7 @@ public class LocationShareHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws Exception {
+        SessionRegistry.get().unregister(channel(), session);
         String username = (String) session.getAttributes().get("username");
         if (username == null) return;
 
@@ -441,6 +445,11 @@ public class LocationShareHandler extends TextWebSocketHandler {
         msg.put("content", content);
         msg.put("time", System.currentTimeMillis());
         return msg;
+    }
+
+    @Override
+    public String channel() {
+        return "/wss/location-share";
     }
 
     private static class LocationData {

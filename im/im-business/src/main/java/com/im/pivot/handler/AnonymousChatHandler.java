@@ -2,6 +2,8 @@ package com.im.pivot.handler;
 
 import com.im.pivot.service.MatchService;
 import com.im.pivot.service.IpRegionService;
+import com.im.pivot.monitor.WsChannelMonitor;
+import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.service.RedisMessagePublisher;
 import com.im.pivot.service.RedisMessageSubscriber;
 import com.im.pivot.service.SensitiveWordService;
@@ -28,7 +30,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class AnonymousChatHandler extends TextWebSocketHandler {
+public class AnonymousChatHandler extends TextWebSocketHandler implements WsChannelMonitor {
     private final MatchService matchService;
     private final RedisMessagePublisher redisMessagePublisher;
     private final RedisMessageSubscriber redisMessageSubscriber;
@@ -62,6 +64,7 @@ public class AnonymousChatHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
+        SessionRegistry.get().register(channel(), session);
         String userId = session.getId();
         sessions.put(userId, session);
 
@@ -114,6 +117,7 @@ public class AnonymousChatHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws Exception {
+        SessionRegistry.get().unregister(channel(), session);
         String userId = session.getId();
         sessions.remove(userId);
 
@@ -158,5 +162,10 @@ public class AnonymousChatHandler extends TextWebSocketHandler {
             log.warn("[匿名匹配] 解析 expectRegion 失败: {}", e.getMessage());
         }
         return null;
+    }
+
+    @Override
+    public String channel() {
+        return "/wss/anonymous-chat";
     }
 }

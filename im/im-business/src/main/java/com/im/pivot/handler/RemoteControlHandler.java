@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.im.pivot.service.RedisMessagePublisher;
 import com.im.pivot.service.RedisMessageSubscriber;
+import com.im.pivot.monitor.WsChannelMonitor;
+import com.im.pivot.monitor.SessionRegistry;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -24,7 +26,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class RemoteControlHandler extends TextWebSocketHandler {
+public class RemoteControlHandler extends TextWebSocketHandler implements WsChannelMonitor {
     private final ObjectMapper objectMapper = new ObjectMapper();
     // 所有在线用户的 WebSocket 会话
     private static final Map<String, WebSocketSession> userSessions = new ConcurrentHashMap<>();
@@ -56,11 +58,17 @@ public class RemoteControlHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
+        SessionRegistry.get().register(channel(), session);
         String username = (String) session.getAttributes().get("username");
         if (username != null) {
             userSessions.put(username, session);
             log.info("远程控屏连接建立: {}", username);
         }
+    }
+
+    @Override
+    public String channel() {
+        return "/wss/remote-control";
     }
 
     @Override
@@ -244,6 +252,7 @@ public class RemoteControlHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws IOException {
+        SessionRegistry.get().unregister(channel(), session);
         String username = (String) session.getAttributes().get("username");
         if (username == null) return;
 

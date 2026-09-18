@@ -45,7 +45,8 @@ public class WebConfig implements WebMvcConfigurer {
                         "/api/profile/avatar",
                         "/api/profile/works/**",
                         "/api/bwl/**",
-                        "/api/pyq/post");
+                        "/api/pyq/post",
+                        "/api/v1/monitor/**");
     }
 
     /**

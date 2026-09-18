@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.config.NodeIdentity;
 import com.im.pivot.config.RocketMQConfig;
+import com.im.pivot.monitor.WsChannelMonitor;
+import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.entity.PrivateMessage;
 import com.im.pivot.repository.PrivateMessageRepository;
 import com.im.pivot.repository.UserContactRepository;
@@ -31,7 +33,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class PrivateChatHandler extends TextWebSocketHandler {
+public class PrivateChatHandler extends TextWebSocketHandler implements WsChannelMonitor {
     private final Map<String, WebSocketSession> activeSessions = new ConcurrentHashMap<>();
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final PrivateMessageRepository messageRepository;
@@ -45,6 +47,7 @@ public class PrivateChatHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
+        SessionRegistry.get().register(channel(), session);
         String username = (String) session.getAttributes().get("username");
         if (username == null) {
             session.close(CloseStatus.NOT_ACCEPTABLE.withReason("未认证"));
@@ -310,7 +313,13 @@ public class PrivateChatHandler extends TextWebSocketHandler {
     }
 
     @Override
+    public String channel() {
+        return "/wss/private-chat";
+    }
+
+    @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws Exception {
+        SessionRegistry.get().unregister(channel(), session);
         String username = (String) session.getAttributes().get("username");
         if (username != null) {
             activeSessions.remove(username, session);

@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.im.pivot.service.RedisMessagePublisher;
 import com.im.pivot.service.RedisMessageSubscriber;
+import com.im.pivot.monitor.WsChannelMonitor;
+import com.im.pivot.monitor.SessionRegistry;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -25,7 +27,7 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class VoiceChatHandler extends TextWebSocketHandler {
+public class VoiceChatHandler extends TextWebSocketHandler implements WsChannelMonitor {
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final RedisMessagePublisher redisMessagePublisher;
     private final RedisMessageSubscriber redisMessageSubscriber;
@@ -59,6 +61,7 @@ public class VoiceChatHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
+        SessionRegistry.get().register(channel(), session);
         String username = (String) session.getAttributes().get("username");
         if (username != null) {
             userSessions.put(username, session);
@@ -205,6 +208,7 @@ public class VoiceChatHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws Exception {
+        SessionRegistry.get().unregister(channel(), session);
         String username = (String) session.getAttributes().get("username");
         if (username != null) {
             userSessions.remove(username);
@@ -215,5 +219,10 @@ public class VoiceChatHandler extends TextWebSocketHandler {
             }
             log.info("语音通话连接关闭: {}", username);
         }
+    }
+
+    @Override
+    public String channel() {
+        return "/wss/voice-chat";
     }
 }

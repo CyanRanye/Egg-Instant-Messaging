@@ -81,25 +81,27 @@ import AdminReportManagement from '@/views/AdminReportManagement.vue'
 import AdminFeedbackManagement from '@/views/AdminFeedbackManagement.vue'
 import AdminAnnouncementManagement from '@/views/AdminAnnouncementManagement.vue'
 import AdminIpBlacklist from '@/views/AdminIpBlacklist.vue'
+import AdminServerMonitor from '@/views/AdminServerMonitor.vue'
 import { getAccessToken, ensureAccessToken, clearTokens } from '@/js/common/token-manager.js'
 
 const router = useRouter()
 
 const navItems = [
+  { key: 'server-monitor', type: 'vue', component: AdminServerMonitor, icon: 'fas fa-heartbeat', label: '服务监控' },
   { key: 'dashboard', type: 'vue', component: AdminDashboard, icon: 'fas fa-chart-line', label: '数据统计' },
   { key: 'employee-management', type: 'vue', component: AdminUserManagement, icon: 'fas fa-users', label: '用户管理' },
   { key: 'admin-jb', type: 'vue', component: AdminReportManagement, icon: 'fas fa-exclamation-triangle', label: '举报处理' },
   { key: 'admin-yj', type: 'vue', component: AdminFeedbackManagement, icon: 'fas fa-comment-alt', label: '用户意见反馈' },
   { key: 'announcements', type: 'vue', component: AdminAnnouncementManagement, icon: 'fas fa-bullhorn', label: '公告管理' },
-  { key: 'ip-blacklist', type: 'vue', component: AdminIpBlacklist, icon: 'fas fa-ban', label: 'IP黑名单' }
+  { key: 'ip-blacklist', type: 'vue', component: AdminIpBlacklist, icon: 'fas fa-ban', label: 'IP黑名单' },
 ]
 
 const currentPageItem = computed(() => {
   return navItems.find(item => item.key === currentPage.value) || null
 })
 
-const currentPage = ref('employee-management')
-const currentPageTitle = ref('用户管理')
+const currentPage = ref('server-monitor')
+const currentPageTitle = ref('服务监控')
 const currentIframeSrc = ref('')
 const iframeLoading = ref(false)
 const contentFrameRef = ref(null)
@@ -216,7 +218,7 @@ function handleIframeMessage(event) {
 }
 
 function initDefaultPage() {
-  const defaultItem = navItems.find(item => item.key === 'employee-management') || navItems[0]
+  const defaultItem = navItems.find(item => item.key === 'server-monitor') || navItems[0]
   switchPage(defaultItem)
 }
 

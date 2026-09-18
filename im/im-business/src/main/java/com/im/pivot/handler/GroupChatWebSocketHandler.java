@@ -2,6 +2,8 @@ package com.im.pivot.handler;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.config.RocketMQConfig;
+import com.im.pivot.monitor.WsChannelMonitor;
+import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.entity.Group;
 import com.im.pivot.repository.GroupRepository;
 import com.im.pivot.service.IpRegionService;
@@ -26,7 +28,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class GroupChatWebSocketHandler extends TextWebSocketHandler {
+public class GroupChatWebSocketHandler extends TextWebSocketHandler implements WsChannelMonitor {
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final GroupRepository groupRepository;
     private final RocketMQTemplate rocketMQTemplate;
@@ -42,6 +44,7 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
+        SessionRegistry.get().register(channel(), session);
         String username = (String) session.getAttributes().get("username");
         if (username != null) {
             sessionUserMap.put(session.getId(), username);
@@ -201,7 +204,13 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler {
     }
 
     @Override
+    public String channel() {
+        return "/wss/group-chat";
+    }
+
+    @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws Exception {
+        SessionRegistry.get().unregister(channel(), session);
         handleLeaveGroup(session);
         sessionUserMap.remove(session.getId());
     }
