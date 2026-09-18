@@ -18,7 +18,7 @@ import java.nio.file.Paths;
 @Controller
 public class FileDownloadController {
     private static final String UPLOAD_DIR = "uploads/";
-    private static final String FILENAME = "EIM即时通讯平台 Setup 5.26.0-9.8.exe";
+    private static final String FILENAME = "EIM即时通讯平台 Setup 5.26.0-9.18.exe";
 
     @GetMapping("/api/download")
     public ResponseEntity<Resource> downloadFile() {

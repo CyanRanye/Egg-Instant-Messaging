@@ -21,10 +21,18 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
     private final WebClient webClient;
 
     public AuthGlobalFilter(ReactorLoadBalancerExchangeFilterFunction lbFunction) {
-        this.webClient = WebClient.builder()
+        this(WebClient.builder()
                 .baseUrl("http://im-auth")
                 .filter(lbFunction)
-                .build();
+                .build());
+    }
+
+    /**
+     * 包级构造函数：允许测试注入自定义 WebClient（避免真实网络调用）。
+     * 生产默认走 {@link #AuthGlobalFilter(ReactorLoadBalancerExchangeFilterFunction)}。
+     */
+    AuthGlobalFilter(WebClient webClient) {
+        this.webClient = webClient;
     }
     // 白名单路径（前缀匹配）
     private static final Set<String> EXCLUDE_PATHS = Set.of(
