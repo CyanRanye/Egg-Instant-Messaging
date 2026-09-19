@@ -35,7 +35,7 @@
           </div>
           <div class="bitrate-tip">
             <i class="fas fa-info-circle"></i>
-            <span>推流码率越高，画面越清晰，但占用带宽也越大。开播后可在控制栏实时调整。</span>
+            <span>推流码率越高，画面越清晰，但占用带宽也越大。该码率在开播前设定、开播后不再调整；观众可自行选择清晰度挡位。</span>
           </div>
         </div>
         <div class="mic-check">
@@ -61,15 +61,6 @@
           <button class="control-btn" @click="toggleCamera">
             <i :class="isCameraOff ? 'fas fa-video-slash' : 'fas fa-video'"></i>
           </button>
-          <div class="live-bitrate-control">
-            <label class="live-bitrate-label-text">{{ liveBitrateDisplay }} kbps</label>
-            <div class="live-bitrate-slider-wrapper" v-show="bitrateSliderExpanded">
-              <input type="range" class="live-bitrate-slider" v-model.number="liveBitrateValue" min="500" max="10000" step="100" @input="onLiveBitrateChange">
-              <div class="live-bitrate-marks"><span>500</span><span>4000</span><span>10000</span></div>
-            </div>
-            <i :class="bitrateSliderExpanded ? 'fas fa-times' : 'fas fa-sliders-h'" class="bitrate-toggle-icon" @click="bitrateSliderExpanded = !bitrateSliderExpanded"></i>
-            <span class="bitrate-mode-badge" :class="{ 'auto-mode': !isManualBitrateMode }" @click="toggleBitrateMode">{{ isManualBitrateMode ? '手动' : '自动' }}</span>
-          </div>
         </div>
       </div>
 
@@ -159,42 +150,33 @@ function getAccessToken() { return _getAccessToken() }
 
 const WS_BASE_URL = computed(() => `wss://${window.location.hostname}:8443/wss/live-stream`)
 
-// SFU 架构开关：默认走 SFU（mediasoup）推流；URL 加 ?mesh=1 回退旧的 P2P Mesh
-const SFU_MODE = !new URLSearchParams(window.location.search).has('mesh')
+// 推流固定走 SFU（mediasoup）：观众经 SFU 订阅，不再为每位观众建立 P2P 连接
 
-const ICE_SERVERS = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-  { urls: 'stun:stun2.l.google.com:19302' },
-  { urls: 'stun:stun3.l.google.com:19302' },
-  { urls: 'stun:stun4.l.google.com:19302' }
+/**
+ * 推流 simulcast 各层配置（观众端「自动/1080P/720P/480P」挡位切换依赖它）
+ *  - 数组必须「由低到高」排列：index 即 mediasoup 的 spatialLayer（0 = 最低层）
+ *  - scaleResolutionDownBy 以采集源为基准，源 1080p 时正好得到 480p / 720p / 1080p
+ *  - ratio：该层码率相对「顶层（1080P）」的比例
+ *  - maxBitrate：该层的绝对码率天花板，避免低分辨率层白吃上行
+ */
+const SIMULCAST_TIERS = [
+  { rid: 'r0', scaleResolutionDownBy: 2.25, ratio: 0.2, maxBitrate: 1000 * 1024, maxFramerate: 30, label: '480P' },
+  { rid: 'r1', scaleResolutionDownBy: 1.5, ratio: 0.5, maxBitrate: 3000 * 1024, maxFramerate: 30, label: '720P' },
+  { rid: 'r2', scaleResolutionDownBy: 1, ratio: 1, maxBitrate: 10000 * 1024, maxFramerate: 60, label: '1080P' }
 ]
 
-const BANDWIDTH_CONFIG = {
-  MIN_BITRATE: 500 * 1024,
-  START_BITRATE: 1500 * 1024,
-  MAX_BITRATE: 10000 * 1024,
-  ADJUSTMENT_INTERVAL: 5000,
-  LOSS_THRESHOLD_POOR: 0.1,
-  LOSS_THRESHOLD_AVERAGE: 0.05,
-  RTT_THRESHOLD_POOR: 300,
-  RTT_THRESHOLD_AVERAGE: 150,
-  BANDWIDTH_SAFETY_FACTOR: 0.8
-}
-
-const ENCODING_CONFIG = {
-  KEYFRAME_INTERVAL: 120,
-  TEMPORAL_LAYERS: 3,
-  DEGRADATION_PREFERENCE: 'maintain-framerate'
+/**
+ * 由开播前设定的「推流码率」推导三层各自的上限。
+ * 该码率视为顶层（1080P）层码率（与原单路推流语义一致），仅在开播时计算一次。
+ */
+function resolveTierBitrates(topBitrateBps) {
+  return SIMULCAST_TIERS.map(tier => Math.round(Math.min(topBitrateBps * tier.ratio, tier.maxBitrate)))
 }
 
 const STATS_INTERVAL = 2000
 const HEARTBEAT_INTERVAL = 20000
 const HEARTBEAT_TIMEOUT = 30000
 const MAX_RECONNECT_ATTEMPTS = 5
-const MAX_ICE_CANDIDATES = 20
-const ICE_CANDIDATE_INTERVAL = 100
-const ICE_CANDIDATE_TIMEOUT = 30000
 
 const currentUsername = ref('')
 const isStreaming = ref(false)
@@ -226,10 +208,6 @@ const isCameraOff = ref(false)
 const viewerCount = ref(0)
 const streamDuration = ref('00:00:00')
 const currentBitrateDisplay = ref('0 kbps')
-const liveBitrateDisplay = ref(1500)
-const liveBitrateValue = ref(1500)
-const bitrateSliderExpanded = ref(false)
-const isManualBitrateMode = ref(false)
 const audienceList = ref([])
 const chatMessages = ref([])
 const chatInput = ref('')
@@ -269,20 +247,18 @@ async function fetchAvatar(username) {
 
 let socket = null
 let connectionState = 0
-let peerConnections = {}
 let localStream = null
 let streamStartTime = null
 let timerInterval = null
 let reconnectAttempts = 0
 let reconnectTimer = null
 let manuallyClosed = false
-let lastBitrateAdjustmentTime = 0
 let lastHeartbeatTime = Date.now()
 let heartbeatInterval = null
 let heartbeatTimeout = null
 let bandwidthMonitorInterval = null
+// 开播时按「推流码率」锁定目标码率；开播后不提供调整入口（观众端可通过清晰度挡位自行选层）
 let manualBitrate = null
-let lastIceCandidateTimers = {}
 let beforeUnloadHandler = null
 
 // SFU（mediasoup）推流相关
@@ -466,12 +442,11 @@ async function startStream() {
     performanceStats.startTime = Date.now()
     startTimer()
 
+    // 推流码率在开播时锁定，开播后不再提供调整入口
     manualBitrate = preBitrate.value * 1024
-    isManualBitrateMode.value = true
     manuallyClosed = false
     initWebSocket()
     updateBitrateDisplay(manualBitrate)
-    updateNetworkQualityIndicator()
 
     await nextTick()
     if (localVideoRef.value) {
@@ -575,156 +550,8 @@ function stopBandwidthMonitoring() {
 }
 
 async function monitorNetworkQuality() {
-  // SFU 模式：单路 producer 统计替代多路 peerConnections 统计
-  if (SFU_MODE) {
-    monitorSfuNetworkQuality()
-    return
-  }
-  try {
-    let totalBytesSent = 0
-    let totalPacketsLost = 0
-    let totalPacketsSent = 0
-    let maxRtt = 0
-    let availableOutgoingBitrate = 0
-
-    const statsPromises = Object.entries(peerConnections).map(async ([username, pc]) => {
-      try {
-        const stats = await pc.getStats()
-        stats.forEach(report => {
-          if (report.type === 'outbound-rtp' && report.kind === 'video') {
-            totalBytesSent += report.bytesSent || 0
-            totalPacketsLost += report.packetsLost || 0
-            totalPacketsSent += report.packetsSent || 0
-          }
-          if (report.type === 'remote-inbound-rtp' && report.kind === 'video') {
-            maxRtt = Math.max(maxRtt, report.roundTripTime || 0)
-          }
-          if (report.type === 'candidate-pair' && report.nominated) {
-            availableOutgoingBitrate = Math.max(availableOutgoingBitrate, report.availableOutgoingBitrate || 0)
-          }
-        })
-      } catch (error) { /* ignore */ }
-    })
-    await Promise.all(statsPromises)
-
-    performanceStats.stats.bytesSent.add(totalBytesSent)
-    performanceStats.stats.packetsLost.add(totalPacketsLost)
-    performanceStats.bandwidthHistory.push({
-      timestamp: Date.now(),
-      bitrate: availableOutgoingBitrate,
-      viewers: Object.keys(peerConnections).length
-    })
-    if (performanceStats.bandwidthHistory.length > 300) {
-      performanceStats.bandwidthHistory.shift()
-    }
-
-    const lossRate = totalPacketsSent > 0 ? totalPacketsLost / totalPacketsSent : 0
-    const newQuality = calculateNetworkQuality(lossRate, maxRtt, availableOutgoingBitrate)
-
-    if (newQuality !== networkQuality.value) {
-      performanceStats.stats.qualityChanges.push({
-        timestamp: Date.now(),
-        from: networkQuality.value,
-        to: newQuality,
-        lossRate: lossRate,
-        rtt: maxRtt,
-        availableBandwidth: availableOutgoingBitrate
-      })
-      networkQuality.value = newQuality
-      updateNetworkQualityIndicator()
-      await adjustBitrateBasedOnNetwork(availableOutgoingBitrate, lossRate, maxRtt)
-    }
-
-    const now = Date.now()
-    if (now - lastBitrateAdjustmentTime > BANDWIDTH_CONFIG.ADJUSTMENT_INTERVAL) {
-      await adjustBitrateBasedOnNetwork(availableOutgoingBitrate, lossRate, maxRtt)
-      lastBitrateAdjustmentTime = now
-    }
-  } catch (error) { /* ignore */ }
-}
-
-function calculateNetworkQuality(lossRate, rtt, availableBandwidth) {
-  if (lossRate > BANDWIDTH_CONFIG.LOSS_THRESHOLD_POOR || rtt > BANDWIDTH_CONFIG.RTT_THRESHOLD_POOR) return 'poor'
-  if (lossRate > BANDWIDTH_CONFIG.LOSS_THRESHOLD_AVERAGE || rtt > BANDWIDTH_CONFIG.RTT_THRESHOLD_AVERAGE) return 'average'
-  if (availableBandwidth > 0 && availableBandwidth < BANDWIDTH_CONFIG.START_BITRATE) return 'average'
-  return 'good'
-}
-
-async function adjustBitrateBasedOnNetwork(availableBandwidth = 0, lossRate = 0, rtt = 0) {
-  // SFU 模式：推流码率在 produce 时以 maxBitrate 固定，mediasoup 内部自协商带宽，无需逐观众调整
-  if (SFU_MODE) return
-
-  if (isManualBitrateMode.value && manualBitrate !== null) {
-    await applyBitrateToAllPeers(manualBitrate)
-    updateBitrateDisplay(manualBitrate)
-    return
-  }
-
-  const currentViewers = Object.keys(peerConnections).length
-  if (currentViewers === 0) return
-
-  const promises = []
-  Object.entries(peerConnections).forEach(([username, pc]) => {
-    const senders = pc.getSenders()
-    senders.forEach(sender => {
-      if (sender.track && sender.track.kind === 'video') {
-        try {
-          const parameters = sender.getParameters()
-          if (!parameters.encodings) parameters.encodings = [{}]
-          const optimalBitrate = calculateOptimalBitrate(currentViewers, availableBandwidth, lossRate, rtt)
-          parameters.encodings[0].maxBitrate = optimalBitrate
-          const bitrateKbps = optimalBitrate / 1024
-
-          if (bitrateKbps >= 6000) {
-            parameters.encodings[0].scaleResolutionDownBy = 1.0
-            parameters.encodings[0].maxFramerate = 60
-            parameters.degradationPreference = 'maintain-framerate'
-            networkQuality.value = 'good'
-          } else if (bitrateKbps >= 4000) {
-            parameters.encodings[0].scaleResolutionDownBy = 1.0
-            parameters.encodings[0].maxFramerate = 48
-            parameters.degradationPreference = 'balanced'
-            networkQuality.value = 'good'
-          } else if (bitrateKbps >= 2500) {
-            parameters.encodings[0].scaleResolutionDownBy = 1.5
-            parameters.encodings[0].maxFramerate = 45
-            parameters.degradationPreference = 'maintain-resolution'
-            networkQuality.value = 'average'
-          } else if (bitrateKbps >= 1500) {
-            parameters.encodings[0].scaleResolutionDownBy = 2.0
-            parameters.encodings[0].maxFramerate = 30
-            parameters.degradationPreference = 'maintain-resolution'
-            networkQuality.value = 'average'
-          } else {
-            parameters.encodings[0].scaleResolutionDownBy = 3.0
-            parameters.encodings[0].maxFramerate = 24
-            parameters.degradationPreference = 'maintain-resolution'
-            networkQuality.value = 'poor'
-          }
-
-          const currentFps = parameters.encodings[0].maxFramerate || 60
-          parameters.encodings[0].keyFrameInterval = Math.round(ENCODING_CONFIG.KEYFRAME_INTERVAL * (currentFps / 60))
-          promises.push(sender.setParameters(parameters).catch(e => { /* ignore */ }))
-          updateBitrateDisplay(optimalBitrate)
-        } catch (e) { /* ignore */ }
-      }
-    })
-  })
-  await Promise.all(promises)
-}
-
-function calculateOptimalBitrate(currentViewers, availableBandwidth, lossRate, rtt) {
-  let baseBitrate = BANDWIDTH_CONFIG.START_BITRATE * (1 + Math.log(currentViewers + 1) / 3)
-  if (availableBandwidth > 0) {
-    const bandwidthBasedBitrate = availableBandwidth * BANDWIDTH_CONFIG.BANDWIDTH_SAFETY_FACTOR / Math.max(1, currentViewers)
-    baseBitrate = Math.min(baseBitrate, bandwidthBasedBitrate)
-  }
-  const qualityFactor = { good: 1.0, average: 0.7, poor: 0.4 }[networkQuality.value]
-  let adjustmentFactor = qualityFactor
-  if (lossRate > 0.08) adjustmentFactor *= 0.8
-  if (rtt > 200) adjustmentFactor *= 0.9
-  const adjustedBitrate = baseBitrate * adjustmentFactor
-  return Math.min(BANDWIDTH_CONFIG.MAX_BITRATE, Math.max(BANDWIDTH_CONFIG.MIN_BITRATE, adjustedBitrate))
+  // 数据源：mediasoup Producer 的上行统计（主播码率在开播时已锁定，这里只做观测）
+  monitorSfuNetworkQuality()
 }
 
 function handleReconnect() {
@@ -762,158 +589,6 @@ function handleReconnect() {
   }, delay)
 }
 
-async function createPeerConnection(username, iceRestart = false) {
-  try {
-    if (!username) throw new Error('缺少username参数')
-    if (iceRestart && peerConnections[username]) return peerConnections[username]
-    if (peerConnections[username]) closePeerConnection(username)
-
-    const pc = new RTCPeerConnection({
-      iceServers: ICE_SERVERS,
-      iceTransportPolicy: 'all',
-      iceCandidatePoolSize: 0,
-      bundlePolicy: 'max-bundle',
-      rtcpMuxPolicy: 'require'
-    })
-    peerConnections[username] = pc
-
-    const streamClone = new MediaStream()
-    if (!isCameraOff.value && localStream.getVideoTracks().length > 0) {
-      streamClone.addTrack(localStream.getVideoTracks()[0].clone())
-    }
-    if (!isMicMuted.value && localStream.getAudioTracks().length > 0) {
-      streamClone.addTrack(localStream.getAudioTracks()[0].clone())
-    }
-
-    streamClone.getTracks().forEach(track => {
-      const sender = pc.addTrack(track, streamClone)
-      configureSenderParameters(sender, track.kind)
-    })
-
-    try {
-      const videoTransceiver = pc.getTransceivers().find(t => t.kind === 'video')
-      if (videoTransceiver && RTCRtpSender.getCapabilities) {
-        const caps = RTCRtpSender.getCapabilities('video')
-        if (caps && caps.codecs.length > 0) {
-          const preferredOrder = ['video/H264', 'video/VP8', 'video/VP9']
-          const sortedCodecs = preferredOrder
-            .map(name => caps.codecs.find(c => c.mimeType === name && !c.mimeType.toLowerCase().includes('rtx') && !c.mimeType.toLowerCase().includes('fec')))
-            .filter(Boolean)
-          if (sortedCodecs.length > 0) {
-            videoTransceiver.setCodecPreferences(sortedCodecs)
-          }
-        }
-      }
-    } catch (e) { /* ignore */ }
-
-    pc.onicecandidate = event => {
-      if (event.candidate && socket && socket.readyState === WebSocket.OPEN) {
-        const now = Date.now()
-        const lastTime = lastIceCandidateTimers[username] || 0
-        if (now - lastTime > ICE_CANDIDATE_INTERVAL) {
-          lastIceCandidateTimers[username] = now
-          socket.send(JSON.stringify({
-            type: 'ice_candidate',
-            roomId: props.roomId,
-            targetUsername: username,
-            data: event.candidate.toJSON()
-          }))
-        }
-      }
-    }
-
-    pc.oniceconnectionstatechange = () => {
-      if (pc.iceConnectionState === 'failed') createOffer(username, true)
-    }
-
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed') createOffer(username, true)
-    }
-
-    pc.onicegatheringstatechange = () => {
-      if (pc.iceGatheringState === 'complete') delete lastIceCandidateTimers[username]
-    }
-
-    return pc
-  } catch (error) {
-    throw error
-  }
-}
-
-async function configureSenderParameters(sender, trackKind) {
-  if (trackKind === 'video') {
-    const parameters = sender.getParameters()
-    if (!parameters.encodings) parameters.encodings = [{}]
-    let targetBitrate
-    if (isManualBitrateMode.value && manualBitrate !== null) {
-      targetBitrate = manualBitrate
-    } else {
-      targetBitrate = calculateOptimalBitrate(Object.keys(peerConnections).length)
-    }
-    parameters.encodings[0].maxBitrate = targetBitrate
-    parameters.encodings[0].scaleResolutionDownBy = 1.0
-    parameters.encodings[0].maxFramerate = 60
-    parameters.degradationPreference = ENCODING_CONFIG.DEGRADATION_PREFERENCE
-    parameters.encodings[0].adaptivePtime = true
-    parameters.encodings[0].keyFrameInterval = ENCODING_CONFIG.KEYFRAME_INTERVAL
-    parameters.encodings[0].numTemporalLayers = ENCODING_CONFIG.TEMPORAL_LAYERS
-    try { await sender.setParameters(parameters) } catch (e) { /* ignore */ }
-  }
-}
-
-async function createOffer(username, iceRestart = false) {
-  try {
-    const pc = await createPeerConnection(username, iceRestart)
-    const offerOptions = { offerToReceiveAudio: true, offerToReceiveVideo: true }
-    if (iceRestart && pc.iceConnectionState === 'failed') offerOptions.iceRestart = true
-    const offer = await pc.createOffer(offerOptions)
-    await pc.setLocalDescription(offer)
-    if (socket && socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({
-        type: 'offer',
-        roomId: props.roomId,
-        targetUsername: username,
-        data: pc.localDescription,
-        iceRestart: iceRestart
-      }))
-    }
-  } catch (error) {
-    showError('创建Offer失败: ' + error.message)
-  }
-}
-
-function closePeerConnection(username) {
-  if (peerConnections[username]) {
-    peerConnections[username].close()
-    delete peerConnections[username]
-  }
-}
-
-function closeAllPeerConnections() {
-  Object.keys(peerConnections).forEach(username => closePeerConnection(username))
-  peerConnections = {}
-}
-
-function updateNetworkQualityIndicator() {
-  let currentBitrate = '自动'
-  if (isManualBitrateMode.value && manualBitrate !== null) {
-    currentBitrate = `${(manualBitrate / 1024).toFixed(0)} kbps`
-  } else {
-    const firstPc = Object.values(peerConnections)[0]
-    if (firstPc) {
-      const sender = firstPc.getSenders().find(s => s.track?.kind === 'video')
-      if (sender) {
-        try {
-          const params = sender.getParameters()
-          if (params.encodings && params.encodings[0] && params.encodings[0].maxBitrate) {
-            currentBitrate = `${(params.encodings[0].maxBitrate / 1024).toFixed(0)} kbps`
-          }
-        } catch (e) { /* ignore */ }
-      }
-    }
-  }
-}
-
 function toggleMicrophone() {
   if (!localStream) return
   isMicMuted.value = !isMicMuted.value
@@ -938,17 +613,7 @@ function toggleCamera() {
 }
 
 function updateAllPeerConnections() {
-  Object.entries(peerConnections).forEach(([username, pc]) => {
-    const senders = pc.getSenders()
-    const audioSender = senders.find(s => s.track?.kind === 'audio')
-    if (audioSender && audioSender.track) {
-      audioSender.track.enabled = !isMicMuted.value
-    }
-    const videoSender = senders.find(s => s.track?.kind === 'video')
-    if (videoSender && videoSender.track) {
-      videoSender.track.enabled = !isCameraOff.value
-    }
-  })
+  // 媒体经 SFU 分发，这里只需把主播的麦克风/摄像头状态广播给观众
   if (socket && socket.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify({
       type: 'stream_state',
@@ -961,8 +626,8 @@ function updateAllPeerConnections() {
 
 function handleLiveMessage(message) {
   try {
-    // SFU 模式：优先消费信令响应与 Node 事件
-    if (SFU_MODE && sfu) {
+    // SFU 信令响应与 Node 主动事件优先消费
+    if (sfu) {
       const handled = sfu.handleSfuMessage(message)
       if (handled === true) return
       if (handled === 'event') {
@@ -974,32 +639,17 @@ function handleLiveMessage(message) {
       case 'room_created':
         handleRoomCreated(message)
         break
-      case 'answer':
-        handleAnswer(message)
-        break
-      case 'ice_candidate':
-        handleIceCandidate(message)
-        break
       case 'audience_joined':
         handleAudienceJoined(message.username)
         break
       case 'audience_left':
         handleAudienceLeft(message.username)
         break
-      case 'resend_offer':
-        handleResendOffer(message.username, message.iceRestart)
-        break
       case 'error':
         showError(message.message)
         break
       case 'chat_message':
         handleChatMessage(message)
-        break
-      case 'bandwidth_report':
-        handleBandwidthReport(message)
-        break
-      case 'quality_preference':
-        handleQualityPreference(message)
         break
       case 'viewer_count':
         updateViewerCount(message.count)
@@ -1014,10 +664,8 @@ function handleRoomCreated(message) {
   roomTitle.value = message.title || streamTitle.value
   streamTitle.value = message.title || streamTitle.value
   streamDesc.value = message.description || streamDesc.value
-  // SFU 模式：建房成功后初始化单路推流（producer）
-  if (SFU_MODE) {
-    initSfuPublishing()
-  }
+  // 建房成功后初始化单路推流（producer）
+  initSfuPublishing()
 }
 
 // ==================== SFU 推流（mediasoup producer）====================
@@ -1043,16 +691,38 @@ async function initSfuPublishing() {
     }
     sfuSendTransport = await createSendTransport(sfu, sfuDevice)
 
-    // 手动模式直接采用滑块码率，自动模式用默认起始码率
+    // 开播时锁定的推流码率作为「1080P 那一路」的上限，低层按比例派生
     const targetBitrate = (manualBitrate ? manualBitrate : preBitrate.value * 1024) || 1500 * 1024
     const videoTrack = localStream.getVideoTracks()[0]
     const audioTrack = localStream.getAudioTracks()[0]
 
     if (videoTrack) {
+      const settings = videoTrack.getSettings()
+      const srcWidth = settings.width || 1920
+      const srcHeight = settings.height || 1080
+      const srcFps = Math.min(Math.round(settings.frameRate || 30), 60)
+      const tierBitrates = resolveTierBitrates(targetBitrate)
+      // 三层 simulcast：index 即 spatialLayer，数组由低到高
+      const encodings = SIMULCAST_TIERS.map((tier, i) => ({
+        rid: tier.rid,
+        scaleResolutionDownBy: tier.scaleResolutionDownBy,
+        maxBitrate: tierBitrates[i],
+        maxFramerate: Math.min(tier.maxFramerate, srcFps)
+      }))
+      // 挡位元数据：经服务端 Producer.appData 透传给观众端，用于渲染「自动/1080P/720P/480P」
+      const tiers = SIMULCAST_TIERS.map((tier, i) => ({
+        spatialLayer: i,
+        label: tier.label,
+        height: Math.round(srcHeight / tier.scaleResolutionDownBy),
+        maxBitrate: tierBitrates[i]
+      }))
       videoProducer = await produceTrack(sfu, sfuSendTransport, videoTrack, {
         kind: 'video',
-        encodings: [{ maxBitrate: targetBitrate }]
+        encodings,
+        codecOptions: { videoGoogleStartBitrate: 1000 },
+        appData: { tiers, sourceWidth: srcWidth, sourceHeight: srcHeight }
       })
+      console.log(`[sfu] 主播 simulcast 三层已就绪 源=${srcWidth}x${srcHeight}@${srcFps} 各层码率(kbps)=${encodings.map(e => Math.round(e.maxBitrate / 1024)).join('/')} 服务端层数=${videoProducer?.rtpParameters?.encodings?.length ?? '未知'}`)
     }
     if (audioTrack) {
       audioProducer = await produceTrack(sfu, sfuSendTransport, audioTrack, { kind: 'audio' })
@@ -1131,59 +801,15 @@ async function monitorSfuNetworkQuality() {
 
     const lossRate = packetsSent > 0 ? packetsLost / packetsSent : 0
     networkQuality.value = lossRate > 0.1 ? 'poor' : lossRate > 0.05 ? 'average' : 'good'
-    updateNetworkQualityIndicator()
-    const mode = isManualBitrateMode.value ? ' (手动)' : ''
-    currentBitrateDisplay.value = `${(bitrateBps / 1024).toFixed(0)} kbps${mode}`
+    currentBitrateDisplay.value = `${(bitrateBps / 1024).toFixed(0)} kbps`
+    // 供结束直播时上报汇总统计使用
+    performanceStats.stats.bytesSent.add(totalBytesSent)
+    performanceStats.stats.packetsLost.add(packetsLost)
+    performanceStats.bandwidthHistory.push({ timestamp: now, bitrate: bitrateBps })
+    if (performanceStats.bandwidthHistory.length > 300) performanceStats.bandwidthHistory.shift()
   } catch (e) {
     // producer 可能已关闭，忽略
   }
-}
-
-async function handleAnswer(message) {
-  try {
-    const username = message.username || 'unknown'
-    const pc = peerConnections[username]
-    if (!pc) return
-    await pc.setRemoteDescription(new RTCSessionDescription(message.data))
-  } catch (error) { /* ignore */ }
-}
-
-async function handleIceCandidate(message) {
-  try {
-    const username = message.username || 'unknown'
-    const pc = peerConnections[username]
-    if (!pc) return
-    if (!pc.remoteDescription && !pc.currentRemoteDescription) {
-      if (!pc._pendingCandidates) pc._pendingCandidates = []
-      if (pc._pendingCandidates.length < MAX_ICE_CANDIDATES) {
-        pc._pendingCandidates.push(message.data)
-      }
-      return
-    }
-    if (pc._pendingCandidates && pc._pendingCandidates.length > 0) {
-      const pending = pc._pendingCandidates.splice(0)
-      pending.forEach(c => { pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {}) })
-    }
-    await pc.addIceCandidate(new RTCIceCandidate(message.data))
-  } catch (error) { /* ignore */ }
-}
-
-function handleResendOffer(username, iceRestart = false) {
-  if (peerConnections[username]) createOffer(username, iceRestart)
-}
-
-function handleBandwidthReport(message) {
-  if (isManualBitrateMode.value) return
-  const { lossRate, rtt, bitrate, frameRate } = message
-  if (lossRate > 0.1 || rtt > 300) networkQuality.value = 'poor'
-  else if (lossRate > 0.05 || rtt > 150) networkQuality.value = 'average'
-  else networkQuality.value = 'good'
-  updateNetworkQualityIndicator()
-  adjustBitrateBasedOnNetwork()
-}
-
-function handleQualityPreference(message) {
-  if (message.preference === 'lower') adjustBitrateBasedOnNetwork(0, 0.1, 300)
 }
 
 function handleAudienceJoined(username) {
@@ -1192,14 +818,12 @@ function handleAudienceJoined(username) {
     fetchAvatar(username)
   }
   viewerCount.value = audienceList.value.length
-  // SFU 模式：观众经 SFU 订阅，无需为每位观众创建对等连接
-  if (!SFU_MODE) createOffer(username)
+  // 观众经 SFU 订阅媒体，主播侧无需任何连接或信令动作
 }
 
 function handleAudienceLeft(username) {
   audienceList.value = audienceList.value.filter(a => a.username !== username)
   viewerCount.value = audienceList.value.length
-  closePeerConnection(username)
 }
 
 function updateViewerCount(count) {
@@ -1285,7 +909,6 @@ function endStream() {
     socket.send(JSON.stringify({ type: 'end_stream', roomId: props.roomId, duration: duration, stats: getPerformanceStats() }))
   }
   closeSfuResources()
-  closeAllPeerConnections()
   if (localStream) {
     localStream.getTracks().forEach(track => track.stop())
     localStream = null
@@ -1318,61 +941,9 @@ function updateTimer() {
   streamDuration.value = `${hours}:${minutes}:${seconds}`
 }
 
-async function applyBitrateToAllPeers(bitrateBps) {
-  if (!bitrateBps || bitrateBps <= 0) return
-  // SFU 模式：通过 SendTransport.setMaxSendingBitrate 实时调整推流码率
-  //（编解码器不会被打断，mediasoup 平滑重协商目标码率）
-  if (SFU_MODE) {
-    if (sfuSendTransport) {
-      try {
-        await sfuSendTransport.setMaxSendingBitrate(bitrateBps)
-        updateBitrateDisplay(bitrateBps)
-      } catch (e) { /* ignore */ }
-    }
-    return
-  }
-  const promises = []
-  Object.entries(peerConnections).forEach(([username, pc]) => {
-    const senders = pc.getSenders()
-    senders.forEach(sender => {
-      if (sender.track && sender.track.kind === 'video') {
-        try {
-          const parameters = sender.getParameters()
-          if (!parameters.encodings) parameters.encodings = [{}]
-          parameters.encodings[0].maxBitrate = bitrateBps
-          promises.push(sender.setParameters(parameters).catch(e => { /* ignore */ }))
-        } catch (e) { /* ignore */ }
-      }
-    })
-  })
-  await Promise.all(promises)
-}
-
 function updateBitrateDisplay(bitrateBps) {
   const kbps = (bitrateBps / 1024).toFixed(0)
-  const mode = isManualBitrateMode.value ? ' (手动)' : ''
-  currentBitrateDisplay.value = kbps + ' kbps' + mode
-  liveBitrateDisplay.value = kbps
-  liveBitrateValue.value = parseInt(kbps)
-}
-
-function toggleBitrateMode() {
-  isManualBitrateMode.value = !isManualBitrateMode.value
-  if (!isManualBitrateMode.value) {
-    manualBitrate = null
-    bitrateSliderExpanded.value = false
-    monitorNetworkQuality()
-  }
-  updateBitrateDisplay(manualBitrate || BANDWIDTH_CONFIG.START_BITRATE)
-}
-
-async function onLiveBitrateChange() {
-  const bitrateBps = liveBitrateValue.value * 1024
-  manualBitrate = bitrateBps
-  isManualBitrateMode.value = true
-  await applyBitrateToAllPeers(bitrateBps)
-  updateBitrateDisplay(bitrateBps)
-  updateNetworkQualityIndicator()
+  currentBitrateDisplay.value = kbps + ' kbps'
 }
 
 function getPerformanceStats() {
@@ -1399,7 +970,7 @@ onMounted(async () => {
   checkMicrophone()
 
   beforeUnloadHandler = (e) => {
-    if (Object.keys(peerConnections).length > 0) {
+    if (isStreaming.value) {
       e.preventDefault()
       e.returnValue = '您正在直播中，确定要离开吗？'
       return e.returnValue
@@ -1421,7 +992,6 @@ onUnmounted(() => {
   clearInterval(heartbeatInterval)
   clearTimeout(heartbeatTimeout)
   stopBandwidthMonitoring()
-  closeAllPeerConnections()
   if (localStream) {
     localStream.getTracks().forEach(track => track.stop())
   }
@@ -1948,76 +1518,6 @@ onUnmounted(() => {
 .bitrate-tip i {
   color: #6e45e2;
   font-size: 0.9rem;
-}
-
-.live-bitrate-control {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  background: rgba(0, 0, 0, 0.5);
-  padding: 10px;
-  border-radius: 25px;
-  backdrop-filter: blur(5px);
-}
-
-.live-bitrate-label-text {
-  color: #fff;
-  font-size: 0.8rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.live-bitrate-slider-wrapper {
-  width: 140px;
-  padding: 0 5px;
-}
-
-.live-bitrate-slider {
-  width: 100%;
-  height: 4px;
-  -webkit-appearance: none;
-  appearance: none;
-  background: linear-gradient(to right, #6e45e2, #88d3ce);
-  border-radius: 2px;
-  outline: none;
-}
-
-.live-bitrate-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #fff;
-  cursor: pointer;
-}
-
-.live-bitrate-marks {
-  display: flex;
-  justify-content: space-between;
-  font-size: 0.6rem;
-  color: #ccc;
-  margin-top: 2px;
-}
-
-.bitrate-toggle-icon {
-  color: #fff;
-  font-size: 0.9rem;
-  cursor: pointer;
-}
-
-.bitrate-mode-badge {
-  color: #fff;
-  font-size: 0.7rem;
-  padding: 2px 8px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.2);
-  cursor: pointer;
-}
-
-.bitrate-mode-badge.auto-mode {
-  background: rgba(76, 175, 80, 0.6);
 }
 
 .network-quality {

@@ -72,7 +72,7 @@ async function createTransportParams(sfu, transportId, iceParameters, iceCandida
 
 /** 创建发送 Transport（主播推流用），绑定 connect/produce 信令回调 */
 export async function createSendTransport(sfu, device) {
-  const data = await sfu.request('create_webrtc_transport', {})
+  const data = await sfu.request('create_webrtc_transport', { role: 'producer' })
   const transport = device.createSendTransport(await createTransportParams(sfu, data.transportId, data.iceParameters, data.iceCandidates, data.dtlsParameters))
 
   transport.on('connect', async ({ dtlsParameters }, callback, errback) => {
@@ -98,7 +98,7 @@ export async function createSendTransport(sfu, device) {
 
 /** 创建接收 Transport（观众拉流用），绑定 connect 信令回调 */
 export async function createRecvTransport(sfu, device) {
-  const data = await sfu.request('create_webrtc_transport', {})
+  const data = await sfu.request('create_webrtc_transport', { role: 'consumer' })
   const transport = device.createRecvTransport(await createTransportParams(sfu, data.transportId, data.iceParameters, data.iceCandidates, data.dtlsParameters))
 
   transport.on('connect', async ({ dtlsParameters }, callback, errback) => {
@@ -111,11 +111,32 @@ export async function createRecvTransport(sfu, device) {
   return transport
 }
 
-/** 在发送 Transport 上生产一路流（返回值含 producer 及其 getStats） */
-export async function produceTrack(sfu, transport, track, { kind, encodings, codecOptions } = {}) {
-  const producer = await transport.produce({ track, encodings, codecOptions, appData: { kind } })
+/**
+ * 在发送 Transport 上生产一路流
+ * @param {{ kind, encodings, codecOptions, appData }} opts
+ *   - encodings 传多条（带 rid）即启用 simulcast；数组必须「由低到高」，index 即 spatialLayer
+ *   - appData 会原样透传到服务端 Producer，供观众端渲染清晰度挡位
+ */
+export async function produceTrack(sfu, transport, track, { kind, encodings, codecOptions, appData } = {}) {
+  const producer = await transport.produce({
+    track,
+    encodings,
+    codecOptions,
+    appData: { kind, ...(appData || {}) },
+  })
   return producer
 }
+
+/**
+ * 切换观看清晰度挡位（观众端）
+ * @param {string} consumerId 服务端 consumer id（等于 mediasoup-client consumer.id）
+ * @param {number} spatialLayer 目标空间层，0 = 最低；传最大层索引等价于「自动」
+ */
+export function setPreferredLayers(sfu, consumerId, spatialLayer) {
+  if (!sfu || !consumerId || typeof spatialLayer !== 'number') return Promise.resolve(null)
+  return sfu.request('set_preferred_layers', { consumerId, spatialLayer })
+}
+
 
 /** 关闭 producer（close_producer 信令） */
 export function closeProducer(sfu, producer) {
@@ -132,4 +153,5 @@ export default {
   createRecvTransport,
   produceTrack,
   closeProducer,
+  setPreferredLayers,
 }

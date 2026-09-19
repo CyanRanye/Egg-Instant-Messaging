@@ -34,6 +34,31 @@
           <span class="unit">kbps</span>
         </div>
 
+        <div class="quality-wrapper" v-if="showQualitySelector">
+          <button
+            class="top-btn quality-btn"
+            :class="{ active: qualityMenuOpen }"
+            :title="`清晰度：${currentQualityLabel}`"
+            @click.stop="toggleQualityMenu"
+          >
+            <i class="fas fa-sliders-h"></i>
+            <span class="quality-label">{{ currentQualityLabel }}</span>
+          </button>
+          <div class="quality-menu" v-if="qualityMenuOpen">
+            <button
+              v-for="(opt, i) in qualityOptions"
+              :key="opt.key"
+              class="quality-item"
+              :class="{ active: i === qualityIndex }"
+              @click.stop="selectQuality(i)"
+            >
+              <span class="quality-item-label">{{ opt.label }}</span>
+              <span class="quality-item-res" v-if="opt.height">{{ opt.height }}p</span>
+              <i class="fas fa-check quality-item-check" v-if="i === qualityIndex"></i>
+            </button>
+          </div>
+        </div>
+
         <button class="top-btn" :class="{ active: isStreamPaused }" @click="toggleStreamPause" :title="isStreamPaused ? '播放' : '暂停'">
           <i :class="isStreamPaused ? 'fas fa-play' : 'fas fa-pause'"></i>
         </button>
@@ -131,7 +156,7 @@ import { ref, computed, reactive, onMounted, onUnmounted, nextTick, watch } from
 import { startHeartbeat, stopHeartbeat } from '@/js/common/online.js'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken as _getAccessToken, ensureAccessToken } from '@/js/common/token-manager.js'
-import { createSfuRequester, createMediasoupDevice, createRecvTransport } from '@/composables/useSfuSession.js'
+import { createSfuRequester, createMediasoupDevice, createRecvTransport, setPreferredLayers } from '@/composables/useSfuSession.js'
 
 const props = defineProps({
   roomId: String
@@ -143,32 +168,32 @@ function getAccessToken() { return _getAccessToken() }
 
 const WS_BASE_URL = computed(() => `wss://${window.location.hostname}:8443/wss/live-stream`)
 
-// SFU 架构开关：默认走 SFU（mediasoup）拉流；URL 加 ?mesh=1 回退旧的 P2P Mesh
-const SFU_MODE = !new URLSearchParams(window.location.search).has('mesh')
-
-const ICE_SERVERS = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-  { urls: 'stun:stun2.l.google.com:19302' },
-  { urls: 'stun:stun3.l.google.com:19302' },
-  { urls: 'stun:stun4.l.google.com:19302' }
-]
-
+// 拉流固定走 SFU（mediasoup）：观众经 WebSocket 信令向 SFU 订阅，不再有 P2P Mesh 回退路径
 const VIEWER_BANDWIDTH_CONFIG = {
-  MIN_BITRATE: 300 * 1024,
-  MAX_BITRATE: 8000 * 1024,
   MONITOR_INTERVAL: 3000,
-  REPORT_INTERVAL: 10000,
   LOSS_THRESHOLD_HIGH: 0.08,
   LOSS_THRESHOLD_MEDIUM: 0.04,
   RTT_THRESHOLD_HIGH: 250,
-  RTT_THRESHOLD_MEDIUM: 150,
-  BUFFER_LOW_LATENCY: 500,
-  BUFFER_NORMAL: 1000,
-  BUFFER_HIGH: 2000
+  RTT_THRESHOLD_MEDIUM: 150
 }
 
 const ConnectionState = { DISCONNECTED: 0, CONNECTING: 1, CONNECTED: 2, RECONNECTING: 3 }
+
+/**
+ * 观众端清晰度挡位。spatialLayer 与主播 simulcast 层一一对应（0 = 最低层）。
+ *
+ * 「自动」的实现说明：mediasoup 的 consumer.setPreferredLayers 只接受数字，
+ * 没有「取消首选层」的用法；不传 preferredLayers 时 worker 的默认值本来就是最高层
+ * （且超出层数会被 clamp 到最高层）。因此「自动」= 设成最高层索引，语义等价，
+ * 同时保留弱网时 mediasoup 的自动降层能力。
+ * 另注：preferredLayers 是码率「上限」而非硬锁，网络变差时仍会自动掉层。
+ */
+const QUALITY_LEVELS = [
+  { key: 'auto', label: '自动', spatialLayer: null },
+  { key: '1080', label: '1080P', spatialLayer: 2 },
+  { key: '720', label: '720P', spatialLayer: 1 },
+  { key: '480', label: '480P', spatialLayer: 0 }
+]
 
 const remoteVideoRef = ref(null)
 const mainContentRef = ref(null)
@@ -191,6 +216,11 @@ const isMuted = ref(false)
 const lastVolume = ref(1)
 const volumeLevel = ref(1)
 const volumeSliderVisible = ref(false)
+// 清晰度挡位（SFU 拉流）
+const qualityMenuOpen = ref(false)
+const qualityIndex = ref(0)
+const videoLayerCount = ref(1)
+const videoTiers = ref([])
 const isFullscreen = ref(false)
 const streamEnded = ref(false)
 const showReconnectBtn = ref(false)
@@ -239,16 +269,13 @@ const stretchTitle = ref('画面拉伸 (原始)')
 const stretchIcon = ref('fas fa-expand-arrows-alt')
 
 let socket = null
-let peerConnection = null
-let offerTimeout = null
+// WebSocket 重连计数（SFU 信令链路的重建次数）
 let retryCount = 0
 const MAX_RETRIES = 5
-let iceCandidates = []
 let connectionState = ConnectionState.DISCONNECTED
 let isHostMicMuted = false
 let isHostCameraOff = false
 let bandwidthMonitorInterval = null
-let lastBandwidthReportTime = 0
 let lastFrameCanvas = null
 let noticeTimer = null
 let errorTimer = null
@@ -264,18 +291,6 @@ let sfuInitialized = false
 let lastSfuBytes = null
 let lastSfuBytesTs = null
 
-const networkStats = {
-  totalReceived: 0,
-  packetsLost: 0,
-  totalPackets: 0,
-  lastBitrate: 0,
-  lastBytesReceived: 0,
-  lastTimestamp: 0,
-  rtt: 0,
-  jitter: 0,
-  frameRate: 0
-}
-
 const formattedViewerCount = computed(() => {
   return viewerCount.value > 1000 ? `${(viewerCount.value / 1000).toFixed(1)}k` : viewerCount.value
 })
@@ -285,6 +300,68 @@ const volumeIcon = computed(() => {
   if (volumeLevel.value > 0.5) return 'fas fa-volume-up'
   return 'fas fa-volume-down'
 })
+
+// ==================== 清晰度挡位（观众端）====================
+
+/** 主播未启用 simulcast（只有 1 层）时不展示挡位选择器 */
+const showQualitySelector = computed(() => videoLayerCount.value > 1)
+
+/**
+ * 可选的挡位列表：按主播实际推流层数裁剪，并用主播上报的 tiers 补上真实分辨率标签。
+ * 「自动」在这里解析为最高层索引。
+ */
+const qualityOptions = computed(() => {
+  const maxLayer = Math.max(0, videoLayerCount.value - 1)
+  const tiers = videoTiers.value.length ? videoTiers.value : []
+  return QUALITY_LEVELS
+    .map(opt => (opt.spatialLayer === null ? { ...opt, spatialLayer: maxLayer } : opt))
+    .filter(opt => opt.spatialLayer <= maxLayer)
+    .map(opt => {
+      // 「自动」不显示分辨率提示，避免被误读成「自动 = 1080P」
+      if (opt.key === 'auto') return { ...opt, height: 0, maxBitrate: 0 }
+      const meta = tiers.find(t => t.spatialLayer === opt.spatialLayer) || {}
+      return { ...opt, height: meta.height || 0, maxBitrate: meta.maxBitrate || 0 }
+    })
+})
+
+const currentQualityLabel = computed(() => qualityOptions.value[qualityIndex.value]?.label || '自动')
+
+function toggleQualityMenu() {
+  qualityMenuOpen.value = !qualityMenuOpen.value
+}
+
+/** 下发挡位到服务端（作用于该观众自己的 consumer，不影响其他人） */
+function applyPreferredLayers(consumerId, spatialLayer) {
+  if (!sfu || !consumerId || typeof spatialLayer !== 'number') return Promise.resolve(null)
+  return setPreferredLayers(sfu, consumerId, spatialLayer).catch(e => {
+    console.warn('[sfu] 切换清晰度失败:', e)
+    showError('清晰度切换失败')
+    throw e
+  })
+}
+
+async function selectQuality(index) {
+  const opt = qualityOptions.value[index]
+  if (!opt) return
+  qualityIndex.value = index
+  qualityMenuOpen.value = false
+  const videoConsumers = [...sfuConsumers.values()].filter(c => c.kind === 'video')
+  if (!videoConsumers.length) {
+    showNotice(`清晰度将在开播后生效：${opt.label}`)
+    return
+  }
+  await Promise.all(
+    videoConsumers.map(c => applyPreferredLayers(c.id, opt.spatialLayer).catch(() => null))
+  )
+  showNotice(`清晰度已切换：${opt.label}`)
+}
+
+function handleClickOutsideQuality(e) {
+  const wrapper = document.querySelector('.quality-wrapper')
+  if (wrapper && !wrapper.contains(e.target)) {
+    qualityMenuOpen.value = false
+  }
+}
 
 function getCurrentUsername() {
   try {
@@ -353,7 +430,6 @@ function initWebSocket() {
 }
 
 function joinRoom() {
-  clearTimeout(offerTimeout)
   if (socket && socket.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify({
       type: 'join_room',
@@ -365,144 +441,7 @@ function joinRoom() {
       type: 'get_viewer_count',
       roomId: props.roomId
     }))
-    // SFU 模式下无需发起 Mesh offer，也不启用 offer 超时（否则无人响应会触发重连循环）
-    if (!SFU_MODE) startOfferTimeout()
   }
-}
-
-function startOfferTimeout() {
-  clearTimeout(offerTimeout)
-  offerTimeout = setTimeout(() => {
-    if (streamEnded.value) return
-    if (!peerConnection || !peerConnection.currentRemoteDescription) {
-      if (retryCount < MAX_RETRIES) {
-        retryCount++
-        if (socket && socket.readyState === WebSocket.OPEN) {
-          socket.send(JSON.stringify({
-            type: 'request_offer',
-            roomId: props.roomId,
-            username: currentUsername.value,
-            iceRestart: !!peerConnection
-          }))
-        }
-        startOfferTimeout()
-      } else {
-        showError('等待主播响应超时')
-        showLoading.value = false
-        showReconnectBtn.value = true
-        handleReconnect()
-      }
-    }
-  }, 10000)
-}
-
-async function initWebRTC() {
-  cleanupWebRTC()
-
-  const configuration = {
-    iceServers: ICE_SERVERS,
-    iceTransportPolicy: 'all',
-    iceCandidatePoolSize: 0,
-    bundlePolicy: 'max-bundle',
-    rtcpMuxPolicy: 'require'
-  }
-
-  peerConnection = new RTCPeerConnection(configuration)
-
-  if (RTCRtpReceiver.getCapabilities) {
-    try {
-      const capabilities = RTCRtpReceiver.getCapabilities('video')
-      if (capabilities) {
-        const preferredOrder = ['video/H264', 'video/VP8', 'video/VP9']
-        const sortedCodecs = preferredOrder
-          .map(name => capabilities.codecs.find(c => c.mimeType === name && !c.mimeType.toLowerCase().includes('rtx') && !c.mimeType.toLowerCase().includes('fec')))
-          .filter(Boolean)
-        if (sortedCodecs.length > 0) {
-          const transceiver = peerConnection.getTransceivers().find(t => t.receiver?.track?.kind === 'video')
-          if (transceiver) {
-            transceiver.setCodecPreferences(sortedCodecs)
-          }
-        }
-      }
-    } catch (e) { /* ignore */ }
-  }
-
-  peerConnection.onicecandidate = (event) => {
-    if (event.candidate && socket && socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({
-        type: 'ice_candidate',
-        roomId: props.roomId,
-        username: currentUsername.value,
-        data: event.candidate
-      }))
-    }
-  }
-
-  peerConnection.ontrack = (event) => {
-    if (event.streams && event.streams.length > 0) {
-      const stream = event.streams[0]
-      stream.onremovetrack = () => {
-        updateStreamStateUI()
-        if (stream.getTracks().length === 0) {
-          showNotice('主播已关闭所有媒体流')
-        }
-      }
-      stream.onaddtrack = () => {
-        updateStreamStateUI()
-      }
-
-      if (remoteVideoRef.value) {
-        remoteVideoRef.value.srcObject = stream
-      }
-      showLoading.value = false
-      showReconnectBtn.value = false
-      clearTimeout(offerTimeout)
-      retryCount = 0
-
-      if (remoteVideoRef.value) {
-        remoteVideoRef.value.onplaying = () => {
-          adjustPlaybackBuffer(networkStats.rtt, networkStats.jitter)
-          if (remoteVideoRef.value) remoteVideoRef.value.playbackRate = 1.0
-          processCachedIceCandidates()
-          updateStreamStateUI()
-          startBandwidthMonitoring()
-        }
-      }
-    }
-  }
-
-  peerConnection.onconnectionstatechange = () => {
-    if (streamEnded.value) return
-    switch (peerConnection?.connectionState) {
-      case 'connected':
-        connectionState = ConnectionState.CONNECTED
-        showReconnectBtn.value = false
-        break
-      case 'disconnected':
-      case 'failed':
-        if (connectionState !== ConnectionState.RECONNECTING) {
-          showError('与主播连接断开，正在尝试重新连接...')
-          handleReconnect()
-        }
-        break
-    }
-  }
-
-  peerConnection.oniceconnectionstatechange = () => {
-    if (streamEnded.value) return
-    if (peerConnection?.iceConnectionState === 'failed' && connectionState !== ConnectionState.RECONNECTING) {
-      showError('ICE连接失败，正在尝试重新连接...')
-      handleReconnect()
-    }
-  }
-}
-
-function cleanupWebRTC() {
-  if (peerConnection) {
-    peerConnection.close()
-    peerConnection = null
-  }
-  iceCandidates = []
 }
 
 function cleanupConnections() {
@@ -512,16 +451,10 @@ function cleanupConnections() {
     socket = null
   }
   closeSfuResources()
-  if (peerConnection) {
-    peerConnection.close()
-    peerConnection = null
-  }
-  clearTimeout(offerTimeout)
   if (bandwidthMonitorInterval) {
     clearInterval(bandwidthMonitorInterval)
     bandwidthMonitorInterval = null
   }
-  iceCandidates = []
   if (remoteVideoRef.value) {
     remoteVideoRef.value.srcObject = null
   }
@@ -530,7 +463,6 @@ function cleanupConnections() {
 async function performFullReconnect() {
   connectionState = ConnectionState.RECONNECTING
   cleanupConnections()
-  await initWebRTC()
   initWebSocket()
 }
 
@@ -555,30 +487,7 @@ function handleReconnect(source) {
   console.warn(`[sfu] handleReconnect 触发, source=${source || '未知'} (在房间:${!!(socket && socket.readyState === WebSocket.OPEN)}, retry=${retryCount})`)
   connectionState = ConnectionState.RECONNECTING
 
-  if (peerConnection && iceCandidates.length >= 0) {
-    try {
-      showLoading.value = true
-      showNotice('正在尝试 ICE 重启...')
-      if (socket && socket.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({
-          type: 'request_offer',
-          roomId: props.roomId,
-          username: currentUsername.value,
-          iceRestart: true
-        }))
-      }
-      const delay = Math.min(3000 * Math.pow(2, retryCount), 30000)
-      setTimeout(() => {
-        if (streamEnded.value) return
-        if (connectionState !== ConnectionState.CONNECTED) {
-          retryCount++
-          performFullReconnect()
-        }
-      }, delay)
-      return
-    } catch (e) { /* fall through */ }
-  }
-
+  // SFU 链路重连：整体重建 WebSocket 与接收 transport，再由 joined_room 重新订阅 Producer
   const delay = Math.min(3000 * Math.pow(2, retryCount), 30000)
   cleanupConnections()
   showLoading.value = true
@@ -591,87 +500,15 @@ function handleReconnect(source) {
   }, delay)
 }
 
+/** 定频采集网络质量：数据源为 mediasoup Consumer 的入站统计 */
 function startBandwidthMonitoring() {
   if (bandwidthMonitorInterval) clearInterval(bandwidthMonitorInterval)
-
-  bandwidthMonitorInterval = setInterval(async () => {
-    // SFU 模式：用 mediasoup Consumer 的统计替代 RTCPeerConnection.getStats
-    if (SFU_MODE) {
-      monitorSfuNetworkQuality()
-      return
-    }
-    if (!peerConnection) return
-    try {
-      const stats = await peerConnection.getStats()
-      let currentBitrate = 0
-      let packetsLost = 0
-      let totalPackets = 0
-      let jitter = 0
-      let rtt = 0
-      let frameRate = 0
-
-      stats.forEach(report => {
-        if (report.type === 'inbound-rtp' && report.kind === 'video') {
-          packetsLost = report.packetsLost || 0
-          totalPackets = report.packetsReceived || 0
-          const bytesReceived = report.bytesReceived || 0
-          const now = performance.now()
-          if (networkStats.lastTimestamp && networkStats.lastBytesReceived) {
-            const timeDiff = (now - networkStats.lastTimestamp) / 1000
-            const bytesDiff = bytesReceived - networkStats.lastBytesReceived
-            currentBitrate = (bytesDiff * 8) / timeDiff
-          }
-          networkStats.lastBytesReceived = bytesReceived
-          networkStats.lastTimestamp = now
-        }
-        if (report.type === 'remote-inbound-rtp' && report.kind === 'video') {
-          rtt = report.roundTripTime || 0
-          jitter = report.jitter || 0
-        }
-        if (report.type === 'track' && report.trackIdentifier === 'video') {
-          frameRate = report.framesPerSecond || 0
-        }
-      })
-
-      const lossRate = totalPackets > 0 ? packetsLost / totalPackets : 0
-      networkStats.packetsLost = packetsLost
-      networkStats.totalPackets = totalPackets
-      networkStats.lastBitrate = currentBitrate
-      networkStats.rtt = rtt
-      networkStats.jitter = jitter
-      networkStats.frameRate = frameRate
-
-      updateNetworkQualityIndicator(lossRate, rtt, currentBitrate)
-      updateBitrateDisplay(currentBitrate, lossRate, rtt)
-      adjustPlaybackBuffer(rtt, jitter)
-
-      const now = Date.now()
-      if (now - lastBandwidthReportTime > VIEWER_BANDWIDTH_CONFIG.REPORT_INTERVAL) {
-        sendBandwidthReport(lossRate, rtt, currentBitrate, frameRate)
-        lastBandwidthReportTime = now
-        adjustPlaybackStrategy(lossRate, rtt, frameRate)
-      }
-    } catch (error) {
-      console.error('带宽监测失败:', error)
-    }
+  bandwidthMonitorInterval = setInterval(() => {
+    monitorSfuNetworkQuality()
   }, VIEWER_BANDWIDTH_CONFIG.MONITOR_INTERVAL)
 }
 
-function sendBandwidthReport(lossRate, rtt, bitrate, frameRate) {
-  if (socket && socket.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({
-      type: 'bandwidth_report',
-      roomId: props.roomId,
-      lossRate: lossRate,
-      rtt: rtt,
-      bitrate: bitrate,
-      frameRate: frameRate,
-      timestamp: Date.now()
-    }))
-  }
-}
-
-// SFU 模式网络质量/码率监测：基于 mediasoup Consumer 的入站统计
+// 网络质量/码率监测：基于 mediasoup Consumer 的入站统计
 async function monitorSfuNetworkQuality() {
   const consumer = sfuConsumers.size > 0 ? sfuConsumers.values().next().value : null
   if (!consumer) return
@@ -704,18 +541,6 @@ async function monitorSfuNetworkQuality() {
   }
 }
 
-function adjustPlaybackBuffer(rtt, jitter) {
-  if (!remoteVideoRef.value) return
-  const totalLatency = rtt + jitter * 2
-  if (totalLatency > 300) {
-    remoteVideoRef.value.bufferSize = VIEWER_BANDWIDTH_CONFIG.BUFFER_HIGH
-  } else if (totalLatency > 150) {
-    remoteVideoRef.value.bufferSize = VIEWER_BANDWIDTH_CONFIG.BUFFER_NORMAL
-  } else {
-    remoteVideoRef.value.bufferSize = VIEWER_BANDWIDTH_CONFIG.BUFFER_LOW_LATENCY
-  }
-}
-
 function updateNetworkQualityIndicator(lossRate, rtt = 0, bitrate = 0) {
   let quality, tooltip = '网络质量: '
   if (lossRate > VIEWER_BANDWIDTH_CONFIG.LOSS_THRESHOLD_HIGH || rtt > VIEWER_BANDWIDTH_CONFIG.RTT_THRESHOLD_HIGH) {
@@ -740,56 +565,10 @@ function updateBitrateDisplay(bitrate, lossRate, rtt) {
   bitrateTooltip.value = `当前码率: ${bitrateKbps.toFixed(0)} kbps | 丢包率: ${lossPercent}% | RTT: ${rtt.toFixed(0)}ms`
 }
 
-function adjustPlaybackStrategy(lossRate, rtt, frameRate) {
-  if (!remoteVideoRef.value?.srcObject) return
-  try {
-    if (lossRate > 0.1 || rtt > 300) {
-      requestLowerQualityStream()
-    }
-    if (frameRate < 15) {
-      adjustDecoderPreference('H264')
-    }
-  } catch (error) {
-    console.error('调整播放策略失败:', error)
-  }
-}
-
-function requestLowerQualityStream() {
-  if (socket && socket.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({
-      type: 'quality_preference',
-      roomId: props.roomId,
-      preference: 'lower',
-      reason: 'poor_network',
-      timestamp: Date.now()
-    }))
-  }
-}
-
-async function adjustDecoderPreference(preferredCodec) {
-  if (!peerConnection) return
-  try {
-    const transceiver = peerConnection.getTransceivers().find(t => t.receiver?.track?.kind === 'video')
-    if (transceiver && transceiver.sender && transceiver.sender.track) {
-      const params = transceiver.sender.getParameters()
-      if (params.codecs) {
-        params.codecs.sort((a, b) => {
-          if (a.mimeType.includes(preferredCodec)) return -1
-          if (b.mimeType.includes(preferredCodec)) return 1
-          return 0
-        })
-        await transceiver.sender.setParameters(params)
-      }
-    }
-  } catch (error) {
-    console.error('调整解码器失败:', error)
-  }
-}
-
 function handleLiveMessage(message) {
   try {
-    // SFU 模式：优先消费信令响应与 Node 事件
-    if (SFU_MODE && sfu) {
+    // SFU 信令响应与 Node 主动事件优先消费
+    if (sfu) {
       const handled = sfu.handleSfuMessage(message)
       if (handled === true) return
       if (handled === 'event') {
@@ -800,12 +579,6 @@ function handleLiveMessage(message) {
     switch (message.type) {
       case 'joined_room':
         handleJoinedRoom(message)
-        break
-      case 'offer':
-        handleOffer(message)
-        break
-      case 'ice_candidate':
-        handleIceCandidate(message)
         break
       case 'stream_ended':
         handleStreamEnded()
@@ -828,58 +601,6 @@ function handleLiveMessage(message) {
   }
 }
 
-async function handleOffer(message) {
-  try {
-    if (!peerConnection) {
-      await initWebRTC()
-    }
-    await peerConnection.setRemoteDescription(new RTCSessionDescription(message.data))
-    processCachedIceCandidates()
-    const answer = await peerConnection.createAnswer()
-    await peerConnection.setLocalDescription(answer)
-    if (socket && socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({
-        type: 'answer',
-        roomId: props.roomId,
-        username: currentUsername.value,
-        data: answer
-      }))
-    }
-  } catch (error) {
-    if (streamEnded.value) return
-    showError('连接直播失败:' + error.message)
-    handleReconnect()
-  }
-}
-
-async function handleIceCandidate(message) {
-  try {
-    if (peerConnection) {
-      if (peerConnection.remoteDescription) {
-        if (iceCandidates.length > 0) {
-          processCachedIceCandidates()
-        }
-        await peerConnection.addIceCandidate(new RTCIceCandidate(message.data))
-      } else {
-        if (iceCandidates.length < 20) {
-          iceCandidates.push(message.data)
-        }
-      }
-    }
-  } catch (error) {
-    console.error('添加ICE候选失败:', error)
-  }
-}
-
-function processCachedIceCandidates() {
-  if (iceCandidates.length > 0 && peerConnection && peerConnection.remoteDescription) {
-    iceCandidates.forEach(candidate => {
-      peerConnection.addIceCandidate(new RTCIceCandidate(candidate)).catch(e => {})
-    })
-    iceCandidates = []
-  }
-}
-
 function handleJoinedRoom(message) {
   roomTitle.value = message.title || '观看直播'
   hostUsername.value = message.host || '主播用户名'
@@ -891,19 +612,8 @@ function handleJoinedRoom(message) {
     showLoading.value = false
     isStreamPaused.value = false
   }
-  // SFU 模式：入房后初始化接收 transport 并订阅现有 Producer
-  if (SFU_MODE) {
-    initSfuViewer()
-    return
-  }
-  if (socket && socket.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({
-      type: 'request_offer',
-      roomId: props.roomId,
-      username: currentUsername.value
-    }))
-  }
-  startOfferTimeout()
+  // 入房后初始化接收 transport 并订阅现有 Producer（晚进房也能看到已开播画面）
+  initSfuViewer()
 }
 
 // ==================== SFU 拉流（mediasoup consumer）====================
@@ -946,15 +656,30 @@ async function initSfuViewer() {
 }
 
 async function consumeSfuProducer(info) {
-  if (!sfuInitialized || sfuConsumers.has(info.id)) return
+  // Node 的 new_producer 推送历史上只带 producerId，get_producers 返回的是 id，这里统一
+  const producerId = info?.id || info?.producerId
+  if (!producerId || !sfuInitialized || sfuConsumers.has(producerId)) return
+  const isVideo = info?.kind === 'video'
+  const layerCount = info?.layerCount || 1
+  if (isVideo && layerCount > 1) {
+    // 主播启用了 simulcast：记录层信息，挡位选择器据此渲染
+    videoLayerCount.value = layerCount
+    videoTiers.value = info.tiers || []
+  }
   try {
-    const { id, producerId, kind, rtpParameters } = await sfu.request('consume', {
+    // 入房即按当前挡位拉流，避免「先拉最高层再降」的一次画质抖动
+    const wantLayer = isVideo ? qualityOptions.value[qualityIndex.value]?.spatialLayer : undefined
+    const { id, producerId: serverProducerId, kind, rtpParameters } = await sfu.request('consume', {
       transportId: sfuRecvTransport.id,
-      producerId: info.id,
-      rtpCapabilities: sfuDevice.rtpCapabilities
+      producerId,
+      rtpCapabilities: sfuDevice.rtpCapabilities,
+      ...(typeof wantLayer === 'number' ? { preferredLayers: { spatialLayer: wantLayer } } : {})
     })
-    const consumer = await sfuRecvTransport.consume({ id, producerId, kind, rtpParameters })
-    sfuConsumers.set(info.id, consumer)
+    const consumer = await sfuRecvTransport.consume({ id, producerId: serverProducerId, kind, rtpParameters })
+    sfuConsumers.set(producerId, consumer)
+    if (isVideo && consumer.rtpParameters?.encodings?.length > 1) {
+      videoLayerCount.value = consumer.rtpParameters.encodings.length
+    }
 
     // 音视频轨合并进同一个 MediaStream（同 kind 的旧轨先移除，避免重复叠加）；
     // 切勿每路 consumer 各自 new MediaStream 覆盖 srcObject，否则 video 元素最终只绑到音频轨 -> 黑屏
@@ -967,7 +692,6 @@ async function consumeSfuProducer(info) {
       remoteVideoRef.value.srcObject = sfuRemoteStream
       showLoading.value = false
       showReconnectBtn.value = false
-      clearTimeout(offerTimeout)
       retryCount = 0
       remoteVideoRef.value.play().catch(() => {})
     }
@@ -995,13 +719,13 @@ async function consumeSfuProducer(info) {
     startBandwidthMonitoring()
 
     consumer.on('close', () => {
-      sfuConsumers.delete(info.id)
+      sfuConsumers.delete(producerId)
       if (sfuConsumers.size === 0 && !streamEnded.value) {
         showNotice('主播已关闭画面')
       }
     })
   } catch (error) {
-    console.error('[sfu] 订阅 Producer 失败:', info?.id, error)
+    console.error('[sfu] 订阅 Producer 失败:', producerId, error)
   }
 }
 
@@ -1024,21 +748,20 @@ function closeSfuResources() {
   sfuInitialized = false
   lastSfuBytes = null
   lastSfuBytesTs = null
+  // 层信息随 consumer 一起失效；挡位选择保留，重新订阅时按当前挡位拉流
+  videoLayerCount.value = 1
+  videoTiers.value = []
+  qualityMenuOpen.value = false
 }
 
 function handleStreamEnded() {
   streamEnded.value = true
   connectionState = ConnectionState.DISCONNECTED
   closeSfuResources()
-  if (peerConnection) {
-    peerConnection.close()
-    peerConnection = null
-  }
   if (bandwidthMonitorInterval) {
     clearInterval(bandwidthMonitorInterval)
     bandwidthMonitorInterval = null
   }
-  clearTimeout(offerTimeout)
   if (socket) {
     socket.close(1000, '直播已结束')
     socket = null
@@ -1144,14 +867,8 @@ async function pauseStream() {
   try {
     captureLastFrame()
     if (remoteVideoRef.value) remoteVideoRef.value.pause()
-    // SFU 模式：暂停即暂停全部 consumer
-    if (SFU_MODE) {
-      sfuConsumers.forEach(c => { try { c.pause() } catch (e) { /* ignore */ } })
-    }
-    if (peerConnection) {
-      peerConnection.close()
-      peerConnection = null
-    }
+    // 暂停即暂停全部 consumer（保留 transport，恢复时无需重建信令链路）
+    sfuConsumers.forEach(c => { try { c.pause() } catch (e) { /* ignore */ } })
     if (bandwidthMonitorInterval) {
       clearInterval(bandwidthMonitorInterval)
       bandwidthMonitorInterval = null
@@ -1186,26 +903,12 @@ async function resumeStream() {
     if (remoteVideoRef.value) {
       remoteVideoRef.value.style.backgroundImage = ''
     }
-    // SFU 模式：恢复即续播全部 consumer，无需重建信令链路
-    if (SFU_MODE) {
-      sfuConsumers.forEach(c => { try { c.resume() } catch (e) { /* ignore */ } })
-      if (remoteVideoRef.value) {
-        remoteVideoRef.value.play().catch(() => {})
-      }
-      showLoading.value = false
-      isStreamPaused.value = false
-      showNotice('正在恢复直播...')
-      return
+    // 续播全部 consumer，无需重建信令链路
+    sfuConsumers.forEach(c => { try { c.resume() } catch (e) { /* ignore */ } })
+    if (remoteVideoRef.value) {
+      remoteVideoRef.value.play().catch(() => {})
     }
-    await initWebRTC()
-    if (socket && socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({
-        type: 'request_offer',
-        roomId: props.roomId,
-        username: currentUsername.value
-      }))
-    }
-    showLoading.value = true
+    showLoading.value = false
     isStreamPaused.value = false
     showNotice('正在恢复直播...')
   } catch (error) {
@@ -1308,16 +1011,6 @@ function handleKeydown(e) {
   }
 }
 
-function handleVisibilityChange() {
-  if (streamEnded.value) return
-  // SFU 模式下媒体不依赖页面可见性，且在 SFU 中 peerConnection 恒为 null，
-  // 若沿用下方逻辑会导致每次切回标签页都触发一次无意义重连
-  if (SFU_MODE) return
-  if (document.visibilityState === 'visible' && (!peerConnection || peerConnection.connectionState !== 'connected')) {
-    handleReconnect()
-  }
-}
-
 function handleOnline() {
   if (streamEnded.value) return
   if (connectionState !== ConnectionState.CONNECTED) {
@@ -1359,10 +1052,10 @@ onMounted(async () => {
   document.addEventListener('mozfullscreenchange', updateFullscreenButton)
   document.addEventListener('MSFullscreenChange', updateFullscreenButton)
   document.addEventListener('keydown', handleKeydown)
-  document.addEventListener('visibilitychange', handleVisibilityChange)
   window.addEventListener('online', handleOnline)
   window.addEventListener('offline', handleOffline)
   document.addEventListener('click', handleClickOutsideVolume)
+  document.addEventListener('click', handleClickOutsideQuality)
 
   if ('ontouchstart' in window) {
     volumeSliderVisible.value = true
@@ -1384,10 +1077,10 @@ onUnmounted(() => {
   document.removeEventListener('mozfullscreenchange', updateFullscreenButton)
   document.removeEventListener('MSFullscreenChange', updateFullscreenButton)
   document.removeEventListener('keydown', handleKeydown)
-  document.removeEventListener('visibilitychange', handleVisibilityChange)
   window.removeEventListener('online', handleOnline)
   window.removeEventListener('offline', handleOffline)
   document.removeEventListener('click', handleClickOutsideVolume)
+  document.removeEventListener('click', handleClickOutsideQuality)
 })
 </script>
 
@@ -1592,6 +1285,83 @@ onUnmounted(() => {
 .bitrate-metric .unit {
   font-size: 0.65rem;
   opacity: 0.6;
+}
+
+.quality-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.quality-btn {
+  width: auto;
+  padding: 0 10px;
+  gap: 5px;
+}
+
+.quality-label {
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.quality-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 134px;
+  padding: 4px;
+  background: var(--bg-white);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-hover);
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.quality-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: var(--transition);
+}
+
+.quality-item:hover {
+  background: var(--bg-hover);
+  color: var(--primary-color);
+}
+
+.quality-item.active {
+  background: var(--primary-light);
+  color: var(--primary-color);
+}
+
+.quality-item-label {
+  flex: 1;
+}
+
+.quality-item-res {
+  font-size: 0.72rem;
+  color: var(--text-light);
+}
+
+.quality-item.active .quality-item-res {
+  color: var(--primary-dark);
+}
+
+.quality-item-check {
+  font-size: 0.72rem;
 }
 
 .volume-wrapper {

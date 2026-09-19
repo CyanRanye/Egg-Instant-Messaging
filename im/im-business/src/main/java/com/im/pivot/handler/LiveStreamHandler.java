@@ -161,11 +161,6 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
             case "join_room":
                 handleJoinRoom(session, msg);
                 break;
-            case "offer":
-            case "answer":
-            case "ice_candidate":
-                forwardMessage(session, msg);
-                break;
             case "leave_room":
                 handleLeaveRoom(session);
                 break;
@@ -454,47 +449,6 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
             }
         }
     }
-
-    private void forwardMessage(WebSocketSession session, LiveStreamMessage msg) throws IOException {
-        String roomId = sessionToRoom.get(session);
-        if (roomId == null) return;
-
-        // 确保消息包含username
-        if (msg.getUsername() == null) {
-            msg.setUsername(sessionToUser.get(session));
-        }
-
-        TextMessage textMessage = new TextMessage(msg.toJson());
-
-        // 主播发给特定观众或所有观众
-        if (liveRooms.get(roomId) != null && liveRooms.get(roomId).equals(session)) {
-            Map<String, WebSocketSession> roomAudiences = audiences.get(roomId);
-            if (roomAudiences != null) {
-                // 添加sender信息
-                msg.setSender(new HashMap<String, Object>() {{
-                    put("username", sessionToUser.get(session));
-                }});
-
-                // 如果有指定目标用户，只发给该用户
-                if (msg.getTargetUsername() != null && !msg.getTargetUsername().isEmpty()) {
-                    WebSocketSession targetSession = roomAudiences.get(msg.getTargetUsername());
-                    safeSendMessage(targetSession, textMessage);
-                }
-                // 否则广播给所有观众
-                else {
-                    for (WebSocketSession audience : roomAudiences.values()) {
-                        safeSendMessage(audience, textMessage);
-                    }
-                }
-            }
-        }
-        // 观众发给主播
-        else {
-            WebSocketSession hostSession = liveRooms.get(roomId);
-            safeSendMessage(hostSession, textMessage);
-        }
-    }
-
 
     private void handleLeaveRoom(WebSocketSession session) throws IOException {
         SessionRegistry.get().setRole(channel(), session.getId(), null);

@@ -53,9 +53,9 @@
 
 | 功能 | 说明 |
 | --- | --- |
-| 语音通话 | WebRTC + SFU 服务器中转(mediasoup,支持多人语音房间) |
+| 语音通话 | WebRTC P2P 直连(信令经 WebSocket 转发,支持多人语音房间) |
 | 语音聊天室 | 多人语音房间 |
-| 视频直播 | 主播推流 / 观众观看(SFU 架构,支持低延迟多人互动) |
+| 视频直播 | 主播推流 / 观众观看(SFU 架构,主播 simulcast 三层推流,观众可选 自动/1080P/720P/480P 清晰度挡位) |
 | 位置共享 | 实时位置共享(接入百度地图) |
 | 远程控制 | 远程控屏信令转发 |
 | 屏幕录制 | 浏览器 / Electron 端屏幕 + 系统音频录制 |
@@ -150,7 +150,7 @@ flowchart TB
     subgraph Service["微服务层"]
         AUTH["im-auth 认证服务 (:8081)<br/>JWT 签发 / 校验 · 邮箱验证码"]
         BIZ["im-business 业务核心 (:8080)<br/>REST API + WebSocket 信令<br/>私聊/群聊/匿名/语音/直播/远程控制"]
-        SFU["sfu-server 直播媒体服务 (:3350)<br/>Node.js + mediasoup<br/>房间管理 · Producer/Consumer 中转<br/>带宽自适应 · 媒体面 UDP"]
+        SFU["sfu-server 直播媒体服务 (:3350)<br/>Node.js + mediasoup<br/>房间管理 · Producer/Consumer 中转<br/>simulcast 三层 · 观众挡位选层 · 媒体面 UDP"]
     end
 
     subgraph Infra["中间件层"]
@@ -186,7 +186,7 @@ flowchart TB
 - **私聊**:WebSocket 直连 `im-business` → 本地转发给在线接收方 → 异步投递 RocketMQ(`PRIVATE_CHAT`)实现**多实例水平扩展**,任意节点持有接收方会话均可代为推送 → 返回 ACK 回执并刷新未读计数。
 - **群聊**:发送 → RocketMQ `GROUP_CHAT`(持久化写入 MySQL)→ RocketMQ `GROUP_FANOUT`(扩散)→ 各节点广播给在线群成员。
 - **匿名匹配**:基于 Redis 发布 / 订阅 + 节点身份(`NodeIdentity`)实现跨节点匹配。
-- **实时音视频**:WebRTC 的 SDP / ICE 信令经 WebSocket 服务端转发,媒体流走 SFU 服务器中转(mediasoup),支持多人音视频房间、带宽自适应。
+- **实时音视频**:直播的媒体流走 SFU 服务器中转(mediasoup),主播以 **simulcast 三层**推流(480P / 720P / 1080P),观众可手动选择清晰度挡位,由 SFU 按各观众可用带宽选层转发;语音通话为 WebRTC P2P 直连,仅 SDP / ICE 信令经 WebSocket 转发。
 
 ### WebSocket 端点
 
@@ -227,9 +227,9 @@ flowchart TB
 | `im-gateway` | 8443(HTTPS) | 统一入口:JWT 认证全局过滤器、IP 黑名单过滤(Redis)、Sentinel 限流、HSTS、客户端真实 IP 解析与透传、剥离伪造内部密钥头 |
 | `im-auth` | 8081 | 认证:登录 / 注册 / 邮箱验证码、JWT 签发与校验、内部服务密钥校验 |
 | `im-business` | 8080 | 业务核心:用户 / 好友 / 群组 / 消息 / 朋友圈 / 日程 / 文件 / AI / IP 黑名单管理 / 服务监控 / 后台管理等 REST API,以及全部 WebSocket 信令端点 |
-| `sfu-server` | 3350 | 流媒体服务(Node.js + mediasoup):WebRTC SFU 媒体中转、多人房间管理、Producer/Consumer 带宽自适应、媒体面 UDP |
+| `sfu-server` | 3350 | 流媒体服务(Node.js + mediasoup):WebRTC SFU 媒体中转、多人房间管理、simulcast 多层转发与观众选层(`set_preferred_layers`)、媒体面 UDP |
 
-> 模块间通过 Nacos 服务发现通信;`im-business` 调用 `im-auth` 签发 Token 时携带 `X-Internal-Secret` 内部密钥,**且网关会主动剥离外部请求伪造的该请求头**,防止越权调用。`sfu-server` 作为独立媒体服务,负责所有 WebRTC 音视频/直播的媒体流中转,信令由 `im-business` 的 WebSocket 端点协调。
+> 模块间通过 Nacos 服务发现通信;`im-business` 调用 `im-auth` 签发 Token 时携带 `X-Internal-Secret` 内部密钥,**且网关会主动剥离外部请求伪造的该请求头**,防止越权调用。`sfu-server` 作为独立媒体服务,负责**直播**的媒体流中转(语音通话走 P2P 直连、不经 SFU),信令由 `im-business` 的 WebSocket 端点协调。
 
 ---
 
@@ -343,9 +343,9 @@ flowchart TB
     V -->|"join_room / sfu_* 信令"| GW
     GW -->|"路由 / 转发"| LSH
     LSH <-->|"sfu_* 请求-响应信封<br/>{requestId, sessionId, roomId, type, payload}"| SFU
-    SFU -->|"createRouter / createWebRtcTransport<br/>connectTransport / produce / consume"| RT
-    H ==>|"① Producer 推流上行"| RT
-    RT ==>|"② Consumer 中转下行(一对多)"| V
+    SFU -->|"createRouter / createWebRtcTransport<br/>connectTransport / produce / consume<br/>setPreferredLayers(选层)"| RT
+    H ==>|"① 三层 simulcast 推流上行"| RT
+    RT ==>|"② 按各观众所选挡位选层下行(一对多)"| V
     LSH <-->|"event:node 事件<br/>new_producer / stream_ended"| SFU
     LSH <-->|"房间元数据读写 · 心跳续期 · 房间列表"| RDS
 ```
@@ -353,7 +353,9 @@ flowchart TB
 链路要点:
 
 - **信令中转**:浏览器发出的 `sfu_*` 媒体信令(如 `sfu_get_router_rtp_capabilities`)由 `LiveStreamHandler` 原样透传给 `SfuInternalClient` 的内部长连接,应答按 `requestId` 匹配后回传浏览器(`sfu_response`);`sfu-server` 侧 `new_producer`、`stream_ended` 等事件经 `SfuEventConsumer` 回调后以 `sfu_event` 推回房间内对应会话。
-- **媒体中继**:主播经 `Producer` 推流到房间 Router,每个观众各自建立 `Consumer` 拉流,SFU 按带宽自适应只做转发不做混流,支持低延迟多人互动。
+- **分层推流**:主播以 **simulcast** 推三路编码(`r0/r1/r2`),源为 1080p 时依次对应 480P / 720P / 1080P;各层码率上限由开播前设定的「推流码率」按比例派生,**开播后一次锁定、不提供调整入口**(主播端控制栏只保留麦克风 / 摄像头)。
+- **观众选层**:观众端顶栏提供 `自动 / 1080P / 720P / 480P` 挡位,切换时下发 `sfu_set_preferred_layers`,由 `sfu-server` 调用 `consumer.setPreferredLayers()` 并立即请求关键帧,避免等下一个 I 帧造成短暂花屏。该值是**码率上限而非硬锁**——弱网时 mediasoup 仍会自动降到更低层;「自动」即设为最高层(与不指定首选层时的默认行为等价,且仅在主播确实推了多层时才展示选择器)。
+- **媒体中继**:主播经 `Producer` 推流到房间 Router,每个观众各自建立 `Consumer` 拉流并独立选层,SFU 只做转发不做混流,支持低延迟多人互动。
 - **生命周期**:房间元数据以 Redis 为权威(主播心跳续期,断线 5s 后可重连);主播结束直播调用 `close_room` 销毁该房间全部媒体链路并删除 Redis 元数据,观众离开调用 `leave_room` 清理其 `transport / producer / consumer`。
 
 ### 5.5 语音通话链路

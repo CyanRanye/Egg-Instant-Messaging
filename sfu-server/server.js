@@ -9,6 +9,14 @@
  *  请求（Spring -> Node）: { requestId, sessionId, roomId, type, payload }
  *  响应（Node -> Spring）: { requestId, ok: true, data } | { requestId, ok: false, error }
  *  推送（Node -> Spring）: { event: 'node', type, roomId, username, data }
+ *
+ * 信令类型：
+ *  get_router_rtp_capabilities / create_webrtc_transport / connect_transport / produce /
+ *  consume / resume / set_preferred_layers / close_producer / leave_room / get_producers
+ *  - create_webrtc_transport：payload.role = 'producer' | 'consumer'，用于区分初始出站码率
+ *  - produce：payload.appData 会合并进 Producer.appData（主播用 tiers 上报各层信息）
+ *  - consume：payload.preferredLayers 指定观众入房时的初始清晰度挡位
+ *  - set_preferred_layers：观众端手动切挡，作用于其自己的 consumer
  */
 import mediasoup from 'mediasoup';
 import { WebSocketServer } from 'ws';
@@ -89,20 +97,22 @@ async function handleGetRouterRtpCapabilities(room, payload) {
 }
 
 async function handleCreateWebRtcTransport(room, payload, username) {
+  // 观众 transport 要承载高清挡位（1080P ≈ 3Mbps），初始出站码率给高一点，避免起播时等 BWE 爬坡
+  const role = payload?.role === 'consumer' ? 'consumer' : 'producer'
   const transport = await room.router.createWebRtcTransport({
     // listenIps: [{ ip: '127.0.0.1' }],
     listenIps: ANNOUNCED_IP ? [{ ip: LISTEN_IP, announcedIp: ANNOUNCED_IP }] : [{ ip: LISTEN_IP }],
     enableUdp: true,
     enableTcp: true,
     preferUdp: true,
-    initialAvailableOutgoingBitrate: 1000000,// 初始可用出站码率，单位：bps
+    initialAvailableOutgoingBitrate: role === 'consumer' ? 2000000 : 1000000,// 初始可用出站码率，单位：bps
     maxSctpMessageSize: 262144,// 最大 SCTP 消息大小，单位：字节
     // 开启分数统计，用于观测 RTP 收发
     score: true,
     producerScore: true,
     consumerScore: true,
   });
-  transport.appData = { username };
+  transport.appData = { username, role };
   bindTransportEvents(room, transport.id, transport);
   room.transports.set(transport.id, transport);
   console.log(`[sfu] ${username} 创建 transport ${transport.id.slice(0, 8)} (房间 ${room.roomId})`);
@@ -123,13 +133,14 @@ async function handleConnectTransport(room, payload) {
 }
 
 async function handleProduce(room, payload, username) {
-  const { transportId, kind, rtpParameters } = payload ?? {};
+  const { transportId, kind, rtpParameters, appData } = payload ?? {};
   const transport = room.transports.get(transportId);
   if (!transport) throw new Error('transport 不存在');
-  const producer = await transport.produce({ kind, rtpParameters });
-  producer.appData = { username };
+  // 合并客户端 appData（主播在此上报 simulcast 各层信息），并保留 username 供 get_producers 过滤
+  const producer = await transport.produce({ kind, rtpParameters, appData: { ...(appData || {}), username } });
   room.producers.set(producer.id, producer);
-  console.log(`[sfu] ${username} 推流 producer ${producer.id.slice(0, 8)} kind=${kind} (房间 ${room.roomId})`);
+  const layerCount = producer.kind === 'video' ? (producer.rtpParameters.encodings?.length || 1) : 0;
+  console.log(`[sfu] ${username} 推流 producer ${producer.id.slice(0, 8)} kind=${kind} 层数=${layerCount} (房间 ${room.roomId})`);
 
   producer.on('transportclose', () => {
     room.producers.delete(producer.id);
@@ -159,16 +170,19 @@ async function handleProduce(room, payload, username) {
   for (const [other, socket] of room.sessions) {
     if (other === username) continue;
     pushToUser(room.roomId, other, 'new_producer', {
+      id: producer.id, // 与 get_producers 返回结构保持一致，观众端按 info.id 订阅
       producerId: producer.id,
       kind: producer.kind,
       producerUsername: username,
+      layerCount,
+      tiers: producer.appData?.tiers ?? null,
     });
   }
   return { id: producer.id };
 }
 
 async function handleConsume(room, payload, username) {
-  const { transportId, producerId, rtpCapabilities } = payload ?? {};
+  const { transportId, producerId, rtpCapabilities, preferredLayers } = payload ?? {};
   const transport = room.transports.get(transportId);
   if (!transport) throw new Error('transport 不存在');
   const producer = room.producers.get(producerId);
@@ -177,10 +191,18 @@ async function handleConsume(room, payload, username) {
   if (!room.router.canConsume({ producerId, rtpCapabilities })) {
     throw new Error('客户端 rtpCapabilities 与该 producer 不兼容');
   }
-  const consumer = await transport.consume({ producerId, rtpCapabilities, paused: false });
+  // 观众端入房即按当前清晰度挡位拉流，避免“先拉最高层再降”的一次画质抖动
+  const wantsLayers = preferredLayers && typeof preferredLayers.spatialLayer === 'number';
+  const consumer = await transport.consume({
+    producerId,
+    rtpCapabilities,
+    paused: false,
+    ...(wantsLayers ? { preferredLayers } : {}),
+  });
   room.consumers.set(consumer.id, consumer);
   consumer.appData = { username };
-  console.log(`[sfu] ${username} 订阅 consumer ${consumer.id} <- producer ${producerId} (房间 ${room.roomId})`);
+  const layers = consumer.kind === 'video' ? (consumer.rtpParameters.encodings?.length || 1) : 0;
+  console.log(`[sfu] ${username} 订阅 consumer ${consumer.id} <- producer ${producerId} 层数=${layers}${wantsLayers ? ` 首选层=${preferredLayers.spatialLayer}` : ''} (房间 ${room.roomId})`);
 
   consumer.on('transportclose', () => room.consumers.delete(consumer.id));
   consumer.on('producerclose', () => {
@@ -225,6 +247,37 @@ async function handleResume(room, payload) {
   return {};
 }
 
+/**
+ * 观众端手动切换清晰度挡位。
+ *  - setPreferredLayers 的 spatialLayer 只接受数字，没有「取消首选层」的用法；
+ *  - worker 对 spatialLayer > 最大层 会 clamp 到最大层（Consumer.cpp）；
+ *  - 不传 preferredLayers 时 worker 默认值即为最大层。
+ *  因此观众端的「自动」挡位 = 传最大层索引，等价于默认行为，并保留拥塞时的自动降层。
+ *  注意 preferredLayers 是「上限」而非硬锁：网络变差时 mediasoup 仍会自动往下掉层。
+ */
+async function handleSetPreferredLayers(room, payload) {
+  const { consumerId, spatialLayer, temporalLayer } = payload ?? {};
+  const consumer = room.consumers.get(consumerId);
+  if (!consumer) throw new Error('consumer 不存在或已关闭');
+  if (consumer.kind !== 'video') return { consumerId, applied: false, reason: 'audio consumer 无空间层概念' };
+  if (typeof spatialLayer !== 'number') throw new Error('spatialLayer 必须是数字');
+
+  const layerCount = consumer.rtpParameters.encodings?.length || 1;
+  if (layerCount <= 1) {
+    // 主播未开 simulcast：只有一层，切挡无意义
+    return { consumerId, applied: false, reason: 'producer 未启用 simulcast', layerCount };
+  }
+
+  await consumer.setPreferredLayers({
+    spatialLayer,
+    ...(typeof temporalLayer === 'number' ? { temporalLayer } : {}),
+  });
+  // 立刻请求一个关键帧，避免切层后要等 1~2 秒下一个 I 帧才刷新（表现为画面糊/花屏）
+  await consumer.requestKeyFrame().catch(() => {});
+  console.log(`[sfu] consumer ${consumerId.slice(0, 8)} 挡位切换 -> spatialLayer=${spatialLayer} (共 ${layerCount} 层)`);
+  return { consumerId, spatialLayer, layerCount };
+}
+
 async function handleCloseProducer(room, payload) {
   const { producerId } = payload ?? {};
   const producer = room.producers.get(producerId);
@@ -256,6 +309,9 @@ async function handleGetProducers(room, payload, username) {
       id: producer.id,
       kind: producer.kind,
       username: producer.appData?.username,
+      // 观众端据此渲染清晰度挡位：层数决定可选项，tiers 提供各层标签/分辨率
+      layerCount: producer.kind === 'video' ? (producer.rtpParameters.encodings?.length || 1) : 0,
+      tiers: producer.appData?.tiers ?? null,
     });
   }
   return { producers };
@@ -324,6 +380,7 @@ wss.on('connection', (socket) => {
         close_producer: handleCloseProducer,
         leave_room: handleLeaveRoom,
         get_producers: handleGetProducers,
+        set_preferred_layers: handleSetPreferredLayers,
       }[type];
 
       if (!handler) {
