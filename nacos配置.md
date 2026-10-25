@@ -164,7 +164,10 @@ spring:
       enabled: true
   # SQL配置
   datasource:
-    url: jdbc:mysql://localhost:3306/im?useUnicode=true&characterEncoding=UTF-8&serverTimezone=UTC
+    # rewriteBatchedStatements=true：让 JdbcTemplate.batchUpdate 的多条单行 INSERT 合并发送，
+    # 私聊异步落库的关键参数；日常/生产都应保持 true，只有排查批量写入问题时才临时改 false 做对比。
+    # 保持 useServerPrepStmts 默认 false，避免服务端预编译阻止批量改写。
+    url: jdbc:mysql://localhost:3306/im?useUnicode=true&characterEncoding=UTF-8&serverTimezone=UTC&rewriteBatchedStatements=true
     username: xxxxxxxxxx
     password: xxxxxxxxxx
     driver-class-name: com.mysql.cj.jdbc.Driver

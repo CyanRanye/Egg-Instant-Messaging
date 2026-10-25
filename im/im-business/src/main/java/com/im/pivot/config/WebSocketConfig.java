@@ -8,6 +8,7 @@ import com.im.pivot.service.RedisMessageSubscriber;
 import com.im.pivot.service.SensitiveWordService;
 import com.im.pivot.interceptor.AuthHandshakeInterceptor;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
@@ -81,13 +82,19 @@ public class WebSocketConfig implements WebSocketConfigurer {
                 .addInterceptors(authHandshakeInterceptor);
     }
 
+    /**
+     * WS 容器参数。
+     * text/binary buffer 是“每个 session 预分配”的，1MB 时 5k 连接就会吃掉约 5GB 堆，
+     * 因此改为可配置；纯文本聊天 64KB 足够，需要传大帧的端点可单独调大。
+     */
     @Bean
-    public ServletServerContainerFactoryBean createWebSocketContainer() {
+    public ServletServerContainerFactoryBean createWebSocketContainer(
+            @Value("${ws.max-text-buffer-size:1048576}") int maxTextBufferSize,
+            @Value("${ws.max-binary-buffer-size:1048576}") int maxBinaryBufferSize) {
         ServletServerContainerFactoryBean container = new ServletServerContainerFactoryBean();
-        container.setMaxTextMessageBufferSize(1024 * 1024);
-        container.setMaxBinaryMessageBufferSize(1024 * 1024);
-        // 原值 600 * 600 * 1000ms 实际约 100 小时，半开连接会长期占用资源。
-        // 改为 2 小时无任何 WS 帧即关闭；世界频道客户端断线后会自动重连。
+        container.setMaxTextMessageBufferSize(maxTextBufferSize);
+        container.setMaxBinaryMessageBufferSize(maxBinaryBufferSize);
+        // 2 小时无任何 WS 帧即关闭；世界频道客户端断线后会自动重连。
         container.setMaxSessionIdleTimeout(2 * 60 * 60 * 1000L);
         container.setAsyncSendTimeout(10000L);
         return container;
