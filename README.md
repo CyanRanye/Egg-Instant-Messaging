@@ -8,6 +8,9 @@
 - **移动端**:Android(Kotlin + Compose `Material3`)
 - **数据库**:MySQL 8.0
 - **Docker**:内置 Docker Compose 编排,一条命令拉起基础设施 + 全部微服务
+- **消息可靠性**:私聊异步持久化(Snowflake ID + `client_id` 幂等 + 批量 `INSERT IGNORE`)、Redis 未读计数、撤回补偿、多连接投递
+- **高并发扇出**:世界频道 / 群聊 / 直播 / 聊天室统一扇出引擎(有界队列 + 虚拟线程 worker + 慢客户端丢弃)
+- **压测数据**:统一见 [`压测报告.md`](压测报告.md)
 
 ---
 
@@ -34,7 +37,7 @@
 
 | 功能 | 说明 |
 | --- | --- |
-| 私聊 | 文字 / 图片消息,支持撤回、已读回执、正在输入提示、未读计数 |
+| 私聊 | 文字 / 图片消息,支持撤回、已读回执、正在输入提示、未读计数;异步落库、多连接投递、一键已读 |
 | 群聊 | 建群、入群申请审批、群成员管理、群消息广播 |
 | 世界大厅 | 全局公开聊天频道 |
 | 匿名匹配 | 随机匹配陌生人匿名聊天(基于 Redis 跨节点匹配) |
@@ -91,10 +94,11 @@
 | 基础框架 | Spring Boot 4.0.6、Spring Cloud 2025.1.2、Spring Cloud Alibaba 2025.1.0.0 |
 | 运行环境 | JDK 25(开启**虚拟线程**) |
 | 微服务组件 | Nacos(注册 / 配置中心)、Spring Cloud Gateway(响应式网关)、Sentinel(限流) |
-| 消息中间件 | RocketMQ(私聊跨节点、群聊持久化与扩散) |
-| 缓存 / 订阅 | Redis(跨节点消息、在线状态、IP 黑名单缓存) |
+| 消息中间件 | RocketMQ(私聊异步持久化、群聊持久化与扩散) |
+| 缓存 / 订阅 | Redis(跨节点消息、在线状态、未读计数、用户→节点路由、IP 黑名单缓存) |
+| 本地缓存 | Caffeine(私聊好友关系) |
 | 数据访问 | Spring Data JPA(Hibernate)、MySQL 8、P6Spy(SQL 日志) |
-| 实时通信 | Spring WebSocket(9 个信令端点) |
+| 实时通信 | Spring WebSocket(9 个信令端点)+ 自研多频道扇出引擎 |
 | 安全 | JWT(双 Token)、RSA + AES 接口加密、BCrypt 密码散列、网关 IP 黑名单(Redis) |
 | 外部服务 | 火山方舟 Ark(LLM)、百度地图、163 SMTP(邮件验证码) |
 
@@ -140,24 +144,24 @@ flowchart TB
     subgraph Client["客户端层"]
         Web["Web 前端<br/>Vue 3 + Vite + Pinia<br/>(HTTPS :5173)"]
         Desk["Electron 桌面端<br/>主进程 + preload + 渲染层"]
-        App["Android App<br/>Kotlin + WebView 套壳<br/>加载远端 Vue3 页面"]
+        App["Android App<br/>Kotlin + WebView 套壳"]
     end
 
     subgraph Access["接入层"]
-        GW["im-gateway 网关 (HTTPS :8443)<br/>Spring Cloud Gateway · WebFlux<br/>JWT 认证 · Sentinel 限流 · HSTS · 真实IP解析<br/>IP 黑名单过滤(Redis 驱动)"]
+        GW["im-gateway (HTTPS :8443)<br/>Spring Cloud Gateway · WebFlux<br/>JWT 校验 · Sentinel 限流 · 真实 IP<br/>IP 黑名单(Redis)"]
     end
 
     subgraph Service["微服务层"]
-        AUTH["im-auth 认证服务 (:8081)<br/>JWT 签发 / 校验 · 邮箱验证码"]
-        BIZ["im-business 业务核心 (:8080)<br/>REST API + WebSocket 信令<br/>私聊/群聊/匿名/语音/直播/远程控制"]
-        SFU["sfu-server 直播媒体服务 (:3350)<br/>Node.js + mediasoup<br/>房间管理 · Producer/Consumer 中转<br/>simulcast 三层 · 观众挡位选层 · 媒体面 UDP"]
+        AUTH["im-auth (:8081)<br/>JWT 签发 / 校验 · 邮箱验证码"]
+        BIZ["im-business (:8080) × N<br/>REST API + 9 个 WS 端点<br/>多频道扇出引擎<br/>私聊异步持久化消费者"]
+        SFU["sfu-server (:3350)<br/>Node.js + mediasoup<br/>simulcast · 观众选层"]
     end
 
     subgraph Infra["中间件层"]
         NACOS["Nacos<br/>注册中心 + 配置中心"]
-        MYSQL[("MySQL 8<br/>")]
-        REDIS[("Redis<br/>跨节点消息 · 在线状态 · 缓存<br/>IP 黑名单(ip:blacklist:*)")]
-        MQ["RocketMQ<br/>PRIVATE_CHAT / GROUP_CHAT / GROUP_FANOUT"]
+        MYSQL[("MySQL 8<br/>users / private_messages / chatql ...")]
+        REDIS[("Redis<br/>online / unread / user-node<br/>node channel / world cache / IP blacklist")]
+        MQ["RocketMQ<br/>PRIVATE_CHAT_PERSIST<br/>GROUP_CHAT / GROUP_FANOUT"]
     end
 
     Web -->|"HTTPS / WSS"| GW
@@ -168,25 +172,25 @@ flowchart TB
     App -->|"WebRTC 媒体流 (DTLS/SRTP UDP)"| SFU
     GW -->|"/api/auth/**"| AUTH
     GW -->|"/api/**  /wss/**"| BIZ
-    BIZ -->|"房间状态同步 / 信令协调"| SFU
-    AUTH -->|"内部密钥直连"| BIZ
+    BIZ -->|"内部 WebSocket 信令"| SFU
     AUTH --> NACOS
     BIZ --> NACOS
     SFU --> NACOS
     GW --> NACOS
-    GW -.->|"IP 黑名单校验 · hasKey ip:blacklist:{ip} · 命中 → 403"| REDIS
+    GW -.->|"IP 黑名单校验"| REDIS
     BIZ --> MYSQL
     BIZ --> REDIS
     BIZ --> MQ
-    AUTH --> MYSQL
 ```
 
 ### 消息链路(核心亮点)
 
-- **私聊**:WebSocket 直连 `im-business` → 本地转发给在线接收方 → 异步投递 RocketMQ(`PRIVATE_CHAT`)实现**多实例水平扩展**,任意节点持有接收方会话均可代为推送 → 返回 ACK 回执并刷新未读计数。
-- **群聊**:发送 → RocketMQ `GROUP_CHAT`(持久化写入 MySQL)→ RocketMQ `GROUP_FANOUT`(扩散)→ 各节点广播给在线群成员。
+- **私聊**:发送方 WS → Caffeine 好友关系校验 → Snowflake ID + `client_id` → RocketMQ `PRIVATE_CHAT_PERSIST` → 消费者批量 `INSERT IGNORE` → Redis 未读 `INCRBY` → 按 `user → node` 路由 → Redis 节点频道 → 接收方所有在线 session。发送方在 MQ 发送成功即收到 ACK,不等待落库。
+- **群聊**:发送 → RocketMQ `GROUP_CHAT` 异步落库 → `GROUP_FANOUT` 扩散 → `WorldFanoutEngine` 的 `group:{id}` 频道 → 本节点在线群成员;MQ 线程只入队,不直接写 socket。
+- **世界频道**:上行 → `WorldFanoutEngine` 的 `world` 频道本地扇出 + Redis `websocket:cross-node:world_chat` 跨节点广播;历史消息在 Redis List 中保留最近 50 条。
+- **直播 / 临时聊天室**:使用 `live:{roomId}`、`lts:lobby`、`lts:room:{name}` 频道隔离,一条房间消息只投递给订阅该房间的连接。
 - **匿名匹配**:基于 Redis 发布 / 订阅 + 节点身份(`NodeIdentity`)实现跨节点匹配。
-- **实时音视频**:直播的媒体流走 SFU 服务器中转(mediasoup),主播以 **simulcast 三层**推流(480P / 720P / 1080P),观众可手动选择清晰度挡位,由 SFU 按各观众可用带宽选层转发;语音通话为 WebRTC P2P 直连,仅 SDP / ICE 信令经 WebSocket 转发。
+- **实时音视频**:直播媒体流经 `sfu-server` 中转,主播 simulcast 三层推流,观众按带宽选层;语音通话为 WebRTC P2P,仅 SDP / ICE 信令经 WebSocket 转发。
 
 ### WebSocket 端点
 
@@ -202,7 +206,15 @@ flowchart TB
 | `/wss/live-stream` | 视频直播信令 |
 | `/wss/remote-control` | 远程控屏信令 |
 
-所有端点统一经网关 `?token=` 参数认证,握手时由 `AuthHandshakeInterceptor` 校验并注入用户名与客户端 IP。
+所有端点统一经 `?token=` 参数认证,握手时由 `AuthHandshakeInterceptor` 调用 `im-auth` 的 `/api/auth/validate` 自验 JWT,并注入 `username`、`deviceId`、`ip`;若网关透传了 `X-Username`,必须与自验结果一致。业务层不信任外部伪造的 `X-Username`。
+
+### WebSocket 连接治理
+
+- **双认证、fail-closed**:网关 `AuthGlobalFilter` 先校验一次,业务 `AuthHandshakeInterceptor` 再自验一次;无 token、token 无效、认证服务异常一律拒绝握手。
+- **真实连接统计**:`SessionRegistry` 在各端点 `afterConnectionEstablished` / `afterConnectionClosed` 按 `sessionId` 登记 / 注销,不受账号去重影响;直播通道额外维护 `host` / `audience` 角色。
+- **私聊多连接**:同一用户允许多条私聊连接(页面 + 消息弹窗 / 多标签页),投递时发给该用户所有在线 session;只有最后一条连接关闭时才摘除 `user → node` 路由。
+- **WS buffer 可配置**:`ws.max-text-buffer-size` / `ws.max-binary-buffer-size`,默认 1MB。buffer 按 session 预分配,1MB 会显著增加每连接内存;高连接场景建议 64KB / 128KB。
+- **统一扇出引擎**:世界频道 / 群聊 / 直播 / 聊天室共用 `WorldFanoutEngine`,每连接一个有界队列、分片 dispatcher、虚拟线程 worker,慢客户端丢弃 / 关闭,不阻塞广播线程。
 
 ### 服务监控(运维能力)
 
@@ -226,7 +238,7 @@ flowchart TB
 | `im-common` | - | 公共库:统一响应体 `R`、分页结果 `PageResult`、统一异常、自定义日志滚动策略 |
 | `im-gateway` | 8443(HTTPS) | 统一入口:JWT 认证全局过滤器、IP 黑名单过滤(Redis)、Sentinel 限流、HSTS、客户端真实 IP 解析与透传、剥离伪造内部密钥头 |
 | `im-auth` | 8081 | 认证:登录 / 注册 / 邮箱验证码、JWT 签发与校验、内部服务密钥校验 |
-| `im-business` | 8080 | 业务核心:用户 / 好友 / 群组 / 消息 / 朋友圈 / 日程 / 文件 / AI / IP 黑名单管理 / 服务监控 / 后台管理等 REST API,以及全部 WebSocket 信令端点 |
+| `im-business` | 8080 | 业务核心:用户 / 好友 / 群组 / 消息 / 朋友圈 / 日程 / 文件 / AI / IP 黑名单管理 / 服务监控 / 后台管理等 REST API;9 个 WebSocket 端点;`WorldFanoutEngine` 多频道扇出;私聊异步持久化 consumer;Redis 未读计数与 `user → node` 路由 |
 | `sfu-server` | 3350 | 流媒体服务(Node.js + mediasoup):WebRTC SFU 媒体中转、多人房间管理、simulcast 多层转发与观众选层(`set_preferred_layers`)、媒体面 UDP |
 
 > 模块间通过 Nacos 服务发现通信;`im-business` 调用 `im-auth` 签发 Token 时携带 `X-Internal-Secret` 内部密钥,**且网关会主动剥离外部请求伪造的该请求头**,防止越权调用。`sfu-server` 作为独立媒体服务,负责**直播**的媒体流中转(语音通话走 P2P 直连、不经 SFU),信令由 `im-business` 的 WebSocket 端点协调。
@@ -250,6 +262,7 @@ sequenceDiagram
     GW->>A: 转发 /api/auth/validate 校验
     A-->>GW: 校验通过(携带 username)
     GW->>B: 转发请求 + X-Username + X-Real-IP
+    Note over B: WS 端点由 AuthHandshakeInterceptor 再自验 JWT
     Note over C: 剩余有效期 < 10min 时前端主动调用刷新接口
     C->>A: refreshToken 换取新 accessToken
 ```
@@ -257,7 +270,7 @@ sequenceDiagram
 链路要点:
 
 - **双 Token 体系**:accessToken 有效期 30min,refreshToken 有效期 7 天,前端仅在访问令牌剩余有效期不足 10min 时主动调用刷新接口,避免业务请求途中返回 401。
-- **网关统一鉴权**:除白名单路径外,所有业务与 WebSocket 请求一律先经网关回调 `im-auth` 的 `/api/auth/validate` 校验;校验通过后网关向业务服务注入 `X-Username` 与 `X-Real-IP`,业务方不再自行解析 Token,保证"一处发放、处处信任"。
+- **HTTP 与 WS 鉴权分层**:HTTP 请求由网关统一回调 `im-auth` 的 `/api/auth/validate` 校验,通过后向业务注入 `X-Username` 与 `X-Real-IP`;WebSocket 在网关校验之外,业务的 `AuthHandshakeInterceptor` 再自验一次,并校验 `X-Username` 与自验结果一致,防止内网直连或伪造头绕过网关。
 - **内部服务认证**:`im-business` 调用 `im-auth` 内部接口时携带 `X-Internal-Secret` 密钥,网关会主动剥离外部请求伪造的该请求头,防止越权调用。
 - **刷新生效**:前端用 refreshToken 换取新 accessToken 后,后续请求自动携带新令牌;refreshToken 过期则需重新登录。
 
@@ -284,7 +297,49 @@ sequenceDiagram
 - **响应加密**:`EncryptResponseBodyAdvice` 统一对响应体做 AES 加密,前端用本地持有的 AES 密钥解密,防止明文抓包与中间人篡改。
 - **密钥保管**:RSA 私钥仅存于服务端配置(`rsa-key.private-key`),公钥经 `/api/crypto/publicKey` 公开下发;AES 密钥为一次性会话密钥,不落库。
 
-### 5.3 群聊消息链路(异步持久化 + 广播扩散)
+### 5.3 私聊消息链路(异步持久化 + 节点路由)
+
+```mermaid
+sequenceDiagram
+    participant S as 发送方
+    participant WS as im-business 发送节点
+    participant C as Caffeine 好友缓存
+    participant MQ as RocketMQ PRIVATE_CHAT_PERSIST
+    participant P as 持久化 Consumer
+    participant DB as MySQL
+    participant R as Redis
+    participant N as 接收方节点
+    participant B as 接收方 全部session
+
+    S->>WS: type=message receiverId content id
+    WS->>C: 好友关系校验-命中零SQL
+    WS->>WS: Snowflake ID + client_id
+    WS->>MQ: asyncSend-不等待DB
+    MQ-->>WS: SendResult
+    WS-->>S: message_ack
+    MQ->>P: 批量消费-默认100条
+    P->>DB: INSERT IGNORE-批量-client_id幂等
+    P->>R: 未读 INCRBY-total/conv-Lua
+    P->>R: 查询 user 到 node 路由
+    P->>N: 发布到节点频道
+    N->>B: 推送给该用户所有在线 session
+    Note over P,B: 落库后投递,pending recall 跳过,重复消息由 client_id 幂等
+```
+
+链路要点:
+
+- **ACK 不等落库**:WS 线程只做好友校验、Snowflake 生成、MQ 异步发送,发送成功即回 `message_ack`;DB 写入完全移出 WS 热路径。
+- **幂等落库**:`private_messages.id` 为 Snowflake(无自增),`client_id` + `(sender_id, client_id)` 唯一索引配合 `INSERT IGNORE`;MQ 重试 / 客户端重发不会产生重复行。
+- **批量写入**:consumer 默认 100 条一批,配合 `rewriteBatchedStatements=true`,显著减少网络往返;`rewriteBatchedStatements` 应常开,不要只压测时开。
+- **未读计数**:落库成功后用 Lua 同时 `INCRBY` 总未读与会话未读;上线时从 DB 重建,Redis 异常回源 DB。
+- **节点路由**:`im:private:user-node:{username}` 存 `nodeId`,TTL 120s,心跳续期;私聊按接收方所在节点投递到 `im:private:node:{nodeId}`,不在全节点广播。
+- **多连接投递**:同一用户允许多条私聊 WS 连接(页面 + 弹窗 / 多标签页),投递时发给该用户所有在线 session;最后一条连接关闭才摘除节点路由。
+- **撤回补偿**:撤回先按 `id + senderId` 删除;消息还在 MQ 未落库时写入 pending recall,消费者插入后立即删除并跳过投递;撤回事件的 `messageId` 必须字符串化,避免 Snowflake 在 JS 中丢精度。
+- **时间字段**:`sent_time` 以 `yyyy-MM-dd HH:mm:ss` 字符串绑定,避免 JDBC `serverTimezone=UTC` 与 JPA 读取之间的 8 小时偏移;群聊走 JPA save 无此问题。
+- **一键已读**:`POST /api/v1/private-messages/mark-all-read` 批量更新全部未读,并清空 Redis 总未读/会话未读缓存。
+- **已知边界**:私聊主要瓶颈在 MySQL 批量落库 / consumer,不是 WebSocket 发送;具体容量数据见压测报告。
+
+### 5.4 群聊消息链路(异步持久化 + 广播扩散)
 
 ```mermaid
 sequenceDiagram
@@ -315,8 +370,21 @@ sequenceDiagram
 - **幂等兜底**:重复消费由 `clientId + groupId` 唯一索引去重:已存在就复用已有记录再扩散一次,不会插入两条重复消息。
 - **乐观渲染**:前端发送成功后在对话列表乐观插入占位,服务端落地并广播后客户端按 `clientId` 匹配,替换占位为真实 id,保证一致。
 - **离线兜底**:离线用户上线后拉取历史消息(以对话最后一条 id 或时间为锚点),自动补全离线期间未读消息。
+- **频道化扇出**:`GROUP_FANOUT` 由 `GroupChatFanoutConsumer` 投递到 `WorldFanoutEngine` 的 `group:{id}` 频道,只遍历该群连接;worker 异步写 socket,慢客户端丢弃/关闭,不在 MQ 消费线程直接写 socket。
 
-### 5.4 SFU 直播链路
+### 5.5 多频道扇出引擎
+
+世界频道 / 群聊 / 直播 / 临时聊天室共用 `WorldFanoutEngine`:
+
+- **频道隔离**:`world`、`group:{id}`、`live:{roomId}`、`lts:lobby`、`lts:room:{name}`;一条消息只投递给订阅该频道的连接,不会串到其他房间。
+- **每连接有界队列**:`SessionSink` 使用 `ArrayBlockingQueue`(默认 64);满时丢最旧消息,连续丢弃达到 `max-drops-before-close`(默认 500)后异步关闭慢客户端。
+- **分片 + worker**:连接按 `sessionId` 哈希分片(默认 16),每分片一个 dispatcher;固定数量虚拟线程 worker(默认 128)从 `readyQueue` 取 sink,`drainBatch(32)` 后让出,保证公平。
+- **不阻塞上游**:MQ 消费者 / Redis 订阅线程 / WS 广播线程只做非阻塞 `offer`,真正 `sendMessage` 由 fanout worker 执行。
+- **跨节点**:世界频道走 Redis `websocket:cross-node:world_chat`;群聊走 RocketMQ `GROUP_FANOUT` BROADCASTING;直播 / 房间按节点路由。
+- **参数**:`ws.world.outbound-queue-capacity`、`ws.world.max-drops-before-close`、`ws.world.fanout-workers`、`ws.world.fanout-shards`。
+- **容量边界**:高扇出场景需要拆频道、增加 worker/分片和多节点;具体数据见压测报告。
+
+### 5.6 SFU 直播链路
 
 直播采用 **SFU(Selective Forwarding Unit)中继架构**:浏览器与 `im-business` 之间是 WebSocket 信令,媒体流则经 `sfu-server`(mediasoup)中继;`im-business` 与 `sfu-server` 之间通过内部 WebSocket 长连接承载"请求-响应"媒体信令与"事件"推送。
 
@@ -358,7 +426,7 @@ flowchart TB
 - **媒体中继**:主播经 `Producer` 推流到房间 Router,每个观众各自建立 `Consumer` 拉流并独立选层,SFU 只做转发不做混流,支持低延迟多人互动。
 - **生命周期**:房间元数据以 Redis 为权威(主播心跳续期,断线 5s 后可重连);主播结束直播调用 `close_room` 销毁该房间全部媒体链路并删除 Redis 元数据,观众离开调用 `leave_room` 清理其 `transport / producer / consumer`。
 
-### 5.5 语音通话链路
+### 5.7 语音通话链路
 
 语音通话采用 **P2P 架构**:WebSocket 仅负责 SDP / ICE 信令转发,一旦协商完成,媒体流在通话双方之间点对点直连,**服务器不中转任何音视频数据**。
 
@@ -396,7 +464,7 @@ sequenceDiagram
 - **跨节点**:多实例部署下信令经 Redis 发布订阅(channel `voice_chat`)跨节点送达,`sendMessage` 本地直发 + 发布双重投递,任意节点持有对方会话均可路由。
 - **兜底**:被叫离线 / 忙线 / 40 秒未接听分别返回 `user_offline` / `user_busy` / `no_response`,任一方断开连接时服务端自动向对端推送 `end_call` 并清理通话状态。
 
-### 5.6 敏感词过滤(Aho-Corasick 多模式匹配)
+### 5.8 敏感词过滤(Aho-Corasick 多模式匹配)
 
 内容合规采用 **Aho-Corasick 多模式匹配算法(AC 自动机)**,在**后端各文本消息通道统一过滤**
 
@@ -495,13 +563,14 @@ erDiagram
         enum status "PENDING / ACCEPTED / REJECTED"
     }
     private_messages {
-        bigint id PK
+        bigint id PK "Snowflake,无自增"
         bigint sender_id
         bigint receiver_id
         text content
         tinyint is_read
         varchar tp "消息类型"
         datetime sent_time
+        varchar client_id "幂等键"
     }
     ql {
         bigint id PK
@@ -517,6 +586,7 @@ erDiagram
         bigint group_id
         text content
         varchar image_path
+        varchar msg_client_id "幂等键"
         datetime sent_time
     }
     sq {
@@ -617,6 +687,8 @@ erDiagram
     }
 ```
 
+> **私聊表 Phase 2 变更**:`private_messages.id` 改为 Snowflake 生成(去掉 `AUTO_INCREMENT`),新增 `client_id`,唯一索引 `uk_private_sender_client(sender_id, client_id)`;`id` 超过 JS 安全整数范围,序列化时统一转字符串。`sent_time` 以 `yyyy-MM-dd HH:mm:ss` 字符串绑定,避免 `serverTimezone=UTC` 与 JPA 读取之间的 8 小时偏移。迁移脚本见 [`数据库表文件/migration_phase2_private_chat.sql`](数据库表文件/migration_phase2_private_chat.sql)。
+
 ---
 
 ## 七、目录结构
@@ -633,7 +705,7 @@ EIM即时通讯平台/
 ├── im/                        # Java 后端(Spring Cloud Alibaba 微服务)
 │   ├── im-common/             #   公共模块(统一响应、日志)
 │   ├── im-auth/               #   认证服务(:8081,Dockerfile 多阶段构建)
-│   ├── im-business/           #   业务核心(:8080, REST + WebSocket,Dockerfile 多阶段构建)
+│   ├── im-business/           #   业务核心(:8080, REST + WebSocket,扇出引擎,私聊异步持久化)
 │   ├── im-gateway/            #   网关(:8443, Spring Cloud Gateway,Dockerfile 多阶段构建)
 ├── im-frontend/               # Web 前端(Vue 3 + Vite,含 Dockerfile + nginx.conf)
 │   └── src/
@@ -658,7 +730,9 @@ EIM即时通讯平台/
 │   └── build.gradle.kts       #   gradle 编译配置(minSdk 28 / targetSdk 36)
 ├── sfu-server/                #   SFU服务器(:3350，含 Dockerfile)
 ├── 数据库表文件/
-│   └── im.sql                 #   MySQL 建表脚本
+│   ├── im.sql                 #   MySQL 建表脚本
+│   └── migration_phase2_private_chat.sql  #   私聊 Phase 2 迁移(id → Snowflake、client_id)
+├── 压测报告.md     #   单机连接/私聊/世界频道压测报告
 └── nacos配置.md               #   各服务 Nacos 配置参考
 ```
 
@@ -764,7 +838,7 @@ docker compose logs -f
 | MySQL | 8.0 |
 | Redis | 5.X |
 | RocketMQ | 4.x / 5.x(默认 127.0.0.1:9876) |
-| Nacos | 2.x(注册 + 配置中心) |
+| Nacos | 2.x / 3.x(注册 + 配置中心) |
 
 ### 9.2 初始化基础设施
 
@@ -801,11 +875,13 @@ cd ../im
 # 安装公共模块到本地仓库
 mvn clean install -pl im-common -DskipTests
 
-# 分别启动三个服务(按 gateway → auth → business 顺序)
-mvn spring-boot:run -pl im-gateway
+# 分别启动三个服务(建议 auth → business → gateway,网关最后启动可避免首连冷启动)
 mvn spring-boot:run -pl im-auth
 mvn spring-boot:run -pl im-business
+mvn spring-boot:run -pl im-gateway
 ```
+
+> 已有数据库从旧版本升级时,先执行 [`数据库表文件/migration_phase2_private_chat.sql`](数据库表文件/migration_phase2_private_chat.sql);全新部署直接导入 `im.sql` 即可。
 
 验证:
 - SFU 服务:`http://localhost:3350`(mediasoup HTTP API)
@@ -865,9 +941,16 @@ cd app
 | `baidu.ak` | 百度地图 AK(位置共享) |
 | `verify-code.*` | 邮箱验证码:5min 过期、60s 重发间隔、单日上限 10 次 |
 | `spring.mail.*` | 163 SMTP 邮件服务 |
-| `rocketmq.name-server` | RocketMQ 地址,默认 `127.0.0.1:9876` |
-| `spring.data.redis.*` | Redis 地址与连接池 |
-| `spring.datasource.*` | MySQL 连接(HikariCP 连接池) |
+| `rocketmq.name-server` | RocketMQ 地址,默认 `127.0.0.1:9876`;私聊使用 `PRIVATE_CHAT_PERSIST`,群聊使用 `GROUP_CHAT` / `GROUP_FANOUT` |
+| `spring.data.redis.*` | Redis 地址与连接池;未读计数、`user → node` 路由、节点频道、IP 黑名单共用 |
+| `spring.datasource.*` | MySQL 连接(HikariCP 连接池);URL 建议常开 `rewriteBatchedStatements=true` |
+| `ws.world.*` | 扇出参数:`outbound-queue-capacity=64`、`max-drops-before-close=500`、`fanout-workers=128`、`fanout-shards=16` |
+| `contact.cache.*` | 私聊好友关系 Caffeine 缓存:`max-size=200000`、`ttl-seconds=60` |
+| `ws.max-text-buffer-size` / `ws.max-binary-buffer-size` | WS session buffer,默认 1MB;高连接场景建议 64KB / 128KB |
+| `auth.service.url` | `im-auth` 地址,默认 `http://localhost:8081` |
+| `im.sfu.url` | `sfu-server` 内部 WebSocket 地址,默认 `ws://127.0.0.1:3350` |
+
+> **开源提示**:提交公开仓库前,请把 `nacos配置.md`、`.env`、Nacos 实际配置中的真实密钥(数据库密码、JWT / RSA / 内部密钥、邮箱 / AI / 地图 Key)全部替换为占位符;本 README 只保留占位示例,不要提交真实凭据。
 
 ---
 
@@ -876,10 +959,11 @@ cd app
 1. **JWT 双 Token**:短效 accessToken(30min)+ 长效 refreshToken(7d),前端在剩余有效期不足 10min 时主动预刷新。
 2. **接口负载加密**:请求体使用随机 AES 密钥加密,密钥再用 RSA 公钥加密传输,响应体同样 AES 加密返回,防止明文抓包。
 3. **内部密钥防伪造**:网关在转发请求时主动剥离 `X-Internal-Secret` 头,仅允许 `im-auth` 与 `im-business` 服务间直连携带。
-4. **网关统一鉴权**:除白名单路径外,所有 HTTP / WebSocket 请求均经网关调用 `im-auth` 校验 Token。
+4. **网关 + 业务双重鉴权**:网关对 HTTP / WebSocket 请求调用 `im-auth` 校验 Token;业务的 `AuthHandshakeInterceptor` 再自验一次,并校验网关透传的 `X-Username` 与自验结果一致,任何一步失败都拒绝握手(fail-closed)。
 5. **敏感词过滤(后端全链路)**:基于 **Aho-Corasick 多模式匹配算法**构建敏感词过滤器,在**私聊、群聊、世界大厅、匿名匹配、临时聊天室**全部文本消息通道后端统一打码,保证前端可被绕过时仍具备兜底合规能力;前端保留反调试保护,IP 属地展示仅到省区粒度。
 6. **密码安全**:密码使用 BCrypt 散列存储。
 7. **网关 IP 黑名单(Redis 驱动)**:黑名单由管理端在 `im-business` 维护,MySQL 持久化 + Redis 缓存(`ip:blacklist:{ip}`,键无 TTL);`im-gateway` 全局过滤器在认证之前对每个请求解析真实 IP,命中缓存键即返回 403。业务启动时按批(200 条)将库中 IP 灌入 Redis(已有键跳过),增删走接口即时写/删缓存、无需重启;网关兜底 fail-open,Redis 异常时放行保证可用性。
+8. **WS 连接标识**:握手阶段记录 `username`、`deviceId`(`did`)、客户端真实 IP;业务侧按 `sessionId` 登记每条真实连接,支持同一账号多连接识别与后续顶号治理。
 
 ---
 
@@ -889,8 +973,13 @@ cd app
 | --- | --- |
 | 前端 401 | 确认 `im-auth` 已启动且 JWT 密钥与业务服务一致;检查 Token 是否过期 |
 | WebSocket 连不上 | 确认 `im-business` 已启动、网关 `wss` 路由与 `vite.config.js` 中 `VITE_WSS_TARGET` 一致 |
-| 消息无法跨端送达 | 确认 RocketMQ NameServer 可达,且 3 个 Topic(`PRIVATE_CHAT` / `GROUP_CHAT` / `GROUP_FANOUT`)消费者组正常 |
+| 消息无法跨端送达 | 确认 RocketMQ NameServer 可达,且 `PRIVATE_CHAT_PERSIST` / `GROUP_CHAT` / `GROUP_FANOUT` 的消费者组正常 |
 | 启动即退出 | 检查 Nacos 配置是否齐全、MySQL / Redis / RocketMQ 是否就绪(`RocketMQStartupChecker` 会做启动检查) |
 | 上传文件失败 | 检查 `file.upload-dir` 目录权限与 `spring.servlet.multipart.max-file-size` |
+| 私聊时间整体偏移 8 小时 | 检查 JDBC URL 的 `serverTimezone`;`sent_time` 已按字符串绑定,若仍偏移,确认是否走了旧的 `Timestamp` 写入路径 |
+| 撤回后对方仍能看到原消息 | 确认撤回事件 `messageId` 已字符串化(Snowflake 防 JS 丢精度),且前端维护了 `recalledMessageIds`;未落库的撤回要写 pending recall |
+| 未读红点清不掉 | 确认调用了 `POST /api/v1/private-messages/mark-all-read`,并检查 Redis `im:unread:*` 是否已清理 |
+| 高连接数下 OOM | 把 `ws.max-text-buffer-size` / `ws.max-binary-buffer-size` 从 1MB 降到 64KB / 128KB,并确认堆大小 |
+| 世界频道消息延迟高/丢失 | 检查 `ws.world.fanout-workers` / `fanout-shards` / 队列丢弃日志;大频道需要拆房间或多节点 |
 
 ---
