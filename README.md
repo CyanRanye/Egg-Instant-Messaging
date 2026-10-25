@@ -2,7 +2,7 @@
 
 > 一个基于 **Spring Cloud Alibaba 微服务 + Vue 3 + Electron + Android** 的即时通讯(IM)平台,支持文字/图片/语音消息、群聊、语音通话、直播、屏幕录制、远程控制、AI 对话等多种社交与协作能力,并提供 Windows 桌面端安装包与 Android 手机端 App
 
-- **后端**:Java 23 / Spring Boot 4.0.6 / Spring Cloud 2025.1.2 / Spring Cloud Alibaba 2025.1.0.0
+- **后端**:Java 25 / Spring Boot 4.0.6 / Spring Cloud 2025.1.2 / Spring Cloud Alibaba 2025.1.0.0
 - **前端**:Vue 3.5 / Vite 8 / Pinia
 - **桌面端**:Electron 34 / electron-builder(NSIS 安装包)
 - **移动端**:Android(Kotlin + Compose `Material3`)
@@ -89,7 +89,7 @@
 | 分类 | 技术 |
 | --- | --- |
 | 基础框架 | Spring Boot 4.0.6、Spring Cloud 2025.1.2、Spring Cloud Alibaba 2025.1.0.0 |
-| 运行环境 | JDK 23(开启**虚拟线程**) |
+| 运行环境 | JDK 25(开启**虚拟线程**) |
 | 微服务组件 | Nacos(注册 / 配置中心)、Spring Cloud Gateway(响应式网关)、Sentinel(限流) |
 | 消息中间件 | RocketMQ(私聊跨节点、群聊持久化与扩散) |
 | 缓存 / 订阅 | Redis(跨节点消息、在线状态、IP 黑名单缓存) |
@@ -758,7 +758,7 @@ docker compose logs -f
 
 | 组件 | 版本 |
 | --- | --- |
-| JDK | 23 |
+| JDK | 25 |
 | Maven | 3.9+ |
 | Node.js | 24.12+ |
 | MySQL | 8.0 |
