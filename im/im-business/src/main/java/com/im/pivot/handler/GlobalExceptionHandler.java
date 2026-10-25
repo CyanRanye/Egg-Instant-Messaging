@@ -5,6 +5,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 /**
  * 全局异常处理类
@@ -63,6 +64,16 @@ public class GlobalExceptionHandler {
     public R<String> handleAccountLockedException(AccountLockedException e, HttpServletRequest request) {
         log.warn("[账号锁定] {} - URI: {}", e.getMessage(), request.getRequestURI());
         return R.forbidden(e.getMessage());
+    }
+
+    /**
+     * 请求参数类型不匹配（如 contactId=null / 非数字），返回 400 而不是落入未知异常
+     */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public R<String> handleTypeMismatch(MethodArgumentTypeMismatchException e, HttpServletRequest request) {
+        log.warn("[参数类型错误] URI: {}, 参数: {}, 值: {}",
+                request.getRequestURI(), e.getName(), e.getValue());
+        return R.badRequest("参数 " + e.getName() + " 格式不正确");
     }
 
     /**

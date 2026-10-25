@@ -86,7 +86,9 @@ public class WebSocketConfig implements WebSocketConfigurer {
         ServletServerContainerFactoryBean container = new ServletServerContainerFactoryBean();
         container.setMaxTextMessageBufferSize(1024 * 1024);
         container.setMaxBinaryMessageBufferSize(1024 * 1024);
-        container.setMaxSessionIdleTimeout(600 * 600 * 1000L);
+        // 原值 600 * 600 * 1000ms 实际约 100 小时，半开连接会长期占用资源。
+        // 改为 2 小时无任何 WS 帧即关闭；世界频道客户端断线后会自动重连。
+        container.setMaxSessionIdleTimeout(2 * 60 * 60 * 1000L);
         container.setAsyncSendTimeout(10000L);
         return container;
     }

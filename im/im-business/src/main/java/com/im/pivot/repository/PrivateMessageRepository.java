@@ -108,6 +108,23 @@ public interface PrivateMessageRepository extends JpaRepository<PrivateMessage, 
     @Query("UPDATE PrivateMessage m SET m.isRead = true WHERE m.id IN :ids")
     int markAsReadByIds(@Param("ids") List<Long> ids);
 
+    // 单条已读：只更新属于当前接收方的消息，避免先 SELECT 再 save
+    @Transactional
+    @Modifying
+    @Query("UPDATE PrivateMessage m SET m.isRead = true WHERE m.id = :id AND m.receiverId = :receiverId")
+    int markAsReadByIdAndReceiver(@Param("id") Long id, @Param("receiverId") Long receiverId);
+
+    // 一键已读：把当前接收方的所有未读消息一次性标记为已读
+    @Transactional
+    @Modifying
+    @Query("UPDATE PrivateMessage m SET m.isRead = true WHERE m.receiverId = :receiverId AND m.isRead = false")
+    int markAllAsReadByReceiverId(@Param("receiverId") Long receiverId);
+
+    // 某会话未读数（Redis 缓存 miss 时回源）已在上方定义
+
+    // 上线补发：最多 200 条，避免一次加载全部未读
+    List<PrivateMessage> findTop200ByReceiverIdAndIsReadFalseOrderBySentTimeAsc(Long receiverId);
+
     @Transactional
     @Modifying
     @Query("DELETE FROM PrivateMessage m WHERE m.id = :id AND m.senderId = :senderId")

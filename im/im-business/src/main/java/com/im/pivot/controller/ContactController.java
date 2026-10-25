@@ -8,6 +8,7 @@ import com.im.pivot.entity.UserContact;
 import com.im.pivot.repository.FriendRequestRepository;
 import com.im.pivot.repository.UserContactRepository;
 import com.im.pivot.repository.UserRepository;
+import com.im.pivot.service.ContactRelationCache;
 import com.im.pivot.service.OnlineUserService;
 import com.im.pivot.service.UserService;
 import lombok.Getter;
@@ -36,6 +37,7 @@ public class ContactController {
     private final OnlineUserService onlineUserService;
     private final UserContactRepository userContactRepository;
     private final UserService userService;
+    private final ContactRelationCache contactRelationCache;
 
     // 搜索默认每页条数 / 最大每页条数
     private static final int DEFAULT_PAGE_SIZE = 20;
@@ -224,6 +226,8 @@ public class ContactController {
                 contact2.setContactUsername(friendRequest.getFromUser());
                 userContactRepository.save(contact2);
 
+                contactRelationCache.invalidate(friendRequest.getFromUser(), friendRequest.getToUser());
+
                 friendRequestRepository.delete(friendRequest);
                 return R.ok(Collections.singletonMap("message", escapeHtml("好友请求已接受")));
             } else {
@@ -254,6 +258,7 @@ public class ContactController {
         try {
             userContactRepository.deleteByUsernameAndContactUsername(username, targetUsername);
             userContactRepository.deleteByUsernameAndContactUsername(targetUsername, username);
+            contactRelationCache.invalidate(username, targetUsername);
             return R.ok(escapeHtml("联系人删除成功"));
         } catch (Exception e) {
             return R.error("删除联系人失败: " + e.getMessage());
@@ -327,6 +332,7 @@ public class ContactController {
             // 1. 删除双向好友关系
             userContactRepository.deleteByUsernameAndContactUsername(currentUser, targetUsername);
             userContactRepository.deleteByUsernameAndContactUsername(targetUsername, currentUser);
+            contactRelationCache.invalidate(currentUser, targetUsername);
 
             // 2. 添加到黑名单
             User currentUserEntity = currentUserOpt.get();

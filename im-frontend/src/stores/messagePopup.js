@@ -230,9 +230,21 @@ export const useMessagePopupStore = defineStore('messagePopup', () => {
   }
 
   async function initPopupWebSocket() {
+    // 私聊页打开期间不建弹窗连接，避免两条私聊 WS 互相顶掉
+    if (popupSuspended.value) {
+      return
+    }
+    // 已连接或正在连接时不要重建：对 CONNECTING 的 socket 直接 close，
+    // 浏览器会报 "WebSocket is closed before the connection is established"
+    if (popupWs && (popupWs.readyState === WebSocket.OPEN || popupWs.readyState === WebSocket.CONNECTING)) {
+      return
+    }
     if (popupWs) {
-      popupWs.close(1000)
+      const old = popupWs
       popupWs = null
+      old.onclose = null
+      old.onerror = null
+      try { old.close(1000) } catch (e) { /* ignore */ }
     }
 
     // 内存无 token 时先尝试静默续期，而不是直接 return 放弃。
@@ -251,11 +263,17 @@ export const useMessagePopupStore = defineStore('messagePopup', () => {
       return
     }
 
+    // 等待 token 续期期间可能已进入私聊页并 suspend，避免此时又建一条连接
+    if (popupSuspended.value) {
+      return
+    }
+
     const publicIp = getCachedPublicIp()
     const wsUrl = `${wsBaseUrl()}/wss/private-chat?token=${token}${publicIp ? '&cip=' + publicIp : ''}`
-    popupWs = new WebSocket(wsUrl)
+    const ws = new WebSocket(wsUrl)
+    popupWs = ws
 
-    popupWs.onmessage = async (event) => {
+    ws.onmessage = async (event) => {
       try {
         const message = JSON.parse(event.data)
         if (message.type !== 'message') return
@@ -293,7 +311,10 @@ export const useMessagePopupStore = defineStore('messagePopup', () => {
       }
     }
 
-    popupWs.onclose = (event) => {
+    ws.onclose = (event) => {
+      // 只处理当前连接；旧连接晚到的 close 不应再触发重连
+      if (popupWs !== ws) return
+      popupWs = null
       if (popupSuspended.value) return
       if (event.code !== 1000 && popupWsReconnectAttempts < POPUP_WS_MAX_RECONNECT) {
         const delay = POPUP_WS_RECONNECT_DELAY * Math.pow(2, popupWsReconnectAttempts)
@@ -304,15 +325,19 @@ export const useMessagePopupStore = defineStore('messagePopup', () => {
       }
     }
 
-    popupWs.onerror = () => {
+    ws.onerror = () => {
+      if (popupWs !== ws) return
       console.error('弹窗消息连接失败，正在重试...')
     }
   }
 
   function closePopupWebSocket() {
     if (popupWs) {
-      popupWs.close(1000)
+      const ws = popupWs
       popupWs = null
+      ws.onclose = null
+      ws.onerror = null
+      try { ws.close(1000) } catch (e) { /* ignore */ }
     }
   }
 

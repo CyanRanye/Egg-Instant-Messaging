@@ -337,8 +337,13 @@ export function installLifecycleBridge() {
 
     // ---- 2. visibilitychange 兜底 ----
     // 同一个 handler 兼容 document 与把 document 传到 window 上的两种接线方式
+    let lastVisibilityState = document.visibilityState
     const handleVisibility = () => {
         const state = document.visibilityState
+        // document 和 window 各注册了一次，同一事件会触发两次；
+        // 用状态去重，避免前台回调（心跳、弹窗 WS 重连）被执行两遍
+        if (state === lastVisibilityState) return
+        lastVisibilityState = state
         if (state === 'visible') {
             emitForeground('visibility')
         } else {

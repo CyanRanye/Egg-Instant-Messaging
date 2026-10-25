@@ -28,6 +28,7 @@ public class OnlineUserService {
     private static final long KICK_TTL_SECONDS = 30;
     private final RedisTemplate<String, Object> redisTemplate;
     private final EimTokenService eimTokenService;
+    private final UserNodeRegistry userNodeRegistry;
 
     /**
      * 用户上线（登录时调用）
@@ -72,6 +73,8 @@ public class OnlineUserService {
             // 确保仍在在线集合中（防止因某些异常被移除）
             redisTemplate.opsForSet().add(ONLINE_USERS_SET, username);
         }
+        // 同步续期私聊路由表的节点 TTL
+        userNodeRegistry.refresh(username);
     }
 
     /**

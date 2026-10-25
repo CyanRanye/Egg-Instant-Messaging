@@ -722,7 +722,8 @@ function doRecall() {
 /* ============================ 已读回执 ============================ */
 /** 把「对方发给我的」这一会话消息全部标记已读（与 Web 端一致的后端接口） */
 async function markAllAsRead(contactId) {
-  if (!contactId) return
+  // 兼容 null/undefined 以及字符串 "null"/"undefined"
+  if (!contactId || contactId === 'null' || contactId === 'undefined') return
   try {
     await api.post(`/v1/private-messages/mark-all-as-read?contactId=${contactId}`, {})
   } catch (e) {

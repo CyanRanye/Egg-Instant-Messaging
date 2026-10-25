@@ -13,6 +13,9 @@ public final class RocketMQConfig {
     /** 私聊消息 Topic：包含私聊消息、撤回、正在输入等 */
     public static final String PRIVATE_CHAT_TOPIC = "PRIVATE_CHAT";
 
+    /** 私聊消息异步持久化 Topic（Phase 2） */
+    public static final String PRIVATE_CHAT_PERSIST_TOPIC = "PRIVATE_CHAT_PERSIST";
+
     /** 群聊消息持久化 Topic：仅用于将群聊消息写入数据库 */
     public static final String GROUP_CHAT_TOPIC = "GROUP_CHAT";
 
@@ -42,6 +45,9 @@ public final class RocketMQConfig {
 
     /** 私聊消息消费者组 */
     public static final String PRIVATE_CHAT_CONSUMER_GROUP = "private-chat-consumer";
+
+    /** 私聊异步持久化消费者组（Phase 2） */
+    public static final String PRIVATE_CHAT_PERSIST_CONSUMER_GROUP = "private-chat-persist-consumer";
 
     /** 群聊消息持久化消费者组 */
     public static final String GROUP_MSG_CONSUMER_GROUP = "group-msg-consumer";

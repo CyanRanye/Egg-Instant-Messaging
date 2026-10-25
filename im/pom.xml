@@ -18,7 +18,7 @@
     <description>EIM即时通讯平台 - 父工程</description>
 
     <properties>
-        <java.version>23</java.version>
+        <java.version>25</java.version>
         <spring-cloud.version>2025.1.2</spring-cloud.version>
         <spring-cloud-alibaba.version>2025.1.0.0</spring-cloud-alibaba.version>
     </properties>

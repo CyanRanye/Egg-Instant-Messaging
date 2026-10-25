@@ -269,4 +269,22 @@ rsa-key:
 im:
   sfu:
     url: ws://127.0.0.1:3350
+# WebSocket 扇出参数(世界频道/群聊/直播/临时聊天室共用)
+ws:
+  world:
+    # 每个连接的有界发送队列容量,满了丢最旧消息
+    outbound-queue-capacity: 64
+    # 连续丢弃达到该值后关闭慢客户端
+    max-drops-before-close: 500
+    # 扇出 worker 数量(虚拟线程)
+    fanout-workers: 128
+    # 连接分片数,把遍历连接入队的开销拆到多个线程
+    fanout-shards: 16
+# 私聊好友关系本地缓存(每条私聊消息热路径)
+contact:
+  cache:
+    # 最多缓存多少条好友关系
+    max-size: 200000
+    # 好友关系缓存 TTL(秒),好友变更时会主动失效
+    ttl-seconds: 60
 ```

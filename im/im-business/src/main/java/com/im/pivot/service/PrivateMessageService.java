@@ -2,6 +2,8 @@ package com.im.pivot.service;
 
 import com.im.pivot.entity.PrivateMessage;
 import com.im.pivot.repository.PrivateMessageRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,14 +16,14 @@ import org.springframework.transaction.annotation.Transactional;
 public class PrivateMessageService {
     private final PrivateMessageRepository messageRepository;
 
+    @PersistenceContext
+    private EntityManager entityManager;
+
     @Transactional
     public PrivateMessage saveMessage(PrivateMessage message) {
-        return messageRepository.save(message);
-    }
-
-    @Transactional(readOnly = true)
-    public long countUnreadMessages(Long receiverId) {
-        return messageRepository.countByReceiverIdAndIsReadFalse(receiverId);
+        // Phase 2: 主键由 Snowflake 预生成，使用 persist 避免 merge 先 SELECT
+        entityManager.persist(message);
+        return message;
     }
 
     @Transactional

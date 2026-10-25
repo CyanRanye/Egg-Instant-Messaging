@@ -5,6 +5,14 @@
         <div class="pc-sidebar-header">
           <h2>消息</h2>
           <div class="pc-header-actions">
+            <button
+              v-if="hasAnyUnread"
+              class="pc-icon-btn"
+              @click="markAllConversationsAsRead"
+              title="一键已读"
+            >
+              <i class="fas fa-check-double"></i>
+            </button>
             <button class="pc-icon-btn" :class="{ active: soundEnabled }" @click="toggleSoundPanel" title="消息通知">
               <i :class="soundEnabled ? 'fas fa-volume-up' : 'fas fa-volume-mute'"></i>
             </button>
@@ -382,6 +390,9 @@ function stopVoiceRecognition() {
 
 const avatarCache = reactive({})
 const unreadCounts = reactive({})
+const hasAnyUnread = computed(() => Object.values(unreadCounts).some(count => count > 0))
+/** 已撤回消息 ID 集合：撤回事件可能先于原消息到达，用于屏蔽后到的原消息 */
+const recalledMessageIds = new Set()
 
 const chatTargetUser = inject('chatTargetUser', null)
 
@@ -763,8 +774,18 @@ function initWebSocket() {
       }
 
       switch (message.type) {
-        case 'message':
-          if (message.receiver === currentUser || message.sender === currentContact.value) {
+        case 'message': {
+          // 撤回事件可能先于原消息到达：命中撤回集合的消息不再上屏、不更新预览、不弹窗
+          if (isMessageRecalled(message.id)) {
+            updateUnreadBadges()
+            break
+          }
+
+          const isCurrentConversation =
+            (message.sender === currentContact.value && message.receiver === currentUser) ||
+            (message.sender === currentUser && message.receiver === currentContact.value)
+
+          if (isCurrentConversation) {
             addMessageToView(
               message.sender,
               message.content,
@@ -778,11 +799,7 @@ function initWebSocket() {
             if (message.sender !== currentUser) {
               playMessageSound()
               updateContactLastMessage(message.sender, message.content, message.time)
-              if (message.sender === currentContact.value) {
-                api.post(`/v1/private-messages/mark-all-as-read?contactId=${currentContactId.value}`, {})
-              } else {
-                triggerMessagePopup(message)
-              }
+              markAllAsRead(currentContactId.value)
             }
           } else if (message.receiver === currentUser) {
             updateContactLastMessage(message.sender, message.content, message.time)
@@ -791,6 +808,7 @@ function initWebSocket() {
           }
           updateUnreadBadges()
           break
+        }
         case 'unread_count':
           updateUnreadBadges()
           break
@@ -804,7 +822,9 @@ function initWebSocket() {
         case 'typing_end':
           isTyping.value = false
           break
-        case 'recall':
+        case 'recall': {
+          // 先记住撤回 ID，后续即使原消息晚到也不会再显示
+          rememberRecalledMessage(message.messageId)
           updateUnreadBadges()
           if (currentContact.value && (message.sender === currentContact.value || message.sender === currentUser)) {
             const idx = messages.value.findIndex(m => String(m.id) === String(message.messageId))
@@ -815,6 +835,7 @@ function initWebSocket() {
             }
           }
           break
+        }
         case 'status_update':
           if (message.username === currentContact.value) {
             currentContactOnline.value = message.online
@@ -1102,6 +1123,13 @@ async function selectContact(contact) {
     } catch (e) { /* ignore */ }
   }
 
+  // 拿不到有效 id 时不继续加载，避免把 null 拼进 contactId 参数
+  if (!isValidContactId(currentContactId.value)) {
+    messages.value = []
+    showError('无法获取联系人信息，请刷新后重试')
+    return
+  }
+
   messages.value = []
   hasMoreHistory = true
   isLoading.value = false
@@ -1122,7 +1150,25 @@ async function selectContact(contact) {
   })
 }
 
+/** contactId 合法值校验：挡住 null/undefined/空串以及字符串 "null"/"undefined" */
+function isValidContactId(contactId) {
+  if (contactId === null || contactId === undefined) return false
+  const normalized = String(contactId).trim()
+  if (!normalized || normalized === 'null' || normalized === 'undefined') return false
+  return !Number.isNaN(Number(normalized))
+}
+
+/** 标记与联系人的消息全部已读；contactId 无效时直接跳过，避免后端类型转换报错 */
+function markAllAsRead(contactId) {
+  if (!isValidContactId(contactId)) return
+  api.post(`/v1/private-messages/mark-all-as-read?contactId=${contactId}`, {})
+}
+
 async function loadChatHistory(contact) {
+  if (!isValidContactId(contact)) {
+    isLoading.value = false
+    return
+  }
   isLoading.value = true
   try {
     const response = await api.get(`/v1/private-messages/history?contactId=${contact}&page=0&size=${PAGE_SIZE}`)
@@ -1137,6 +1183,7 @@ async function loadChatHistory(contact) {
     })
 
     sorted.forEach(msg => {
+      if (isMessageRecalled(msg.id)) return
       addMessageToView(
         sanitize(msg.sender),
         msg.content || '',
@@ -1153,7 +1200,7 @@ async function loadChatHistory(contact) {
       oldestMessageTime = new Date(msgs[msgs.length - 1].sentTime).toISOString()
       lastDisplayedMessageId = msgs[msgs.length - 1].id
       hasMoreHistory = data.hasNext || msgs.length === PAGE_SIZE
-      api.post(`/v1/private-messages/mark-all-as-read?contactId=${contact}`, {})
+      markAllAsRead(contact)
     } else {
       hasMoreHistory = false
     }
@@ -1166,7 +1213,8 @@ async function loadChatHistory(contact) {
 }
 
 async function loadOlderMessages() {
-  if (!currentContact.value || !oldestMessageTime || isLoadingMore.value || !hasMoreHistory) return
+  if (!currentContact.value || !isValidContactId(currentContactId.value)
+      || !oldestMessageTime || isLoadingMore.value || !hasMoreHistory) return
   isLoadingMore.value = true
 
   const container = chatMessagesRef.value
@@ -1189,6 +1237,7 @@ async function loadOlderMessages() {
       })
       for (let i = sorted.length - 1; i >= 0; i--) {
         const msg = sorted[i]
+        if (isMessageRecalled(msg.id)) continue
         addMessageToView(
           sanitize(msg.sender),
           msg.content || '',
@@ -1221,7 +1270,8 @@ async function loadOlderMessages() {
 }
 
 async function loadNewerMessages() {
-  if (!currentContact.value || !newestMessageTime || isLoading.value) return
+  if (!currentContact.value || !isValidContactId(currentContactId.value)
+      || !newestMessageTime || isLoading.value) return
   isLoading.value = true
   try {
     const afterTime = encodeURIComponent(toLocalDateTimeString(new Date(newestMessageTime)))
@@ -1236,6 +1286,7 @@ async function loadNewerMessages() {
         return (a.id || 0) - (b.id || 0)
       })
       sorted.forEach(msg => {
+        if (isMessageRecalled(msg.id)) return
         addMessageToView(
           sanitize(msg.sender),
           msg.content || '',
@@ -1248,7 +1299,7 @@ async function loadNewerMessages() {
       })
       const lastMsg = sorted[sorted.length - 1]
       newestMessageTime = new Date(lastMsg.sentTime).toISOString()
-      api.post(`/v1/private-messages/mark-all-as-read?contactId=${currentContactId.value}`, {})
+      markAllAsRead(currentContactId.value)
     }
   } catch (error) {
     console.error('加载新消息失败:', error)
@@ -1272,17 +1323,48 @@ function handleScroll() {
   }
 }
 
+function isMessageRecalled(id) {
+  return id !== null && id !== undefined && recalledMessageIds.has(String(id))
+}
+
+function rememberRecalledMessage(id) {
+  if (id === null || id === undefined) return
+  recalledMessageIds.add(String(id))
+  // 只保留最近 500 条，避免页面长期打开时无限增长
+  if (recalledMessageIds.size > 500) {
+    recalledMessageIds.delete(recalledMessageIds.values().next().value)
+  }
+}
+
 async function updateUnreadBadges() {
   try {
     const response = await api.get('/v1/private-messages/unread-counts')
     if (response.ok) {
       const counts = await response.json()
+      // 先清零，避免服务端已清空但本地残留旧 key
+      Object.keys(unreadCounts).forEach(contact => { unreadCounts[contact] = 0 })
       Object.entries(counts).forEach(([contact, count]) => {
         unreadCounts[contact] = count
       })
     }
   } catch (error) {
     console.error('获取未读消息计数失败:', error)
+  }
+}
+
+/** 一键已读：清空服务端所有未读，并同步本地气泡与当前会话的已读状态 */
+async function markAllConversationsAsRead() {
+  try {
+    const response = await api.post('/v1/private-messages/mark-all-read', {})
+    if (!response.ok) throw new Error('一键已读失败')
+    Object.keys(unreadCounts).forEach(contact => { unreadCounts[contact] = 0 })
+    messages.value.forEach(msg => {
+      if (msg.type === 'received') msg.isRead = true
+    })
+    updateUnreadBadges()
+  } catch (error) {
+    console.error('一键已读失败:', error)
+    showError('一键已读失败，请稍后重试')
   }
 }
 
@@ -1296,7 +1378,12 @@ function updateContactStatus(username, online) {
 const RECALL_TIME_LIMIT = 2 * 60 * 1000
 
 function canRecall(msg) {
-  return msg.type === 'sent' && !msg.recalled && msg.timestamp && (Date.now() - msg.timestamp <= RECALL_TIME_LIMIT)
+  // 必须已经拿到服务端 Snowflake ID（19 位）；本地临时 ID 是 13 位毫秒时间戳。
+  // 否则撤回的是临时 ID，服务端删不到真正的消息。
+  const idText = String(msg.id || '')
+  const hasServerId = idText.length >= 16 && !Number.isNaN(Number(idText))
+  return msg.type === 'sent' && !msg.recalled && hasServerId
+    && msg.timestamp && (Date.now() - msg.timestamp <= RECALL_TIME_LIMIT)
 }
 
 async function recallMessage(msg) {
@@ -1348,6 +1435,9 @@ onMounted(async () => {
   fetchUserAvatar(currentUser)
   loadSoundSettings()
   await loadContacts()
+  // 进入私聊页时关闭弹窗长连接，避免同一账号同时存在两条私聊 WS：
+  // 服务端按 username 投递，后连的弹窗连接会把页面连接挤掉
+  popupStore.suspendPopupWebSocket()
   initWebSocket()
   document.addEventListener('click', closeSoundPanel)
   popupStore.inPrivateChat = true

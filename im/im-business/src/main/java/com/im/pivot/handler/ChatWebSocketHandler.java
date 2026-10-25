@@ -1,6 +1,7 @@
 package com.im.pivot.handler;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.im.pivot.fanout.WorldFanoutEngine;
 import com.im.pivot.service.IpRegionService;
 import com.im.pivot.service.OnlineUserService;
 import com.im.pivot.monitor.WsChannelMonitor;
@@ -17,14 +18,13 @@ import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 import org.apache.commons.text.StringEscapeUtils;
 import org.springframework.data.redis.core.RedisTemplate;
-import java.io.IOException;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.List;
@@ -38,20 +38,33 @@ import java.util.concurrent.TimeUnit;
 @Component
 @RequiredArgsConstructor
 public class ChatWebSocketHandler extends TextWebSocketHandler implements WsChannelMonitor {
-    private static final ConcurrentHashMap<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
     private static final String WORLD_CHAT_KEY = "world:chat:messages";
+    private static final int WORLD_HISTORY_LIMIT = 50;
+
+    /**
+     * 写入历史消息并裁剪到最近 50 条、刷新 2 分钟 TTL，一次 Lua 调用完成，避免每条消息 3 次 Redis RTT。
+     */
+    private static final DefaultRedisScript<Long> CACHE_MESSAGE_SCRIPT = new DefaultRedisScript<>("""
+            redis.call('RPUSH', KEYS[1], ARGV[1])
+            redis.call('LTRIM', KEYS[1], -50, -1)
+            redis.call('EXPIRE', KEYS[1], 120)
+            return 1
+            """, Long.class);
+
     private final RedisTemplate<String, Object> redisTemplate;
     private final OnlineUserService onlineUserService;
     private final RedisMessagePublisher redisMessagePublisher;
     private final RedisMessageSubscriber redisMessageSubscriber;
     private final SensitiveWordService sensitiveWordService;
     private final IpRegionService ipRegionService;
+    private final WorldFanoutEngine fanoutEngine;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm:ss");
 
     /**
      * 连接建立后的非实时通知线程池（历史消息补发）。
-     * 与用户聊天消息发送（handleTextMessage，保持同步以保证实时性）完全隔离。
+     * 用户聊天消息本身只做非阻塞入队，由 WorldFanoutEngine 的 worker 发送；
+     * 历史消息补发仍需读 Redis，放在独立线程池，避免阻塞握手。
      * 有界队列 + 丢弃策略：高并发建连风暴时优先保证握手不被阻塞。
      */
     private static final ExecutorService JOIN_NOTIFY_EXECUTOR = new ThreadPoolExecutor(
@@ -68,19 +81,9 @@ public class ChatWebSocketHandler extends TextWebSocketHandler implements WsChan
     public void registerCrossNodeHandler() {
         redisMessageSubscriber.registerHandler("world_chat", (msg, raw) -> {
             String payload = msg.getMessagePayload();
-            if (payload == null) return;
-            TextMessage textMessage = new TextMessage(payload);
-            sessions.values().parallelStream().forEach(session -> {
-                if (session.isOpen()) {
-                    synchronized (session) {
-                        try {
-                            session.sendMessage(textMessage);
-                        } catch (IOException e) {
-                            try { session.close(); } catch (IOException ignored) {}
-                        }
-                    }
-                }
-            });
+            if (payload == null || payload.isBlank()) return;
+            // 只在订阅线程做入队，不在 Redis 线程里扫连接、写 socket
+            fanoutEngine.broadcast(payload);
         });
     }
 
@@ -98,7 +101,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler implements WsChan
             return;
         }
 
-        sessions.put(username, session);
+        fanoutEngine.register(session);
         // 刷新Redis心跳确保在线状态（核心在线逻辑，必须同步执行，不能丢弃）
         onlineUserService.refreshHeartbeat(username);
 
@@ -138,10 +141,8 @@ public class ChatWebSocketHandler extends TextWebSocketHandler implements WsChan
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws Exception {
         SessionRegistry.get().unregister(channel(), session);
-        String username = getUsernameFromSession(session);
-        // 按引用移除：同一账号可能在新设备上建立了新连接（顶号），
-        // 旧连接关闭时不能误删新设备已注册的 session
-        sessions.remove(username, session);
+        // 按 sessionId 移除，支持同一账号多端同时在线，互不覆盖
+        fanoutEngine.unregister(session.getId());
         // 不从Redis移除在线状态，依赖TTL自动过期
         // 前端心跳继续维持TTL，用户仍在其他页面保持在线
     }
@@ -164,48 +165,37 @@ public class ChatWebSocketHandler extends TextWebSocketHandler implements WsChan
 
     // 统一的广播方法
     private void broadcastMessage(String message, boolean isUserMessage) {
-        TextMessage textMessage = new TextMessage(message);
-        sessions.values().parallelStream().forEach(session -> {
-            try {
-                if (session.isOpen()) {
-                    synchronized (session) {
-                        session.sendMessage(textMessage);
-                    }
-                }
-            } catch (IOException e) {
-                try {
-                    session.close(CloseStatus.SERVER_ERROR);
-                } catch (IOException ex) {}
-            }
-        });
+        // 广播线程只做非阻塞入队，真正的 socket 写由 fanout worker 完成
+        fanoutEngine.broadcast(message);
 
-        // 发布到Redis，其他节点会收到并广播给它们的本地用户
+        // 跨节点发布异步化，Redis 抖动/故障不影响本节点已完成的广播
+        redisMessagePublisher.publishBroadcastAsync("world_chat", message);
+
         if (isUserMessage) {
-            redisMessagePublisher.publishBroadcast("world_chat", message);
             cacheMessage(message);
-        } else {
-            redisMessagePublisher.publishBroadcast("world_chat", message);
         }
     }
 
-    // 发送最近的历史消息
-    private void sendRecentMessages(WebSocketSession session) throws IOException {
-        List<Object> recentMessages = redisTemplate.opsForList().range(WORLD_CHAT_KEY, 0, 49);
+    // 发送最近的历史消息（走同一个有界发送队列，避免握手线程/直接写 socket）
+    private void sendRecentMessages(WebSocketSession session) {
+        List<Object> recentMessages = redisTemplate.opsForList()
+                .range(WORLD_CHAT_KEY, 0, WORLD_HISTORY_LIMIT - 1);
         if (recentMessages != null) {
             for (Object msg : recentMessages) {
-                if (msg != null && session.isOpen()) {
-                    synchronized (session) {
-                        session.sendMessage(new TextMessage(msg.toString()));
-                    }
+                if (msg != null) {
+                    fanoutEngine.sendTo(session, new TextMessage(msg.toString()));
                 }
             }
         }
     }
 
-    // 缓存消息（仅用户消息），每次写入刷新 2 分钟 TTL
+    // 缓存消息（仅用户消息）：一次 Lua 完成 RPUSH + LTRIM + EXPIRE，列表最多保留 50 条
     private void cacheMessage(String message) {
-        redisTemplate.opsForList().rightPush(WORLD_CHAT_KEY, message);
-        redisTemplate.expire(WORLD_CHAT_KEY, 2, TimeUnit.MINUTES);
+        try {
+            redisTemplate.execute(CACHE_MESSAGE_SCRIPT, List.of(WORLD_CHAT_KEY), message);
+        } catch (Exception e) {
+            log.warn("世界频道历史消息缓存失败: {}", e.getMessage());
+        }
     }
 
     @Override

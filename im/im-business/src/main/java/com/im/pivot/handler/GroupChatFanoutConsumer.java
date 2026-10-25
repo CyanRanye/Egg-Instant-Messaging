@@ -2,6 +2,7 @@ package com.im.pivot.handler;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.config.RocketMQConfig;
+import com.im.pivot.fanout.WorldFanoutEngine;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.rocketmq.common.message.MessageExt;
@@ -10,11 +11,8 @@ import org.apache.rocketmq.spring.annotation.RocketMQMessageListener;
 import org.apache.rocketmq.spring.annotation.SelectorType;
 import org.apache.rocketmq.spring.core.RocketMQListener;
 import org.springframework.stereotype.Component;
-import org.springframework.web.socket.TextMessage;
-import org.springframework.web.socket.WebSocketSession;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * 群聊消息扩散 RocketMQ 消费者
@@ -32,12 +30,12 @@ import java.util.Set;
         messageModel = MessageModel.BROADCASTING
 )
 public class GroupChatFanoutConsumer implements RocketMQListener<MessageExt> {
-    private final GroupChatWebSocketHandler groupChatHandler;
+    private final WorldFanoutEngine fanoutEngine;
     private final ObjectMapper objectMapper;
 
     /**
      * 处理群聊消息扩散消息
-     * 从 RocketMQ 消息中提取群组 ID、消息内容、发送节点 ID，将消息发送给所有群成员
+     * 从 RocketMQ 消息中提取群组 ID、消息内容，交给本地扇出引擎异步推送给本节点群成员。
      */
     @Override
     public void onMessage(MessageExt message) {
@@ -59,27 +57,9 @@ public class GroupChatFanoutConsumer implements RocketMQListener<MessageExt> {
             return;
         }
 
-        Set<WebSocketSession> sessions = groupChatHandler.getGroupSessions().get(targetGroup);
-        if (sessions == null || sessions.isEmpty()) {
-            // 本节点无该群在线会话,消息已落库,无需重试
-            log.debug("本节点无群 {} 的在线会话,跳过当前推送", targetGroup);
-            return;
-        }
-
-        TextMessage textMessage = new TextMessage(payload);
-        for (WebSocketSession s : sessions) {
-            if (s.isOpen()) {
-                try {
-                    synchronized (s) {
-                        s.sendMessage(textMessage);
-                    }
-                } catch (Exception e) {
-                    // 跳过异常(如连接正在关闭)可能是瞬时的,抛出以触发RocketMQ重试,
-                    // 避免推送失败被静默吞掉导致实时消息遗漏
-                    throw new RuntimeException("推送群聊消息失败, groupId=" + targetGroup + ", 触发MQ重试", e);
-                }
-            }
-        }
+        // 只入队，不在 MQ 消费线程里遍历连接、写 socket；
+        // 慢成员由 SessionSink 的有界队列隔离，避免阻塞消费线程和触发整条消息重试。
+        fanoutEngine.broadcast("group:" + targetGroup, payload);
     }
 
     /** Jackson 反序列化 JSON number 可能得到 Integer，统一转 Long */

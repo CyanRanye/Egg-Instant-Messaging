@@ -7,6 +7,7 @@ import com.im.pivot.repository.UserRepository;
 import com.im.pivot.entity.PrivateMessage;
 import com.im.pivot.entity.User;
 import com.im.pivot.service.IpRegionService;
+import com.im.pivot.service.UnreadCountService;
 import com.im.common.result.R;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -29,6 +30,7 @@ public class PrivateMessageController {
     private final UserContactRepository userContactRepository;
     private final UserRepository userRepository;
     private final IpRegionService ipRegionService;
+    private final UnreadCountService unreadCountService;
 
     private static final int DEFAULT_PAGE_SIZE = 10;
 
@@ -151,12 +153,8 @@ public class PrivateMessageController {
             return R.ok(Collections.emptyMap());
         }
 
-        // 一次 GROUP BY 统计所有联系人的未读数，替代逐个联系人 COUNT 的 N+1 查询
-        Map<Long, Long> unreadBySender = messageRepository.countUnreadBySenderIds(userId, contactUserIds.values())
-                .stream().collect(Collectors.toMap(
-                        row -> (Long) row[0],
-                        row -> (Long) row[1],
-                        Math::addExact));
+        // 从 Redis 批量读取各联系人未读数，miss 时回源 DB 批量统计
+        Map<Long, Long> unreadBySender = unreadCountService.getConversations(userId, contactUserIds.values());
 
         Map<String, Long> counts = new HashMap<>();
         for (String contact : contacts) {
@@ -193,7 +191,24 @@ public class PrivateMessageController {
             if (ids.size() < batchSize) break;
         }
 
+        // 同步 Redis 未读计数；若 key 不存在会自动跳过，后续读取回源 DB
+        unreadCountService.decrement(userId, contactId, totalUpdated);
+
         return R.ok(Map.of("updated", totalUpdated));
+    }
+
+    // 一键已读：当前用户所有会话的未读消息
+    @PostMapping("/mark-all-read")
+    @EncryptedApi
+    public R<?> markAllRead(@RequestHeader("X-Username") String username) {
+        Long userId = getUserId(username);
+        if (userId == null) return R.badRequest("用户不存在");
+
+        int updated = messageRepository.markAllAsReadByReceiverId(userId);
+        // 清空 Redis 未读缓存，下次读取直接回源 DB（此时已全部为已读）
+        unreadCountService.clearAll(userId);
+
+        return R.ok(Map.of("updated", updated));
     }
 
     // ---- 辅助方法 ----
@@ -216,7 +231,7 @@ public class PrivateMessageController {
 
     private Map<String, Object> convertToMap(PrivateMessage msg, Map<Long, String> usernameCache) {
         Map<String, Object> map = new HashMap<>();
-        map.put("id", msg.getId());
+        map.put("id", String.valueOf(msg.getId()));
         map.put("senderId", msg.getSenderId());
         map.put("receiverId", msg.getReceiverId());
         map.put("sender", usernameCache.getOrDefault(msg.getSenderId(), "未知用户"));

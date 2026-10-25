@@ -138,7 +138,7 @@ async function handleForeground() {
       // 注意这里只恢复 Web/Electron 的 'main' 弹窗连接：
       // APP 端('app-main')不建弹窗 WS，而是用 AppMain 里那条私聊连接 +
       // 原生通知，再恢复弹窗连接会白白多占一条长连接，还会覆盖私聊的会话路由。
-      if (route.name === 'main') {
+      if (route.name === 'main' && !popupStore.inPrivateChat) {
         popupStore.resumePopupWebSocket()
       }
   } catch (e) {

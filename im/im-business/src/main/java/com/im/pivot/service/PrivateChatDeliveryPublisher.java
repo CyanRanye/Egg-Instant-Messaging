@@ -1,0 +1,64 @@
+package com.im.pivot.service;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Service;
+
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * 私聊消息按“接收方所在节点”投递。
+ *
+ * 通过 UserNodeRegistry 查到目标节点，然后 publish 到 im:private:node:{nodeId}，
+ * 目标节点上的 PrivateChatNodeSubscriber 只处理本节点用户。
+ * 这样既修复了原 CLUSTERING 消费者“随机节点消费、非目标节点直接丢弃”的问题，
+ * 也避免把每条私聊广播到所有节点。
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class PrivateChatDeliveryPublisher {
+
+    public static final String NODE_CHANNEL_PREFIX = "im:private:node:";
+
+    private final StringRedisTemplate redisTemplate;
+    private final UserNodeRegistry userNodeRegistry;
+    private final ObjectMapper objectMapper;
+
+    /**
+     * @param unreadCount 接收方最新总未读数；null/负数表示未取到，客户端可自行刷新
+     */
+    public void publish(String targetUser, String payload, Long unreadCount) {
+        publishBatch(targetUser, java.util.List.of(payload), unreadCount);
+    }
+
+    /** 同一接收方的多条消息合并成一次 Redis 发布 */
+    public void publishBatch(String targetUser, java.util.List<String> payloads, Long unreadCount) {
+        if (payloads == null || payloads.isEmpty()) {
+            return;
+        }
+        String nodeId = userNodeRegistry.lookup(targetUser);
+        if (nodeId == null || nodeId.isBlank()) {
+            // 接收方离线：消息已落库，上线后走离线拉取
+            return;
+        }
+
+        Map<String, Object> event = new HashMap<>();
+        event.put("targetUser", targetUser);
+        event.put("payloads", payloads);
+        if (unreadCount != null && unreadCount >= 0) {
+            event.put("unreadCount", unreadCount);
+        }
+
+        try {
+            String json = objectMapper.writeValueAsString(event);
+            redisTemplate.convertAndSend(NODE_CHANNEL_PREFIX + nodeId, json);
+        } catch (Exception e) {
+            // 抛出让持久化消费者触发 MQ 重试，避免实时消息被静默丢弃
+            throw new IllegalStateException("私聊投递到节点失败: targetUser=" + targetUser, e);
+        }
+    }
+}

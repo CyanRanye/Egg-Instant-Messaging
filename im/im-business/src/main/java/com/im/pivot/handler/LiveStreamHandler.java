@@ -3,6 +3,7 @@ package com.im.pivot.handler;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.client.SfuInternalClient;
+import com.im.pivot.fanout.WorldFanoutEngine;
 import com.im.pivot.model.LiveStreamMessage;
 import com.im.pivot.monitor.WsChannelMonitor;
 import com.im.pivot.monitor.SessionRegistry;
@@ -37,6 +38,11 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
     private final RedisMessageSubscriber redisMessageSubscriber;
     private final StringRedisTemplate stringRedisTemplate;
     private final SfuInternalClient sfuInternalClient;
+    private final WorldFanoutEngine fanoutEngine;
+
+    private static String roomChannel(String roomId) {
+        return "live:" + roomId;
+    }
 
     /** 房间元数据 Redis Key 前缀：live:room:{roomId} */
     private static final String ROOM_KEY_PREFIX = "live:room:";
@@ -86,18 +92,8 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
             String targetGroup = msg.getTargetGroup();
             String payload = msg.getMessagePayload();
             if (targetGroup == null || payload == null) return;
-            // 发送给主播
-            WebSocketSession hostSession = liveRooms.get(targetGroup);
-            if (hostSession != null && hostSession.isOpen()) {
-                sendJson(hostSession, payload);
-            }
-            // 发送给本地观众
-            Map<String, WebSocketSession> roomAudiences = audiences.get(targetGroup);
-            if (roomAudiences != null) {
-                for (WebSocketSession audience : roomAudiences.values()) {
-                    sendJson(audience, payload);
-                }
-            }
+            // 只入队，不在 Redis 订阅线程里遍历观众、写 socket
+            fanoutEngine.broadcast(roomChannel(targetGroup), payload);
         });
     }
 
@@ -195,6 +191,9 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         String roomId = sessionToRoom.get(session);
         if (roomId == null) return;
 
+        // 先退订房间频道，避免连接关闭后仍被扇出投递
+        fanoutEngine.unregister(session.getId(), roomChannel(roomId));
+
         // 如果是主播断开
         if (liveRooms.get(roomId) != null && liveRooms.get(roomId).equals(session)) {
             // 延迟 5 秒再清理房间（给重连留时间），任务在共享调度器上排队执行
@@ -249,19 +248,9 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
     // 添加广播方法
     private void broadcastToRoom(String roomId, LiveStreamMessage message) throws IOException {
         String messageJson = message.toJson();
-        TextMessage textMessage = new TextMessage(messageJson);
 
-        // 本地广播
-        WebSocketSession hostSession = liveRooms.get(roomId);
-        if (hostSession != null && hostSession.isOpen()) {
-            sendJson(hostSession, messageJson);
-        }
-        Map<String, WebSocketSession> roomAudiences = audiences.get(roomId);
-        if (roomAudiences != null) {
-            for (WebSocketSession audience : roomAudiences.values()) {
-                sendJson(audience, messageJson);
-            }
-        }
+        // 本地广播：主播和观众都注册在 live:{roomId} 频道，由扇出引擎异步发送
+        fanoutEngine.broadcast(roomChannel(roomId), messageJson);
         // 跨节点广播
         redisMessagePublisher.publishToGroup("live_stream", roomId, messageJson);
     }
@@ -269,6 +258,12 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
     private void handleCreateRoom(WebSocketSession session, LiveStreamMessage msg) throws IOException {
         String roomId = msg.getRoomId();
         String username = sessionToUser.get(session);
+
+        // 同一个连接已经在某个房间中时，必须先结束当前直播，避免同时订阅多个房间频道
+        if (sessionToRoom.get(session) != null) {
+            sendError(session, "请先结束当前直播再创建新房间");
+            return;
+        }
 
         // 如果房间已存在，且主播不是当前用户，拒绝创建
         if (liveRooms.containsKey(roomId)) {
@@ -299,6 +294,7 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         audiences.put(roomId, new ConcurrentHashMap<>());
         roomInfos.put(roomId, roomInfo);
         sessionToRoom.put(session, roomId);
+        fanoutEngine.register(session, roomChannel(roomId));
         // 元数据写入 Redis 并设置 TTL，主播心跳持续续期
         saveRoomToRedis(roomId, roomInfo);
 
@@ -320,10 +316,21 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
             return;
         }
 
+        // 观众切换房间时先退出旧房间，避免同时订阅两个房间频道
+        String currentRoom = sessionToRoom.get(session);
+        if (currentRoom != null && !currentRoom.equals(roomId)) {
+            if (session.equals(liveRooms.get(currentRoom))) {
+                sendError(session, "主播不能加入其他直播间");
+                return;
+            }
+            handleLeaveRoom(session);
+        }
+
         // 添加到观众列表
         audiences.get(roomId).put(username, session);
         SessionRegistry.get().setRole(channel(), session.getId(), "audience");
         sessionToRoom.put(session, roomId);
+        fanoutEngine.register(session, roomChannel(roomId));
 
         // 更新观众数量
         RoomInfo roomInfo = roomInfos.get(roomId);
@@ -389,19 +396,8 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         countMsg.setType("viewer_count");
         countMsg.setCount(roomInfo.viewers);
 
-        // 发送给主播
-        WebSocketSession hostSession = liveRooms.get(roomId);
-        if (hostSession != null && hostSession.isOpen()) {
-            sendJson(hostSession, countMsg.toJson());
-        }
-
-        // 发送给所有观众
-        Map<String, WebSocketSession> roomAudiences = audiences.get(roomId);
-        if (roomAudiences != null) {
-            for (WebSocketSession audience : roomAudiences.values()) {
-                sendJson(audience, countMsg.toJson());
-            }
-        }
+        // 主播和观众都在 live:{roomId} 频道，由扇出引擎异步发送
+        fanoutEngine.broadcast(roomChannel(roomId), countMsg.toJson());
     }
     /**
      * 线程安全的单条消息发送：对同一 session 串行化，且在 isOpen 才发送。
@@ -454,6 +450,9 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         SessionRegistry.get().setRole(channel(), session.getId(), null);
         String roomId = sessionToRoom.get(session);
         if (roomId == null) return;
+
+        // 退订房间频道，避免离开后仍被扇出投递
+        fanoutEngine.unregister(session.getId(), roomChannel(roomId));
 
         // 如果是主播离开，关闭整个房间
         if (liveRooms.get(roomId) != null && liveRooms.get(roomId).equals(session)) {
@@ -527,12 +526,16 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         // 通知所有观众直播结束并关闭连接
         if (roomAudiences != null) {
             for (WebSocketSession audience : roomAudiences.values()) {
+                fanoutEngine.unregister(audience.getId(), roomChannel(roomId));
                 sendJson(audience, "{\"type\":\"stream_ended\"}");
                 closeQuietly(audience);
             }
         }
 
         // 关闭主播会话
+        if (hostSession != null) {
+            fanoutEngine.unregister(hostSession.getId(), roomChannel(roomId));
+        }
         closeQuietly(hostSession);
     }
 
