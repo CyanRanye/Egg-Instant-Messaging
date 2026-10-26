@@ -152,6 +152,10 @@ rsa-key:
 im:
   sfu:
     url: ws://sfu-server:3350
+    # 内部信令通道密钥,直接写值。
+    # 必须与 sfu-server/server.js 里 INTERNAL_TOKEN 常量的值完全相同,
+    # 否则 sfu-server 会在握手阶段拒绝本服务的连接。
+    token: eim-dev-sfu-token
 
 # WebSocket 扇出参数(世界频道/群聊/直播/临时聊天室共用)
 ws:

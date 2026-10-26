@@ -20,12 +20,29 @@
  */
 import mediasoup from 'mediasoup';
 import { WebSocketServer } from 'ws';
+import { timingSafeEqual } from 'node:crypto';
 
 const INTERNAL_WS_PORT = Number(process.env.SFU_WS_PORT || 3350);
 const LISTEN_IP = process.env.SFU_LISTEN_IP || '127.0.0.1';// 绑定媒体 UDP 端口的网卡,局域网\公网环境必填真实IP
 const ANNOUNCED_IP = process.env.SFU_ANNOUNCED_IP || ''; // 局域网\公网环境必填真实IP
 const RTC_MIN_PORT = Number(process.env.SFU_RTC_MIN_PORT || 40000);
 const RTC_MAX_PORT = Number(process.env.SFU_RTC_MAX_PORT || 49999);
+/**
+ * 内部信令通道共享密钥。
+ * 本服务的管理类信令（close_room）不做业务鉴权，只要连上通道即可关闭任意房间，
+ * 因此通道本身必须是可信的。
+ * 改这里时必须同步修改 Nacos 的 im 配置 `im.sfu.token`，两处必须完全相同，
+ * 否则 im-business 的握手会被拒绝——表现为直播间能进，但推拉流信令全部失败。
+ */
+const INTERNAL_TOKEN = 'eim-dev-sfu-token';
+
+/** 常量时间比较，避免通过响应耗时侧信道逐字节猜测密钥 */
+function safeEqual(a, b) {
+  const bufA = Buffer.from(String(a ?? ''));
+  const bufB = Buffer.from(String(b ?? ''));
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
 
 const worker = await mediasoup.createWorker({
   rtcMinPort: RTC_MIN_PORT,
@@ -338,8 +355,26 @@ function bindTransportEvents(room, transportId, transport) {
 
 // ==================== 内部 WS 服务 ====================
 
-const wss = new WebSocketServer({ port: INTERNAL_WS_PORT });
-console.log(`[sfu] 内部信令 WS 监听 ws://0.0.0.0:${INTERNAL_WS_PORT}`);
+const wss = new WebSocketServer({
+  port: INTERNAL_WS_PORT,
+  // 握手阶段校验共享密钥：只有持有 INTERNAL_TOKEN 的 Spring 进程才能建立信令通道。
+  // 未通过校验的连接在 upgrade 阶段即被拒绝，不会进入 message 处理逻辑。
+  verifyClient: (info, done) => {
+    let token = '';
+    try {
+      token = new URL(info.req.url, 'http://localhost').searchParams.get('token') || '';
+    } catch {
+      token = '';
+    }
+    if (!safeEqual(token, INTERNAL_TOKEN)) {
+      const remote = info.req.socket?.remoteAddress || 'unknown';
+      console.warn(`[sfu] 拒绝未授权的内部通道连接来自 ${remote}`);
+      return done(false, 401, 'Unauthorized');
+    }
+    done(true);
+  },
+});
+console.log(`[sfu] 内部信令 WS 监听 ws://0.0.0.0:${INTERNAL_WS_PORT}（已启用 token 鉴权）`);
 
 wss.on('connection', (socket) => {
   console.log('[sfu] Spring 内部通道已连接');
@@ -352,7 +387,13 @@ wss.on('connection', (socket) => {
       return;
     }
     // 服务端管理类请求（不带 sessionId 视为 Spring 直接调用）
+    // 安全前提：能走到这里的 socket 已在握手阶段通过共享密钥校验，
+    // 即本分支的可信边界是「通道鉴权」而非消息体字段，请勿在通道鉴权之外复用本分支语义。
     if (msg.type === 'close_room') {
+      if (!msg.roomId) {
+        socket.send(JSON.stringify({ requestId: msg.requestId, ok: false, error: 'close_room 缺少 roomId' }));
+        return;
+      }
       await handleCloseRoom(msg.roomId);
       socket.send(JSON.stringify({ requestId: msg.requestId, ok: true, data: {} }));
       return;

@@ -26,7 +26,7 @@ final class SessionSink {
     private final BlockingQueue<TextMessage> queue;
     private final int maxDropsBeforeClose;
 
-    /** 该连接当前订阅的扇出频道：world / group:{id} / live:{roomId} / lts:room:{name} / lts:lobby */
+    /** 该连接当前订阅的扇出频道：world / group:{id} / live:{roomId} / lts:chan:{name} / lts:lobby */
     private final Set<String> channels = ConcurrentHashMap.newKeySet();
 
     /** 是否已被投递到 WorldFanoutEngine 的 readyQueue，避免同一连接被重复排队 */

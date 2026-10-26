@@ -40,6 +40,13 @@ public class SfuInternalClient extends AbstractWebSocketHandler {
     @Value("${im.sfu.url:ws://127.0.0.1:3350}")
     private String sfuUrl;
 
+    /**
+     * 内部信令通道共享密钥，需与 sfu-server/server.js 的 INTERNAL_TOKEN 常量一致（值写在 Nacos 的 im.sfu.token）。
+     * sfu-server 在握手阶段校验该密钥，缺失或错误会直接拒绝升级连接。
+     */
+    @Value("${im.sfu.token:}")
+    private String sfuToken;
+
     /** Node 主动事件回调：(roomId, username, type, data) */
     private volatile SfuEventConsumer eventConsumer;
 
@@ -83,10 +90,14 @@ public class SfuInternalClient extends AbstractWebSocketHandler {
 
     private void connectLoop() {
         long backoff = RECONNECT_BASE_MS;
+        if (sfuToken == null || sfuToken.isEmpty()) {
+            log.error("未配置 im.sfu.token，sfu-server 将拒绝内部通道连接，请检查 Nacos 的 im 配置");
+        }
+        String connectUrl = buildConnectUrl();
         while (running) {
             try {
                 WebSocketSession newSession = new StandardWebSocketClient()
-                        .execute(this, sfuUrl)
+                        .execute(this, connectUrl)
                         .get(10, TimeUnit.SECONDS);
                 synchronized (this) {
                     session = newSession;
@@ -116,6 +127,16 @@ public class SfuInternalClient extends AbstractWebSocketHandler {
                 backoff = Math.min(backoff * 2, RECONNECT_MAX_MS);
             }
         }
+    }
+
+    /** 拼接握手 URL，附带内部通道密钥（sfu-server 在 upgrade 阶段校验） */
+    private String buildConnectUrl() {
+        if (sfuToken == null || sfuToken.isEmpty()) {
+            return sfuUrl;
+        }
+        String separator = sfuUrl.contains("?") ? "&" : "?";
+        return sfuUrl + separator + "token="
+                + java.net.URLEncoder.encode(sfuToken, java.nio.charset.StandardCharsets.UTF_8);
     }
 
     @Override

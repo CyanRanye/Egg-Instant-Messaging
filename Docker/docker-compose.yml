@@ -283,7 +283,8 @@ services:
   # ---------------- 流媒体 / 前端 ----------------
   sfu-server:
     build:
-      context: ../im/sfu-server
+      # sfu-server 位于仓库根目录，与 im/ 平级（历史文档写作 im/sfu-server，已失效）
+      context: ../sfu-server
     container_name: eim-sfu-server
     environment:
       SFU_WS_PORT: "3350"
@@ -292,8 +293,11 @@ services:
       SFU_LISTEN_IP: "127.0.0.1"
       # 浏览器通过该地址直连本容器映射出的 RTC UDP 端口
       SFU_ANNOUNCED_IP: ${SFU_ANNOUNCED_IP:-127.0.0.1}
+      # 内部信令通道密钥不在这里配置：已写死在 sfu-server/server.js 的 INTERNAL_TOKEN 常量里。
+      # 它与 Nacos 的 im.sfu.token 是同一个值，要改就两处一起改，否则握手会被拒绝。
     ports:
-      - "3350:3350"
+      # 3350 仅供同网络的 im-business 使用，绑定回环避免宿主机对外暴露无鉴权入口
+      - "127.0.0.1:3350:3350"
       - "40000-49999:40000-49999/udp"
     restart: unless-stopped
     networks: [eim-net]

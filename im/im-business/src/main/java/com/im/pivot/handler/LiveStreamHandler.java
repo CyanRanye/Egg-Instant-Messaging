@@ -13,6 +13,7 @@ import com.im.pivot.service.SensitiveWordService;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
@@ -33,6 +34,7 @@ import java.util.concurrent.TimeUnit;
  */
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class LiveStreamHandler extends TextWebSocketHandler implements WsChannelMonitor {
     private static final ObjectMapper STATIC_MAPPER = new ObjectMapper();
     private final RedisMessagePublisher redisMessagePublisher;
@@ -66,9 +68,57 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
                 return t;
             });
 
+    /**
+     * 房间 TTL 续期调度器。独立于 ROOM_CLEANER，避免 Redis 调用阻塞断线清理。
+     */
+    private static final ScheduledExecutorService ROOM_TTL_RENEWER =
+            Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "live-room-ttl-renewer");
+                t.setDaemon(true);
+                return t;
+            });
+
+    /**
+     * 房间 TTL 续期间隔（秒）。需明显小于 ROOM_TTL_SECONDS，给 Redis 抖动和调度延迟留余量。
+     */
+    private static final long ROOM_RENEW_INTERVAL_SECONDS = 60L;
+
     @PreDestroy
     public void shutdownRoomCleaner() {
         ROOM_CLEANER.shutdownNow();
+        ROOM_TTL_RENEWER.shutdownNow();
+    }
+
+    /**
+     * 启动房间 TTL 续期任务。
+     * <p>不依赖前端心跳：早期实现只在收到 heartbeat 时续期，但前端直播页从未发送过该消息，
+     * 导致开播 600s 后 Redis 中的房间元数据必然过期，房间从 {@code get_live_rooms} 列表中消失
+     * 而主播实际仍在推流。改为服务端按主播 session 存活状态主动续期：
+     * 主播在线 → 定时续期；主播断开 → endRoom 立即删 key；
+     * 节点崩溃 → 无人续期 → TTL 自然兜底清理，不产生脏房间。
+     */
+    @PostConstruct
+    public void startRoomTtlRenewer() {
+        ROOM_TTL_RENEWER.scheduleWithFixedDelay(
+                this::renewActiveRoomTtls,
+                ROOM_RENEW_INTERVAL_SECONDS,
+                ROOM_RENEW_INTERVAL_SECONDS,
+                TimeUnit.SECONDS);
+    }
+
+    /** 遍历本节点持有主播 session 的活跃房间，逐个续期 Redis TTL */
+    private void renewActiveRoomTtls() {
+        try {
+            for (String roomId : liveRooms.keySet()) {
+                WebSocketSession host = liveRooms.get(roomId);
+                if (host != null && host.isOpen()) {
+                    renewRoomTtl(roomId);
+                }
+            }
+        } catch (Exception e) {
+            // 单次续期失败不影响下一轮，Redis 短暂不可用时 TTL 尚有 10 分钟余量
+            log.warn("直播房间 TTL 续期异常: {}", e.getMessage());
+        }
     }
 
     /**
@@ -166,7 +216,8 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
                 handleEndStream(session);
                 break;
             case "heartbeat":
-                // 心跳检测，不做处理
+                // 前端若发送心跳则顺带续期；房间保活主路径是服务端定时续期，不依赖此分支
+                handleHeartbeat(session);
                 break;
             case "get_live_rooms":
                 handleGetLiveRooms(session);

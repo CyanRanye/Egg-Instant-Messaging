@@ -301,9 +301,11 @@ rocketmq:
 rsa-key:
   private-key: xxxxxxxxxxx
 # SFU 媒体服务地址（Node.js mediasoup 服务）
+# 必须与 sfu-server/server.js 里 INTERNAL_TOKEN 常量的值完全相同，否则握手被拒。
 im:
   sfu:
     url: ws://127.0.0.1:3350
+    token: eim-dev-sfu-token
 # WebSocket 扇出参数(世界频道/群聊/直播/临时聊天室共用)
 ws:
   world:

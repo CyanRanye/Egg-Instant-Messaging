@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * 1. 每个连接一个 {@link SessionSink}，有界队列 + 丢弃策略，广播线程只做非阻塞 offer；
  * 2. 连接按 sessionId 哈希分片，每个分片一个队列 + 一个 dispatcher，
  *    把 O(N) 的“遍历连接入队”拆到多个线程；
- * 3. 频道隔离：world / group:{id} / live:{roomId} / lts:room:{name} / lts:lobby，
+ * 3. 频道隔离：world / group:{id} / live:{roomId} / lts:chan:{name} / lts:lobby，
  *    一条频道消息只投递给该频道的连接，不会串到其他房间；
  * 4. 固定数量的虚拟线程 worker 从 readyQueue 取连接，串行 drain 该连接的发送队列；
  * 5. 慢客户端只会阻塞一个 worker，且队列溢出后会关闭该连接，不影响其他连接。
