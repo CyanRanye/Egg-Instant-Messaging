@@ -6,7 +6,7 @@
 - **前端**:Vue 3.5 / Vite 8 / Pinia
 - **桌面端**:Electron 34 / electron-builder(NSIS 安装包)
 - **数据库**:MySQL 8.0
-- **对象存储**:SeaweedFS 4.51(S3 兼容)+ AWS SDK v2;`/uploads/**` 前端零改动,启动检查连通性,失败自动回退本地 `uploads/`
+- **对象存储**:SeaweedFS 4.51(S3 兼容)+ AWS SDK v2;`/uploads/**` ,启动检查连通性,失败自动回退本地 `uploads/`
 - **Docker**:内置 Docker Compose 编排,一条命令拉起基础设施 + SeaweedFS + 全部微服务
 - **消息可靠性**:私聊异步持久化(Snowflake ID + `client_id` 幂等 + 批量 `INSERT IGNORE`)、Redis 未读计数、撤回补偿、多连接投递
 - **高并发扇出**:世界频道 / 群聊 / 直播 / 聊天室统一扇出引擎(有界队列 + 虚拟线程 worker + 慢客户端丢弃)
