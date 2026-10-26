@@ -9,6 +9,7 @@ import com.im.pivot.monitor.WsChannelMonitor;
 import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.service.RedisMessagePublisher;
 import com.im.pivot.service.RedisMessageSubscriber;
+import com.im.pivot.service.SensitiveWordService;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
@@ -39,6 +40,7 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
     private final StringRedisTemplate stringRedisTemplate;
     private final SfuInternalClient sfuInternalClient;
     private final WorldFanoutEngine fanoutEngine;
+    private final SensitiveWordService sensitiveWordService;
 
     private static String roomChannel(String roomId) {
         return "live:" + roomId;
@@ -230,12 +232,15 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
             return;
         }
 
+        // 与其它文本通道一致：广播前统一打码（跨节点发布的是已打码内容）
+        String filteredMessage = sensitiveWordService.filter(msg.getMessage().trim());
+
         // 构造广播消息
         LiveStreamMessage broadcastMsg = new LiveStreamMessage();
         broadcastMsg.setType("chat_message");
         broadcastMsg.setRoomId(roomId);
         broadcastMsg.setUsername(username);
-        broadcastMsg.setMessage(msg.getMessage());
+        broadcastMsg.setMessage(filteredMessage);
 
         // 关键修改：正确设置isHost字段
         boolean isHost = liveRooms.get(roomId) != null && liveRooms.get(roomId).equals(session);

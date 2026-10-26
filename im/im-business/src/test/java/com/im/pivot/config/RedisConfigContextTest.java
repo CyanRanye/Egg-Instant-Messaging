@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.handler.PrivateChatHandler;
 import com.im.pivot.handler.PrivateChatNodeSubscriber;
 import com.im.pivot.service.RedisMessageSubscriber;
+import com.im.pivot.service.SensitiveWordRefreshSubscriber;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -25,6 +26,7 @@ class RedisConfigContextTest {
             .withUserConfiguration(RedisConfig.class, PrivateChatNodeSubscriber.class, NodeIdentity.class)
             .withBean(PrivateChatHandler.class, () -> mock(PrivateChatHandler.class))
             .withBean(RedisMessageSubscriber.class, () -> mock(RedisMessageSubscriber.class))
+            .withBean(SensitiveWordRefreshSubscriber.class, () -> mock(SensitiveWordRefreshSubscriber.class))
             .withBean(ObjectMapper.class, ObjectMapper::new)
             .withPropertyValues(
                     "spring.data.redis.host=127.0.0.1",

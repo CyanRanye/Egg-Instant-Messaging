@@ -350,4 +350,28 @@ CREATE TABLE `ip_blacklist`  (
   UNIQUE INDEX `uk_ip`(`ip`) USING BTREE
 ) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
 
+-- ----------------------------
+-- Table structure for sensitive_words
+-- ----------------------------
+DROP TABLE IF EXISTS `sensitive_words`;
+CREATE TABLE `sensitive_words`  (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT,
+  `word` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '敏感词',
+  `enabled` tinyint(1) NOT NULL DEFAULT 1 COMMENT '是否启用(1启用/0停用)',
+  `remark` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '备注',
+  `created_at` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_word`(`word`) USING BTREE,
+  INDEX `idx_enabled`(`enabled`) USING BTREE
+) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
+
+-- 初始词表(与原有内置词保持一致)
+INSERT INTO `sensitive_words` (`word`, `enabled`, `remark`) VALUES
+  ('赌博', 1, '初始内置词'),
+  ('毒品', 1, '初始内置词'),
+  ('诈骗', 1, '初始内置词'),
+  ('裸聊', 1, '初始内置词'),
+  ('刷单', 1, '初始内置词');
+
 SET FOREIGN_KEY_CHECKS = 1;

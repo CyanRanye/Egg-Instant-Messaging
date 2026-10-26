@@ -81,6 +81,7 @@ import AdminReportManagement from '@/views/AdminReportManagement.vue'
 import AdminFeedbackManagement from '@/views/AdminFeedbackManagement.vue'
 import AdminAnnouncementManagement from '@/views/AdminAnnouncementManagement.vue'
 import AdminIpBlacklist from '@/views/AdminIpBlacklist.vue'
+import AdminSensitiveWordManagement from '@/views/AdminSensitiveWordManagement.vue'
 import AdminServerMonitor from '@/views/AdminServerMonitor.vue'
 import { getAccessToken, ensureAccessToken, clearTokens } from '@/js/common/token-manager.js'
 
@@ -94,6 +95,7 @@ const navItems = [
   { key: 'admin-yj', type: 'vue', component: AdminFeedbackManagement, icon: 'fas fa-comment-alt', label: '用户意见反馈' },
   { key: 'announcements', type: 'vue', component: AdminAnnouncementManagement, icon: 'fas fa-bullhorn', label: '公告管理' },
   { key: 'ip-blacklist', type: 'vue', component: AdminIpBlacklist, icon: 'fas fa-ban', label: 'IP黑名单' },
+  { key: 'sensitive-words', type: 'vue', component: AdminSensitiveWordManagement, icon: 'fas fa-filter', label: '敏感词管理' },
 ]
 
 const currentPageItem = computed(() => {

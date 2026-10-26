@@ -465,28 +465,41 @@ sequenceDiagram
 
 ### 5.8 敏感词过滤(Aho-Corasick 多模式匹配)
 
-内容合规采用 **Aho-Corasick 多模式匹配算法(AC 自动机)**,在**后端各文本消息通道统一过滤**
+内容合规采用 **Aho-Corasick 多模式匹配算法(AC 自动机)**,词表以 MySQL 为唯一事实来源,在**后端各文本消息通道统一过滤**
 
 ```mermaid
 flowchart LR
-    subgraph IN["输入"]
-        T["原始消息文本"]
-        W["敏感词表"]
+    subgraph SRC["词表来源(MySQL)"]
+        W["sensitive_words 表<br/>(仅 enabled = 1)"]
+        A["管理端<br/>/api/pw/sensitiveWords"]
     end
-    subgraph B["构建(离线/启动时)"]
-        N1["① 敏感词构建 Trie(树)"]
-        N2["② BFS 构造 fail 失配指针"]
+    subgraph BUILD["构建(节点本地内存)"]
+        L["① 加载词表"]
+        N1["② 敏感词构建 Trie(树)"]
+        N2["③ BFS 构造 fail 失配指针"]
     end
     subgraph M["匹配(在线单趟扫描)"]
+        T["原始消息文本"]
         N3["按字符逐位扫描文本"]
         N4["失配则沿 fail 链回退"]
         N5["命中词 → 等长 '*'(mask 回填)"]
     end
+    subgraph SYNC["多节点同步"]
+        P["Redis PUBLISH<br/>im:sensitive:word:refresh"]
+        S["其它节点 SUBSCRIBE<br/>→ 重建自动机"]
+        R["周期对齐<br/>(默认 5 分钟)"]
+    end
     OUT["过滤后文本"]
-    T --> N1
-    W --> N1
+    A --> W
+    A --> P
+    P --> S
+    S --> L
+    R --> L
+    W --> L
+    L --> N1
     N1 --> N2
     N2 --> N3
+    T --> N3
     N3 --> N4
     N4 --> N3
     N4 --> N5
@@ -495,11 +508,15 @@ flowchart LR
 
 链路要点:
 
+- **词表来源**:MySQL `sensitive_words` 表,只加载 `enabled = 1` 的词条;启动时加载并构建自动机,加载失败或库中无启用词时**沿用当前词表**(首次启动回落到内置词表),避免过滤静默失效。
+- **热更新**:管理端 `/api/pw/sensitiveWords`(分页查看 / 新增 / 启停 / 删除,需超级管理员)写库成功后,本节点立即重建并 `PUBLISH im:sensitive:word:refresh`;其它节点订阅该频道后从库重建。另有默认 5 分钟的周期对齐,兜底 Redis 丢消息、节点重启错过通知、广播失败等场景。**全程无需重启**。
+- **重建方式**:每次用**全新的 `AhoCorasickFilter` 实例**构建后原子替换引用(`build` 是增量追加,原地重建会残留已删除的词,并发匹配也可能读到构建到一半的结构);热路径只读本地内存,不查库、不查 Redis。
 - **工作原理**:先把全部敏感词构建成一棵 Trie(前缀树),再通过 BFS 为每个节点补上 fail 指针;匹配时单次从左到右扫描文本,当前字符匹配失败就沿 fail 链回退,无需回退已扫描的字符,即可命中全部敏感词。
 - **复杂度**:建表 O(词库总字符数);每次匹配 **O(n + m)**(n=文本长度,m=命中词总数),远优于对每个敏感词逐一子串匹配的 O(n · k)(k=词数)。词库规模越大收益越明显。
 - **中文友好**:Trie 按**字符级**匹配,天然适配中文,无需分词;`AhoCorasickFilter` 用 `HashMap` 存储子边,一个 Char 即一个节点。
 - **重叠/嵌套取舍**:命中整体按 mask 回填为等长 `*`,重叠优先覆盖最长词,避免打码后二次产生可读内容;`fail` 链上继承词尾标记,保证嵌套词不漏。
 - **过滤时机**:每条文本消息在后端入口处打码后再落库 / 转发 / 广播
+- **部署**:全新环境由 `数据库表文件/im.sql` 建表并初始化;已部署环境手动执行一次 `数据库表文件/migration_sensitive_words.sql`。
 
 ---
 
@@ -513,6 +530,14 @@ flowchart LR
 
 ```mermaid
 erDiagram
+    sensitive_words {
+        bigint id PK
+        varchar word UK "敏感词"
+        tinyint enabled "是否启用"
+        varchar remark "备注"
+        datetime created_at
+        datetime updated_at
+    }
     users ||--o{ user_contacts : "好友关系(username)"
     users ||--o{ friend_requests : "好友申请(from/to)"
     users ||--o{ private_messages : "私聊(sender_id)"
