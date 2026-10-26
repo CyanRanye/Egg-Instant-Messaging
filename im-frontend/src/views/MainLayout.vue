@@ -111,6 +111,8 @@
         </div>
       </div>
     </div>
+    <!-- 全局语音通话层：来电可在任意页面弹出，通话期间锁屏 -->
+    <VoiceCallOverlay />
   </div>
 </template>
 
@@ -129,6 +131,8 @@ import GroupChat from '@/views/GroupChat.vue'
 import ContactsAndGroups from '@/views/ContactsAndGroups.vue'
 import FileTransfer from '@/views/FileTransfer.vue'
 import Phone from '@/views/Phone.vue'
+import VoiceCallOverlay from '@/components/VoiceCallOverlay.vue'
+import { useVoiceCall } from '@/composables/useVoiceCall.js'
 import LiveStream from '@/views/LiveStream.vue'
 import RemoteControl from '@/views/RemoteControl.vue'
 import VoiceChatRoom from '@/views/VoiceChatRoom.vue'
@@ -136,11 +140,7 @@ import LocationShare from '@/views/LocationShare.vue'
 import Moments from '@/views/Moments.vue'
 import SoulMatch from '@/views/SoulMatch.vue'
 import Profile from '@/views/Profile.vue'
-import ServiceHub from '@/views/ServiceHub.vue'
 import AIChat from '@/views/AIChat.vue'
-import RoutePlanner from '@/views/RoutePlanner.vue'
-import ScheduleManager from '@/views/ScheduleManager.vue'
-import MemoManager from '@/views/MemoManager.vue'
 import ReportCenter from '@/views/ReportCenter.vue'
 import FeedbackCenter from '@/views/FeedbackCenter.vue'
 import AdoptedFeedbacks from '@/views/AdoptedFeedbacks.vue'
@@ -151,6 +151,7 @@ import DownloadManager from '@/views/DownloadManager.vue'
 const versionStore = useVersionStore()
 const popupStore = useMessagePopupStore()
 const userStore = useUserStore()
+const { connectVoiceSocket, disconnectVoiceSocket, hangUp: hangUpVoiceCall } = useVoiceCall()
 
 const router = useRouter()
 
@@ -225,14 +226,10 @@ const serviceList = [
   { key: 'location', type: 'vue', component: LocationShare, icon: 'fas fa-map-marker-alt', label: '位置共享' },
   { key: 'moments', type: 'vue', component: Moments, icon: 'fas fa-camera', label: '好友动态' },
   { key: 'nim', type: 'vue', component: SoulMatch, icon: 'fas fa-random', label: '灵魂匹配' },
-  { key: 'service', type: 'vue', component: ServiceHub, icon: 'fas fa-microchip', label: '其他功能' },
-  { key: 'ai-chat', type: 'vue', component: AIChat, icon: 'fas fa-robot', label: '智能对话助手', hidden: true },
-  { key: 'route-planner', type: 'vue', component: RoutePlanner, icon: 'fas fa-map-marked-alt', label: '可视化路线规划', hidden: true },
-  { key: 'schedule-manager', type: 'vue', component: ScheduleManager, icon: 'fas fa-calendar-alt', label: '日程安排', hidden: true },
-  { key: 'memo-manager', type: 'vue', component: MemoManager, icon: 'fas fa-tasks', label: '备忘录', hidden: true },
-  { key: 'report-center', type: 'vue', component: ReportCenter, icon: 'fas fa-exclamation-triangle', label: '不良行为举报', hidden: true },
-  { key: 'feedback-center', type: 'vue', component: FeedbackCenter, icon: 'fas fa-comment-alt', label: '意见反馈', hidden: true },
-  { key: 'token-auth', type: 'vue', component: TokenAuth, icon: 'fas fa-key', label: '令牌授权', hidden: true },
+  { key: 'ai-chat', type: 'vue', component: AIChat, icon: 'fas fa-robot', label: '智能对话助手' },
+  { key: 'report-center', type: 'vue', component: ReportCenter, icon: 'fas fa-exclamation-triangle', label: '不良行为举报' },
+  { key: 'feedback-center', type: 'vue', component: FeedbackCenter, icon: 'fas fa-comment-alt', label: '意见反馈' },
+  { key: 'token-auth', type: 'vue', component: TokenAuth, icon: 'fas fa-key', label: '令牌授权' },
   { key: 'adopted-feedbacks', type: 'vue', component: AdoptedFeedbacks, icon: 'fas fa-trophy', label: '官方采纳榜', hidden: true },
   { key: 'profile', type: 'vue', component: Profile, icon: 'fas fa-address-card', label: '个人中心' },
   { key: 'download-manager', type: 'vue', component: DownloadManager, icon: 'fas fa-download', label: '下载管理', hidden: !window.electronAPI },
@@ -490,7 +487,9 @@ function selectTheme(theme) {
 
 async function handleForceLogoutConfirm() {
   showForceLogout.value = false
-  // 被顶号/强制下线：清内存 token + 后端清 HttpOnly Cookie + 设备标识
+  // 被顶号/强制下线：先收尾通话并断开语音信令，再清凭证
+  hangUpVoiceCall()
+  disconnectVoiceSocket()
   await clearTokens()
   clearDeviceId()
   router.push('/login')
@@ -501,6 +500,8 @@ async function handleLogoutConfirm() {
   try {
     const response = await api.post('/users/logout')
     if (response.ok) {
+      hangUpVoiceCall()
+      disconnectVoiceSocket()
       await clearTokens()
       clearDeviceId()
       router.push('/login')
@@ -534,6 +535,8 @@ async function checkDeviceValidation() {
     // 严格检查：只有当 valid 明确为 false 时才触发顶号弹窗
     // 使用 === false 避免 data.valid 为 undefined/null 时误触发
     if (data.valid === false) {
+      // 通话锁屏层级高于顶号弹窗，必须先收尾通话，否则用户点不到「确定」
+      hangUpVoiceCall()
       showForceLogout.value = true
     }
   } catch (error) {
@@ -580,6 +583,9 @@ function handleClickOutside(e) {
 
 onMounted(async () => {
   if (!(await checkAuth())) return
+
+  // 语音信令连接跟随主界面生命周期建立：任何页面都能收到来电
+  connectVoiceSocket()
 
   initTheme()
   displayUserInfo()
@@ -634,6 +640,8 @@ onUnmounted(() => {
   document.removeEventListener('click', handleClickOutside)
 
   destroyAllIframes()
+  // 退出主界面才释放语音信令连接（账号级资源）
+  disconnectVoiceSocket()
 })
 </script>
 

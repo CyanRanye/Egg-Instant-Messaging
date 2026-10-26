@@ -4,12 +4,14 @@
     <div class="sidebar">
       <div class="sidebar-header">
         <div class="app-title">
+          <span class="title-icon"><i class="fas fa-map-marker-alt"></i></span>
           <span>好友位置共享</span>
         </div>
         <div class="app-subtitle">与好友实时分享您的位置</div>
       </div>
 
       <div class="search-container">
+        <i class="fas fa-search"></i>
         <input
           type="text"
           class="search-input"
@@ -39,7 +41,10 @@
               </template>
             </div>
             <div class="friend-info">
-              <div class="friend-name">{{ friend.username }}</div>
+              <div class="friend-name-row">
+                <div class="friend-name">{{ friend.username }}</div>
+                <span v-if="currentShareWith === friend.username" class="sharing-tag">共享中</span>
+              </div>
               <div class="friend-status">
                 <div class="status-dot" :class="friend.online ? 'status-online' : 'status-offline'"></div>
                 <span>{{ friend.online ? '在线' : '离线' }}</span>
@@ -612,67 +617,121 @@ onUnmounted(() => {
 }
 
 .app-container {
+  --ls-bg: #f0f2f5;
+  --ls-panel: #ffffff;
+  --ls-border: #e8eaed;
+  --ls-border-soft: #f1f3f4;
+  --ls-text: #1a1a1a;
+  --ls-text-2: #5f6368;
+  --ls-text-3: #9aa0a6;
+  --ls-accent: #1a73e8;
+  --ls-accent-hover: #1765cc;
+  --ls-accent-soft: #e8f0fe;
+  --ls-danger: #d93025;
+  --ls-danger-soft: #fce8e6;
+  --ls-online: #34a853;
+  --ls-offline: #c4c4c4;
+  --ls-hover: #f5f6f8;
+  --ls-transition: all 0.18s ease;
+
   display: flex;
-  min-height: 100vh;
+  height: 100%;
   font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  background-color: #f8f9fa;
-  color: #333;
+  background-color: var(--ls-bg);
+  color: var(--ls-text);
   line-height: 1.6;
+  position: relative;
+  overflow: hidden;
 }
 
+/* ==================== 侧边栏 ==================== */
 .sidebar {
-  width: 360px;
-  background: white;
-  border-right: 1px solid #e0e0e0;
+  width: 320px;
+  min-width: 260px;
+  background: var(--ls-panel);
+  border-right: 1px solid var(--ls-border);
   display: flex;
   flex-direction: column;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-  z-index: 10;
+  overflow: hidden;
 }
 
 .sidebar-header {
-  padding: 20px;
-  background: linear-gradient(135deg, #4285f4, #5a93f5);
-  color: white;
+  padding: 16px 16px 12px;
+  background: var(--ls-panel);
+  border-bottom: 1px solid var(--ls-border-soft);
+  flex-shrink: 0;
 }
 
 .app-title {
-  font-size: 20px;
-  font-weight: 600;
-  margin-bottom: 5px;
+  font-size: 16px;
+  font-weight: 700;
+  margin-bottom: 2px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 8px;
+  color: var(--ls-text);
+}
+
+.title-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--ls-accent-soft);
+  color: var(--ls-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  flex-shrink: 0;
 }
 
 .app-subtitle {
-  font-size: 13px;
-  opacity: 0.9;
+  font-size: 12px;
+  color: var(--ls-text-2);
 }
 
+/* ==================== 搜索 ==================== */
 .search-container {
-  padding: 16px;
-  background-color: #f8f9fa;
-  border-bottom: 1px solid #e0e0e0;
+  position: relative;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--ls-border-soft);
+  flex-shrink: 0;
+}
+
+.search-container > i {
+  position: absolute;
+  left: 28px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ls-text-3);
+  font-size: 13px;
+  pointer-events: none;
 }
 
 .search-input {
   width: 100%;
-  padding: 10px 14px;
-  border: 1px solid #e0e0e0;
+  padding: 9px 12px 9px 34px;
+  border: 1px solid transparent;
   border-radius: 8px;
-  font-size: 14px;
-  background: white url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='%23999' viewBox='0 0 16 16'%3E%3Cpath d='M11.742 10.344a6.5 6.5 0 1 0-1.397 1.398h-.001c.03.04.062.078.098.115l3.85 3.85a1 1 0 0 0 1.415-1.414l-3.85-3.85a1.007 1.007 0 0 0-.115-.1zM12 6.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0z'/%3E%3C/svg%3E") no-repeat 14px center;
-  padding-left: 40px;
-  transition: all 0.3s;
+  font-size: 13px;
+  font-family: inherit;
+  background: var(--ls-bg);
+  color: var(--ls-text);
   outline: none;
+  transition: var(--ls-transition);
 }
 
 .search-input:focus {
-  border-color: #4285f4;
-  box-shadow: 0 0 0 2px rgba(66, 133, 244, 0.2);
+  border-color: var(--ls-accent);
+  background: var(--ls-panel);
+  box-shadow: 0 0 0 3px var(--ls-accent-soft);
 }
 
+.search-input::placeholder {
+  color: var(--ls-text-3);
+}
+
+/* ==================== 好友列表 ==================== */
 .friends-container {
   flex: 1;
   overflow-y: auto;
@@ -685,32 +744,33 @@ onUnmounted(() => {
 .friend-item {
   display: flex;
   align-items: center;
-  padding: 14px 16px;
-  border-bottom: 1px solid #e0e0e0;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--ls-border-soft);
   cursor: pointer;
-  transition: background-color 0.2s;
+  transition: background-color 0.18s ease;
+  position: relative;
 }
 
 .friend-item:hover {
-  background-color: #f5f7fa;
+  background-color: var(--ls-hover);
 }
 
 .friend-item.active {
-  background-color: #e8f4fd;
-  border-left: 3px solid #4285f4;
+  background-color: var(--ls-accent-soft);
 }
 
 .friend-avatar {
-  width: 44px;
-  height: 44px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
-  background-color: #e0e0e0;
-  margin-right: 12px;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: #fff;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-weight: 600;
-  color: #555;
+  font-weight: 700;
+  font-size: 14px;
   background-size: cover;
   background-position: center;
   flex-shrink: 0;
@@ -721,80 +781,112 @@ onUnmounted(() => {
   min-width: 0;
 }
 
+.friend-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+  min-width: 0;
+}
+
 .friend-name {
   font-weight: 600;
-  margin-bottom: 4px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 15px;
+  font-size: 14px;
+  color: var(--ls-text);
+  flex: 1;
+  min-width: 0;
+}
+
+.sharing-tag {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #e6f4ea;
+  color: #137333;
 }
 
 .friend-status {
-  font-size: 13px;
-  color: #666;
+  font-size: 12px;
+  color: var(--ls-text-2);
   display: flex;
   align-items: center;
 }
 
 .status-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   margin-right: 6px;
+  flex-shrink: 0;
 }
 
 .status-online {
-  background-color: #34a853;
+  background-color: var(--ls-online);
 }
 
 .status-offline {
-  background-color: #9e9e9e;
+  background-color: var(--ls-offline);
 }
 
 .friend-actions {
   display: flex;
-  gap: 8px;
-}
-
-.btn {
-  padding: 6px 12px;
-  border: none;
-  border-radius: 6px;
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 500;
-  transition: all 0.2s;
-}
-
-.btn-primary {
-  background-color: #4285f4;
-  color: white;
-}
-
-.btn-primary:hover {
-  background-color: #3367d6;
-}
-
-.btn-danger {
-  background-color: #ea4335;
-  color: white;
-}
-
-.btn-danger:hover {
-  background-color: #d32f2f;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .no-friends {
   padding: 40px 20px;
   text-align: center;
-  color: #666;
+  color: var(--ls-text-3);
+  font-size: 13px;
 }
 
+/* ==================== 按钮 ==================== */
+.btn {
+  padding: 5px 11px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  white-space: nowrap;
+  transition: var(--ls-transition);
+}
+
+.btn-primary {
+  background-color: var(--ls-accent);
+  color: #fff;
+}
+
+.btn-primary:hover {
+  background-color: var(--ls-accent-hover);
+}
+
+.btn-danger {
+  background-color: var(--ls-danger-soft);
+  color: var(--ls-danger);
+  border-color: #f6c7c3;
+}
+
+.btn-danger:hover {
+  background-color: var(--ls-danger);
+  color: #fff;
+  border-color: var(--ls-danger);
+}
+
+/* ==================== 地图区域 ==================== */
 .map-container {
   flex: 1;
+  height: 100%;
+  min-width: 0;
   position: relative;
-  background: white;
+  background: var(--ls-panel);
 }
 
 #locationMap {
@@ -806,32 +898,38 @@ onUnmounted(() => {
   position: absolute;
   bottom: 20px;
   left: 20px;
-  background-color: white;
-  padding: 10px 16px;
+  background-color: var(--ls-panel);
+  padding: 9px 14px;
   border-radius: 8px;
-  font-size: 14px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-  border-left: 4px solid #4285f4;
+  font-size: 13px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  border: 1px solid var(--ls-border);
   max-width: 400px;
+  color: var(--ls-text);
 }
 
 .status-bar.error {
-  border-left-color: #ea4335;
+  border-color: #f6c7c3;
+  background-color: var(--ls-danger-soft);
+  color: var(--ls-danger);
 }
 
 .status-bar.success {
-  border-left-color: #34a853;
+  border-color: #ceead6;
+  background-color: #e6f4ea;
+  color: #137333;
 }
 
 .location-info {
   position: absolute;
-  top: 20px;
-  right: 20px;
-  background-color: white;
-  padding: 16px;
-  border-radius: 8px;
+  top: 16px;
+  right: 16px;
+  background-color: var(--ls-panel);
+  padding: 14px 16px;
+  border-radius: 10px;
   font-size: 14px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
+  border: 1px solid var(--ls-border);
   max-width: 300px;
 }
 
@@ -839,37 +937,63 @@ onUnmounted(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 12px;
+  gap: 12px;
+  margin-bottom: 10px;
 }
 
 .location-title {
   font-weight: 600;
-  font-size: 16px;
+  font-size: 14px;
+  color: var(--ls-text);
 }
 
 .close-btn {
   background: none;
   border: none;
-  font-size: 18px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  font-size: 16px;
+  line-height: 1;
   cursor: pointer;
-  color: #666;
+  color: var(--ls-text-3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: var(--ls-transition);
+}
+
+.close-btn:hover {
+  background: var(--ls-hover);
+  color: var(--ls-text);
 }
 
 .location-detail {
-  font-size: 13px;
-  color: #666;
-  line-height: 1.5;
+  font-size: 12px;
+  color: var(--ls-text-2);
+  line-height: 1.6;
 }
 
-.modal {
-  display: none;
-  position: fixed;
+/* ==================== 共享状态标记 ==================== */
+.friend-item.share-active::before {
+  content: "";
+  position: absolute;
   top: 0;
   left: 0;
-  width: 100%;
+  width: 3px;
   height: 100%;
-  background-color: rgba(0, 0, 0, 0.5);
-  z-index: 1000;
+  background-color: var(--ls-online);
+}
+
+/* ==================== 共享请求弹窗（蒙层限制在本页内） ==================== */
+.modal {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  background-color: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(3px);
   align-items: center;
   justify-content: center;
 }
@@ -879,41 +1003,58 @@ onUnmounted(() => {
 }
 
 .modal-content {
-  background-color: white;
+  background-color: var(--ls-panel);
   padding: 24px;
   border-radius: 12px;
   width: 400px;
   max-width: 90%;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.14);
+  border: 1px solid var(--ls-border);
 }
 
 .modal-title {
   font-weight: 600;
-  margin-bottom: 12px;
-  font-size: 18px;
+  margin-bottom: 10px;
+  font-size: 15px;
+  color: var(--ls-text);
+}
+
+.modal-content p {
+  font-size: 13px;
+  color: var(--ls-text-2);
+  line-height: 1.6;
 }
 
 .modal-buttons {
   display: flex;
   justify-content: flex-end;
-  gap: 12px;
+  gap: 10px;
   margin-top: 20px;
 }
 
-.share-active {
-  position: relative;
+.modal-buttons .btn {
+  padding: 8px 18px;
 }
 
-.share-active::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 3px;
-  height: 100%;
-  background-color: #34a853;
+/* ==================== 滚动条 ==================== */
+.friends-container::-webkit-scrollbar {
+  width: 8px;
 }
 
+.friends-container::-webkit-scrollbar-thumb {
+  background: #dadce0;
+  border-radius: 4px;
+}
+
+.friends-container::-webkit-scrollbar-thumb:hover {
+  background: #bdc1c6;
+}
+
+.friends-container::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ==================== 窄屏适配 ==================== */
 @media (max-width: 768px) {
   .app-container {
     flex-direction: column;
@@ -921,21 +1062,17 @@ onUnmounted(() => {
 
   .sidebar {
     width: 100%;
-    height: auto;
-    max-height: 40vh;
+    min-width: 0;
+    height: 40%;
+    flex-shrink: 0;
+    border-right: none;
+    border-bottom: 1px solid var(--ls-border);
   }
 
   .map-container {
-    height: 60vh;
+    flex: 1;
+    height: auto;
+    min-height: 0;
   }
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-.fade-in {
-  animation: fadeIn 0.3s ease-in;
 }
 </style>

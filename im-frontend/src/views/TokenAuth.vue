@@ -7,7 +7,7 @@
       </div>
 
       <div class="token-countdown">
-        <div class="countdown-bar">
+        <div class="countdown-bar" :class="{ danger: countdown > 0 && countdown <= 5 }">
           <div class="countdown-fill" :style="{ width: countdownPercent + '%' }"></div>
         </div>
         <span class="countdown-text" :class="{ danger: countdown > 0 && countdown <= 5 }">
@@ -137,102 +137,130 @@ onUnmounted(() => {
 
 <style scoped>
 .token-auth-container {
+  --tk-bg: #f0f2f5;
+  --tk-panel: #ffffff;
+  --tk-border: #e8eaed;
+  --tk-border-soft: #f1f3f4;
+  --tk-text: #1a1a1a;
+  --tk-text-2: #5f6368;
+  --tk-text-3: #9aa0a6;
+  --tk-accent: #1a73e8;
+  --tk-accent-hover: #1765cc;
+  --tk-accent-soft: #e8f0fe;
+  --tk-danger: #d93025;
+  --tk-danger-soft: #fce8e6;
+  --tk-ok: #34a853;
+  --tk-ok-soft: #e6f4ea;
+  --tk-warn: #f9ab00;
+  --tk-warn-soft: #fef7e0;
+  --tk-hover: #f5f6f8;
+
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 40px 20px;
-  min-height: 100vh;
-  background: linear-gradient(135deg, #e6f7ff, #f0f8ff);
+  padding: 32px 20px;
+  height: 100%;
+  background: var(--tk-bg);
   overflow-x: hidden;
   overflow-y: auto;
   box-sizing: border-box;
+  font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  color: var(--tk-text);
 }
 
+/* ==================== 令牌卡片 ==================== */
 .token-auth-card {
   width: 100%;
-  max-width: 560px;
-  background: #fff;
-  border-radius: 16px;
-  padding: 30px 28px 22px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
-  border: 1px solid rgba(0, 123, 255, 0.1);
-  animation: tokenFadeInUp 0.8s ease-out 0.15s both;
+  max-width: 520px;
+  background: var(--tk-panel);
+  border-radius: 12px;
+  padding: 28px 24px 22px;
+  border: 1px solid var(--tk-border-soft);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+  animation: tokenFadeInUp 0.32s ease-out both;
 }
 
 .token-ticket {
   display: flex;
   justify-content: center;
-  gap: 10px;
-  padding: 22px 10px;
-  background: linear-gradient(135deg, #eff6ff, #e0edff);
-  border-radius: 12px;
-  border: 1px dashed #93c5fd;
+  gap: 8px;
+  padding: 20px 12px;
+  background: var(--tk-bg);
+  border-radius: 10px;
+  border: 1px dashed var(--tk-border);
   margin-bottom: 18px;
 }
 
 .token-ticket.expired {
-  background: #f8fafc;
-  border-color: #e2e8f0;
+  background: var(--tk-border-soft);
 }
 
 .token-char {
-  width: 42px;
-  height: 52px;
-  background: #fff;
+  width: 40px;
+  height: 50px;
+  background: var(--tk-panel);
   border-radius: 8px;
-  border: 1px solid #dbeafe;
-  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.12);
+  border: 1px solid var(--tk-border);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 28px;
+  font-size: 26px;
   font-weight: 700;
   font-family: 'Consolas', 'Monaco', monospace;
-  color: #1d4ed8;
-  transition: all 0.2s ease;
+  color: var(--tk-accent);
+  transition: color 0.18s ease, border-color 0.18s ease;
 }
 
 .token-ticket.expired .token-char {
-  color: #cbd5e1;
-  border-color: #e2e8f0;
-  box-shadow: none;
+  color: var(--tk-text-3);
+  border-color: var(--tk-border-soft);
 }
 
+/* ==================== 倒计时 ==================== */
 .token-countdown {
   margin-bottom: 20px;
 }
 
 .countdown-bar {
-  height: 6px;
-  background: #e2e8f0;
+  height: 5px;
+  background: var(--tk-border);
   border-radius: 3px;
   overflow: hidden;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 
 .countdown-fill {
   height: 100%;
-  background: linear-gradient(90deg, #3b82f6, #60a5fa);
+  background: var(--tk-accent);
   border-radius: 3px;
   transition: width 1s linear;
+}
+
+.countdown-bar.danger .countdown-fill {
+  background: var(--tk-danger);
+}
+
+.token-ticket.expired + .token-countdown .countdown-fill {
+  background: var(--tk-danger);
 }
 
 .countdown-text {
   display: block;
   text-align: center;
   font-size: 13px;
-  color: #64748b;
+  color: var(--tk-text-2);
 }
 
 .countdown-text.danger {
-  color: #dc2626;
+  color: var(--tk-danger);
   font-weight: 600;
 }
 
+/* ==================== 操作按钮 ==================== */
 .token-actions {
   display: flex;
-  gap: 12px;
+  gap: 10px;
 }
 
 .token-btn {
@@ -241,21 +269,20 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 11px 0;
-  border: none;
-  border-radius: 10px;
-  font-size: 15px;
+  padding: 10px 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-size: 14px;
   font-weight: 600;
+  font-family: inherit;
   cursor: pointer;
-  background: linear-gradient(135deg, #3b82f6, #2563eb);
+  background: var(--tk-accent);
   color: #fff;
-  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.3);
-  transition: all 0.25s ease;
+  transition: background 0.18s ease;
 }
 
 .token-btn:hover:not(:disabled) {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.4);
+  background: var(--tk-accent-hover);
 }
 
 .token-btn:disabled {
@@ -264,15 +291,13 @@ onUnmounted(() => {
 }
 
 .token-btn.secondary {
-  background: #fff;
-  color: #3b82f6;
-  border: 1px solid #bfdbfe;
-  box-shadow: none;
+  background: var(--tk-panel);
+  color: var(--tk-accent);
+  border-color: var(--tk-border);
 }
 
 .token-btn.secondary:hover:not(:disabled) {
-  background: #eff6ff;
-  border-color: #93c5fd;
+  background: var(--tk-accent-soft);
 }
 
 .spinning {
@@ -283,14 +308,15 @@ onUnmounted(() => {
   to { transform: rotate(360deg); }
 }
 
+/* ==================== 结果提示 ==================== */
 #tokenResult {
   text-align: center;
   margin-top: 14px;
-  padding: 8px;
+  padding: 9px 12px;
   border-radius: 8px;
   font-size: 13px;
   opacity: 0;
-  transition: all 0.3s;
+  transition: opacity 0.24s ease;
 }
 
 #tokenResult.show {
@@ -298,49 +324,53 @@ onUnmounted(() => {
 }
 
 #tokenResult.success {
-  color: #16a34a;
-  background: #f0fdf4;
+  color: #137333;
+  background: var(--tk-ok-soft);
+  border: 1px solid #ceead6;
 }
 
 #tokenResult.error {
-  color: #dc2626;
-  background: #fef2f2;
+  color: var(--tk-danger);
+  background: var(--tk-danger-soft);
+  border: 1px solid #f6c7c3;
 }
 
+/* ==================== 安全提示 ==================== */
 .token-warning {
   width: 100%;
-  max-width: 560px;
-  margin-top: 18px;
+  max-width: 520px;
+  margin-top: 16px;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
   font-size: 13px;
-  color: #b45309;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
+  color: #7a4b00;
+  background: var(--tk-warn-soft);
+  border: 1px solid #fde8c8;
   border-radius: 10px;
   padding: 10px 14px;
-  animation: tokenFadeInUp 0.8s ease-out 0.4s both;
+  animation: tokenFadeInUp 0.32s ease-out 0.12s both;
 }
 
 .token-warning i {
-  color: #f59e0b;
+  color: var(--tk-warn);
+  flex-shrink: 0;
 }
 
 @keyframes tokenFadeInDown {
-  from { opacity: 0; transform: translateY(-16px); }
+  from { opacity: 0; transform: translateY(-8px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
 @keyframes tokenFadeInUp {
-  from { opacity: 0; transform: translateY(16px); }
+  from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
 @media (max-width: 520px) {
   .token-auth-container { padding: 24px 14px; }
-  .token-char { width: 34px; height: 46px; font-size: 22px; }
+  .token-char { width: 34px; height: 44px; font-size: 22px; }
   .token-actions { flex-direction: column; }
 }
 </style>

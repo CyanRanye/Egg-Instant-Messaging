@@ -56,7 +56,7 @@
 
 | 功能 | 说明 |
 | --- | --- |
-| 语音通话 | WebRTC P2P 直连(信令经 WebSocket 转发,支持多人语音房间) |
+| 语音通话 | WebRTC P2P 直连;信令经 WebSocket 转发。信令连接为**账号级常驻**(登录后即建立,任意页面都能收到来电),通话期间前端全屏锁定;一对一通话**先拨先占**,后拨一律 `user_busy`,不会出现多人同时振铃 |
 | 语音聊天室 | 多人语音房间 |
 | 视频直播 | 主播推流 / 观众观看(SFU 架构,主播 simulcast 三层推流,观众可选 自动/1080P/720P/480P 清晰度挡位) |
 | 位置共享 | 实时位置共享(接入百度地图) |
@@ -67,10 +67,8 @@
 
 | 功能 | 说明 |
 | --- | --- |
-| 备忘录 | 文本 / 语音备忘 |
-| 日程管理 | 优先级 + 定时提醒 |
 | 文件传输 | 点对点 / 服务端中转文件 |
-| AI 对话 | 流式(SSE)多模型对话(DeepSeek V4 / GLM 5.2 等) |
+| AI 对话 | 流式(SSE)多模型对话,经火山方舟 Ark 接入:**DeepSeek V4.1-flash** / **Kimi K3.1-Pro** / **GLM 5.3-flash**,每个模型对应一个 Ark 推理接入点,前端按 `model` 参数切换 |
 
 ### 5. 平台运营
 
@@ -150,7 +148,7 @@ flowchart TB
     subgraph Data["数据 / 基础设施"]
         NACOS["Nacos<br/>注册中心 + 配置中心"]
         MYSQL[("MySQL 8<br/>users / private_messages / chatql ...")]
-        REDIS[("Redis<br/>online / unread / user-node<br/>node channel / world cache / IP blacklist")]
+        REDIS[("Redis<br/>online / unread / user-node<br/>node channel / world cache<br/>voice presence / voice call / IP blacklist")]
         MQ["RocketMQ<br/>PRIVATE_CHAT_PERSIST<br/>GROUP_CHAT / GROUP_FANOUT"]
         FS[("SeaweedFS 4.51<br/>S3 :8333 · Filer :8888 · Admin :12535<br/>eim-uploads 桶")]
         LOCAL[("uploads/ 本地盘<br/>仅回退 / 历史文件")]
@@ -200,7 +198,7 @@ flowchart TB
 | `/wss/group-chat` | 群聊 |
 | `/wss/anonymous-chat` | 匿名匹配聊天 |
 | `/wss/lts-chat` | 临时聊天室 |
-| `/wss/voice-chat` | 语音通话 / 语音房间信令 |
+| `/wss/voice-chat` | 语音通话(一对一)信令 |
 | `/wss/location-share` | 位置共享 |
 | `/wss/live-stream` | 视频直播信令 |
 | `/wss/remote-control` | 远程控屏信令 |
@@ -212,6 +210,8 @@ flowchart TB
 - **双认证、fail-closed**:网关 `AuthGlobalFilter` 先本地验签一次,业务 `AuthHandshakeInterceptor` 再用同一密钥本地自验一次;无 token、token 无效、token 过期一律拒绝握手,全程无网络调用。
 - **真实连接统计**:`SessionRegistry` 在各端点 `afterConnectionEstablished` / `afterConnectionClosed` 按 `sessionId` 登记 / 注销,不受账号去重影响;直播通道额外维护 `host` / `audience` 角色。
 - **私聊多连接**:同一用户允许多条私聊连接(页面 + 消息弹窗 / 多标签页),投递时发给该用户所有在线 session;只有最后一条连接关闭时才摘除 `user → node` 路由。
+- **语音通道单账号单连接**:语音信令是账号级资源,同一账号后建立的连接会顶替旧连接,旧连接以 **`4001`** 关闭且客户端**不再自动重连**(否则两个窗口会互相踢成乒乓),只在用户切回该窗口时重新抢占。旧连接的关闭回调只删除"自己那一条"(compare-and-remove),不会误删新连接的注册——这是"切页面后收不到来电"的历史根因。
+- **语音在线表**:`im:voice:user-node:{username}` 独立于私聊的 `im:private:user-node:{username}`(同一 `UserNodeRegistry` 按命名空间隔离),跨节点呼叫据此判定被叫是否在线。
 - **WS buffer 可配置**:`ws.max-text-buffer-size` / `ws.max-binary-buffer-size`,默认 1MB。buffer 按 session 预分配,1MB 会显著增加每连接内存;高连接场景建议 64KB / 128KB。
 - **统一扇出引擎**:世界频道 / 群聊 / 直播 / 聊天室共用 `WorldFanoutEngine`,每连接一个有界队列、分片 dispatcher、虚拟线程 worker,慢客户端丢弃 / 关闭,不阻塞广播线程。
 
@@ -237,7 +237,7 @@ flowchart TB
 | `im-common` | - | 公共库:统一响应体 `R`、分页结果 `PageResult`、JWT 本地验签 `JwtVerifier`、统一异常、自定义日志滚动策略 |
 | `im-gateway` | 8443(HTTPS) | 统一入口:JWT 本地验签全局过滤器(HTTP + WS)、IP 黑名单过滤(Redis)、Sentinel 限流、HSTS、客户端真实 IP 解析与透传、剥离伪造内部密钥头 |
 | `im-auth` | 8081 | 令牌签发与密钥托管:登录 / 注册 / 邮箱验证码、JWT 签发与刷新、内部服务密钥校验 |
-| `im-business` | 8080 | 业务核心:用户 / 好友 / 群组 / 消息 / 朋友圈 / 日程 / 文件 / AI / IP 黑名单管理 / 服务监控 / 后台管理等 REST API;9 个 WebSocket 端点;`WorldFanoutEngine` 多频道扇出;私聊异步持久化 consumer;Redis 未读计数与 `user → node` 路由;`ObjectStorageService`(SeaweedFS / 本地回退)与 `/uploads/**` 回源 |
+| `im-business` | 8080 | 业务核心:用户 / 好友 / 群组 / 消息 / 朋友圈 / 文件 / AI / IP 黑名单管理 / 服务监控 / 后台管理等 REST API;9 个 WebSocket 端点;`WorldFanoutEngine` 多频道扇出;私聊异步持久化 consumer;Redis 未读计数与 `user → node` 路由;`ObjectStorageService`(SeaweedFS / 本地回退)与 `/uploads/**` 回源 |
 | `sfu-server` | 3350 | 流媒体服务(Node.js + mediasoup):WebRTC SFU 媒体中转、多人房间管理、simulcast 多层转发与观众选层(`set_preferred_layers`)、媒体面 UDP |
 
 > 模块间通过 Nacos 服务发现通信;`im-business` 调用 `im-auth` 签发 Token 时携带 `X-Internal-Secret` 内部密钥,**且网关会主动剥离外部请求伪造的该请求头**,防止越权调用。`im-gateway`、`im-business` 与 `im-auth` 共用同一份 HS512 密钥,前两者在本地完成验签,`im-auth` 不参与业务请求校验。`sfu-server` 作为独立媒体服务,负责**直播**的媒体流中转(语音通话走 P2P 直连、不经 SFU),信令由 `im-business` 的 WebSocket 端点协调。
@@ -442,39 +442,50 @@ flowchart TB
 
 语音通话采用 **P2P 架构**:WebSocket 仅负责 SDP / ICE 信令转发,一旦协商完成,媒体流在通话双方之间点对点直连,**服务器不中转任何音视频数据**。
 
+信令连接是**账号级资源**:登录进入主界面后即建立,不随页面切换断开,因此来电可以在任意页面弹出;通话期间前端进入**全屏锁定**,除「主动挂断 / 对方挂断 / 超时」外不响应其他操作。
+
 ```mermaid
 sequenceDiagram
-    participant A as 主叫方(浏览器 / Electron)
-    participant G as im-gateway :8443
-    participant S as im-business :8080<br/>VoiceChatHandler
-    participant B as 被叫方(浏览器 / Electron)
+    participant A as 主叫 A
+    participant S as im-business<br/>VoiceChatHandler
+    participant R as Redis<br/>im:voice:*
+    participant B as 被叫 B
 
-    A->>G: WSS 连接 /wss/voice-chat(认证)
-    B->>G: WSS 连接 /wss/voice-chat(认证)
-    A->>S: call_request { target, offer(SDP) }
-    Note over S: 被叫在线?空闲?<br/>登记通话对 → RINGING(40s 超时)
-    S->>B: call_request { from, offer }
-    B->>S: call_response { accepted: true, answer(SDP) }
-    S->>A: call_response { from, answer }
-    Note over A,B: SDP 协商完成 → ESTABLISHED(通话建立)
-    loop ICE 候选交换(双向)
-        A->>S: ice_candidate
-        S->>B: ice_candidate
-        B->>S: ice_candidate
-        S->>A: ice_candidate
+    Note over A,B: 登录后即建立 /wss/voice-chat(账号级常驻,与页面无关)<br/>通话期间前端全屏锁定
+    A->>S: call_request { callId, target, offer }
+    S->>R: Lua 原子占位(双向索引 · TTL 5min)
+    alt 被叫已被占用
+        S-->>A: user_busy { reason: calling / ringing / busy }
+    else 占位成功
+        S->>B: call_request { callId, from, offer }
+        S-->>A: call_ringing(投递回执)
+        B->>S: call_response { callId, accepted: true, answer }
+        S->>R: state = ESTABLISHED
+        S->>A: call_response { from, answer }
+        Note over A,B: 双方都在 connectionState=connected 后才显示「通话中」
+        loop ICE 候选交换(双向)
+            A->>S: ice_candidate
+            S->>B: ice_candidate
+            B->>S: ice_candidate
+            S->>A: ice_candidate
+        end
+        Note over A,B: 媒体流 P2P 直连(DTLS/SRTP),服务器不中转任何媒体数据
+        A->>S: end_call { callId }
+        S->>R: CAS 删除索引与通话对象
+        S->>B: end_call
     end
-    Note over A,B: 媒体流经由 P2P 直连完成传输<br/>DTLS/SRTP 加密,服务器不中转任何媒体数据
-    A->>S: end_call / reject_call
-    S->>B: end_call / call_rejected(清理通话状态)
-    Note over G,S: 离线 → user_offline<br/>忙线 → user_busy<br/>40s 未接 → no_response / call_timeout
+    Note over S: 离线 → user_offline<br/>40s 未接 → no_response / call_timeout<br/>任一方断连 → 自动推送 end_call
 ```
 
 链路要点:
 
-- **信令转发**:`call_request`(带 offer)由主叫发出,`im-business` 校验被叫在线且空闲后转发;被叫回 `call_response`(带 answer)后会话置为 `ESTABLISHED`;`ice_candidate` 双向透传完成 NAT 穿透。
-- **媒体直连**:协商完成后双方建立 UDP 点对点媒体流(DTLS/SRTP 加密),不占用服务器带宽,支持多人语音房间时各自点对点。
-- **跨节点**:多实例部署下信令经 Redis 发布订阅(channel `voice_chat`)跨节点送达,`sendMessage` 本地直发 + 发布双重投递,任意节点持有对方会话均可路由。
-- **兜底**:被叫离线 / 忙线 / 40 秒未接听分别返回 `user_offline` / `user_busy` / `no_response`,任一方断开连接时服务端自动向对端推送 `end_call` 并清理通话状态。
+- **先拨先占,后拨必拒**:呼叫前用一段 Lua 脚本**原子**校验并写入双方索引——只要被叫(或主叫自己)已在通话中,脚本直接返回失败,主叫收到 `user_busy`。因此"两个人同时拨打同一人"只会成一通,另一通在写状态阶段就被拦下,不存在双方同时振铃的窗口。
+- **通话状态在 Redis**(`VoiceCallRegistry`):`im:voice:call:{callId}` 存通话对象,`im:voice:user-call:{username}` 是双向索引;TTL 5 分钟、由 20 秒心跳续期,进程崩溃后靠 TTL 与"对端在线校验"自动释放,不会出现"永久忙"。拆话用 CAS,只删仍指向本次 `callId` 的索引,不会误删用户刚发起的新通话。
+- **callId 关联一次通话**:所有信令都携带 `callId`,服务端严格按它解析、查不到就丢弃(绝不回落到"发送者的当前通话",否则 B 正和 C 通话时拒接 A 的来电会误伤 C);客户端也据它丢弃上一通的迟到信令。
+- **忙线语义**:被叫正在**呼叫别人**回 `reason=calling`、正在**振铃**回 `reason=ringing`、**已接通**回 `reason=busy`,主叫端三种文案不同,不再一律显示"对方正在通话中"。
+- **跨节点**:在线判断先看本节点会话,再查 `im:voice:user-node:{username}`;被叫在别的节点时经 Redis 用户级通道转发,由**持有该用户的节点投递成功后回 `call_ringing`**,主叫才能区分"对方在振铃"与"消息掉进黑洞"。
+- **媒体直连**:协商完成后双方建立 UDP 点对点媒体流(DTLS/SRTP 加密),不占用服务器带宽。
+- **兜底**:被叫离线 / 忙线 / 40 秒未接听分别返回 `user_offline` / `user_busy` / `no_response`;任一方连接断开时服务端自动向对端推送 `end_call` 并清理状态。
 
 ### 5.8 敏感词过滤(Aho-Corasick 多模式匹配)
 
@@ -591,7 +602,6 @@ sequenceDiagram
 | 朋友圈图片 | `pyq/<uuid>_<原文件名>` |
 | 头像 | `<uuid>_<原文件名>`(桶根目录) |
 | 作品 | `work_<uuid>_<原文件名>` |
-| 备忘录音 | `bwl/<uuid>.mp3` |
 | ZIP 文件 | `wj/<uuid>.zip` |
 | 帖子附件 | `tz/<uuid>_<原文件名>` |
 
@@ -600,7 +610,7 @@ sequenceDiagram
 - **前端 URL 不变**:对外始终是 `/uploads/**`;S3 模式下由 `UploadsProxyController` 回源,local 模式下由 `StaticResourceConfig` 提供静态映射。
 - **失败回退**:`storage.type=s3` 但连接失败 / 配置缺失 / 桶不可用时,整个进程统一切到本地 `uploads/`,避免同一进程内 S3 与本地混写。启动成功后中途宕机不会自动切换,需重启。
 - **可重复读取**:S3 上传使用 `RequestBody.fromContentProvider(() -> file.getInputStream())`,每次 SDK 申请流都重新打开,避免 `Content input stream does not support mark/reset`;任意 `InputStream` 上传则先落临时文件再 `RequestBody.fromFile`。
-- **私有文件**:ZIP 与备忘录音有独立鉴权下载接口,不会通过公开的 `/uploads/**` 直接暴露。
+- **私有文件**:ZIP 有独立鉴权下载接口,不会通过公开的 `/uploads/**` 直接暴露。
 - **日志不落对象存储**:文件日志由 `im-common` 的 `LogConfig.LOG_FILE_ENABLED` 控制(默认 `false`,只输出控制台);开启后写本地 `los/`,Docker 部署挂 `im-logs:/app/los`,容器重建不丢日志。
 
 
@@ -637,8 +647,6 @@ erDiagram
     ql ||--o{ sq : "入群申请(group_id)"
     users ||--o{ pyq_posts : "发帖(user_id)"
     pyq_posts ||--o{ post_comments : "帖子评论(post_id)"
-    users ||--o{ bwl_memo : "备忘录(username)"
-    users ||--o{ rc_schedule : "日程(user_id)"
     users ||--o{ hy_file_transfer : "收发文件(sender/receiver)"
     users ||--o{ user_feedback : "反馈(username)"
     users ||--o{ user_report : "举报(reporter/reported)"
@@ -728,19 +736,6 @@ erDiagram
         text content
         datetime create_time
     }
-    bwl_memo {
-        bigint id PK
-        varchar username
-        varchar content
-        varchar audio_path
-    }
-    rc_schedule {
-        bigint id PK
-        varchar user_id
-        varchar content
-        int priority
-        datetime schedule_time
-    }
     hy_file_transfer {
         bigint id PK
         varchar sender_username
@@ -821,13 +816,14 @@ EIM即时通讯平台/
 │   │       ├── controller/         #   REST 控制器(含 UploadsProxyController)
 │   │       ├── storage/            #   ObjectStorageService / Local / S3 / Resilient
 │   │       ├── handler/            #   9 个 WebSocket 端点
-│   │       ├── service/            #   业务服务(文件、备忘、消息持久化等)
+│   │       ├── service/            #   业务服务(文件、消息持久化、VoiceCallRegistry 通话状态)
 │   │       └── ...
 │   └── im-gateway/                 #   网关(:8443, Spring Cloud Gateway)
 ├── im-frontend/                    # Web 前端(Vue 3 + Vite,含 Dockerfile + nginx.conf)
 │   └── src/
-│       ├── views/                  #   页面(40+)
-│       ├── components/             #   公共组件
+│       ├── views/                  #   页面(35+)
+│       ├── components/             #   公共组件(含 VoiceCallOverlay 全局来电/通话锁屏层)
+│       ├── composables/            #   组合式逻辑(useVoiceCall 全局语音信令、useSfuSession)
 │       ├── stores/                 #   Pinia 状态
 │       ├── router/                 #   路由
 │       ├── js/                     #   加密、Token、IP、录制、远程控制等
@@ -941,7 +937,7 @@ docker compose logs -f
 
 - **直播/语音可用性**:浏览器会直连 `SFU_ANNOUNCED_IP` 的 UDP 40000-49999 端口接收媒体流——仅本机演示填 `127.0.0.1`,局域网需填宿主机局域网 IP(如 `192.168.1.100`)。
 - **8443 固定暴露**:前端部分 JS 的 WebSocket / 资源地址硬编码为 `主机名:8443`,因此网关 8443 端口必须对外暴露。
-- **对象存储**:默认 `STORAGE_TYPE=s3`,头像 / 聊天图片 / 朋友圈 / 备忘录音 / ZIP 写入 SeaweedFS 的 `eim-uploads` 桶;对外 URL 仍是 `/uploads/**`,由 `im-business` 回源。切回本地盘只需把 `.env` 的 `STORAGE_TYPE` 改为 `local`。
+- **对象存储**:默认 `STORAGE_TYPE=s3`,头像 / 聊天图片 / 朋友圈 / ZIP 写入 SeaweedFS 的 `eim-uploads` 桶;对外 URL 仍是 `/uploads/**`,由 `im-business` 回源。切回本地盘只需把 `.env` 的 `STORAGE_TYPE` 改为 `local`。
 - **SeaweedFS 凭据**:`S3_ACCESS_KEY` / `S3_SECRET_KEY` 同时用于 SeaweedFS 初始化和 `im-business` 的 `storage.s3`;两处由同一组 `.env` 注入,请勿只改一边。`S3_ADMIN_PASSWORD` 仅用于 Admin UI。`weed mini` 的初始 S3 凭据在**首次启动**时写入 `seaweedfs-data`;已有数据卷时直接改 `.env` 不一定覆盖旧凭据,生产环境请通过 Admin UI / `weed shell` 管理凭据,测试环境可 `docker compose down -v` 后重建。
 - **SeaweedFS 控制台安全**:Filer UI(8888)未鉴权,默认只映射到 `127.0.0.1`;Admin UI(12535)默认也只映射到本机,并设置了密码。不要直接把 8888/12535 暴露到公网。
 - **日志**:文件日志默认关闭;开启 `LogConfig.LOG_FILE_ENABLED` 后写本地 `los/`,Compose 已挂 `im-logs:/app/los`,不进入 SeaweedFS;`docker compose down -v` 会同时删除 `seaweedfs-data` 与 `im-logs` 卷。
@@ -1146,7 +1142,7 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 6. **密码安全**:密码使用 BCrypt 散列存储。
 7. **网关 IP 黑名单(Redis 驱动)**:黑名单由管理端在 `im-business` 维护,MySQL 持久化 + Redis 缓存(`ip:blacklist:{ip}`,键无 TTL);`im-gateway` 全局过滤器在认证之前对每个请求解析真实 IP,命中缓存键即返回 403。业务启动时按批(200 条)将库中 IP 灌入 Redis(已有键跳过),增删走接口即时写/删缓存、无需重启;网关兜底 fail-open,Redis 异常时放行保证可用性。
 8. **WS 连接标识**:握手阶段记录 `username`、`deviceId`(`did`)、客户端真实 IP;业务侧按 `sessionId` 登记每条真实连接,支持同一账号多连接识别与后续顶号治理。
-9. **对象存储安全**:SeaweedFS 桶默认私有,浏览器访问的 `/uploads/**` 由 `im-business` 回源;ZIP 与备忘录音有独立鉴权下载接口,不会通过公开路径直接暴露。Filer UI 未鉴权、Admin UI 有密码,Compose 默认都把这两个控制台端口映射到 `127.0.0.1`,不要暴露公网。生产环境必须替换 `S3_SECRET_KEY` / `S3_ADMIN_PASSWORD`。
+9. **对象存储安全**:SeaweedFS 桶默认私有,浏览器访问的 `/uploads/**` 由 `im-business` 回源;ZIP 有独立鉴权下载接口,不会通过公开路径直接暴露。Filer UI 未鉴权、Admin UI 有密码,Compose 默认都把这两个控制台端口映射到 `127.0.0.1`,不要暴露公网。生产环境必须替换 `S3_SECRET_KEY` / `S3_ADMIN_PASSWORD`。
 10. **日志本地化**:文件日志默认关闭;开启 `LogConfig.LOG_FILE_ENABLED` 后只写本地 `los/`,不进入 SeaweedFS;Docker 使用 `im-logs` 卷持久化,避免容器重建丢日志。
 
 ---
@@ -1162,4 +1158,6 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 | 私聊时间整体偏移 8 小时 | 检查 JDBC URL 的 `serverTimezone`;`sent_time` 已按字符串绑定,若仍偏移,确认是否走了旧的 `Timestamp` 写入路径 |
 | 高连接数下 OOM | 把 `ws.max-text-buffer-size` / `ws.max-binary-buffer-size` 从 1MB 降到 64KB / 128KB,并确认堆大小 |
 | 世界频道消息延迟高/丢失 | 检查 `ws.world.fanout-workers` / `fanout-shards` / 队列丢弃日志;大频道需要拆房间或多节点 |
+| 语音来电弹窗收不到 | 确认登录后 `/wss/voice-chat` 已建立(语音页右上角显示"服务已连接");多窗口时后开窗口会顶替旧连接(旧窗口显示"已在其他窗口连接"),切回该窗口自动重连;`Redis` 不可用时会降级为单节点(忙线判定/跨节点/超时清理失效) |
+| 通话中第三方打不进来 | 预期行为:一对一通话互斥、先拨先占。忙线时服务端**不创建通话**,只给主叫回 `user_busy`,通话双方无任何提示;如需"通话期间 XX 曾来电"的补偿提示,需要额外记录未接来电 |
 ---

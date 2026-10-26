@@ -1,22 +1,48 @@
-* {
+.pr-container {
+    --pr-bg: #f0f2f5;
+    --pr-panel: #ffffff;
+    --pr-border: #e8eaed;
+    --pr-border-soft: #f1f3f4;
+    --pr-text: #1a1a1a;
+    --pr-text-2: #5f6368;
+    --pr-text-3: #9aa0a6;
+    --pr-accent: #1a73e8;
+    --pr-accent-hover: #1765cc;
+    --pr-accent-soft: #e8f0fe;
+    --pr-danger: #d93025;
+    --pr-danger-soft: #fce8e6;
+    --pr-online: #34a853;
+    --pr-warn: #f9ab00;
+
+    font-family: 'PingFang SC', 'Microsoft YaHei', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: var(--pr-bg);
+    color: var(--pr-text);
+    line-height: 1.6;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+}
+
+/* 注意：本文件通过 @import 引入，不会被 Vue scoped 处理，
+   因此这里的规则是全局生效的。故所有选择器都以 .pr-container 限定范围，
+   避免污染其他组件。 */
+.pr-container * {
     margin: 0;
     padding: 0;
     box-sizing: border-box;
 }
 
-.pr-container {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    background: #f1f5f9;
-    color: #1e293b;
-    line-height: 1.6;
-    width: 100%;
-    height: 100%;
+.pr-content {
+    flex: 1;
     overflow-y: auto;
     padding: 1.5rem;
 }
 
 @media (max-width: 768px) {
-    .pr-container {
+    .pr-content {
         padding: 1rem;
     }
 }
@@ -28,59 +54,61 @@
 .pr-search-input-wrapper {
     display: flex;
     align-items: center;
-    background: #ffffff;
+    background: var(--pr-panel);
     border-radius: 10px;
     padding: 0.25rem;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-    border: 1px solid #e2e8f0;
-    transition: box-shadow 0.2s, border-color 0.2s;
+    border: 1px solid var(--pr-border);
+    transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .pr-search-input-wrapper:focus-within {
-    border-color: #6366f1;
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.15);
+    border-color: var(--pr-accent);
+    box-shadow: 0 0 0 3px var(--pr-accent-soft);
 }
 
 .pr-search-icon {
-    color: #94a3b8;
+    color: var(--pr-text-3);
     font-size: 1rem;
     padding: 0 0.75rem 0 1rem;
 }
 
 .pr-search-input-wrapper input {
     flex: 1;
+    min-width: 0;
     border: none;
     outline: none;
     padding: 0.75rem 0;
     font-size: 0.95rem;
     background: transparent;
-    color: #1e293b;
+    color: var(--pr-text);
+    font-family: inherit;
 }
 
 .pr-search-input-wrapper input::placeholder {
-    color: #94a3b8;
+    color: var(--pr-text-3);
 }
 
 .pr-search-btn {
     padding: 0.6rem 1.25rem;
     margin: 0.25rem;
-    background: #6366f1;
+    background: var(--pr-accent);
     color: #fff;
     border: none;
     border-radius: 8px;
     cursor: pointer;
     font-size: 0.9rem;
     font-weight: 500;
-    transition: background 0.2s;
+    font-family: inherit;
+    transition: background 0.18s ease;
     white-space: nowrap;
 }
 
 .pr-search-btn:hover {
-    background: #4f46e5;
+    background: var(--pr-accent-hover);
 }
 
 .pr-search-btn:disabled {
-    background: #cbd5e1;
+    background: #c4c7c5;
     cursor: not-allowed;
 }
 
@@ -98,22 +126,21 @@
 }
 
 .pr-stat-card {
-    background: #ffffff;
+    background: var(--pr-panel);
     border-radius: 10px;
     padding: 1.25rem;
     display: flex;
     align-items: center;
     gap: 1rem;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-    border: 1px solid #f1f5f9;
-    transition: transform 0.2s, box-shadow 0.2s;
+    border: 1px solid var(--pr-border-soft);
+    transition: border-color 0.18s ease;
 }
 
 .pr-stat-card:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+    border-color: #dadce0;
 }
 
+/* 三张统计卡的图标配色按需求保留原样 */
 .pr-stat-icon {
     width: 48px;
     height: 48px;
@@ -133,13 +160,13 @@
 .pr-stat-value {
     font-size: 1.5rem;
     font-weight: 700;
-    color: #1e293b;
+    color: var(--pr-text);
     line-height: 1.2;
 }
 
 .pr-stat-desc {
     font-size: 0.85rem;
-    color: #64748b;
+    color: var(--pr-text-2);
     margin-top: 2px;
 }
 
@@ -157,10 +184,9 @@
 }
 
 .pr-card {
-    background: #ffffff;
-    border-radius: 12px;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-    border: 1px solid #f1f5f9;
+    background: var(--pr-panel);
+    border-radius: 10px;
+    border: 1px solid var(--pr-border-soft);
     overflow: hidden;
 }
 
@@ -191,14 +217,14 @@
     height: 100%;
     border-radius: 50%;
     object-fit: cover;
-    border: 3px solid #e2e8f0;
+    border: 1px solid var(--pr-border);
 }
 
 .pr-avatar-overlay {
     position: absolute;
     inset: 0;
     border-radius: 50%;
-    background: rgba(0, 0, 0, 0.4);
+    background: rgba(32, 33, 36, 0.45);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -206,7 +232,7 @@
     font-size: 1.2rem;
     cursor: pointer;
     opacity: 0;
-    transition: opacity 0.2s;
+    transition: opacity 0.18s ease;
 }
 
 .pr-avatar-wrapper:hover .pr-avatar-overlay {
@@ -220,7 +246,7 @@
 .pr-user-name {
     font-size: 1.4rem;
     font-weight: 700;
-    color: #1e293b;
+    color: var(--pr-text);
     margin-bottom: 0.4rem;
 }
 
@@ -241,37 +267,42 @@
 }
 
 .pr-tag-gender {
-    background: #f1f5f9;
-    color: #64748b;
+    background: var(--pr-border-soft);
+    color: var(--pr-text-2);
 }
 
 .pr-tag-gender.pr-tag-male {
-    background: #eff6ff;
-    color: #3b82f6;
+    background: var(--pr-accent-soft);
+    color: var(--pr-accent);
 }
 
 .pr-tag-gender.pr-tag-female {
-    background: #fdf2f8;
-    color: #ec4899;
+    background: #fce8f0;
+    color: #c2185b;
 }
 
 .pr-tag-gender.pr-tag-secret {
-    background: #f5f3ff;
-    color: #8b5cf6;
+    background: var(--pr-border-soft);
+    color: var(--pr-text-2);
 }
 
 .pr-tag-region {
-    background: #f0fdf4;
-    color: #16a34a;
+    background: #e6f4ea;
+    color: #137333;
 }
 
 .pr-tag-level {
-    background: #fefce8;
-    color: #ca8a04;
+    background: #fef7e0;
+    color: #b06000;
+}
+
+.pr-tag-ip-region {
+    background: var(--pr-border-soft);
+    color: var(--pr-text-2);
 }
 
 .pr-user-bio {
-    color: #64748b;
+    color: var(--pr-text-2);
     font-size: 0.9rem;
     line-height: 1.6;
     margin-bottom: 0.75rem;
@@ -286,11 +317,12 @@
 .pr-level-track {
     flex: 1;
     height: 6px;
-    background: #e2e8f0;
+    background: var(--pr-border);
     border-radius: 3px;
     overflow: hidden;
 }
 
+/* 等级进度条配色按需求保留原样 */
 .pr-level-fill {
     height: 100%;
     background: linear-gradient(90deg, #6366f1, #8b5cf6);
@@ -305,6 +337,7 @@
     white-space: nowrap;
 }
 
+/* 等级头衔徽章配色按需求保留原样（颜色由数据经内联 style 注入） */
 .pr-title-badge {
     display: inline-flex;
     align-items: center;
@@ -330,7 +363,7 @@
 .pr-section-title {
     font-size: 1.05rem;
     font-weight: 600;
-    color: #1e293b;
+    color: var(--pr-text);
     display: flex;
     align-items: center;
     gap: 0.5rem;
@@ -339,7 +372,7 @@
 }
 
 .pr-section-title i {
-    color: #6366f1;
+    color: var(--pr-accent);
 }
 
 .pr-form-card {
@@ -375,7 +408,7 @@
     margin-bottom: 0.4rem;
     font-weight: 500;
     font-size: 0.875rem;
-    color: #475569;
+    color: var(--pr-text-2);
 }
 
 .pr-form-group input,
@@ -383,22 +416,22 @@
 .pr-form-group select {
     width: 100%;
     padding: 0.7rem 0.85rem;
-    border: 1px solid #e2e8f0;
+    border: 1px solid var(--pr-border);
     border-radius: 8px;
     font-family: inherit;
     font-size: 0.9rem;
-    transition: border-color 0.2s, box-shadow 0.2s;
-    background: #fafbfc;
-    color: #1e293b;
+    transition: border-color 0.18s ease, box-shadow 0.18s ease;
+    background: var(--pr-bg);
+    color: var(--pr-text);
 }
 
 .pr-form-group input:focus,
 .pr-form-group textarea:focus,
 .pr-form-group select:focus {
-    border-color: #6366f1;
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);
+    border-color: var(--pr-accent);
+    box-shadow: 0 0 0 3px var(--pr-accent-soft);
     outline: none;
-    background: #fff;
+    background: var(--pr-panel);
 }
 
 .pr-form-group textarea {
@@ -413,7 +446,7 @@
 }
 
 .pr-form-feedback {
-    color: #10b981;
+    color: #137333;
     font-size: 0.875rem;
     margin-top: 0.75rem;
     display: flex;
@@ -422,7 +455,7 @@
 }
 
 .pr-field-error {
-    color: #ef4444;
+    color: var(--pr-danger);
     font-size: 0.8rem;
     margin-top: 0.35rem;
 }
@@ -438,48 +471,42 @@
     align-items: center;
     justify-content: center;
     gap: 0.4rem;
-    transition: all 0.2s;
+    transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
     font-family: inherit;
 }
 
 .pr-btn-primary {
-    background: #6366f1;
+    background: var(--pr-accent);
     color: #fff;
 }
 
 .pr-btn-primary:hover {
-    background: #4f46e5;
-    transform: translateY(-1px);
-    box-shadow: 0 4px 12px rgba(99, 102, 241, 0.3);
+    background: var(--pr-accent-hover);
 }
 
 .pr-btn-primary:disabled {
-    background: #cbd5e1;
+    background: #c4c7c5;
     cursor: not-allowed;
-    transform: none;
-    box-shadow: none;
 }
 
 .pr-btn-outline {
-    background: #fff;
-    color: #475569;
-    border: 1px solid #e2e8f0;
+    background: var(--pr-panel);
+    color: var(--pr-text-2);
+    border: 1px solid var(--pr-border);
 }
 
 .pr-btn-outline:hover {
-    background: #f8fafc;
-    border-color: #cbd5e1;
+    background: var(--pr-bg);
+    color: var(--pr-text);
 }
 
 .pr-btn-danger {
-    background: #ef4444;
+    background: var(--pr-danger);
     color: #fff;
 }
 
 .pr-btn-danger:hover {
-    background: #dc2626;
-    transform: translateY(-1px);
-    box-shadow: 0 4px 12px rgba(239, 68, 68, 0.3);
+    background: #b3261e;
 }
 
 .pr-works-card {
@@ -492,19 +519,19 @@
 }
 
 .pr-upload-zone {
-    border: 2px dashed #e2e8f0;
+    border: 1px dashed var(--pr-border);
     border-radius: 10px;
     padding: 2rem;
     text-align: center;
     cursor: pointer;
-    transition: all 0.2s;
+    transition: border-color 0.18s ease, background 0.18s ease;
     margin-bottom: 1.25rem;
-    background: #fafbfc;
+    background: var(--pr-bg);
 }
 
 .pr-upload-zone:hover {
-    border-color: #818cf8;
-    background: rgba(99, 102, 241, 0.03);
+    border-color: var(--pr-accent);
+    background: var(--pr-accent-soft);
 }
 
 .pr-uploading {
@@ -514,12 +541,12 @@
 
 .pr-upload-icon-wrap {
     font-size: 2rem;
-    color: #6366f1;
+    color: var(--pr-accent);
     margin-bottom: 0.75rem;
 }
 
 .pr-upload-text {
-    color: #64748b;
+    color: var(--pr-text-2);
     font-size: 0.9rem;
 }
 
@@ -534,24 +561,18 @@
     border-radius: 8px;
     overflow: hidden;
     aspect-ratio: 1 / 1;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
-    transition: transform 0.25s, box-shadow 0.25s;
+    border: 1px solid var(--pr-border-soft);
+    transition: border-color 0.18s ease;
 }
 
 .pr-work-card:hover {
-    transform: translateY(-3px);
-    box-shadow: 0 8px 25px rgba(0, 0, 0, 0.1);
+    border-color: #dadce0;
 }
 
 .pr-work-image {
     width: 100%;
     height: 100%;
     object-fit: cover;
-    transition: transform 0.4s;
-}
-
-.pr-work-card:hover .pr-work-image {
-    transform: scale(1.06);
 }
 
 .pr-work-overlay {
@@ -559,7 +580,7 @@
     top: 0.5rem;
     right: 0.5rem;
     opacity: 0;
-    transition: opacity 0.2s;
+    transition: opacity 0.18s ease;
 }
 
 .pr-work-card:hover .pr-work-overlay {
@@ -570,25 +591,25 @@
     width: 32px;
     height: 32px;
     border-radius: 50%;
-    background: rgba(0, 0, 0, 0.55);
+    background: rgba(32, 33, 36, 0.55);
     color: #fff;
     border: none;
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    transition: background 0.2s;
+    transition: background 0.18s ease;
     backdrop-filter: blur(4px);
 }
 
 .pr-work-delete:hover {
-    background: rgba(239, 68, 68, 0.85);
+    background: rgba(217, 48, 37, 0.85);
 }
 
 .pr-works-empty {
     text-align: center;
     padding: 2rem 1rem;
-    color: #94a3b8;
+    color: var(--pr-text-3);
 }
 
 .pr-empty-icon {
@@ -601,22 +622,24 @@
     font-size: 0.9rem;
 }
 
+/* ==================== Toast（收进本页内） ==================== */
 .pr-toast {
-    position: fixed;
+    position: absolute;
     bottom: 1.5rem;
     right: 1.5rem;
-    background: #1e293b;
-    color: #fff;
+    background: var(--pr-panel);
+    color: var(--pr-text);
+    border: 1px solid var(--pr-border);
     padding: 0.85rem 1.25rem;
     border-radius: 8px;
-    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.15);
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.1);
     z-index: 2000;
     display: flex;
     align-items: center;
     gap: 0.6rem;
     opacity: 0;
     transform: translateY(15px);
-    transition: all 0.3s ease;
+    transition: opacity 0.24s ease, transform 0.24s ease;
     pointer-events: none;
     font-size: 0.9rem;
 }
@@ -626,30 +649,47 @@
     transform: translateY(0);
 }
 
+.pr-toast i {
+    font-size: 1rem;
+}
+
 .pr-toast-success {
-    background: #10b981;
+    border-color: #ceead6;
+}
+
+.pr-toast-success i {
+    color: var(--pr-online);
 }
 
 .pr-toast-error {
-    background: #ef4444;
+    border-color: #f6c7c3;
+}
+
+.pr-toast-error i {
+    color: var(--pr-danger);
 }
 
 .pr-toast-info {
-    background: #3b82f6;
+    border-color: var(--pr-border);
 }
 
+.pr-toast-info i {
+    color: var(--pr-accent);
+}
+
+/* ==================== 弹窗（蒙层限制在本页内） ==================== */
 .pr-modal-mask {
-    position: fixed;
+    position: absolute;
     inset: 0;
-    background: rgba(15, 23, 42, 0.5);
+    background: rgba(255, 255, 255, 0.72);
+    backdrop-filter: blur(3px);
     display: flex;
     justify-content: center;
     align-items: center;
     z-index: 1500;
     opacity: 0;
     visibility: hidden;
-    transition: all 0.25s;
-    backdrop-filter: blur(2px);
+    transition: opacity 0.18s ease, visibility 0.18s ease;
 }
 
 .pr-modal-open {
@@ -658,19 +698,20 @@
 }
 
 .pr-modal-dialog {
-    background: #ffffff;
+    background: var(--pr-panel);
+    border: 1px solid var(--pr-border);
     border-radius: 12px;
     width: 90%;
     max-width: 460px;
-    max-height: 85vh;
+    max-height: 85%;
     overflow-y: auto;
-    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.15);
-    transform: translateY(-15px) scale(0.97);
-    transition: all 0.25s;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.14);
+    transform: translateY(-8px);
+    transition: transform 0.18s ease;
 }
 
 .pr-modal-open .pr-modal-dialog {
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
 }
 
 .pr-modal-sm {
@@ -686,36 +727,37 @@
     align-items: center;
     justify-content: space-between;
     padding: 1.25rem 1.5rem;
-    border-bottom: 1px solid #f1f5f9;
+    border-bottom: 1px solid var(--pr-border-soft);
 }
 
 .pr-modal-header h3 {
-    font-size: 1.1rem;
+    font-size: 1.05rem;
     font-weight: 600;
-    color: #1e293b;
+    color: var(--pr-text);
     display: flex;
     align-items: center;
     gap: 0.5rem;
 }
 
 .pr-modal-close {
-    width: 32px;
-    height: 32px;
+    width: 30px;
+    height: 30px;
     border-radius: 50%;
     border: none;
-    background: #f1f5f9;
-    color: #64748b;
+    background: transparent;
+    color: var(--pr-text-2);
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: background 0.2s, color 0.2s;
+    transition: background 0.18s ease, color 0.18s ease;
     font-size: 0.85rem;
+    flex-shrink: 0;
 }
 
 .pr-modal-close:hover {
-    background: #e2e8f0;
-    color: #1e293b;
+    background: var(--pr-bg);
+    color: var(--pr-text);
 }
 
 .pr-modal-body {
@@ -727,18 +769,18 @@
     justify-content: flex-end;
     gap: 0.75rem;
     padding: 1rem 1.5rem;
-    border-top: 1px solid #f1f5f9;
+    border-top: 1px solid var(--pr-border-soft);
 }
 
 .pr-confirm-text {
-    color: #475569;
+    color: var(--pr-text-2);
     line-height: 1.6;
     text-align: center;
     font-size: 0.95rem;
 }
 
 .pr-pwd-checks {
-    background: #f8fafc;
+    background: var(--pr-bg);
     border-radius: 8px;
     padding: 0.75rem;
     margin-top: 0.5rem;
@@ -750,7 +792,7 @@
     align-items: center;
     gap: 0.5rem;
     margin-bottom: 0.4rem;
-    color: #475569;
+    color: var(--pr-text-2);
 }
 
 .pr-pwd-check:last-child {
@@ -758,12 +800,12 @@
 }
 
 .pr-check-pass {
-    color: #10b981;
+    color: var(--pr-online);
     font-size: 0.75rem;
 }
 
 .pr-check-fail {
-    color: #cbd5e1;
+    color: #c4c7c5;
     font-size: 0.75rem;
 }
 
@@ -774,15 +816,15 @@
 }
 
 .pr-strength-weak {
-    color: #ef4444;
+    color: var(--pr-danger);
 }
 
 .pr-strength-medium {
-    color: #f59e0b;
+    color: #b06000;
 }
 
 .pr-strength-strong {
-    color: #10b981;
+    color: #137333;
 }
 
 .pr-user-profile-body {
@@ -801,7 +843,7 @@
     height: 90px;
     border-radius: 50%;
     object-fit: cover;
-    border: 3px solid #e2e8f0;
+    border: 1px solid var(--pr-border);
     margin-bottom: 0.75rem;
 }
 
@@ -814,7 +856,7 @@
 
 .pr-up-bio {
     text-align: center;
-    color: #64748b;
+    color: var(--pr-text-2);
     font-size: 0.9rem;
     padding: 0.75rem 1.5rem;
     line-height: 1.6;
@@ -832,20 +874,20 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.75rem 1.5rem;
-    border-top: 1px solid #f1f5f9;
-    border-bottom: 1px solid #f1f5f9;
+    border-top: 1px solid var(--pr-border-soft);
+    border-bottom: 1px solid var(--pr-border-soft);
 }
 
 .pr-up-detail-item {
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    color: #64748b;
+    color: var(--pr-text-2);
     font-size: 0.85rem;
 }
 
 .pr-up-detail-item i {
-    color: #94a3b8;
+    color: var(--pr-text-3);
     width: 16px;
     text-align: center;
 }
@@ -857,7 +899,7 @@
 .pr-up-works-title {
     font-size: 0.9rem;
     font-weight: 600;
-    color: #1e293b;
+    color: var(--pr-text);
     margin-bottom: 0.75rem;
     display: flex;
     align-items: center;
@@ -865,7 +907,7 @@
 }
 
 .pr-up-works-title i {
-    color: #6366f1;
+    color: var(--pr-accent);
 }
 
 .pr-up-works-grid {
@@ -878,6 +920,7 @@
     border-radius: 6px;
     overflow: hidden;
     aspect-ratio: 1 / 1;
+    border: 1px solid var(--pr-border-soft);
 }
 
 .pr-up-work-img {
@@ -889,7 +932,7 @@
 .pr-up-works-empty {
     text-align: center;
     padding: 1.5rem;
-    color: #94a3b8;
+    color: var(--pr-text-3);
     font-size: 0.9rem;
 }
 
@@ -902,8 +945,9 @@
 .pr-up-ban {
     margin: 0 1.5rem 1.5rem;
     padding: 0.75rem 1rem;
-    background: #fef2f2;
-    color: #dc2626;
+    background: var(--pr-danger-soft);
+    color: var(--pr-danger);
+    border: 1px solid #f6c7c3;
     border-radius: 8px;
     font-size: 0.875rem;
     font-weight: 500;
@@ -912,44 +956,49 @@
     gap: 0.5rem;
 }
 
+.pr-tag-clickable {
+    cursor: pointer;
+    transition: background 0.18s ease;
+}
+
+/* ==================== 封禁横幅（收进本页内） ==================== */
 .pr-ban-bar {
-    position: fixed;
+    position: absolute;
     top: 0;
     left: 0;
     right: 0;
-    z-index: 9999;
+    z-index: 999;
     pointer-events: none;
 }
 
 .pr-ban-stripe {
     background: repeating-linear-gradient(
             45deg,
-            #dc2626,
-            #dc2626 20px,
-            #facc15 20px,
-            #facc15 40px
+            #d93025,
+            #d93025 20px,
+            #f9ab00 20px,
+            #f9ab00 40px
     );
-    height: 50px;
+    height: 46px;
     display: flex;
     align-items: center;
     justify-content: center;
     position: relative;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
 }
 
 .pr-ban-label {
     color: #fff;
-    font-size: 1.1rem;
+    font-size: 1.05rem;
     font-weight: 700;
-    text-shadow: 1px 1px 3px rgba(0, 0, 0, 0.5);
+    text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.35);
     letter-spacing: 1px;
 }
 
 .pr-ban-seal {
     position: absolute;
     right: 20px;
-    background: #dc2626;
-    color: #facc15;
+    background: #d93025;
+    color: #f9ab00;
     width: 40px;
     height: 40px;
     border-radius: 50%;
@@ -959,20 +1008,10 @@
     font-size: 1.3rem;
     font-weight: 700;
     transform: rotate(-15deg);
-    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
-    border: 2px dashed #facc15;
+    border: 2px dashed #f9ab00;
 }
 
-.pr-tag-clickable {
-    cursor: pointer;
-    transition: transform 0.2s, box-shadow 0.2s;
-}
-
-.pr-tag-clickable:hover {
-    transform: translateY(-1px);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
-}
-
+/* ==================== 等级头衔一览（配色按需求保留原样） ==================== */
 .pr-level-titles-body {
     padding: 1.5rem;
 }
@@ -988,15 +1027,14 @@
     align-items: center;
     gap: 0.75rem;
     padding: 0.85rem 1rem;
-    border: 2px solid #e2e8f0;
+    border: 2px solid var(--pr-border);
     border-radius: 10px;
-    transition: all 0.2s;
-    background: #ffffff;
+    transition: box-shadow 0.18s ease;
+    background: var(--pr-panel);
 }
 
 .pr-level-title-card:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
 .pr-level-title-current {
@@ -1037,14 +1075,36 @@
 
 .pr-level-title-status {
     font-size: 0.72rem;
-    color: #10b981;
+    color: var(--pr-online);
     font-weight: 500;
 }
 
 .pr-level-title-locked {
-    color: #94a3b8;
+    color: var(--pr-text-3);
 }
 
 .pr-level-title-unlocked {
-    color: #6366f1;
+    color: var(--pr-accent);
+}
+
+/* ==================== 滚动条 ==================== */
+.pr-content::-webkit-scrollbar,
+.pr-modal-dialog::-webkit-scrollbar {
+    width: 8px;
+}
+
+.pr-content::-webkit-scrollbar-thumb,
+.pr-modal-dialog::-webkit-scrollbar-thumb {
+    background: #dadce0;
+    border-radius: 4px;
+}
+
+.pr-content::-webkit-scrollbar-thumb:hover,
+.pr-modal-dialog::-webkit-scrollbar-thumb:hover {
+    background: #bdc1c6;
+}
+
+.pr-content::-webkit-scrollbar-track,
+.pr-modal-dialog::-webkit-scrollbar-track {
+    background: transparent;
 }

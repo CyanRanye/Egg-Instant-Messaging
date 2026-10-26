@@ -11,6 +11,12 @@
           <span class="header-subtitle">高品质实时语音通话服务</span>
         </div>
       </div>
+      <div class="header-right">
+        <span class="conn-badge" :class="isWsConnected ? 'ok' : 'down'">
+          <i class="fas fa-circle"></i>
+          {{ wsBadgeText }}
+        </span>
+      </div>
     </div>
 
     <div class="vc-container">
@@ -59,7 +65,7 @@
       <!-- 主内容区 -->
       <div class="vc-main">
         <!-- 欢迎界面 -->
-        <div v-if="!isCallActive && !showNoMicWarning" class="welcome-screen">
+        <div v-if="!isCallLocked && !showNoMicWarning" class="welcome-screen">
           <h2>欢迎使用语音通话</h2>
           <p>高品质的实时语音通话服务，让沟通更简单、更高效。</p>
           <p>从左侧选择联系人开始通话，或查看以下功能特点：</p>
@@ -103,91 +109,35 @@
           </button>
         </div>
 
-        <!-- 通话中界面 -->
-        <div v-if="isCallActive" class="call-in-progress">
-          <div class="call-info">
-            <div class="call-status" :style="callStatusStyle">{{ callStatusText }}</div>
-            <div class="call-status-hint">拨打、通话过程中请不要切换此页面</div>
-            <div class="call-timer">{{ callTimerText }}</div>
-          </div>
-
-          <div class="audio-visualizer">
-            <div class="audio-bars" ref="audioBarsRef">
-              <div
-                v-for="i in barCount"
-                :key="i"
-                class="audio-bar"
-                :class="`wave wave-delay-${i % 5}`"
-                :ref="el => { if (el) audioBarEls[i - 1] = el }"
-              ></div>
-            </div>
-          </div>
-
-          <div class="mic-status">
-            <i :class="isMicMuted ? 'fas fa-microphone-slash' : 'fas fa-microphone'"></i>
-            <span>麦克风: {{ isMicMuted ? '关闭' : '开启' }}</span>
-          </div>
-
-          <div class="call-controls">
-            <button class="call-btn mic-toggle ripple" @click="toggleMicrophone">
-              <i :class="isMicMuted ? 'fas fa-microphone-slash' : 'fas fa-microphone'"></i>
-            </button>
-            <button class="call-btn end-call ripple" @click="endCall">
-              <i class="fas fa-phone-slash"></i>
-            </button>
-          </div>
-        </div>
+        <!-- 通话界面由全局 VoiceCallOverlay 承载（见 MainLayout），此处只保留联系人侧栏 -->
       </div>
     </div>
 
-    <!-- 来电弹窗 -->
-    <teleport to="body">
-      <div v-if="showIncomingCall" class="incoming-call-overlay" :class="{ show: showIncomingCall }">
-        <div class="incoming-call-box">
-          <div
-            class="incoming-call-avatar"
-            :style="getAvatarStyle(incomingCaller)"
-          >
-            <template v-if="!avatarCache[incomingCaller]">
-              {{ getAvatarLetter(incomingCaller) }}
-            </template>
-          </div>
-          <div class="incoming-call-name">{{ incomingCaller }}</div>
-          <div class="incoming-call-btns">
-            <button class="incoming-call-btn accept ripple" @click="acceptIncomingCall">
-              <i class="fas fa-phone"></i>
-            </button>
-            <button class="incoming-call-btn reject ripple" @click="rejectIncomingCall">
-              <i class="fas fa-phone-slash"></i>
-            </button>
-          </div>
-        </div>
-      </div>
+    <!-- 来电弹窗由全局 VoiceCallOverlay 承载，任意页面均可弹出 -->
 
-      <!-- 呼叫确认弹窗 -->
-      <div v-if="showCallConfirm" class="incoming-call-overlay" :class="{ show: showCallConfirm }">
-        <div class="incoming-call-box">
-          <div
-            class="incoming-call-avatar"
-            :style="getAvatarStyle(selectedContact?.username)"
-          >
-            <template v-if="selectedContact && !avatarCache[selectedContact.username]">
-              {{ getAvatarLetter(selectedContact.username) }}
-            </template>
-          </div>
-          <div class="incoming-call-name">{{ selectedContact?.username }}</div>
-          <div style="margin-bottom:20px;color:#4a5568;">确定要呼叫该用户吗？</div>
-          <div class="incoming-call-btns" style="margin-top:20px">
-            <button class="incoming-call-btn accept ripple" @click="confirmCall">
-              <i class="fas fa-phone"></i>
-            </button>
-            <button class="incoming-call-btn reject ripple" @click="cancelCall">
-              <i class="fas fa-times"></i>
-            </button>
-          </div>
+    <!-- 呼叫确认弹窗 -->
+    <div v-if="showCallConfirm" class="incoming-call-overlay" :class="{ show: showCallConfirm }">
+      <div class="incoming-call-box">
+        <div
+          class="incoming-call-avatar"
+          :style="getAvatarStyle(selectedContact?.username)"
+        >
+          <template v-if="selectedContact && !avatarCache[selectedContact.username]">
+            {{ getAvatarLetter(selectedContact.username) }}
+          </template>
+        </div>
+        <div class="incoming-call-name">{{ selectedContact?.username }}</div>
+        <div class="incoming-call-tip">确定要呼叫该用户吗？</div>
+        <div class="incoming-call-btns">
+          <button class="incoming-call-btn accept ripple" @click="confirmCall">
+            <i class="fas fa-phone"></i>
+          </button>
+          <button class="incoming-call-btn reject ripple" @click="cancelCall">
+            <i class="fas fa-times"></i>
+          </button>
         </div>
       </div>
-    </teleport>
+    </div>
 
     <!-- Toast 通知容器 -->
     <div class="toast-container">
@@ -206,143 +156,61 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { api } from '@/js/common/api-client.js'
-import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
+import {
+  useVoiceCall,
+  getAvatarLetter,
+  getAvatarStyle,
+  fetchAvatar,
+  avatarCache,
+} from '@/composables/useVoiceCall.js'
 
-const WS_BASE_URL = 'wss://'
-const MAX_RECONNECT_ATTEMPTS = 5
-const RECONNECT_DELAY = 3000
-const CALL_TIMEOUT = 40000
-const BAR_COUNT = 50
-const ICE_CANDIDATE_INTERVAL = 100
-const HEARTBEAT_INTERVAL = 20000
-const HEARTBEAT_TIMEOUT = 30000
-const MAX_ICE_RESTART_ATTEMPTS = 3
-
-const PREFERRED_CODECS = ['opus/48000/2', 'G722/8000/1', 'PCMU/8000/1', 'PCMA/8000/1']
-
-const BITRATE_ADAPTATION_CONFIG = {
-  minBitrate: 10000,
-  maxBitrate: 510000,
-  initialBitrate: 128000,
-  adaptationInterval: 4000,
-}
-
-const audioBarsRef = ref(null)
-const audioBarEls = reactive(Array(BAR_COUNT).fill(null))
-const barCount = BAR_COUNT
+const {
+  isWsConnected,
+  isSuperseded,
+  isCallLocked,
+  hasMicAccess,
+  showNoMicWarning,
+  noMicWarningMessage,
+  isRetryingMic,
+  retryMicAccess,
+  checkMicPermission,
+  connectVoiceSocket,
+  makeCall,
+} = useVoiceCall()
 
 const contactSearch = ref('')
 const allContacts = ref([])
 const selectedContact = ref(null)
-const currentContact = ref(null)
-const isCallActive = ref(false)
-const isMicMuted = ref(false)
-const showNoMicWarning = ref(false)
-const noMicWarningMessage = ref('')
-const isRetryingMic = ref(false)
-const callStatusText = ref('')
-const callStatusStyle = ref({})
-const callTimerText = ref('00:00')
-const showIncomingCall = ref(false)
 const showCallConfirm = ref(false)
-const incomingCaller = ref('')
-const avatarCache = reactive({})
-const hasMicAccess = ref(false)
-const isWsConnected = ref(false)
+
 const toasts = ref([])
 let toastIdCounter = 0
-
-let socket = null
-let peerConnection = null
-let localStream = null
-let audioContext = null
-let analyser = null
-let dataArray = null
-let callStartTime = null
-let timerInterval = null
-let callTimeoutTimer = null
-let reconnectAttempts = 0
-let currentCallOffer = null
-let animationId = null
-let lastIceCandidateTime = 0
-let pendingIceCandidates = []
-let currentBitrate = BITRATE_ADAPTATION_CONFIG.initialBitrate
-let bitrateAdaptationInterval = null
-let networkQualityMonitorInterval = null
-let lastNetworkQualityReport = { packetLoss: 0, jitter: 0, rtt: 0 }
-let heartbeatInterval = null
-let heartbeatTimeout = null
-let lastHeartbeatTime = Date.now()
-let iceRestartAttempts = 0
 let toastRefs = {}
 
-let ringAudioContext = null
-let ringOscillator = null
-let ringGainNode = null
-let ringTimeoutId = null
-let isRingingActive = false
-let hasRemoteDescription = false
-
-const filteredContacts = computed(() => {
-  if (!contactSearch.value.trim()) return allContacts.value
-  const term = contactSearch.value.trim().toLowerCase()
-  return allContacts.value.filter(c => c.username.toLowerCase().includes(term))
+const wsBadgeText = computed(() => {
+  if (isWsConnected.value) return '服务已连接'
+  if (isSuperseded.value) return '已在其他窗口连接'
+  return '连接中...'
 })
 
-function getAccessToken() {
-    return _getAccessToken() || ''
-}
-
-function getCurrentUsername() {
-  try {
-    const payload = getAccessToken().split('.')[1]
-    const decoded = JSON.parse(atob(payload))
-    return decoded.sub || '匿名用户'
-  } catch (e) {
-    return '匿名用户'
-  }
-}
-
-function getAvatarLetter(username) {
-  return (username || '?').charAt(0).toUpperCase()
-}
-
-function getAvatarStyle(username) {
-  if (avatarCache[username]) {
-    return {
-      backgroundImage: `url(${avatarCache[username]})`,
-      backgroundSize: 'cover',
-      backgroundPosition: 'center',
-    }
-  }
-  return {}
-}
-
-async function fetchAvatar(username) {
-  if (avatarCache[username] !== undefined) return avatarCache[username]
-  try {
-    const response = await api.get('/profile/by-username?username=' + encodeURIComponent(username))
-    if (response.ok) {
-      const profile = await response.json()
-      const url = profile.avatar ? '/uploads/' + profile.avatar : null
-      avatarCache[username] = url
-      return url
-    }
-  } catch (e) {
-    console.error('获取头像失败:', e)
-  }
-  avatarCache[username] = null
-  return null
-}
+const filteredContacts = computed(() => {  if (!contactSearch.value.trim()) return allContacts.value
+  const term = contactSearch.value.trim().toLowerCase()
+  return allContacts.value.filter((c) => (c.username || '').toLowerCase().includes(term))
+})
 
 function setToastRef(id, el) {
   if (el) toastRefs[id] = el
 }
 
 function toastIcon(type) {
-  const icons = { success: 'fas fa-check-circle', error: 'fas fa-exclamation-circle', warning: 'fas fa-exclamation-triangle', info: 'fas fa-info-circle' }
+  const icons = {
+    success: 'fas fa-check-circle',
+    error: 'fas fa-exclamation-circle',
+    warning: 'fas fa-exclamation-triangle',
+    info: 'fas fa-info-circle',
+  }
   return icons[type] || 'fas fa-info-circle'
 }
 
@@ -353,370 +221,18 @@ function showToast(message, type = 'info') {
     const el = toastRefs[id]
     if (el) {
       el.classList.add('toast-slide-out')
-      el.addEventListener('animationend', () => {
-        toasts.value = toasts.value.filter(t => t.id !== id)
-        delete toastRefs[id]
-      }, { once: true })
+      el.addEventListener(
+        'animationend',
+        () => {
+          toasts.value = toasts.value.filter((t) => t.id !== id)
+          delete toastRefs[id]
+        },
+        { once: true }
+      )
     } else {
-      toasts.value = toasts.value.filter(t => t.id !== id)
+      toasts.value = toasts.value.filter((t) => t.id !== id)
     }
   }, 3000)
-}
-
-function initAudioBars() {
-  audioBarEls.forEach((el, i) => {
-    if (el) {
-      el.style.height = '0%'
-      el.style.opacity = '0.3'
-    }
-  })
-}
-
-function initAudioAnalyzer() {
-  return navigator.mediaDevices.getUserMedia({
-    audio: {
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: false,
-      channelCount: 1,
-      sampleRate: 16000,
-      latency: 0.01,
-      googEchoCancellation: true,
-      googAutoGainControl: false,
-      googNoiseSuppression: true,
-      googHighpassFilter: true,
-    },
-    video: false,
-  }).then(stream => {
-    hasMicAccess.value = true
-    showNoMicWarning.value = false
-    audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000, latencyHint: 'interactive' })
-    analyser = audioContext.createAnalyser()
-    analyser.fftSize = 128
-    dataArray = new Uint8Array(analyser.frequencyBinCount)
-    const source = audioContext.createMediaStreamSource(stream)
-    localStream = stream
-    const highPassFilter = audioContext.createBiquadFilter()
-    highPassFilter.type = 'highpass'
-    highPassFilter.frequency.value = 80
-    const lowPassFilter = audioContext.createBiquadFilter()
-    lowPassFilter.type = 'lowpass'
-    lowPassFilter.frequency.value = 4000
-    const compressor = audioContext.createDynamicsCompressor()
-    compressor.threshold.value = -50
-    compressor.knee.value = 40
-    compressor.ratio.value = 12
-    compressor.attack.value = 0.003
-    compressor.release.value = 0.25
-    source.connect(highPassFilter)
-    highPassFilter.connect(lowPassFilter)
-    lowPassFilter.connect(compressor)
-    compressor.connect(analyser)
-    initAudioBars()
-    visualizeAudio()
-    monitorAudioQuality()
-    return true
-  }).catch(async error => {
-    console.error('初始化音频分析器失败:', error)
-    hasMicAccess.value = false
-    showNoMicWarning.value = true
-    noMicWarningMessage.value = '请检查您的设备是否连接了麦克风，并确保已授予麦克风访问权限'
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      hasMicAccess.value = true
-      showNoMicWarning.value = false
-      audioContext = new (window.AudioContext || window.webkitAudioContext)()
-      analyser = audioContext.createAnalyser()
-      analyser.fftSize = 256
-      dataArray = new Uint8Array(analyser.frequencyBinCount)
-      const mic = audioContext.createMediaStreamSource(stream)
-      mic.connect(analyser)
-      localStream = stream
-      initAudioBars()
-      visualizeAudio()
-      return true
-    } catch (fallbackError) {
-      console.error('回退音频初始化失败:', fallbackError)
-      return false
-    }
-  })
-}
-
-function visualizeAudio() {
-  if (!analyser || !dataArray) return
-  analyser.getByteFrequencyData(dataArray)
-  for (let i = 0; i < audioBarEls.length; i++) {
-    const el = audioBarEls[i]
-    if (!el) continue
-    const index = Math.floor(i * (dataArray.length / audioBarEls.length))
-    const value = (dataArray[index] / 255) * 100
-    el.style.height = value + '%'
-    el.style.opacity = value > 5 ? '1' : '0.3'
-  }
-  animationId = requestAnimationFrame(visualizeAudio)
-}
-
-function stopAudioVisualization() {
-  if (animationId) {
-    cancelAnimationFrame(animationId)
-    animationId = null
-  }
-  audioBarEls.forEach(el => {
-    if (el) {
-      el.style.height = '0%'
-      el.style.opacity = '0.3'
-    }
-  })
-}
-
-function monitorAudioQuality() {
-  if (!analyser || !dataArray) return
-  const tempArray = new Uint8Array(analyser.frequencyBinCount)
-  let silenceCount = 0
-  let clippingCount = 0
-  const intervalId = setInterval(() => {
-    if (!isCallActive.value) { clearInterval(intervalId); return }
-    analyser.getByteFrequencyData(tempArray)
-    let sum = 0
-    for (let i = 0; i < tempArray.length; i++) sum += tempArray[i]
-    const avg = sum / tempArray.length
-    if (avg < 5) {
-      silenceCount++
-      if (silenceCount > 5) { showToast('检测到麦克风静音', 'warning'); silenceCount = 0 }
-    } else { silenceCount = 0 }
-    let max = 0
-    for (let i = 0; i < tempArray.length; i++) { if (tempArray[i] > max) max = tempArray[i] }
-    if (max > 250) {
-      clippingCount++
-      if (clippingCount > 3) { showToast('检测到音频削波，请调整麦克风距离', 'warning'); clippingCount = 0 }
-    } else { clippingCount = 0 }
-  }, 1000)
-}
-
-function toggleMicrophone() {
-  if (!localStream) return
-  isMicMuted.value = !isMicMuted.value
-  localStream.getAudioTracks().forEach(track => { track.enabled = !isMicMuted.value })
-}
-
-async function generateCertificate() {
-  try {
-    return await RTCPeerConnection.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256', expires: 86400000 })
-  } catch (error) {
-    console.error('生成证书失败:', error)
-    return undefined
-  }
-}
-
-function enforceDtlsSrtp(sdp) {
-  if (!sdp) return sdp
-  let sdpLines = sdp.split('\r\n')
-  if (sdpLines.length < 2 || !sdpLines[0].startsWith('v=')) return sdp
-  sdpLines = sdpLines.filter(line => !line.startsWith('a=crypto:') && !line.includes('a=fingerprint:sha-1'))
-  const hasFingerprint = sdpLines.some(line => line.startsWith('a=fingerprint:sha-256'))
-  if (!hasFingerprint) {
-    const mediaSectionIndex = sdpLines.findIndex(line => line.startsWith('m='))
-    if (mediaSectionIndex !== -1) sdpLines.splice(mediaSectionIndex, 0, 'a=fingerprint:sha-256 CD:34:55:...')
-  }
-  if (sdpLines[sdpLines.length - 1] !== '') sdpLines.push('')
-  return sdpLines.join('\r\n')
-}
-
-function validateSdp(sdp) {
-  if (!sdp) return false
-  const required = ['v=', 'o=', 's=', 't=', 'm=']
-  const lines = sdp.split('\r\n')
-  return required.every(r => lines.some(l => l.startsWith(r)))
-}
-
-async function setCodecPreferences() {
-  if (!peerConnection) return
-  try {
-    const transceivers = peerConnection.getTransceivers()
-    for (const transceiver of transceivers) {
-      if (transceiver.sender.track && transceiver.sender.track.kind === 'audio') {
-        const capabilities = RTCRtpSender.getCapabilities('audio')
-        if (capabilities) {
-          const sortedCodecs = capabilities.codecs.sort((a, b) => {
-            const aIdx = PREFERRED_CODECS.findIndex(c => a.mimeType.toLowerCase().includes(c.split('/')[0].toLowerCase()))
-            const bIdx = PREFERRED_CODECS.findIndex(c => b.mimeType.toLowerCase().includes(c.split('/')[0].toLowerCase()))
-            return (aIdx === -1 ? Infinity : aIdx) - (bIdx === -1 ? Infinity : bIdx)
-          })
-          const filtered = sortedCodecs.filter(codec => {
-            const name = codec.mimeType.split('/')[1].toLowerCase()
-            return PREFERRED_CODECS.some(p => p.split('/')[0].toLowerCase() === name)
-          })
-          await transceiver.setCodecPreferences(filtered)
-        }
-      }
-    }
-  } catch (error) {
-    console.error('设置编解码器偏好失败:', error)
-  }
-}
-
-function setBitrate(bitrate) {
-  if (!peerConnection) return
-  peerConnection.getSenders().forEach(sender => {
-    if (sender.track && sender.track.kind === 'audio') {
-      const parameters = sender.getParameters()
-      if (!parameters.encodings) parameters.encodings = [{}]
-      parameters.encodings[0].maxBitrate = bitrate
-      parameters.encodings[0].priority = 'high'
-      parameters.degradationPreference = 'maintain-framerate'
-      try { sender.setParameters(parameters) } catch (e) { console.error('设置比特率失败:', e) }
-    }
-  })
-}
-
-function startBitrateAdaptation() {
-  bitrateAdaptationInterval = setInterval(() => {
-    if (!peerConnection || !isCallActive.value) return
-    const { packetLoss, jitter, rtt } = lastNetworkQualityReport
-    let newBitrate = currentBitrate
-    if (packetLoss > 0.1) newBitrate = Math.max(BITRATE_ADAPTATION_CONFIG.minBitrate, currentBitrate * 0.7)
-    else if (packetLoss > 0.05) newBitrate = Math.max(BITRATE_ADAPTATION_CONFIG.minBitrate, currentBitrate * 0.85)
-    else if (packetLoss < 0.02 && jitter < 30) newBitrate = Math.min(BITRATE_ADAPTATION_CONFIG.maxBitrate, currentBitrate * 1.1)
-    newBitrate = Math.max(BITRATE_ADAPTATION_CONFIG.minBitrate, Math.min(BITRATE_ADAPTATION_CONFIG.maxBitrate, newBitrate))
-    if (newBitrate !== currentBitrate) {
-      setBitrate(newBitrate)
-      currentBitrate = newBitrate
-    }
-  }, BITRATE_ADAPTATION_CONFIG.adaptationInterval)
-}
-
-function startNetworkQualityMonitoring() {
-  networkQualityMonitorInterval = setInterval(async () => {
-    if (!peerConnection || !isCallActive.value) return
-    try {
-      const stats = await peerConnection.getStats()
-      let rtt = 0, packetLoss = 0, jitter = 0, packetsSent = 0, packetsReceived = 0
-      stats.forEach(report => {
-        if (report.type === 'candidate-pair' && report.nominated) rtt = report.currentRoundTripTime * 1000
-        else if (report.type === 'outbound-rtp' && report.kind === 'audio') packetsSent = report.packetsSent
-        else if (report.type === 'inbound-rtp' && report.kind === 'audio') { packetsReceived = report.packetsReceived; jitter = report.jitter * 1000 }
-      })
-      if (packetsSent > 0) packetLoss = (1 - (packetsReceived / packetsSent)) * 100
-      lastNetworkQualityReport = { packetLoss, jitter, rtt }
-      if (packetLoss > 0.1 || jitter > 50) showToast('网络状况不佳，正在优化通话质量...', 'warning')
-    } catch (error) { console.error('获取网络统计信息失败:', error) }
-  }, 2000)
-}
-
-function initWebSocket() {
-  if (socket && socket.readyState === WebSocket.OPEN) socket.close()
-  isWsConnected.value = false
-  const wsUrl = WS_BASE_URL + window.location.hostname + ':8443/wss/voice-chat?token=' + getAccessToken()
-  socket = new WebSocket(wsUrl)
-  socket.onopen = () => { reconnectAttempts = 0; isWsConnected.value = true; showToast('连接已建立', 'success') }
-  socket.onerror = () => { showToast('连接服务器失败，正在重试...', 'error') }
-  socket.onclose = () => {
-    isWsConnected.value = false
-    showToast('连接已断开', 'warning')
-    if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-      const delay = RECONNECT_DELAY * Math.pow(2, reconnectAttempts)
-      setTimeout(() => { reconnectAttempts++; initWebSocket() }, delay)
-    } else {
-      showToast('连接已断开，请刷新页面重试', 'error')
-    }
-  }
-  socket.onmessage = (event) => {
-    try {
-      const message = JSON.parse(event.data)
-      handleVoiceMessage(message)
-    } catch (e) { console.error('解析语音消息失败:', e) }
-  }
-}
-
-function initWebSocketAsync() {
-  return new Promise((resolve) => {
-    if (socket && socket.readyState === WebSocket.OPEN) { isWsConnected.value = true; resolve(); return }
-    isWsConnected.value = false
-    const wsUrl = WS_BASE_URL + window.location.hostname + ':8443/wss/voice-chat?token=' + getAccessToken()
-    socket = new WebSocket(wsUrl)
-    socket.onopen = () => {
-      reconnectAttempts = 0
-      isWsConnected.value = true
-      showToast('连接已建立', 'success')
-      resolve()
-    }
-    socket.onerror = () => { showToast('连接服务器失败，正在重试...', 'error') }
-    socket.onclose = () => {
-      isWsConnected.value = false
-      showToast('连接已断开', 'warning')
-      if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-        const delay = RECONNECT_DELAY * Math.pow(2, reconnectAttempts)
-        setTimeout(() => { reconnectAttempts++; initWebSocket() }, delay)
-      } else {
-        showToast('连接已断开，请刷新页面重试', 'error')
-      }
-    }
-    socket.onmessage = (event) => {
-      try {
-        const message = JSON.parse(event.data)
-        handleVoiceMessage(message)
-      } catch (e) { console.error('解析语音消息失败:', e) }
-    }
-  })
-}
-
-function handleVoiceMessage(message) {
-  switch (message.type) {
-    case 'call_request': handleIncomingCall(message.from, message.data); break
-    case 'call_response': handleCallResponse(message.from, message.data); break
-    case 'call_rejected': handleCallRejected(message.from); break
-    case 'ice_candidate': handleIceCandidate(message.from, message.data); break
-    case 'end_call': handleEndCall(message.from); break
-    case 'user_busy': handleUserBusy(message.from); break
-    case 'no_response': handleNoResponse(message.from); break
-    case 'call_timeout': handleCallTimeout(message.from); break
-  }
-}
-
-function sendSocketMessage(message) {
-  if (socket && socket.readyState === WebSocket.OPEN) {
-    try { socket.send(JSON.stringify(message)) } catch (error) { showToast('发送消息失败，正在尝试重新连接...', 'error'); initWebSocket() }
-  } else { showToast('连接已断开，正在尝试重新连接...', 'error'); initWebSocket() }
-}
-
-function startHeartbeat() {
-  stopHeartbeat()
-  heartbeatInterval = setInterval(() => {
-    if (socket && socket.readyState === WebSocket.OPEN) {
-      sendSocketMessage({ type: 'keepalive' })
-      lastHeartbeatTime = Date.now()
-      clearTimeout(heartbeatTimeout)
-      heartbeatTimeout = setTimeout(() => {
-        if (Date.now() - lastHeartbeatTime > HEARTBEAT_TIMEOUT) socket.close()
-      }, HEARTBEAT_TIMEOUT)
-    }
-  }, HEARTBEAT_INTERVAL)
-}
-
-function stopHeartbeat() {
-  clearInterval(heartbeatInterval)
-  clearTimeout(heartbeatTimeout)
-  heartbeatInterval = null
-  heartbeatTimeout = null
-}
-
-function startCallTimer() {
-  callStartTime = new Date()
-  timerInterval = setInterval(updateCallTimer, 1000)
-  visualizeAudio()
-}
-
-function updateCallTimer() {
-  const now = new Date()
-  const duration = Math.floor((now - callStartTime) / 1000)
-  const minutes = Math.floor(duration / 60).toString().padStart(2, '0')
-  const seconds = (duration % 60).toString().padStart(2, '0')
-  const prefix = callStatusText.value === '通话中' ? '通话时间: ' : '等待对方接受中: '
-  callTimerText.value = prefix + minutes + ':' + seconds
-}
-
-function stopCallTimer() {
-  clearInterval(timerInterval)
 }
 
 async function loadContacts() {
@@ -725,7 +241,9 @@ async function loadContacts() {
     if (!response.ok) throw new Error('网络响应不正常')
     const data = await response.json()
     allContacts.value = data || []
-    allContacts.value.forEach(c => { if (c.username) fetchAvatar(c.username) })
+    allContacts.value.forEach((c) => {
+      if (c.username) fetchAvatar(c.username)
+    })
   } catch (error) {
     console.error('加载联系人失败:', error)
     showToast('加载联系人失败', 'error')
@@ -733,17 +251,31 @@ async function loadContacts() {
 }
 
 function showCallConfirmDialog(contact) {
-  if (!hasMicAccess.value) { showToast('请先解决麦克风问题', 'error'); return }
-  if (!isWsConnected.value) { showToast('正在连接服务器，请稍后再试', 'warning'); return }
-  if (isCallActive.value) { showToast('请先结束当前通话', 'error'); return }
-  if (!contact.online) { showToast('对方已离线，无法发起通话', 'warning'); return }
+  if (!hasMicAccess.value) {
+    showToast('请先解决麦克风问题', 'error')
+    return
+  }
+  if (!isWsConnected.value) {
+    showToast('正在连接服务器，请稍后再试', 'warning')
+    return
+  }
+  if (isCallLocked.value) {
+    showToast('请先结束当前通话', 'error')
+    return
+  }
+  if (!contact.online) {
+    showToast('对方已离线，无法发起通话', 'warning')
+    return
+  }
   selectedContact.value = contact
   showCallConfirm.value = true
 }
 
 function confirmCall() {
+  const username = selectedContact.value?.username
   showCallConfirm.value = false
-  if (selectedContact.value) makeCall(selectedContact.value.username)
+  selectedContact.value = null
+  if (username) makeCall(username)
 }
 
 function cancelCall() {
@@ -751,476 +283,60 @@ function cancelCall() {
   selectedContact.value = null
 }
 
-function stopRingTone() {
-  isRingingActive = false
-  clearTimeout(ringTimeoutId)
-  ringTimeoutId = null
-  if (ringOscillator) {
-    try { ringOscillator.stop() } catch (e) {}
-    ringOscillator = null
-  }
-  if (ringGainNode) {
-    try { ringGainNode.disconnect() } catch (e) {}
-    ringGainNode = null
-  }
-  if (ringAudioContext && ringAudioContext.state !== 'closed') {
-    ringAudioContext.close().catch(() => {})
-    ringAudioContext = null
-  }
-}
-
-function createRingAudioContext() {
-  if (!ringAudioContext) {
-    ringAudioContext = new (window.AudioContext || window.webkitAudioContext)()
-  }
-  if (ringAudioContext.state === 'suspended') {
-    ringAudioContext.resume().catch(() => {})
-  }
-  return ringAudioContext
-}
-
-function startCallerRingbackTone() {
-  try {
-    stopRingTone()
-    const ctx = createRingAudioContext()
-    ringGainNode = ctx.createGain()
-    ringGainNode.gain.value = 0
-    ringGainNode.connect(ctx.destination)
-    ringOscillator = ctx.createOscillator()
-    ringOscillator.type = 'sine'
-    ringOscillator.frequency.value = 440
-    ringOscillator.connect(ringGainNode)
-    ringOscillator.start()
-    isRingingActive = true
-    ringGainNode.gain.setValueAtTime(0.3, ctx.currentTime)
-    ringGainNode.gain.setValueAtTime(0, ctx.currentTime + 1)
-    function scheduleRingback() {
-      if (!isRingingActive || !ringGainNode) return
-      ringGainNode.gain.setValueAtTime(0.3, ringAudioContext.currentTime)
-      ringGainNode.gain.setValueAtTime(0, ringAudioContext.currentTime + 1)
-      ringTimeoutId = setTimeout(scheduleRingback, 4000)
-    }
-    ringTimeoutId = setTimeout(scheduleRingback, 4000)
-  } catch (error) {
-    console.error('启动回铃音失败:', error)
-  }
-}
-
-function startReceiverRingTone() {
-  try {
-    stopRingTone()
-    const ctx = createRingAudioContext()
-    ringGainNode = ctx.createGain()
-    ringGainNode.gain.value = 0
-    ringGainNode.connect(ctx.destination)
-    ringOscillator = ctx.createOscillator()
-    ringOscillator.type = 'sine'
-    ringOscillator.frequency.value = 440
-    ringOscillator.connect(ringGainNode)
-    ringOscillator.start()
-    isRingingActive = true
-    ringGainNode.gain.setValueAtTime(0.3, ctx.currentTime)
-    ringGainNode.gain.setValueAtTime(0, ctx.currentTime + 0.4)
-    ringGainNode.gain.setValueAtTime(0.3, ctx.currentTime + 0.6)
-    ringGainNode.gain.setValueAtTime(0, ctx.currentTime + 1.0)
-    function scheduleRing() {
-      if (!isRingingActive || !ringGainNode) return
-      ringGainNode.gain.setValueAtTime(0.3, ringAudioContext.currentTime)
-      ringGainNode.gain.setValueAtTime(0, ringAudioContext.currentTime + 0.4)
-      ringGainNode.gain.setValueAtTime(0.3, ringAudioContext.currentTime + 0.6)
-      ringGainNode.gain.setValueAtTime(0, ringAudioContext.currentTime + 1.0)
-      ringTimeoutId = setTimeout(scheduleRing, 2000)
-    }
-    ringTimeoutId = setTimeout(scheduleRing, 2000)
-  } catch (error) {
-    console.error('启动来电铃声失败:', error)
-  }
-}
-
-async function makeCall(contactUsername) {
-  if (!hasMicAccess.value) { showToast('麦克风不可用，无法拨打电话', 'error'); return }
-  currentContact.value = contactUsername
-  isCallActive.value = true
-  callStatusText.value = '正在呼叫...'
-  callStatusStyle.value = {}
-  isMicMuted.value = false
-  startCallTimer()
-  startCallerRingbackTone()
-  callTimeoutTimer = setTimeout(() => {
-    if (callStatusText.value === '正在呼叫...') handleCallTimeout()
-  }, CALL_TIMEOUT)
-  try {
-    await initWebRTC()
-    const offer = await peerConnection.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: false, voiceActivityDetection: false })
-    const modifiedSdp = enforceDtlsSrtp(offer.sdp)
-    const modifiedOffer = new RTCSessionDescription({ type: offer.type, sdp: modifiedSdp })
-    await peerConnection.setLocalDescription(modifiedOffer)
-    sendSocketMessage({ type: 'call_request', target: currentContact.value, offer: peerConnection.localDescription })
-  } catch (error) {
-    console.error('开始通话失败:', error)
-    clearTimeout(callTimeoutTimer)
-    endCall()
-    showToast('开始通话失败: ' + error.message, 'error')
-  }
-}
-
-async function initWebRTC() {
-  try {
-    localStream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false, googEchoCancellation: true, googNoiseSuppression: true, googAutoGainControl: false, channelCount: 1, sampleRate: 16000, latency: 0.01 },
-      video: false,
-    })
-    const configuration = {
-      iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
-        { urls: 'stun:stun2.l.google.com:19302' },
-        { urls: 'stun:stun3.l.google.com:19302' },
-        { urls: 'stun:stun4.l.google.com:19302' },
-      ],
-      iceTransportPolicy: 'all',
-      bundlePolicy: 'max-bundle',
-      rtcpMuxPolicy: 'require',
-      certificates: [await generateCertificate()],
-      sdpSemantics: 'unified-plan',
-      iceCandidatePoolSize: 0,
-    }
-    peerConnection = new RTCPeerConnection(configuration)
-    localStream.getTracks().forEach(track => peerConnection.addTrack(track, localStream))
-    await setCodecPreferences()
-    currentBitrate = BITRATE_ADAPTATION_CONFIG.initialBitrate
-    setBitrate(currentBitrate)
-    startBitrateAdaptation()
-    startNetworkQualityMonitoring()
-    peerConnection.onicecandidate = event => {
-      if (event.candidate) {
-        const now = Date.now()
-        if (now - lastIceCandidateTime > ICE_CANDIDATE_INTERVAL) {
-          lastIceCandidateTime = now
-          sendSocketMessage({ type: 'ice_candidate', target: currentContact.value, candidate: event.candidate.toJSON() })
-        }
-      }
-    }
-    peerConnection.ontrack = event => {
-      const audio = new Audio()
-      audio.srcObject = event.streams[0]
-      audio.play()
-    }
-    peerConnection.onconnectionstatechange = () => {
-      if (peerConnection.connectionState === 'connected') iceRestartAttempts = 0
-      else if (peerConnection.connectionState === 'failed' && !hasRemoteDescription) {
-        return
-      }
-      else if (['disconnected', 'failed'].includes(peerConnection.connectionState)) {
-        if (iceRestartAttempts < MAX_ICE_RESTART_ATTEMPTS) { iceRestartAttempts++; showToast('正在尝试恢复连接...', 'warning'); peerConnection.restartIce() }
-        else endCall()
-      }
-    }
-    peerConnection.ondtlsstatechange = () => {
-      if (peerConnection.dtlsState === 'connected') showToast('安全连接已建立', 'success')
-      else if (peerConnection.dtlsState === 'failed') { showToast('安全连接失败', 'error'); endCall() }
-    }
-  } catch (error) {
-    console.error('初始化WebRTC失败:', error)
-    try {
-      localStream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      peerConnection = new RTCPeerConnection({
-        iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' },
-          { urls: 'stun:stun2.l.google.com:19302' }, { urls: 'stun:stun3.l.google.com:19302' }, { urls: 'stun:stun4.l.google.com:19302' },
-        ],
-      })
-      localStream.getTracks().forEach(track => peerConnection.addTrack(track, localStream))
-      peerConnection.onicecandidate = event => {
-        if (event.candidate) {
-          const now = Date.now()
-          if (now - lastIceCandidateTime > ICE_CANDIDATE_INTERVAL) {
-            lastIceCandidateTime = now
-            sendSocketMessage({ type: 'ice_candidate', target: currentContact.value, candidate: event.candidate.toJSON() })
-          }
-        }
-      }
-      peerConnection.ontrack = event => { const audio = new Audio(); audio.srcObject = event.streams[0]; audio.play() }
-      peerConnection.onconnectionstatechange = () => {
-        if (peerConnection.connectionState === 'connected') iceRestartAttempts = 0
-        else if (peerConnection.connectionState === 'failed' && !hasRemoteDescription) {
-          return
-        }
-        else if (['disconnected', 'failed'].includes(peerConnection.connectionState)) {
-          if (iceRestartAttempts < MAX_ICE_RESTART_ATTEMPTS) { iceRestartAttempts++; peerConnection.restartIce() }
-          else endCall()
-        }
-      }
-    } catch (fallbackError) {
-      console.error('回退WebRTC初始化失败:', fallbackError)
-      endCall()
-      showToast('初始化通话失败', 'error')
-    }
-  }
-}
-
-function handleIncomingCall(caller, offer) {
-  if (!hasMicAccess.value) { sendSocketMessage({ type: 'call_response', target: caller, accepted: false, reason: 'no_mic' }); return }
-  if (isCallActive.value) { sendSocketMessage({ type: 'call_response', target: caller, accepted: false, reason: 'busy' }); return }
-  currentContact.value = caller
-  isCallActive.value = true
-  currentCallOffer = offer
-  incomingCaller.value = caller
-  fetchAvatar(caller)
-  showIncomingCall.value = true
-  startReceiverRingTone()
-  callTimeoutTimer = setTimeout(() => {
-    if (showIncomingCall.value) handleCallTimeout(caller)
-  }, CALL_TIMEOUT)
-}
-
-async function acceptIncomingCall() {
-  stopRingTone()
-  if (!currentContact.value || !currentCallOffer) { showIncomingCall.value = false; showToast('无效的通话请求', 'error'); return }
-  showIncomingCall.value = false
-  callStatusText.value = '通话中'
-  callStatusStyle.value = {}
-  isMicMuted.value = false
-  try {
-    await initWebRTC()
-    if (!validateSdp(currentCallOffer.sdp)) throw new Error('Invalid remote SDP')
-    const modifiedSdp = enforceDtlsSrtp(currentCallOffer.sdp)
-    const modifiedOffer = new RTCSessionDescription({ type: currentCallOffer.type, sdp: modifiedSdp })
-    await peerConnection.setRemoteDescription(modifiedOffer)
-    hasRemoteDescription = true
-    processPendingIceCandidates()
-    const answer = await peerConnection.createAnswer({ voiceActivityDetection: false })
-    if (answer.sdp) answer.sdp = enforceDtlsSrtp(answer.sdp)
-    await peerConnection.setLocalDescription(answer)
-    sendSocketMessage({ type: 'call_response', target: currentContact.value, accepted: true, answer: peerConnection.localDescription })
-    callStartTime = new Date()
-    startCallTimer()
-    startHeartbeat()
-  } catch (error) {
-    console.error('接听来电失败:', error)
-    endCall()
-    showToast('接听来电失败', 'error')
-  }
-}
-
-function rejectIncomingCall() {
-  showIncomingCall.value = false
-  sendSocketMessage({ type: 'call_response', target: currentContact.value, accepted: false })
-  resetCallUI()
-}
-
-async function handleCallResponse(callee, answer) {
-  stopRingTone()
-  clearTimeout(callTimeoutTimer)
-  if (peerConnection && peerConnection.signalingState !== 'closed') {
-    try {
-      if (answer.sdp) answer.sdp = enforceDtlsSrtp(answer.sdp)
-      await peerConnection.setRemoteDescription(new RTCSessionDescription(answer))
-      hasRemoteDescription = true
-      processPendingIceCandidates()
-      startHeartbeat()
-      callStatusText.value = '通话中'
-      callStartTime = new Date()
-      startCallTimer()
-    } catch (error) {
-      console.error('设置远程描述失败:', error)
-      endCall()
-      showToast('建立通话失败', 'error')
-    }
-  }
-}
-
-function handleCallRejected() {
-  clearTimeout(callTimeoutTimer)
-  callStatusText.value = '对方已拒绝通话'
-  setTimeout(() => resetCallUI(), 2000)
-}
-
-function handleUserBusy() {
-  clearTimeout(callTimeoutTimer)
-  callStatusText.value = '对方正在通话中'
-  setTimeout(() => resetCallUI(), 2000)
-}
-
-function handleNoResponse() {
-  clearTimeout(callTimeoutTimer)
-  callStatusText.value = '对方无响应，请稍后再拨'
-  setTimeout(() => resetCallUI(), 2000)
-}
-
-function handleCallTimeout(from) {
-  isCallActive.value = false
-  if (showIncomingCall.value) {
-    showIncomingCall.value = false
-    if (from && currentContact.value) sendSocketMessage({ type: 'no_response', target: currentContact.value })
-    showToast('来电已超时自动取消', 'error')
-    resetCallUI()
-    return
-  }
-  if (callStatusText.value === '正在呼叫...') {
-    callStatusText.value = '对方无响应，即将挂断...'
-    callStatusStyle.value = { color: '#f56565', animation: 'blink 1s 3' }
-    setTimeout(() => { resetCallUI(); showToast('呼叫超时已自动挂断', 'error') }, 2000)
-    return
-  }
-  resetCallUI()
-}
-
-function handleIceCandidate(from, candidate) {
-  if (!peerConnection || peerConnection.signalingState === 'closed') return
-  if (!peerConnection.remoteDescription && !peerConnection.currentRemoteDescription) {
-    if (pendingIceCandidates.length < 20) pendingIceCandidates.push(candidate)
-    return
-  }
-  processPendingIceCandidates()
-  peerConnection.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {})
-}
-
-function processPendingIceCandidates() {
-  if (pendingIceCandidates.length === 0) return
-  const candidates = pendingIceCandidates.splice(0)
-  candidates.forEach(candidate => {
-    if (peerConnection && peerConnection.signalingState !== 'closed') {
-      peerConnection.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {})
-    }
-  })
-}
-
-function handleEndCall() {
-  callStatusText.value = '通话已结束'
-  stopCallTimer()
-  setTimeout(() => resetCallUI(), 2000)
-}
-
-function endCall() {
-  isCallActive.value = false
-  if (currentContact.value) sendSocketMessage({ type: 'end_call', target: currentContact.value })
-  resetCallUI()
-}
-
-function resetCallUI() {
-  stopRingTone()
-  hasRemoteDescription = false
-  isCallActive.value = false
-  clearTimeout(callTimeoutTimer)
-  clearInterval(bitrateAdaptationInterval)
-  clearInterval(networkQualityMonitorInterval)
-  stopCallTimer()
-  stopAudioVisualization()
-  if (showIncomingCall.value) showIncomingCall.value = false
-  if (localStream) { localStream.getTracks().forEach(t => { t.stop(); t.enabled = false }); localStream = null }
-  if (audioContext && audioContext.state !== 'closed') { audioContext.close().catch(() => {}); audioContext = null }
-  analyser = null
-  dataArray = null
-  if (peerConnection) {
-    peerConnection.onicecandidate = null
-    peerConnection.ontrack = null
-    peerConnection.onconnectionstatechange = null
-    peerConnection.close()
-    peerConnection = null
-  }
-  callStatusStyle.value = {}
-  currentContact.value = null
-  selectedContact.value = null
-  currentCallOffer = null
-  callTimerText.value = '00:00'
-  stopHeartbeat()
-  pendingIceCandidates = []
-  iceRestartAttempts = 0
-}
-
-async function checkMicPermission() {
-  try {
-    const devices = await navigator.mediaDevices.enumerateDevices()
-    const hasMic = devices.some(device => device.kind === 'audioinput')
-    if (!hasMic) { showNoMicWarning.value = true; noMicWarningMessage.value = '未检测到麦克风设备'; return }
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-    stream.getTracks().forEach(track => track.stop())
-    hasMicAccess.value = true
-    initAudioAnalyzer()
-  } catch (error) {
-    console.error('检查麦克风权限失败:', error)
-    showNoMicWarning.value = true
-    noMicWarningMessage.value = '麦克风访问被拒绝'
-  }
-}
-
-async function retryMicAccess() {
-  isRetryingMic.value = true
-  const success = await initAudioAnalyzer()
-  if (success) {
-    showNoMicWarning.value = false
-    showToast('麦克风已准备好', 'success')
-  } else {
-    showToast('麦克风初始化失败', 'error')
-  }
-  isRetryingMic.value = false
-}
-
-onMounted(async () => {
-  initWebSocket()
-  if (!isWsConnected.value) {
-    socket.onopen = () => {
-      reconnectAttempts = 0
-      isWsConnected.value = true
-      showToast('连接已建立', 'success')
-      loadContacts()
-      checkMicPermission()
-    }
-  } else {
-    loadContacts()
-    checkMicPermission()
-  }
+onMounted(() => {
+  // 连接由全局持有；这里只保证「进过语音页就至少有连接」
+  connectVoiceSocket()
+  loadContacts()
+  checkMicPermission()
 })
 
 onBeforeUnmount(() => {
-  stopAudioVisualization()
-  resetCallUI()
-  if (socket) socket.close()
+  // 关键：不关闭语音连接。它是账号级资源，由 MainLayout 持有，
+  // 页面卸载只应释放本页面的临时 UI 状态。
+  toasts.value = []
+  toastRefs = {}
 })
 </script>
 
 <style scoped>
+/* ==================== 极简白主题变量 ==================== */
 .voice-call-page {
-  --primary-color: #2563eb;
-  --primary-dark: #1d4ed8;
-  --primary-light: rgba(37, 99, 235, 0.08);
-  --primary-glow: rgba(37, 99, 235, 0.15);
-  --accent-color: #10b981;
-  --accent-light: rgba(16, 185, 129, 0.1);
-  --accent-dark: #059669;
-  --bg-color: #f0f4ff;
-  --card-bg: #ffffff;
-  --text-primary: #1e293b;
-  --text-secondary: #64748b;
-  --text-muted: #94a3b8;
-  --border-color: #e2e8f0;
-  --online-color: #10b981;
-  --offline-color: #94a3b8;
-  --danger-color: #ef4444;
-  --danger-light: rgba(239, 68, 68, 0.1);
-  --danger-dark: #dc2626;
-  --success-color: #10b981;
-  --warning-color: #f59e0b;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
-  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.07), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
-  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.08), 0 4px 6px -4px rgba(0, 0, 0, 0.04);
-  --transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-  height: 100vh;
+  --vc-bg: #f0f2f5;
+  --vc-panel: #ffffff;
+  --vc-border: #e8eaed;
+  --vc-border-soft: #f1f3f4;
+  --vc-text: #1a1a1a;
+  --vc-text-2: #5f6368;
+  --vc-text-3: #9aa0a6;
+  --vc-accent: #1a73e8;
+  --vc-accent-hover: #1765cc;
+  --vc-accent-soft: #e8f0fe;
+  --vc-danger: #d93025;
+  --vc-danger-soft: #fce8e6;
+  --vc-online: #34a853;
+  --vc-offline: #c4c4c4;
+  --vc-hover: #f5f6f8;
+  --vc-radius: 10px;
+  --vc-transition: all 0.18s ease;
+
+  height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--bg-color);
+  background: var(--vc-bg);
   overflow: hidden;
+  position: relative;
+  font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  color: var(--vc-text);
 }
 
+/* ==================== 顶部导航 ==================== */
 .vc-header {
-  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 50%, #1e40af 100%);
-  padding: 14px 20px;
+  background: var(--vc-panel);
+  border-bottom: 1px solid var(--vc-border);
+  padding: 12px 20px;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  box-shadow: 0 4px 20px rgba(37, 99, 235, 0.3);
-  z-index: 10;
   flex-shrink: 0;
 }
 
@@ -1231,17 +347,15 @@ onBeforeUnmount(() => {
 }
 
 .logo-icon {
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.2);
-  backdrop-filter: blur(10px);
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: var(--vc-accent-soft);
+  color: var(--vc-accent);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: white;
-  font-size: 18px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
+  font-size: 15px;
 }
 
 .header-title {
@@ -1251,42 +365,76 @@ onBeforeUnmount(() => {
 
 .header-title h1 {
   margin: 0;
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 700;
-  color: #ffffff;
-  letter-spacing: 0.5px;
+  color: var(--vc-text);
+  letter-spacing: 0.3px;
 }
 
 .header-subtitle {
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.75);
-  margin-top: 2px;
+  font-size: 12px;
+  color: var(--vc-text-2);
+  margin-top: 1px;
 }
 
+.header-right {
+  display: flex;
+  align-items: center;
+}
+
+.conn-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 14px;
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--vc-hover);
+  color: var(--vc-text-2);
+}
+
+.conn-badge i {
+  font-size: 8px;
+}
+
+.conn-badge.ok {
+  background: #e6f4ea;
+  color: #137333;
+}
+
+.conn-badge.ok i {
+  color: var(--vc-online);
+}
+
+.conn-badge.down i {
+  color: var(--vc-offline);
+}
+
+/* ==================== 主体布局 ==================== */
 .vc-container {
   flex: 1;
   display: flex;
   overflow: hidden;
 }
 
+/* ==================== 侧边联系人 ==================== */
 .vc-sidebar {
   width: 280px;
-  background: var(--card-bg);
-  border-right: 1px solid var(--border-color);
-  overflow-y: auto;
+  min-width: 220px;
+  background: var(--vc-panel);
+  border-right: 1px solid var(--vc-border);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  box-shadow: var(--shadow-sm);
+  overflow: hidden;
 }
 
 .search-box {
   position: relative;
-  padding: 12px 16px;
-  background: var(--card-bg);
-  position: sticky;
-  top: 0;
-  z-index: 5;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--vc-border-soft);
+  flex-shrink: 0;
 }
 
 .search-box i {
@@ -1294,31 +442,33 @@ onBeforeUnmount(() => {
   left: 28px;
   top: 50%;
   transform: translateY(-50%);
-  color: var(--text-muted);
-  font-size: 14px;
+  color: var(--vc-text-3);
+  font-size: 13px;
+  pointer-events: none;
 }
 
 .search-box input {
   width: 100%;
-  padding: 10px 12px 10px 36px;
+  padding: 9px 12px 9px 34px;
   border-radius: 8px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-color);
-  color: var(--text-primary);
-  font-size: 14px;
+  border: 1px solid transparent;
+  background: var(--vc-bg);
+  color: var(--vc-text);
+  font-size: 13px;
+  font-family: inherit;
   outline: none;
-  transition: var(--transition);
+  transition: var(--vc-transition);
   box-sizing: border-box;
 }
 
 .search-box input:focus {
-  border-color: var(--primary-color);
-  box-shadow: 0 0 0 3px var(--primary-glow);
-  background: var(--card-bg);
+  background: var(--vc-panel);
+  border-color: var(--vc-accent);
+  box-shadow: 0 0 0 3px var(--vc-accent-soft);
 }
 
 .search-box input::placeholder {
-  color: var(--text-muted);
+  color: var(--vc-text-3);
 }
 
 .contact-list {
@@ -1330,96 +480,63 @@ onBeforeUnmount(() => {
 .no-contacts {
   padding: 40px 20px;
   text-align: center;
-  color: var(--text-muted);
-  font-size: 14px;
+  color: var(--vc-text-3);
+  font-size: 13px;
 }
 
 .contact-item {
   display: flex;
   align-items: center;
-  padding: 12px;
-  cursor: pointer;
+  gap: 12px;
+  padding: 9px 12px;
   border-radius: 8px;
   margin-bottom: 2px;
-  transition: var(--transition);
-  gap: 12px;
-  position: relative;
+  cursor: pointer;
+  transition: var(--vc-transition);
 }
 
 .contact-item:hover {
-  background: var(--primary-light);
-  transform: translateX(3px);
+  background: var(--vc-hover);
 }
 
 .contact-item.active {
-  background: var(--primary-light);
+  background: var(--vc-accent-soft);
 }
 
 .contact-item.contact-offline {
-  opacity: 0.55;
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
 .contact-item.contact-offline:hover {
   background: transparent;
-  transform: none;
-}
-
-.contact-item.contact-offline:hover::after {
-  transform: translateX(-10px);
-}
-
-.contact-item.contact-offline:hover .contact-avatar {
-  transform: none;
-}
-
-.contact-item::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 3px;
-  height: 100%;
-  background: linear-gradient(to bottom, var(--primary-color), var(--primary-dark));
-  transform: translateX(-10px);
-  transition: var(--transition);
-  border-radius: 0 3px 3px 0;
-}
-
-.contact-item:hover::after {
-  transform: translateX(0);
 }
 
 .contact-avatar {
-  width: 42px;
-  height: 42px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
-  background: linear-gradient(135deg, var(--primary-color), var(--accent-color));
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
   color: #fff;
   display: flex;
   justify-content: center;
   align-items: center;
-  font-weight: 600;
-  font-size: 16px;
+  font-weight: 700;
+  font-size: 15px;
   background-size: cover;
   background-position: center;
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.2);
   flex-shrink: 0;
-  transition: var(--transition);
-}
-
-.contact-item:hover .contact-avatar {
-  transform: scale(1.05);
 }
 
 .contact-info {
   flex: 1;
   overflow: hidden;
+  min-width: 0;
 }
 
 .contact-name {
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--vc-text);
   margin-bottom: 2px;
   font-size: 14px;
   white-space: nowrap;
@@ -1429,34 +546,36 @@ onBeforeUnmount(() => {
 
 .contact-status {
   font-size: 12px;
-  color: var(--text-muted);
+  color: var(--vc-text-3);
   display: flex;
   align-items: center;
 }
 
 .contact-status.online {
-  color: var(--online-color);
+  color: var(--vc-online);
 }
 
 .status-dot {
   display: inline-block;
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   margin-right: 5px;
-  background-color: var(--offline-color);
+  background-color: var(--vc-offline);
 }
 
 .contact-status.online .status-dot {
-  background-color: var(--online-color);
+  background-color: var(--vc-online);
 }
 
+/* ==================== 主内容区 ==================== */
 .vc-main {
   flex: 1;
   display: flex;
   flex-direction: column;
-  background: var(--card-bg);
+  background: var(--vc-panel);
   overflow: hidden;
+  min-width: 0;
 }
 
 .welcome-screen {
@@ -1465,205 +584,199 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 40px 20px;
+  padding: 48px 24px;
   text-align: center;
   overflow-y: auto;
 }
 
 .welcome-screen h2 {
-  font-size: 1.8rem;
-  color: var(--text-primary);
-  margin-bottom: 20px;
-  font-weight: 600;
+  font-size: 22px;
+  color: var(--vc-text);
+  margin: 0 0 12px;
+  font-weight: 700;
 }
 
 .welcome-screen p {
-  font-size: 1rem;
-  color: var(--text-secondary);
-  line-height: 1.6;
-  margin-bottom: 15px;
+  font-size: 14px;
+  color: var(--vc-text-2);
+  line-height: 1.7;
+  margin: 0 0 10px;
 }
 
 .features {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 20px;
-  margin-top: 30px;
-  max-width: 700px;
+  gap: 12px;
+  margin-top: 28px;
+  max-width: 760px;
   width: 100%;
 }
 
 .feature-card {
-  background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%);
-  border-radius: 12px;
-  padding: 25px;
-  box-shadow: var(--shadow-sm);
-  transition: var(--transition);
-  border: 1px solid var(--border-color);
+  background: var(--vc-panel);
+  border: 1px solid var(--vc-border);
+  border-radius: var(--vc-radius);
+  padding: 20px;
+  transition: var(--vc-transition);
+  text-align: center;
 }
 
 .feature-card:hover {
-  transform: translateY(-5px);
-  box-shadow: var(--shadow-md);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  border-color: #dadce0;
 }
 
 .feature-card i {
-  font-size: 2.2rem;
-  color: var(--primary-color);
-  margin-bottom: 15px;
+  font-size: 24px;
+  color: var(--vc-accent);
+  margin-bottom: 12px;
+  display: block;
 }
 
 .feature-card h3 {
-  font-size: 1rem;
-  color: var(--text-primary);
-  margin-bottom: 8px;
+  font-size: 14px;
+  color: var(--vc-text);
+  margin: 0 0 8px;
+  font-weight: 600;
 }
 
 .feature-card p {
-  font-size: 0.85rem;
-  color: var(--text-secondary);
-  line-height: 1.5;
+  font-size: 12px;
+  color: var(--vc-text-2);
+  line-height: 1.7;
+  margin: 0;
 }
 
 .tech-tag {
   display: inline-block;
-  background: var(--primary-light);
-  color: var(--primary-color);
-  padding: 3px 8px;
+  background: var(--vc-hover);
+  color: var(--vc-text-2);
+  padding: 2px 8px;
   border-radius: 4px;
-  font-size: 0.8em;
+  font-size: 12px;
   margin: 2px;
 }
 
 .highlight {
-  color: #d63384;
+  color: var(--vc-accent);
   font-weight: 600;
 }
 
+/* ==================== 麦克风警告 ==================== */
 .no-mic-warning {
   flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 40px 20px;
+  padding: 48px 24px;
   text-align: center;
-  background: #fff5f5;
-  border: 1px solid #fed7d7;
+  background: var(--vc-danger-soft);
+  border: 1px solid #f6c7c3;
   margin: 20px;
-  border-radius: 12px;
+  border-radius: var(--vc-radius);
 }
 
-.no-mic-warning i {
-  font-size: 2.5rem;
-  color: var(--danger-color);
-  margin-bottom: 15px;
+.no-mic-warning > i {
+  font-size: 34px;
+  color: var(--vc-danger);
+  margin-bottom: 14px;
 }
 
 .no-mic-warning h3 {
-  color: var(--text-primary);
-  margin-bottom: 10px;
-  font-size: 1.1rem;
+  color: var(--vc-text);
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .no-mic-warning p {
-  color: var(--text-secondary);
-  margin-bottom: 15px;
-  font-size: 0.9rem;
+  color: var(--vc-text-2);
+  margin: 0 0 12px;
+  font-size: 13px;
 }
 
 .retry-btn {
-  background: linear-gradient(135deg, var(--primary-color), var(--primary-dark));
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--vc-accent);
   color: #fff;
   border: none;
-  padding: 10px 24px;
+  padding: 9px 20px;
   border-radius: 8px;
   cursor: pointer;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
-  transition: var(--transition);
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
+  font-family: inherit;
+  transition: var(--vc-transition);
 }
 
 .retry-btn:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 20px rgba(37, 99, 235, 0.4);
+  background: var(--vc-accent-hover);
 }
 
+/* ==================== 通话中 ==================== */
 .call-in-progress {
   flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 40px 20px;
+  padding: 40px 24px;
 }
 
 .call-info {
   text-align: center;
-  margin-bottom: 30px;
+  margin-bottom: 24px;
 }
 
 .call-status {
-  font-size: 1.2rem;
-  color: var(--text-secondary);
+  font-size: 15px;
+  color: var(--vc-text-2);
   font-weight: 500;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 .call-status-hint {
-  font-size: 0.8rem;
-  color: var(--text-muted);
-  margin-bottom: 15px;
+  font-size: 12px;
+  color: var(--vc-text-3);
+  margin-bottom: 12px;
 }
 
 .call-timer {
-  font-size: 1.5rem;
+  font-size: 26px;
   font-weight: 700;
-  color: var(--text-primary);
+  color: var(--vc-text);
   margin-bottom: 20px;
+  font-variant-numeric: tabular-nums;
 }
 
 .audio-visualizer {
   width: 100%;
-  max-width: 500px;
-  height: 200px;
-  background: var(--bg-color);
-  border-radius: 12px;
+  max-width: 480px;
+  height: 160px;
+  background: var(--vc-bg);
+  border-radius: var(--vc-radius);
   overflow: hidden;
   position: relative;
-  margin-bottom: 30px;
-  box-shadow: var(--shadow-sm);
-  border: 1px solid var(--border-color);
-}
-
-.audio-visualizer::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0.2));
-  z-index: 1;
-  pointer-events: none;
+  margin-bottom: 24px;
+  border: 1px solid var(--vc-border);
 }
 
 .audio-bars {
   position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 100%;
+  inset: 0;
   display: flex;
   align-items: flex-end;
   justify-content: space-around;
-  padding: 0 10px;
+  padding: 0 12px;
 }
 
 .audio-bar {
   width: 8px;
-  background: linear-gradient(to top, var(--primary-color), var(--accent-color));
+  min-height: 4px;
+  background: linear-gradient(to top, #1a73e8, #669df6);
   border-radius: 4px 4px 0 0;
   transition: height 0.1s ease;
   margin: 0 2px;
@@ -1673,66 +786,63 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-top: 20px;
-  font-size: 0.9rem;
-  color: var(--text-secondary);
-  margin-bottom: 20px;
-}
-
-.mic-status i {
-  margin-right: 8px;
+  gap: 8px;
+  margin: 0 0 24px;
+  font-size: 13px;
+  color: var(--vc-text-2);
 }
 
 .call-controls {
   display: flex;
   justify-content: center;
-  gap: 20px;
+  gap: 16px;
 }
 
 .call-btn {
-  width: 60px;
-  height: 60px;
+  width: 56px;
+  height: 56px;
   border-radius: 50%;
   border: none;
   color: #fff;
-  font-size: 1.5rem;
+  font-size: 20px;
   cursor: pointer;
   display: flex;
   justify-content: center;
   align-items: center;
-  transition: var(--transition);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  transition: var(--vc-transition);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 }
 
 .call-btn:hover {
-  transform: scale(1.05);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+  transform: scale(1.04);
 }
 
 .call-btn.mic-toggle {
-  background: linear-gradient(135deg, #4299e1, #3182ce);
+  background: var(--vc-accent);
+}
+
+.call-btn.mic-toggle.off {
+  background: #5f6368;
 }
 
 .call-btn.end-call {
-  background: linear-gradient(135deg, #ef4444, #dc2626);
+  background: var(--vc-danger);
 }
 
+/* ==================== 来电 / 呼叫确认弹窗（蒙层限制在本页内） ==================== */
 .incoming-call-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(15, 23, 42, 0.7);
-  backdrop-filter: blur(4px);
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(3px);
   display: flex;
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  z-index: 1000;
   opacity: 0;
   visibility: hidden;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: opacity 0.18s ease, visibility 0.18s ease;
 }
 
 .incoming-call-overlay.show {
@@ -1741,15 +851,16 @@ onBeforeUnmount(() => {
 }
 
 .incoming-call-box {
-  background: #ffffff;
-  padding: 30px;
-  border-radius: 16px;
+  background: var(--vc-panel);
+  border: 1px solid var(--vc-border);
+  padding: 28px;
+  border-radius: 12px;
   text-align: center;
-  max-width: 400px;
+  max-width: 340px;
   width: 90%;
-  transform: translateY(20px);
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-  box-shadow: 0 25px 50px rgba(0, 0, 0, 0.15);
+  transform: translateY(8px);
+  transition: transform 0.18s ease;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.14);
 }
 
 .incoming-call-overlay.show .incoming-call-box {
@@ -1757,47 +868,54 @@ onBeforeUnmount(() => {
 }
 
 .incoming-call-avatar {
-  width: 80px;
-  height: 80px;
+  width: 72px;
+  height: 72px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #2563eb, #10b981);
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
   color: #fff;
   display: flex;
   justify-content: center;
   align-items: center;
-  margin: 0 auto 20px;
-  font-size: 2rem;
+  margin: 0 auto 16px;
+  font-size: 26px;
+  font-weight: 700;
   background-size: cover;
   background-position: center;
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
 }
 
 .incoming-call-name {
-  font-size: 1.5rem;
-  margin-bottom: 20px;
-  color: #1e293b;
+  font-size: 17px;
+  margin-bottom: 6px;
+  color: var(--vc-text);
   font-weight: 600;
+  word-break: break-all;
+}
+
+.incoming-call-tip {
+  font-size: 13px;
+  color: var(--vc-text-2);
+  margin-bottom: 20px;
 }
 
 .incoming-call-btns {
   display: flex;
   justify-content: center;
-  gap: 20px;
+  gap: 16px;
 }
 
 .incoming-call-btn {
-  width: 60px;
-  height: 60px;
+  width: 52px;
+  height: 52px;
   border-radius: 50%;
   border: none;
   color: #fff;
-  font-size: 1.5rem;
+  font-size: 18px;
   cursor: pointer;
   display: flex;
   justify-content: center;
   align-items: center;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  transition: var(--vc-transition);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 }
 
 .incoming-call-btn:hover {
@@ -1805,76 +923,90 @@ onBeforeUnmount(() => {
 }
 
 .incoming-call-btn.accept {
-  background: linear-gradient(135deg, #10b981, #059669);
+  background: var(--vc-online);
 }
 
 .incoming-call-btn.reject {
-  background: linear-gradient(135deg, #ef4444, #dc2626);
+  background: var(--vc-danger);
 }
 
+/* ==================== Toast ==================== */
 .toast-container {
-  position: fixed;
-  bottom: 30px;
+  position: absolute;
+  bottom: 24px;
   left: 0;
   right: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  z-index: 9999;
+  z-index: 200;
   pointer-events: none;
-  gap: 10px;
+  gap: 8px;
 }
 
 .toast {
-  padding: 14px 24px;
-  border-radius: 12px;
-  color: white;
-  font-size: 14px;
+  padding: 10px 18px;
+  border-radius: 8px;
+  background: var(--vc-panel);
+  border: 1px solid var(--vc-border);
+  color: var(--vc-text);
+  font-size: 13px;
   font-weight: 500;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
   display: flex;
   align-items: center;
   max-width: 90%;
   width: fit-content;
-  transform: translateY(20px);
+  transform: translateY(12px);
   opacity: 0;
-  animation: toastSlideIn 0.3s ease-out forwards;
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  animation: toastSlideIn 0.24s ease-out forwards;
 }
 
 .toast i {
-  margin-right: 10px;
-  font-size: 16px;
+  margin-right: 8px;
+  font-size: 14px;
 }
 
 .toast-success {
-  background: linear-gradient(135deg, var(--success-color), var(--accent-dark));
+  border-color: #ceead6;
+}
+
+.toast-success i {
+  color: var(--vc-online);
 }
 
 .toast-error {
-  background: linear-gradient(135deg, var(--danger-color), var(--danger-dark));
+  border-color: #f6c7c3;
+}
+
+.toast-error i {
+  color: var(--vc-danger);
 }
 
 .toast-warning {
-  background: linear-gradient(135deg, #ed8936, #dd6b20);
+  border-color: #fde8c8;
 }
 
-.toast-info {
-  background: linear-gradient(135deg, #4299e1, #3182ce);
+.toast-warning i {
+  color: #b06000;
+}
+
+.toast-info i {
+  color: var(--vc-accent);
 }
 
 .toast-slide-out {
   animation: toastSlideOut 0.3s ease-in forwards;
 }
 
+/* ==================== 动画 ==================== */
 @keyframes toastSlideIn {
   to { transform: translateY(0); opacity: 1; }
 }
 
 @keyframes toastSlideOut {
   from { transform: translateY(0); opacity: 1; }
-  to { transform: translateY(-20px); opacity: 0; }
+  to { transform: translateY(-12px); opacity: 0; }
 }
 
 @keyframes fadeIn {
@@ -1911,5 +1043,43 @@ onBeforeUnmount(() => {
 .ripple {
   position: relative;
   overflow: hidden;
+}
+
+/* ==================== 滚动条 ==================== */
+.contact-list::-webkit-scrollbar,
+.welcome-screen::-webkit-scrollbar {
+  width: 8px;
+}
+
+.contact-list::-webkit-scrollbar-thumb,
+.welcome-screen::-webkit-scrollbar-thumb {
+  background: #dadce0;
+  border-radius: 4px;
+}
+
+.contact-list::-webkit-scrollbar-thumb:hover,
+.welcome-screen::-webkit-scrollbar-thumb:hover {
+  background: #bdc1c6;
+}
+
+.contact-list::-webkit-scrollbar-track,
+.welcome-screen::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ==================== 窄屏适配 ==================== */
+@media (max-width: 900px) {
+  .vc-sidebar {
+    width: 220px;
+    min-width: 180px;
+  }
+
+  .welcome-screen {
+    padding: 32px 18px;
+  }
+
+  .audio-visualizer {
+    height: 130px;
+  }
 }
 </style>

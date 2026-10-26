@@ -1,730 +1,739 @@
 <template>
-  <div class="contacts-groups-page">
-    <!-- 顶部导航栏 -->
-    <div class="page-header">
-      <div class="header-left">
-        <div class="logo-icon">
-          <i class="fas fa-address-book"></i>
-        </div>
-        <div class="header-title">
-          <h1>通讯录与群组</h1>
-          <span class="header-subtitle">{{ allContacts.length }} 位好友 · {{ myGroups.length + managedGroups.length }} 个群聊</span>
-        </div>
-      </div>
-      <div class="header-actions">
-        <button class="header-action-btn" @click="openAddFriendModal" title="添加好友">
-          <i class="fas fa-user-plus"></i>
-        </button>
-        <button class="header-action-btn" @click="openJoinGroupModal" title="加入群聊">
-          <i class="fas fa-plus"></i>
-        </button>
-      </div>
-    </div>
-
-    <!-- 全局消息 -->
-    <div v-if="globalMessage" class="global-message" :class="globalMessageType" v-html="globalMessage"></div>
-
-    <!-- 主导航 Tab -->
-    <div class="main-tabs">
-      <div
-          class="main-tab-item"
-          :class="{ active: mainTab === 'contacts' }"
-          @click="switchMainTab('contacts')"
-      >
-        <i class="fas fa-user-friends"></i>
-        <span>好友</span>
-        <div v-if="friendRequests.length > 0" class="tab-badge">{{ friendRequests.length }}</div>
-      </div>
-      <div
-          class="main-tab-item"
-          :class="{ active: mainTab === 'groups' }"
-          @click="switchMainTab('groups')"
-      >
-        <i class="fas fa-users"></i>
-        <span>群组</span>
-        <div v-if="pendingRequests.length > 0" class="tab-badge">{{ pendingRequests.length }}</div>
-      </div>
-    </div>
-
-    <!-- ==================== 好友模块 ==================== -->
-    <template v-if="mainTab === 'contacts'">
-      <!-- 好友子 Tab -->
-      <div class="sub-tabs">
-        <div
-            v-for="tab in contactSubTabs"
-            :key="tab.key"
-            class="sub-tab-item"
-            :class="{ active: contactSubTab === tab.key }"
-            @click="switchContactSubTab(tab.key)"
-        >
-          <i :class="tab.icon"></i>
-          <span>{{ tab.label }}</span>
-          <div v-if="tab.key === 'requests' && friendRequests.length > 0" class="tab-badge">{{ friendRequests.length }}</div>
+  <div class="cag-layout">
+    <!-- ==================== 左侧导航 ==================== -->
+    <aside class="cag-sidebar">
+      <div class="cag-sidebar-header">
+        <h2>通讯录</h2>
+        <div class="cag-header-actions">
+          <button class="cag-icon-btn" @click="openAddFriendModal" title="添加好友">
+            <i class="fas fa-user-plus"></i>
+          </button>
+          <button class="cag-icon-btn" @click="openJoinGroupModal" title="加入群聊">
+            <i class="fas fa-users"></i>
+          </button>
         </div>
       </div>
 
-      <!-- 好友列表过滤器 -->
-      <div v-if="contactSubTab === 'contacts'" class="filter-bar">
-        <button
-            v-for="filter in statusFilters"
-            :key="filter.key"
-            class="filter-btn"
-            :class="{ active: currentFilter === filter.key }"
-            @click="setFilter(filter.key)"
-        >
-          <i :class="filter.icon"></i>
-          <span>{{ filter.label }}</span>
-        </button>
-        <div class="inline-search">
-          <i class="fas fa-search"></i>
-          <input type="text" v-model="friendSearch" placeholder="搜索好友..." />
+      <nav class="cag-nav">
+        <template v-for="section in navSections" :key="section.label">
+          <div class="cag-nav-label">{{ section.label }}</div>
+          <button
+              v-for="item in section.items"
+              :key="item.key"
+              type="button"
+              class="cag-nav-item"
+              :class="{ active: currentNav.key === item.key }"
+              @click="switchNav(item)"
+          >
+            <i :class="item.icon"></i>
+            <span class="cag-nav-text">{{ item.label }}</span>
+            <span v-if="item.badge && item.badge() > 0" class="cag-nav-badge">{{ item.badge() }}</span>
+          </button>
+        </template>
+      </nav>
+
+      <div class="cag-sidebar-footer">
+        <div class="cag-stat">
+          <span class="cag-stat-num">{{ allContacts.length }}</span>
+          <span class="cag-stat-label">好友</span>
+        </div>
+        <span class="cag-stat-sep"></span>
+        <div class="cag-stat">
+          <span class="cag-stat-num">{{ myGroups.length }}</span>
+          <span class="cag-stat-label">群聊</span>
         </div>
       </div>
+    </aside>
 
-      <!-- 好友内容区域 -->
-      <div class="page-content">
-        <!-- 好友列表 -->
-        <div v-if="contactSubTab === 'contacts'" class="content-panel">
-          <div v-if="isLoading" class="empty-state">
-            <div class="loading-spinner"><i class="fas fa-spinner fa-spin"></i></div>
-            <p>加载中...</p>
-          </div>
-          <div v-else-if="filteredGroupedContacts.length === 0" class="empty-state">
-            <i :class="friendSearch ? 'fas fa-search' : 'fas fa-user-slash'"></i>
-            <p>{{ friendSearch ? '没有找到匹配的好友' : '暂无好友' }}</p>
-          </div>
-          <div v-else class="contact-groups">
-            <div v-for="group in filteredGroupedContacts" :key="group.key" class="contact-group">
-              <div class="group-header" @click="toggleGroup(group.key)">
-                <span class="group-key">{{ group.key }}</span>
-                <span class="group-count">{{ group.contacts.length }}</span>
-                <i :class="['fas', collapsedGroups.includes(group.key) ? 'fa-chevron-right' : 'fa-chevron-down']"></i>
-              </div>
-              <div v-show="!collapsedGroups.includes(group.key)" class="group-list">
-                <div
-                    v-for="contact in group.contacts"
-                    :key="contact.username"
-                    class="contact-row"
-                >
-                  <div class="contact-main" @click="openChat(contact.username)">
-                    <div class="avatar-wrapper">
-                      <div
-                          class="contact-avatar"
-                          :style="getAvatarStyle(contact.username)"
-                      >
+    <!-- ==================== 右侧内容 ==================== -->
+    <main class="cag-main">
+      <header class="cag-main-header">
+        <div class="cag-main-heading">
+          <h1>{{ currentNav.title }}</h1>
+          <p class="cag-main-sub">{{ currentNav.desc() }}</p>
+        </div>
+
+        <div class="cag-main-tools">
+          <template v-if="currentNav.key === 'friend-list'">
+            <div class="cag-segmented">
+              <button
+                  v-for="filter in statusFilters"
+                  :key="filter.key"
+                  type="button"
+                  class="cag-seg-btn"
+                  :class="{ active: currentFilter === filter.key }"
+                  @click="setFilter(filter.key)"
+              >
+                <i :class="filter.icon"></i>
+                <span>{{ filter.label }}</span>
+              </button>
+            </div>
+            <div class="cag-inline-search">
+              <i class="fas fa-search"></i>
+              <input type="text" v-model="friendSearch" placeholder="搜索好友" />
+              <button v-if="friendSearch" class="cag-search-clear" @click="friendSearch = ''">
+                <i class="fas fa-times"></i>
+              </button>
+            </div>
+          </template>
+
+          <button
+              v-if="currentNav.key === 'managed-groups'"
+              class="cag-primary-btn"
+              @click="openCreateGroupModal"
+          >
+            <i class="fas fa-plus"></i> 创建群聊
+          </button>
+        </div>
+      </header>
+
+      <div class="cag-main-body">
+        <!-- ==================== 好友模块 ==================== -->
+        <template v-if="mainTab === 'contacts'">
+          <!-- 好友列表 -->
+          <div v-if="contactSubTab === 'contacts'" class="cag-panel">
+            <div v-if="isLoading" class="cag-empty">
+              <i class="fas fa-spinner fa-spin cag-spinner"></i>
+              <p>加载中...</p>
+            </div>
+            <div v-else-if="filteredGroupedContacts.length === 0" class="cag-empty">
+              <i :class="friendSearch ? 'fas fa-search' : 'fas fa-user-friends'"></i>
+              <p>{{ friendSearch ? '没有找到匹配的好友' : '暂无好友' }}</p>
+              <span v-if="!friendSearch" class="cag-empty-hint">点击左上角图标添加好友</span>
+            </div>
+            <div v-else class="cag-contact-groups">
+              <div v-for="group in filteredGroupedContacts" :key="group.key" class="cag-contact-group">
+                <div class="cag-group-header" @click="toggleGroup(group.key)">
+                  <span class="cag-group-letter">{{ group.key }}</span>
+                  <span class="cag-group-count">{{ group.contacts.length }}</span>
+                  <i
+                      class="fas fa-chevron-down cag-group-arrow"
+                      :class="{ collapsed: collapsedGroups.includes(group.key) }"
+                  ></i>
+                </div>
+                <div v-show="!collapsedGroups.includes(group.key)" class="cag-group-list">
+                  <div
+                      v-for="contact in group.contacts"
+                      :key="contact.username"
+                      class="cag-contact-row"
+                      @click="openChat(contact.username)"
+                  >
+                    <div class="cag-avatar-wrap">
+                      <div class="cag-avatar" :style="getAvatarStyle(contact.username)">
                         <template v-if="!avatarCache[contact.username]">
                           {{ getAvatarLetter(contact.username) }}
                         </template>
                       </div>
-                      <div class="status-dot" :class="contact.online ? 'online' : 'offline'"></div>
+                      <span class="cag-status-dot" :class="contact.online ? 'online' : 'offline'"></span>
                     </div>
-                    <div class="contact-info">
-                      <span class="contact-name">{{ contact.username }}</span>
-                      <span class="contact-status">{{ contact.online ? '在线' : '离线' }}</span>
+                    <div class="cag-contact-info">
+                      <span class="cag-contact-name">{{ contact.username }}</span>
+                      <span class="cag-contact-status">{{ contact.online ? '在线' : '离线' }}</span>
                     </div>
-                  </div>
-                  <div class="contact-actions">
-                    <button class="action-btn chat-btn" @click.stop="openChat(contact.username)" title="聊天">
-                      <i class="fas fa-comment"></i>
-                    </button>
-                    <button class="action-btn delete-btn" @click.stop="showDeleteConfirmation(contact.username)" title="删除好友">
-                      <i class="fas fa-trash-alt"></i>
-                    </button>
-                    <button class="action-btn block-btn" @click.stop="showBlockConfirmation(contact.username)" title="拉黑">
-                      <i class="fas fa-ban"></i>
-                    </button>
+                    <div class="cag-contact-actions">
+                      <button class="cag-act-btn chat" @click.stop="openChat(contact.username)" title="发消息">
+                        <i class="fas fa-comment"></i>
+                      </button>
+                      <button class="cag-act-btn danger" @click.stop="showDeleteConfirmation(contact.username)" title="删除好友">
+                        <i class="fas fa-trash-alt"></i>
+                      </button>
+                      <button class="cag-act-btn neutral" @click.stop="showBlockConfirmation(contact.username)" title="拉黑">
+                        <i class="fas fa-ban"></i>
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
           </div>
-        </div>
 
-        <!-- 好友请求 -->
-        <div v-if="contactSubTab === 'requests'" class="content-panel">
-          <div v-if="friendRequests.length === 0" class="empty-state">
-            <i class="fas fa-bell-slash"></i>
-            <p>暂无好友请求</p>
-          </div>
-          <div v-else class="request-list">
-            <div v-for="request in friendRequests" :key="request.requestId" class="request-row">
-              <div class="request-info">
-                <div
-                    class="contact-avatar"
-                    :style="getAvatarStyle(request.fromUser)"
-                >
-                  <template v-if="!avatarCache[request.fromUser]">
-                    {{ getAvatarLetter(request.fromUser) }}
-                  </template>
+          <!-- 好友请求 -->
+          <div v-else-if="contactSubTab === 'requests'" class="cag-panel">
+            <div v-if="friendRequests.length === 0" class="cag-empty">
+              <i class="fas fa-bell-slash"></i>
+              <p>暂无好友请求</p>
+            </div>
+            <div v-else class="cag-list">
+              <div v-for="request in friendRequests" :key="request.requestId" class="cag-request-row">
+                <div class="cag-avatar-wrap">
+                  <div class="cag-avatar" :style="getAvatarStyle(request.fromUser)">
+                    <template v-if="!avatarCache[request.fromUser]">
+                      {{ getAvatarLetter(request.fromUser) }}
+                    </template>
+                  </div>
                 </div>
-                <div class="request-detail">
-                  <span class="request-name">{{ request.fromUser }}</span>
-                  <span class="request-text">请求添加你为好友</span>
-                  <span class="request-time">{{ formatTime(request.createdAt) }}</span>
+                <div class="cag-request-info">
+                  <span class="cag-request-name">{{ request.fromUser }}</span>
+                  <span class="cag-request-text">请求添加你为好友</span>
+                  <span class="cag-request-time">{{ formatTime(request.createdAt) }}</span>
                 </div>
-              </div>
-              <div class="request-btn-group">
-                <button class="btn btn-accept" @click="handleFriendRequest(request.requestId, true)">
-                  <i class="fas fa-check"></i> 接受
-                </button>
-                <button class="btn btn-reject" @click="handleFriendRequest(request.requestId, false)">
-                  <i class="fas fa-times"></i> 拒绝
-                </button>
+                <div class="cag-request-actions">
+                  <button class="cag-btn primary" @click="handleFriendRequest(request.requestId, true)">
+                    <i class="fas fa-check"></i> 接受
+                  </button>
+                  <button class="cag-btn ghost" @click="handleFriendRequest(request.requestId, false)">
+                    <i class="fas fa-times"></i> 拒绝
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
 
-        <!-- 黑名单 -->
-        <div v-if="contactSubTab === 'blacklist'" class="content-panel">
-          <div v-if="blacklistUsers.length === 0" class="empty-state">
-            <i class="fas fa-user-slash"></i>
-            <p>黑名单为空</p>
-          </div>
-          <div v-else class="blacklist-list">
-            <div v-for="user in blacklistUsers" :key="user.username" class="contact-row">
-              <div class="contact-main">
-                <div class="avatar-wrapper">
-                  <div
-                      class="contact-avatar"
-                      :style="getAvatarStyle(user.username)"
-                  >
+          <!-- 黑名单 -->
+          <div v-else-if="contactSubTab === 'blacklist'" class="cag-panel">
+            <div v-if="blacklistUsers.length === 0" class="cag-empty">
+              <i class="fas fa-user-slash"></i>
+              <p>黑名单为空</p>
+            </div>
+            <div v-else class="cag-list">
+              <div v-for="user in blacklistUsers" :key="user.username" class="cag-contact-row static">
+                <div class="cag-avatar-wrap">
+                  <div class="cag-avatar muted" :style="getAvatarStyle(user.username)">
                     <template v-if="!avatarCache[user.username]">
                       {{ getAvatarLetter(user.username) }}
                     </template>
                   </div>
-                  <div class="status-dot offline"></div>
+                  <span class="cag-status-dot offline"></span>
                 </div>
-                <div class="contact-info">
-                  <span class="contact-name">{{ user.username }}</span>
-                  <span class="contact-status">已拉黑</span>
+                <div class="cag-contact-info">
+                  <span class="cag-contact-name">{{ user.username }}</span>
+                  <span class="cag-contact-status">已拉黑</span>
                 </div>
-              </div>
-              <div class="contact-actions">
-                <button class="action-btn unblock-btn" @click.stop="showUnblockConfirmation(user.username)" title="解除拉黑">
-                  <i class="fas fa-user-check"></i>
-                </button>
+                <div class="cag-contact-actions">
+                  <button class="cag-btn ghost" @click="showUnblockConfirmation(user.username)">
+                    <i class="fas fa-user-check"></i> 解除
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        </template>
+
+        <!-- ==================== 群组模块 ==================== -->
+        <template v-else>
+          <!-- 我的群聊 -->
+          <div v-if="groupSubTab === 'my-groups'" class="cag-panel">
+            <div v-if="isLoadingMyGroups" class="cag-empty">
+              <i class="fas fa-spinner fa-spin cag-spinner"></i>
+              <p>加载中...</p>
+            </div>
+            <div v-else-if="myGroups.length === 0" class="cag-empty">
+              <i class="fas fa-users"></i>
+              <p>您还没有加入任何群聊</p>
+              <span class="cag-empty-hint">点击左上角图标搜索并加入群聊</span>
+            </div>
+            <div v-else class="cag-group-grid">
+              <div v-for="group in myGroups" :key="group.id" class="cag-group-card">
+                <div class="cag-group-card-top">
+                  <div class="cag-avatar lg" :style="getGroupAvatarStyle(group.name)">
+                    {{ getGroupAvatarLetter(group.name) }}
+                  </div>
+                  <div class="cag-group-card-info">
+                    <div class="cag-group-card-name">
+                      {{ group.name }}
+                      <span v-if="group.isOwner" class="cag-tag owner">群主</span>
+                    </div>
+                    <div class="cag-group-meta">
+                      <span><i class="fas fa-users"></i> {{ group.totalMembers }} 人</span>
+                      <span><i class="fas fa-user"></i> {{ group.owner }}</span>
+                      <span><i class="fas fa-clock"></i> {{ formatDate(group.createdAt) }}</span>
+                    </div>
+                  </div>
+                </div>
+                <div v-if="group.description" class="cag-group-desc">{{ group.description }}</div>
+                <div class="cag-group-card-actions">
+                  <button class="cag-btn primary" @click="openGroupChat(group.id)">
+                    <i class="fas fa-comment"></i> 聊天
+                  </button>
+                  <button class="cag-btn ghost danger-text" @click="showLeaveOrDisband(group)">
+                    <i class="fas fa-sign-out-alt"></i> {{ group.isOwner ? '解散' : '退出' }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 我管理的群聊 -->
+          <div v-else-if="groupSubTab === 'managed-groups'" class="cag-panel">
+            <div v-if="isLoadingManagedGroups" class="cag-empty">
+              <i class="fas fa-spinner fa-spin cag-spinner"></i>
+              <p>加载中...</p>
+            </div>
+            <div v-else-if="managedGroups.length === 0" class="cag-empty">
+              <i class="fas fa-crown"></i>
+              <p>您还没有创建任何群聊</p>
+              <span class="cag-empty-hint">点击右上角「创建群聊」新建</span>
+            </div>
+            <div v-else class="cag-group-grid">
+              <div v-for="group in managedGroups" :key="group.id" class="cag-group-card">
+                <div class="cag-group-card-top">
+                  <div class="cag-avatar lg" :style="getGroupAvatarStyle(group.name)">
+                    {{ getGroupAvatarLetter(group.name) }}
+                  </div>
+                  <div class="cag-group-card-info">
+                    <div class="cag-group-card-name">
+                      {{ group.name }}
+                      <span class="cag-tag owner">群主</span>
+                    </div>
+                    <div class="cag-group-meta">
+                      <span><i class="fas fa-users"></i> {{ group.totalMembers }} 人</span>
+                      <span><i class="fas fa-clock"></i> {{ formatDate(group.createdAt) }}</span>
+                    </div>
+                  </div>
+                </div>
+                <div v-if="group.description" class="cag-group-desc">{{ group.description }}</div>
+                <div class="cag-group-card-actions">
+                  <button class="cag-btn primary" @click="openGroupChat(group.id)">
+                    <i class="fas fa-comment"></i> 聊天
+                  </button>
+                  <button class="cag-btn ghost" @click="openManageMembers(group.id)">
+                    <i class="fas fa-user-cog"></i> 管理
+                  </button>
+                  <button class="cag-btn ghost danger-text" @click="showDisbandConfirmation(group)">
+                    <i class="fas fa-trash-alt"></i> 解散
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 我的申请 -->
+          <div v-else-if="groupSubTab === 'my-requests'" class="cag-panel">
+            <div v-if="isLoadingMyRequests" class="cag-empty">
+              <i class="fas fa-spinner fa-spin cag-spinner"></i>
+              <p>加载中...</p>
+            </div>
+            <div v-else-if="myRequests.length === 0" class="cag-empty">
+              <i class="fas fa-inbox"></i>
+              <p>没有待处理的申请</p>
+            </div>
+            <div v-else class="cag-list">
+              <div v-for="request in myRequests" :key="request.id" class="cag-request-row">
+                <div class="cag-avatar-wrap">
+                  <div class="cag-avatar" :style="getGroupAvatarStyle(request.groupName)">
+                    {{ getGroupAvatarLetter(request.groupName) }}
+                  </div>
+                </div>
+                <div class="cag-request-info">
+                  <span class="cag-request-name">{{ request.groupName }}</span>
+                  <span class="cag-request-text">群主：{{ request.groupOwner }}</span>
+                  <span class="cag-request-time">申请时间：{{ formatDate(request.createdAt) }}</span>
+                </div>
+                <div class="cag-request-actions">
+                  <button class="cag-btn ghost danger-text" @click="cancelJoinRequest(request.id)">
+                    <i class="fas fa-times"></i> 取消申请
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 待处理申请 -->
+          <div v-else-if="groupSubTab === 'pending-requests'" class="cag-panel">
+            <div v-if="isLoadingPendingRequests" class="cag-empty">
+              <i class="fas fa-spinner fa-spin cag-spinner"></i>
+              <p>加载中...</p>
+            </div>
+            <div v-else-if="pendingRequests.length === 0" class="cag-empty">
+              <i class="fas fa-inbox"></i>
+              <p>没有待处理的申请</p>
+            </div>
+            <div v-else class="cag-list">
+              <div v-for="request in pendingRequests" :key="request.id" class="cag-request-row">
+                <div class="cag-avatar-wrap">
+                  <div class="cag-avatar" :style="getAvatarStyle(request.applicant)">
+                    <template v-if="!avatarCache[request.applicant]">
+                      {{ getAvatarLetter(request.applicant) }}
+                    </template>
+                  </div>
+                </div>
+                <div class="cag-request-info">
+                  <span class="cag-request-name">
+                    <strong>{{ request.applicant }}</strong> 申请加入 <strong>{{ request.groupName }}</strong>
+                  </span>
+                  <span class="cag-request-time">申请时间：{{ formatDate(request.createdAt) }}</span>
+                </div>
+                <div class="cag-request-actions">
+                  <button class="cag-btn primary" @click="handleJoinRequest(request.id, true)">
+                    <i class="fas fa-check"></i> 接受
+                  </button>
+                  <button class="cag-btn ghost" @click="handleJoinRequest(request.id, false)">
+                    <i class="fas fa-times"></i> 拒绝
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </template>
       </div>
-    </template>
 
-    <!-- ==================== 群组模块 ==================== -->
-    <template v-if="mainTab === 'groups'">
-      <!-- 群组子 Tab -->
-      <div class="sub-tabs">
-        <div
-            v-for="tab in groupSubTabs"
-            :key="tab.key"
-            class="sub-tab-item"
-            :class="{ active: groupSubTab === tab.key }"
-            @click="switchGroupSubTab(tab.key)"
-        >
-          <i :class="tab.icon"></i>
-          <span>{{ tab.label }}</span>
-          <div v-if="tab.key === 'pending-requests' && pendingRequests.length > 0" class="tab-badge">{{ pendingRequests.length }}</div>
-        </div>
-      </div>
-
-      <!-- 创建群聊按钮（管理群聊tab） -->
-      <div v-if="groupSubTab === 'managed-groups'" class="create-bar">
-        <button class="create-group-btn" @click="openCreateGroupModal">
-          <i class="fas fa-plus-circle"></i>
-          <span>创建群聊</span>
-        </button>
-      </div>
-
-      <!-- 群组内容区域 -->
-      <div class="page-content">
-        <!-- 我的群聊 -->
-        <div v-if="groupSubTab === 'my-groups'" class="content-panel">
-          <div v-if="isLoadingMyGroups" class="empty-state">
-            <div class="loading-spinner"><i class="fas fa-spinner fa-spin"></i></div>
-            <p>加载中...</p>
+      <!-- ==================== 弹窗（蒙层限制在内容区内） ==================== -->
+      <!-- 添加好友弹窗 -->
+      <div v-if="showAddFriendModal" class="cag-modal" @click="onModalOverlayClick($event, 'addFriend')">
+        <div class="cag-modal-content lg">
+          <div class="cag-modal-header">
+            <h2><i class="fas fa-user-plus"></i> 添加好友</h2>
+            <button class="cag-modal-close" @click="closeAddFriendModal">
+              <i class="fas fa-times"></i>
+            </button>
           </div>
-          <div v-else-if="myGroups.length === 0" class="empty-state">
-            <i class="fas fa-users-slash"></i>
-            <p>您还没有加入任何群聊</p>
-          </div>
-          <div v-else class="group-grid">
-            <div v-for="group in myGroups" :key="group.id" class="group-card">
-              <div class="group-card-body">
-                <div class="group-name">
-                  {{ group.name }}
-                  <span v-if="group.isOwner" class="badge badge-owner">群主</span>
-                </div>
-                <div class="group-meta">
-                  <span><i class="fas fa-users"></i> {{ group.totalMembers }}人</span>
-                  <span><i class="fas fa-user"></i> 群主: {{ group.owner }}</span>
-                  <span><i class="fas fa-calendar-alt"></i> {{ formatDate(group.createdAt) }}</span>
-                </div>
-                <div v-if="group.description" class="group-description">{{ group.description }}</div>
-              </div>
-              <div class="group-card-actions">
-                <button class="btn btn-chat" @click="openGroupChat(group.id)">
-                  <i class="fas fa-comment"></i> 聊天
-                </button>
-                <button class="btn btn-leave" @click="showLeaveOrDisband(group)">
-                  <i class="fas fa-sign-out-alt"></i> {{ group.isOwner ? '解散' : '退出' }}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- 我管理的群聊 -->
-        <div v-if="groupSubTab === 'managed-groups'" class="content-panel">
-          <div v-if="isLoadingManagedGroups" class="empty-state">
-            <div class="loading-spinner"><i class="fas fa-spinner fa-spin"></i></div>
-            <p>加载中...</p>
-          </div>
-          <div v-else-if="managedGroups.length === 0" class="empty-state">
-            <i class="fas fa-crown"></i>
-            <p>您还没有创建任何群聊</p>
-          </div>
-          <div v-else class="group-grid">
-            <div v-for="group in managedGroups" :key="group.id" class="group-card">
-              <div class="group-card-body">
-                <div class="group-name">
-                  {{ group.name }}
-                  <span class="badge badge-owner">群主</span>
-                </div>
-                <div class="group-meta">
-                  <span><i class="fas fa-users"></i> {{ group.totalMembers }}人</span>
-                  <span><i class="fas fa-calendar-alt"></i> {{ formatDate(group.createdAt) }}</span>
-                </div>
-                <div v-if="group.description" class="group-description">{{ group.description }}</div>
-              </div>
-              <div class="group-card-actions">
-                <button class="btn btn-chat" @click="openGroupChat(group.id)">
-                  <i class="fas fa-comment"></i> 聊天
-                </button>
-                <button class="btn btn-manage" @click="openManageMembers(group.id)">
-                  <i class="fas fa-user-cog"></i> 管理
-                </button>
-                <button class="btn btn-leave" @click="showDisbandConfirmation(group)">
-                  <i class="fas fa-sign-out-alt"></i> 解散
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- 我的申请 -->
-        <div v-if="groupSubTab === 'my-requests'" class="content-panel">
-          <div v-if="isLoadingMyRequests" class="empty-state">
-            <div class="loading-spinner"><i class="fas fa-spinner fa-spin"></i></div>
-            <p>加载中...</p>
-          </div>
-          <div v-else-if="myRequests.length === 0" class="empty-state">
-            <i class="fas fa-bell-slash"></i>
-            <p>没有待处理的申请</p>
-          </div>
-          <div v-else class="request-list">
-            <div v-for="request in myRequests" :key="request.id" class="request-card">
-              <div class="request-card-info">
-                <strong>{{ request.groupName }}</strong>
-                <span class="request-meta">群主: {{ request.groupOwner }}</span>
-                <span class="request-time">申请时间: {{ formatDate(request.createdAt) }}</span>
-              </div>
-              <div class="request-btn-group">
-                <button class="btn btn-reject" @click="cancelJoinRequest(request.id)">
-                  <i class="fas fa-times"></i> 取消
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- 待处理申请 -->
-        <div v-if="groupSubTab === 'pending-requests'" class="content-panel">
-          <div v-if="isLoadingPendingRequests" class="empty-state">
-            <div class="loading-spinner"><i class="fas fa-spinner fa-spin"></i></div>
-            <p>加载中...</p>
-          </div>
-          <div v-else-if="pendingRequests.length === 0" class="empty-state">
-            <i class="fas fa-inbox"></i>
-            <p>没有待处理的申请</p>
-          </div>
-          <div v-else class="request-list">
-            <div v-for="request in pendingRequests" :key="request.id" class="request-card">
-              <div class="request-card-info">
-                <strong>{{ request.applicant }}</strong> 申请加入 <strong>{{ request.groupName }}</strong>
-                <span class="request-time">申请时间: {{ formatDate(request.createdAt) }}</span>
-              </div>
-              <div class="request-btn-group">
-                <button class="btn btn-accept" @click="handleJoinRequest(request.id, true)">
-                  <i class="fas fa-check"></i> 接受
-                </button>
-                <button class="btn btn-reject" @click="handleJoinRequest(request.id, false)">
-                  <i class="fas fa-times"></i> 拒绝
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </template>
-  </div>
-
-  <!-- ==================== 弹窗 ==================== -->
-  <teleport to="body">
-    <!-- 添加好友弹窗 -->
-    <div v-if="showAddFriendModal" class="modal" @click="onModalOverlayClick($event, 'addFriend')">
-      <div class="modal-content add-friend-modal">
-        <div class="modal-header">
-          <h2><i class="fas fa-user-plus"></i> 添加好友</h2>
-          <button class="close-modal" @click="closeAddFriendModal">
-            <i class="fas fa-times"></i>
-          </button>
-        </div>
-        <div class="modal-body">
-          <div class="add-friend-search">
-            <div class="add-friend-search-bar">
-              <i class="fas fa-search search-icon"></i>
+          <div class="cag-modal-body">
+            <div class="cag-search-bar">
+              <i class="fas fa-search"></i>
               <input
                   type="text"
-                  class="add-friend-search-input"
                   v-model="addFriendSearchInput"
-                  placeholder="输入用户名搜索您想添加的好友..."
+                  placeholder="输入用户名搜索您想添加的好友"
                   @keydown="handleAddFriendSearchKeydown"
                   @input="handleAddFriendSearchInput"
               >
               <button
-                  class="add-friend-search-btn"
-                  @click="searchUsers"
-                  :disabled="isSearchingUsers || !addFriendSearchInput.trim()"
+                  class="cag-btn primary sm"
+                @click="searchUsers()"
+                :disabled="isSearchingUsers || !addFriendSearchInput.trim()"
               >
                 <i v-if="isSearchingUsers" class="fas fa-spinner fa-spin"></i>
                 <span v-else>搜索</span>
               </button>
             </div>
+
+            <!-- 推荐用户 -->
+            <template v-if="!hasSearched">
+              <div v-if="isLoadingRecommend" class="cag-empty sm">
+                <i class="fas fa-spinner fa-spin cag-spinner"></i>
+                <p>加载推荐用户...</p>
+              </div>
+              <div v-else-if="recommendedUsers.length === 0" class="cag-empty sm">
+                <i class="fas fa-user-friends"></i>
+                <p>暂无推荐用户</p>
+                <span class="cag-empty-hint">试试直接搜索用户名</span>
+              </div>
+              <template v-else>
+                <div class="cag-results-header">
+                  <span><i class="fas fa-wand-magic-sparkles"></i> 为你推荐</span>
+                  <button class="cag-text-btn" @click="fetchRecommendedUsers" :disabled="isLoadingRecommend">
+                    <i class="fas fa-refresh" :class="{ 'fa-spin': isLoadingRecommend }"></i> 换一批
+                  </button>
+                </div>
+                <div class="cag-result-list">
+                  <div v-for="user in recommendedUsers" :key="user.username" class="cag-result-item">
+                    <div class="cag-result-main" @click="viewUserProfile(user.username)">
+                      <div class="cag-avatar-wrap">
+                        <div class="cag-avatar" :style="getAvatarStyle(user.username)">
+                          <template v-if="!avatarCache[user.username]">
+                            {{ getAvatarLetter(user.username) }}
+                          </template>
+                        </div>
+                        <span class="cag-status-dot" :class="user.online ? 'online' : 'offline'"></span>
+                      </div>
+                      <div class="cag-result-info">
+                        <span class="cag-result-name">{{ user.username }}</span>
+                        <span class="cag-result-desc">{{ user.bio || (user.online ? '在线' : '离线') }}</span>
+                      </div>
+                    </div>
+                    <button v-if="user.isCurrentUser" class="cag-btn ghost" disabled>当前用户</button>
+                    <button v-else-if="user.isFriend" class="cag-btn ghost" disabled>
+                      <i class="fas fa-check"></i> 已是好友
+                    </button>
+                    <button v-else class="cag-btn primary sm" @click="sendFriendRequest(user.username)">
+                      <i class="fas fa-user-plus"></i> 添加
+                    </button>
+                  </div>
+                </div>
+              </template>
+            </template>
+
+            <!-- 搜索结果 -->
+            <template v-else>
+              <div v-if="isSearchingUsers" class="cag-empty sm">
+                <i class="fas fa-spinner fa-spin cag-spinner"></i>
+                <p>搜索中...</p>
+              </div>
+              <div v-else-if="searchResults.length === 0" class="cag-empty sm">
+                <i class="fas fa-search-minus"></i>
+                <p>未找到匹配的用户</p>
+              </div>
+              <template v-else>
+                <div class="cag-results-header">
+                  <span>共找到 <strong>{{ userSearchTotal }}</strong> 个用户</span>
+                </div>
+                <div class="cag-result-list">
+                  <div v-for="user in searchResults" :key="user.username" class="cag-result-item">
+                    <div class="cag-result-main" @click="viewUserProfile(user.username)">
+                      <div class="cag-avatar-wrap">
+                        <div class="cag-avatar" :style="getAvatarStyle(user.username)">
+                          <template v-if="!avatarCache[user.username]">
+                            {{ getAvatarLetter(user.username) }}
+                          </template>
+                        </div>
+                        <span class="cag-status-dot" :class="user.online ? 'online' : 'offline'"></span>
+                      </div>
+                      <div class="cag-result-info">
+                        <span class="cag-result-name">{{ user.username }}</span>
+                        <span class="cag-result-desc">{{ user.online ? '在线' : '离线' }}</span>
+                      </div>
+                    </div>
+                    <button v-if="user.isCurrentUser" class="cag-btn ghost" disabled>当前用户</button>
+                    <button v-else-if="user.isFriend" class="cag-btn ghost" disabled>
+                      <i class="fas fa-check"></i> 已是好友
+                    </button>
+                    <button v-else class="cag-btn primary sm" @click="sendFriendRequest(user.username)">
+                      <i class="fas fa-user-plus"></i> 添加
+                    </button>
+                  </div>
+                </div>
+                <div v-if="userSearchTotalPages > 1" class="cag-pagination">
+                  <button
+                      class="cag-pager-btn"
+                      :disabled="userSearchPage <= 1 || isSearchingUsers"
+                      @click="searchUsers(userSearchPage - 1)"
+                  >
+                    <i class="fas fa-chevron-left"></i>
+                  </button>
+                  <span class="cag-pager-info">{{ userSearchPage }} / {{ userSearchTotalPages }}</span>
+                  <button
+                      class="cag-pager-btn"
+                      :disabled="userSearchPage >= userSearchTotalPages || isSearchingUsers"
+                      @click="searchUsers(userSearchPage + 1)"
+                  >
+                    <i class="fas fa-chevron-right"></i>
+                  </button>
+                </div>
+              </template>
+            </template>
           </div>
-          <!-- 推荐用户区域 (未搜索时显示) -->
-          <template v-if="!hasSearched">
-            <div v-if="isLoadingRecommend" class="empty-state">
-              <div class="loading-spinner"><i class="fas fa-spinner fa-spin"></i></div>
-              <p>加载推荐用户...</p>
-            </div>
-            <div v-else-if="recommendedUsers.length === 0" class="add-friend-hint">
-              <i class="fas fa-search"></i>
-              <h3>搜索并添加好友</h3>
-              <p>输入用户名，搜索您想要添加的好友</p>
-            </div>
-            <div v-else class="add-friend-results">
-              <div class="results-header recommend-header">
-                <span><i class="fas fa-wand-magic-sparkles"></i> 为你推荐</span>
-                <button class="refresh-btn" @click="fetchRecommendedUsers" :disabled="isLoadingRecommend">
-                  <i class="fas fa-refresh" :class="{ 'fa-spin': isLoadingRecommend }"></i> 换一批
-                </button>
-              </div>
-              <div v-for="user in recommendedUsers" :key="user.username" class="add-friend-item">
-                <div class="add-friend-user-info" @click="viewUserProfile(user.username)">
-                  <div class="avatar-wrapper">
-                    <div
-                        class="contact-avatar"
-                        :style="getAvatarStyle(user.username)"
-                    >
-                      <template v-if="!avatarCache[user.username]">
-                        {{ getAvatarLetter(user.username) }}
-                      </template>
-                    </div>
-                    <div class="status-dot" :class="user.online ? 'online' : 'offline'"></div>
-                  </div>
-                  <div class="add-friend-user-detail">
-                    <span class="add-friend-username">{{ user.username }}</span>
-                    <span class="add-friend-status" v-if="user.bio">{{ user.bio }}</span>
-                    <span class="add-friend-status" v-else>{{ user.online ? '在线' : '离线' }}</span>
-                  </div>
-                </div>
-                <div class="add-friend-action">
-                  <button v-if="user.isCurrentUser" class="btn btn-disabled" disabled>
-                    <i class="fas fa-user"></i> 当前用户
-                  </button>
-                  <button v-else-if="user.isFriend" class="btn btn-disabled" disabled>
-                    <i class="fas fa-check"></i> 已是好友
-                  </button>
-                  <button v-else class="btn btn-add" @click.stop="sendFriendRequest(user.username)">
-                    <i class="fas fa-user-plus"></i> 添加好友
-                  </button>
-                </div>
-              </div>
-            </div>
-          </template>
-          <!-- 搜索结果区域 -->
-          <template v-else>
-            <div v-if="isSearchingUsers" class="empty-state">
-              <div class="loading-spinner"><i class="fas fa-spinner fa-spin"></i></div>
-              <p>搜索中...</p>
-            </div>
-            <div v-else-if="searchResults.length === 0" class="empty-state">
-              <i class="fas fa-search-minus"></i>
-              <p>未找到匹配的用户</p>
-            </div>
-            <div v-else class="add-friend-results">
-              <div class="results-header">
-                <span>共找到 <strong>{{ userSearchTotal }}</strong> 个用户</span>
-              </div>
-              <div v-for="user in searchResults" :key="user.username" class="add-friend-item">
-                <div class="add-friend-user-info" @click="viewUserProfile(user.username)">
-                  <div class="avatar-wrapper">
-                    <div
-                        class="contact-avatar"
-                        :style="getAvatarStyle(user.username)"
-                    >
-                      <template v-if="!avatarCache[user.username]">
-                        {{ getAvatarLetter(user.username) }}
-                      </template>
-                    </div>
-                    <div class="status-dot" :class="user.online ? 'online' : 'offline'"></div>
-                  </div>
-                  <div class="add-friend-user-detail">
-                    <span class="add-friend-username">{{ user.username }}</span>
-                    <span class="add-friend-status">{{ user.online ? '在线' : '离线' }}</span>
-                  </div>
-                </div>
-                <div class="add-friend-action">
-                  <button v-if="user.isCurrentUser" class="btn btn-disabled" disabled>
-                    <i class="fas fa-user"></i> 当前用户
-                  </button>
-                  <button v-else-if="user.isFriend" class="btn btn-disabled" disabled>
-                    <i class="fas fa-check"></i> 已是好友
-                  </button>
-                  <button v-else class="btn btn-add" @click.stop="sendFriendRequest(user.username)">
-                    <i class="fas fa-user-plus"></i> 添加好友
-                  </button>
-                </div>
-              </div>
-              <div v-if="userSearchTotalPages > 1" class="pagination-bar">
-                <button class="pager-btn" :disabled="userSearchPage <= 1 || isSearchingUsers"
-                        @click="searchUsers(userSearchPage - 1)">
-                  <i class="fas fa-chevron-left"></i> 上一页
-                </button>
-                <span class="pager-info">{{ userSearchPage }} / {{ userSearchTotalPages }}</span>
-                <button class="pager-btn" :disabled="userSearchPage >= userSearchTotalPages || isSearchingUsers"
-                        @click="searchUsers(userSearchPage + 1)">
-                  下一页 <i class="fas fa-chevron-right"></i>
-                </button>
-              </div>
-            </div>
-          </template>
         </div>
       </div>
-    </div>
 
-    <!-- 加入群聊弹窗 -->
-    <div v-if="showJoinGroupModal" class="modal" @click="onModalOverlayClick($event, 'joinGroup')">
-      <div class="modal-content add-friend-modal">
-        <div class="modal-header">
-          <h2><i class="fas fa-sign-in-alt"></i> 加入群聊</h2>
-          <button class="close-modal" @click="closeJoinGroupModal">
-            <i class="fas fa-times"></i>
-          </button>
-        </div>
-        <div class="modal-body">
-          <div class="add-friend-search">
-            <div class="add-friend-search-bar">
-              <i class="fas fa-search search-icon"></i>
+      <!-- 加入群聊弹窗 -->
+      <div v-if="showJoinGroupModal" class="cag-modal" @click="onModalOverlayClick($event, 'joinGroup')">
+        <div class="cag-modal-content lg">
+          <div class="cag-modal-header">
+            <h2><i class="fas fa-users"></i> 加入群聊</h2>
+            <button class="cag-modal-close" @click="closeJoinGroupModal">
+              <i class="fas fa-times"></i>
+            </button>
+          </div>
+          <div class="cag-modal-body">
+            <div class="cag-search-bar">
+              <i class="fas fa-search"></i>
               <input
                   type="text"
-                  class="add-friend-search-input"
                   v-model="joinGroupSearchInput"
-                  placeholder="输入群聊名称搜索您想加入的群聊..."
+                  placeholder="输入群聊名称搜索您想加入的群聊"
                   @keydown="handleJoinGroupSearchKeydown"
               >
               <button
-                  class="add-friend-search-btn"
-                  @click="searchGroups"
-                  :disabled="isSearchingGroups || !joinGroupSearchInput.trim()"
+                  class="cag-btn primary sm"
+                @click="searchGroups()"
+                :disabled="isSearchingGroups || !joinGroupSearchInput.trim()"
               >
                 <i v-if="isSearchingGroups" class="fas fa-spinner fa-spin"></i>
                 <span v-else>搜索</span>
               </button>
             </div>
-          </div>
-          <div v-if="!hasSearchedGroups" class="add-friend-hint">
-            <i class="fas fa-users"></i>
-            <h3>搜索并加入群聊</h3>
-            <p>输入群聊名称，搜索您想要加入的群聊</p>
-          </div>
-          <div v-else-if="isSearchingGroups" class="empty-state">
-            <div class="loading-spinner"><i class="fas fa-spinner fa-spin"></i></div>
-            <p>搜索中...</p>
-          </div>
-          <div v-else-if="groupSearchResults.length === 0" class="empty-state">
-            <i class="fas fa-search-minus"></i>
-            <p>未找到匹配的群聊</p>
-          </div>
-          <div v-else class="add-friend-results">
-            <div class="results-header">
-              <span>共找到 <strong>{{ groupSearchTotal }}</strong> 个群聊</span>
+
+            <div v-if="!hasSearchedGroups" class="cag-empty sm">
+              <i class="fas fa-search"></i>
+              <p>搜索并加入群聊</p>
+              <span class="cag-empty-hint">输入群聊名称，查找您想加入的群</span>
             </div>
-            <div v-for="group in groupSearchResults" :key="group.id" class="add-friend-item">
-                <div class="add-friend-user-info">
-                  <div class="avatar-wrapper">
-                    <div class="contact-avatar group-avatar" :style="getGroupAvatarStyle(group.name)">
-                      {{ getGroupAvatarLetter(group.name) }}
+            <div v-else-if="isSearchingGroups" class="cag-empty sm">
+              <i class="fas fa-spinner fa-spin cag-spinner"></i>
+              <p>搜索中...</p>
+            </div>
+            <div v-else-if="groupSearchResults.length === 0" class="cag-empty sm">
+              <i class="fas fa-search-minus"></i>
+              <p>未找到匹配的群聊</p>
+            </div>
+            <template v-else>
+              <div class="cag-results-header">
+                <span>共找到 <strong>{{ groupSearchTotal }}</strong> 个群聊</span>
+              </div>
+              <div class="cag-result-list">
+                <div v-for="group in groupSearchResults" :key="group.id" class="cag-result-item">
+                  <div class="cag-result-main">
+                    <div class="cag-avatar-wrap">
+                      <div class="cag-avatar" :style="getGroupAvatarStyle(group.name)">
+                        {{ getGroupAvatarLetter(group.name) }}
+                      </div>
+                    </div>
+                    <div class="cag-result-info">
+                      <span class="cag-result-name">
+                        {{ group.name }}
+                        <span v-if="group.isFull" class="cag-tag full">已满</span>
+                      </span>
+                      <span class="cag-result-desc">
+                        <i class="fas fa-users"></i> {{ group.totalMembers }} 人 · 群主：{{ group.owner }}
+                      </span>
                     </div>
                   </div>
-                  <div class="add-friend-user-detail">
-                    <span class="add-friend-username">
-                      {{ group.name }}
-                      <span v-if="group.isFull" class="badge badge-full">已满</span>
-                    </span>
-                    <span class="add-friend-status">
-                      <i class="fas fa-users"></i> {{ group.totalMembers }}人 · 群主: {{ group.owner }}
-                    </span>
-                  </div>
-                </div>
-                <div class="add-friend-action">
-                  <button
-                      v-if="group.isFull"
-                      class="btn btn-disabled"
-                      disabled
-                  >
+                  <button v-if="group.isFull" class="cag-btn ghost" disabled>
                     <i class="fas fa-ban"></i> 已满
                   </button>
-                  <button
-                      v-else
-                      class="btn btn-add"
-                      @click="requestJoinGroup(group.id)"
-                  >
-                    <i class="fas fa-user-plus"></i> 申请加入
+                  <button v-else class="cag-btn primary sm" @click="requestJoinGroup(group.id)">
+                    <i class="fas fa-paper-plane"></i> 申请加入
                   </button>
                 </div>
               </div>
-              <div v-if="groupSearchTotalPages > 1" class="pagination-bar">
-                <button class="pager-btn" :disabled="groupSearchPage <= 1 || isSearchingGroups"
-                        @click="searchGroups(groupSearchPage - 1)">
-                  <i class="fas fa-chevron-left"></i> 上一页
+              <div v-if="groupSearchTotalPages > 1" class="cag-pagination">
+                <button
+                    class="cag-pager-btn"
+                    :disabled="groupSearchPage <= 1 || isSearchingGroups"
+                    @click="searchGroups(groupSearchPage - 1)"
+                >
+                  <i class="fas fa-chevron-left"></i>
                 </button>
-                <span class="pager-info">{{ groupSearchPage }} / {{ groupSearchTotalPages }}</span>
-                <button class="pager-btn" :disabled="groupSearchPage >= groupSearchTotalPages || isSearchingGroups"
-                        @click="searchGroups(groupSearchPage + 1)">
-                  下一页 <i class="fas fa-chevron-right"></i>
+                <span class="cag-pager-info">{{ groupSearchPage }} / {{ groupSearchTotalPages }}</span>
+                <button
+                    class="cag-pager-btn"
+                    :disabled="groupSearchPage >= groupSearchTotalPages || isSearchingGroups"
+                    @click="searchGroups(groupSearchPage + 1)"
+                >
+                  <i class="fas fa-chevron-right"></i>
+                </button>
+              </div>
+            </template>
+          </div>
+        </div>
+      </div>
+
+      <!-- 创建群聊弹窗 -->
+      <div v-if="showCreateModal" class="cag-modal" @click="onModalOverlayClick($event, 'create')">
+        <div class="cag-modal-content">
+          <div class="cag-modal-header">
+            <h2><i class="fas fa-plus-circle"></i> 创建新群聊</h2>
+            <button class="cag-modal-close" @click="showCreateModal = false">
+              <i class="fas fa-times"></i>
+            </button>
+          </div>
+          <div class="cag-modal-body">
+            <div class="cag-form-group">
+              <label>群聊名称</label>
+              <input type="text" v-model="createGroupName" placeholder="输入群聊名称" class="cag-form-input">
+            </div>
+            <div class="cag-form-group">
+              <label>群聊描述（可选）</label>
+              <textarea v-model="createGroupDesc" rows="3" placeholder="输入群聊描述" class="cag-form-input"></textarea>
+            </div>
+          </div>
+          <div class="cag-modal-footer">
+            <button class="cag-btn ghost" @click="showCreateModal = false">取消</button>
+            <button class="cag-btn primary" @click="createGroup">创建</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 管理成员弹窗 -->
+      <div v-if="showMembersModal" class="cag-modal" @click="onModalOverlayClick($event, 'members')">
+        <div class="cag-modal-content">
+          <div class="cag-modal-header">
+            <h2><i class="fas fa-user-cog"></i> 管理群成员</h2>
+            <button class="cag-modal-close" @click="showMembersModal = false">
+              <i class="fas fa-times"></i>
+            </button>
+          </div>
+          <div class="cag-modal-body">
+            <div v-if="isLoadingMembers" class="cag-empty sm">
+              <i class="fas fa-spinner fa-spin cag-spinner"></i>
+              <p>加载中...</p>
+            </div>
+            <div v-else-if="groupMembers.length === 0" class="cag-empty sm">
+              <i class="fas fa-users-slash"></i>
+              <p>没有成员</p>
+            </div>
+            <div v-else class="cag-member-list">
+              <div v-for="member in groupMembers" :key="member.username" class="cag-member-item">
+                <div class="cag-member-info">
+                  <span class="cag-member-name">{{ member.username }}</span>
+                  <span v-if="member.isOwner" class="cag-tag owner">群主</span>
+                </div>
+                <button v-if="!member.isOwner" class="cag-btn ghost danger-text sm" @click="kickMember(member.username)">
+                  <i class="fas fa-user-minus"></i> 踢出
                 </button>
               </div>
             </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- 创建群聊弹窗 -->
-    <div v-if="showCreateModal" class="modal" @click="onModalOverlayClick($event, 'create')">
-      <div class="modal-content">
-        <div class="modal-header">
-          <h2><i class="fas fa-plus-circle"></i> 创建新群聊</h2>
-          <button class="close-modal" @click="showCreateModal = false">
-            <i class="fas fa-times"></i>
-          </button>
-        </div>
-        <div class="modal-body">
-          <div class="form-group">
-            <label><i class="fas fa-signature"></i> 群聊名称</label>
-            <input type="text" v-model="createGroupName" placeholder="输入群聊名称" class="form-input">
           </div>
-          <div class="form-group">
-            <label><i class="fas fa-align-left"></i> 群聊描述 (可选)</label>
-            <textarea v-model="createGroupDesc" rows="3" placeholder="输入群聊描述" class="form-input"></textarea>
-          </div>
-          <div class="modal-footer">
-            <button class="btn btn-reject" @click="showCreateModal = false">取消</button>
-            <button class="btn btn-accept" @click="createGroup">创建</button>
+          <div class="cag-modal-footer">
+            <button class="cag-btn ghost" @click="showMembersModal = false">关闭</button>
           </div>
         </div>
       </div>
-    </div>
 
-    <!-- 管理成员弹窗 -->
-    <div v-if="showMembersModal" class="modal" @click="onModalOverlayClick($event, 'members')">
-      <div class="modal-content">
-        <div class="modal-header">
-          <h2><i class="fas fa-user-cog"></i> 管理群成员</h2>
-          <button class="close-modal" @click="showMembersModal = false">
-            <i class="fas fa-times"></i>
-          </button>
-        </div>
-        <div class="modal-body">
-          <div v-if="isLoadingMembers" class="empty-state">
-            <div class="loading-spinner"><i class="fas fa-spinner fa-spin"></i></div>
-            <p>加载中...</p>
-          </div>
-          <div v-else-if="groupMembers.length === 0" class="empty-state">
-            <i class="fas fa-users-slash"></i>
-            <p>没有成员</p>
-          </div>
-          <div v-else class="members-list">
-            <div v-for="member in groupMembers" :key="member.username" class="member-item">
-              <div class="member-info">
-                <span class="member-username">{{ member.username }}</span>
-                <span v-if="member.isOwner" class="badge badge-owner">群主</span>
-              </div>
-              <button
-                  v-if="!member.isOwner"
-                  class="btn btn-kick"
-                  @click="kickMember(member.username)"
-              >
-                <i class="fas fa-user-minus"></i> 踢出
-              </button>
+      <!-- 退出/解散确认弹窗 -->
+      <div v-if="showLeaveModal" class="cag-modal" @click="onConfirmationOverlayClick($event, 'leave')">
+        <div class="cag-modal-content confirm">
+          <div class="cag-confirm-body">
+            <div class="cag-confirm-icon danger">
+              <i class="fas fa-exclamation-circle"></i>
             </div>
+            <h3>{{ leaveTargetIsOwner ? '确认解散群聊' : '确认退出群聊' }}</h3>
+            <p>{{ leaveTargetIsOwner ? '确定要解散「' + leaveTargetName + '」吗？该群的所有数据将被删除，且不可恢复。' : '确定要退出「' + leaveTargetName + '」吗？' }}</p>
           </div>
-          <div class="modal-footer">
-            <button class="btn btn-reject" @click="showMembersModal = false">关闭</button>
+          <div class="cag-modal-footer">
+            <button class="cag-btn ghost" @click="showLeaveModal = false">取消</button>
+            <button class="cag-btn danger" @click="confirmLeaveGroup">{{ leaveTargetIsOwner ? '确认解散' : '确认退出' }}</button>
           </div>
         </div>
       </div>
-    </div>
 
-    <!-- 退出/解散确认弹窗 -->
-    <div v-if="showLeaveModal" class="confirmation-modal" @click="onConfirmationOverlayClick($event, 'leave')">
-      <div class="confirmation-content">
-        <h3><i class="fas fa-exclamation-circle"></i> {{ leaveTargetIsOwner ? '确认解散' : '确认退出' }}</h3>
-        <p>{{ leaveTargetIsOwner ? '确定要解散群聊 ' + leaveTargetName + ' 吗？这将删除所有群聊数据！' : '确定要退出群聊 ' + leaveTargetName + ' 吗？' }}</p>
-        <div class="confirmation-buttons">
-          <button class="btn btn-reject" @click="showLeaveModal = false">取消</button>
-          <button class="btn btn-delete" @click="confirmLeaveGroup">{{ leaveTargetIsOwner ? '确认解散' : '确认退出' }}</button>
+      <!-- 删除好友确认弹窗 -->
+      <div v-if="showDeleteModal" class="cag-modal" @click="onConfirmationOverlayClick($event, 'delete')">
+        <div class="cag-modal-content confirm">
+          <div class="cag-confirm-body">
+            <div class="cag-confirm-icon danger">
+              <i class="fas fa-trash-alt"></i>
+            </div>
+            <h3>确认删除好友</h3>
+            <p>确定要删除好友「{{ confirmTarget }}」吗？此操作不可恢复。</p>
+          </div>
+          <div class="cag-modal-footer">
+            <button class="cag-btn ghost" @click="showDeleteModal = false">取消</button>
+            <button class="cag-btn danger" @click="deleteContact">确认删除</button>
+          </div>
         </div>
       </div>
-    </div>
 
-    <!-- 删除好友确认弹窗 -->
-    <div v-if="showDeleteModal" class="confirmation-modal" @click="onConfirmationOverlayClick($event, 'delete')">
-      <div class="confirmation-content">
-        <h3><i class="fas fa-exclamation-circle"></i> 确认删除</h3>
-        <p>确定要删除好友 {{ confirmTarget }} 吗？此操作不可恢复。</p>
-        <div class="confirmation-buttons">
-          <button class="btn btn-reject" @click="showDeleteModal = false">取消</button>
-          <button class="btn btn-delete" @click="deleteContact">确认删除</button>
+      <!-- 拉黑确认弹窗 -->
+      <div v-if="showBlockModal" class="cag-modal" @click="onConfirmationOverlayClick($event, 'block')">
+        <div class="cag-modal-content confirm">
+          <div class="cag-confirm-body">
+            <div class="cag-confirm-icon warn">
+              <i class="fas fa-ban"></i>
+            </div>
+            <h3>确认拉黑</h3>
+            <p>确定要拉黑「{{ confirmTarget }}」吗？拉黑后将无法接收对方的消息。</p>
+          </div>
+          <div class="cag-modal-footer">
+            <button class="cag-btn ghost" @click="showBlockModal = false">取消</button>
+            <button class="cag-btn danger" @click="blockUser">确认拉黑</button>
+          </div>
         </div>
       </div>
-    </div>
 
-    <!-- 拉黑确认弹窗 -->
-    <div v-if="showBlockModal" class="confirmation-modal" @click="onConfirmationOverlayClick($event, 'block')">
-      <div class="confirmation-content">
-        <h3><i class="fas fa-ban"></i> 确认拉黑</h3>
-        <p>确定要拉黑用户 {{ confirmTarget }} 吗？拉黑后将无法接收对方消息。</p>
-        <div class="confirmation-buttons">
-          <button class="btn btn-reject" @click="showBlockModal = false">取消</button>
-          <button class="btn btn-delete" @click="blockUser">确认拉黑</button>
+      <!-- 解除拉黑弹窗 -->
+      <div v-if="showUnblockModal" class="cag-modal" @click="onConfirmationOverlayClick($event, 'unblock')">
+        <div class="cag-modal-content confirm">
+          <div class="cag-confirm-body">
+            <div class="cag-confirm-icon ok">
+              <i class="fas fa-user-check"></i>
+            </div>
+            <h3>解除拉黑</h3>
+            <p>确定要解除对「{{ confirmTarget }}」的拉黑吗？</p>
+          </div>
+          <div class="cag-modal-footer">
+            <button class="cag-btn ghost" @click="showUnblockModal = false">取消</button>
+            <button class="cag-btn primary" @click="unblockUser">解除拉黑</button>
+          </div>
         </div>
       </div>
-    </div>
+    </main>
 
-    <!-- 解除拉黑弹窗 -->
-    <div v-if="showUnblockModal" class="confirmation-modal" @click="onConfirmationOverlayClick($event, 'unblock')">
-      <div class="confirmation-content">
-        <h3><i class="fas fa-user-check"></i> 解除拉黑</h3>
-        <p>确定要解除对 {{ confirmTarget }} 的拉黑吗？</p>
-        <div class="confirmation-buttons">
-          <button class="btn btn-reject" @click="showUnblockModal = false">取消</button>
-          <button class="btn btn-accept" @click="unblockUser">解除拉黑</button>
-        </div>
-      </div>
-    </div>
-  </teleport>
+    <!-- 全局消息 -->
+    <transition name="cag-toast">
+      <div v-if="globalMessage" class="cag-toast" :class="globalMessageType" v-html="globalMessage"></div>
+    </transition>
+  </div>
 </template>
 
 <script setup>
@@ -734,13 +743,105 @@ import { api } from '@/js/common/api-client.js'
 const navigateTo = inject('navigateTo')
 const mainTab = ref('contacts')
 
-// ==================== 好友模块 ====================
-const contactSubTabs = [
-  { key: 'contacts', label: '好友列表', icon: 'fas fa-user-friends' },
-  { key: 'requests', label: '好友请求', icon: 'fas fa-user-plus' },
-  { key: 'blacklist', label: '黑名单', icon: 'fas fa-ban' },
+// ==================== 左侧导航 ====================
+const navSections = [
+  {
+    label: '好友',
+    items: [
+      {
+        key: 'friend-list',
+        main: 'contacts',
+        sub: 'contacts',
+        title: '好友列表',
+        icon: 'fas fa-user-friends',
+        desc: () => `${allContacts.value.length} 位好友`,
+      },
+      {
+        key: 'friend-requests',
+        main: 'contacts',
+        sub: 'requests',
+        title: '好友请求',
+        icon: 'fas fa-user-plus',
+        badge: () => friendRequests.value.length,
+        desc: () => `${friendRequests.value.length} 条待处理请求`,
+      },
+      {
+        key: 'blacklist',
+        main: 'contacts',
+        sub: 'blacklist',
+        title: '黑名单',
+        icon: 'fas fa-ban',
+        desc: () => `${blacklistUsers.value.length} 位已拉黑用户`,
+      },
+    ],
+  },
+  {
+    label: '群组',
+    items: [
+      {
+        key: 'my-groups',
+        main: 'groups',
+        sub: 'my-groups',
+        title: '我的群聊',
+        icon: 'fas fa-users',
+        desc: () => `已加入 ${myGroups.value.length} 个群聊`,
+      },
+      {
+        key: 'managed-groups',
+        main: 'groups',
+        sub: 'managed-groups',
+        title: '我管理的群聊',
+        icon: 'fas fa-crown',
+        desc: () => `由你创建 ${managedGroups.value.length} 个群聊`,
+      },
+      {
+        key: 'my-requests',
+        main: 'groups',
+        sub: 'my-requests',
+        title: '我的申请',
+        icon: 'fas fa-paper-plane',
+        desc: () => `${myRequests.value.length} 条加入申请等待处理`,
+      },
+      {
+        key: 'pending-requests',
+        main: 'groups',
+        sub: 'pending-requests',
+        title: '待处理申请',
+        icon: 'fas fa-inbox',
+        badge: () => pendingRequests.value.length,
+        desc: () => `${pendingRequests.value.length} 条申请需要你审核`,
+      },
+    ],
+  },
 ]
 
+const flatNav = computed(() => navSections.flatMap(section => section.items))
+
+const currentNav = computed(() =>
+    flatNav.value.find(item =>
+        mainTab.value === item.main &&
+        (item.main === 'contacts' ? contactSubTab.value : groupSubTab.value) === item.sub
+    ) || flatNav.value[0]
+)
+
+function switchNav(item) {
+  const prevMain = mainTab.value
+  mainTab.value = item.main
+  if (item.main === 'contacts') {
+    if (prevMain !== 'contacts') loadContacts()
+    contactSubTab.value = item.sub
+    if (item.sub === 'requests') loadFriendRequests()
+    if (item.sub === 'blacklist') loadBlacklist()
+  } else {
+    groupSubTab.value = item.sub
+    if (item.sub === 'my-groups') loadMyGroups()
+    if (item.sub === 'managed-groups') loadManagedGroups()
+    if (item.sub === 'my-requests') loadMyRequests()
+    if (item.sub === 'pending-requests') loadPendingRequests()
+  }
+}
+
+// ==================== 好友模块 ====================
 const statusFilters = [
   { key: 'all', label: '全部', icon: 'fas fa-users' },
   { key: 'online', label: '在线', icon: 'fas fa-circle online-icon' },
@@ -775,13 +876,6 @@ const showUnblockModal = ref(false)
 const confirmTarget = ref('')
 
 // ==================== 群组模块 ====================
-const groupSubTabs = [
-  { key: 'my-groups', label: '我的群聊', icon: 'fas fa-user-friends' },
-  { key: 'managed-groups', label: '我管理的群聊', icon: 'fas fa-crown' },
-  { key: 'my-requests', label: '我的申请', icon: 'fas fa-bell' },
-  { key: 'pending-requests', label: '待处理申请', icon: 'fas fa-inbox' },
-]
-
 const groupSubTab = ref('my-groups')
 const joinGroupSearchInput = ref('')
 const myGroups = ref([])
@@ -823,15 +917,6 @@ function showMessage(message, isSuccess) {
   globalMessage.value = message
   globalMessageType.value = isSuccess ? 'success' : 'error'
   setTimeout(() => { globalMessage.value = '' }, 3000)
-}
-
-function switchMainTab(tab) {
-  mainTab.value = tab
-  if (tab === 'contacts') {
-    loadContacts()
-  } else if (tab === 'groups') {
-    loadMyGroups()
-  }
 }
 
 // ==================== 好友模块逻辑 ====================
@@ -889,15 +974,12 @@ function getGroupAvatarLetter(name) {
 
 function getGroupAvatarStyle(name) {
   const colors = [
-    '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4',
-    '#f97316', '#6366f1', '#14b8a6', '#e11d48', '#3b82f6',
+    '#1a73e8', '#12b5cb', '#7b5ea7', '#e8710a', '#0b9d58',
+    '#c5221f', '#a142f4', '#188038', '#1967d2', '#f9ab00',
   ]
   const hash = (name || '').split('').reduce((acc, c) => acc + c.charCodeAt(0), 0)
   const color = colors[hash % colors.length]
-  return {
-    background: `linear-gradient(135deg, ${color}, ${color}dd)`,
-    color: '#ffffff',
-  }
+  return { background: color }
 }
 
 async function fetchAvatar(username) {
@@ -915,12 +997,6 @@ async function fetchAvatar(username) {
   }
   avatarCache[username] = null
   return null
-}
-
-function switchContactSubTab(tab) {
-  contactSubTab.value = tab
-  if (tab === 'requests') loadFriendRequests()
-  if (tab === 'blacklist') loadBlacklist()
 }
 
 function setFilter(filter) {
@@ -944,7 +1020,7 @@ async function loadContacts() {
     allContacts.value.forEach(c => { if (c.username) fetchAvatar(c.username) })
   } catch (error) {
     console.error('加载好友失败:', error)
-    showMessage('<i class="fas fa-exclamation-triangle"></i> 加载好友失败', false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 加载好友失败', false)
   }
 }
 
@@ -956,7 +1032,7 @@ async function loadFriendRequests() {
     friendRequests.value.forEach(r => { if (r.fromUser) fetchAvatar(r.fromUser) })
   } catch (error) {
     console.error('加载好友请求失败:', error)
-    showMessage('<i class="fas fa-exclamation-triangle"></i> 加载好友请求失败', false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 加载好友请求失败', false)
   }
 }
 
@@ -968,7 +1044,7 @@ async function loadBlacklist() {
     blacklistUsers.value.forEach(u => { if (u.username) fetchAvatar(u.username) })
   } catch (error) {
     console.error('加载黑名单失败:', error)
-    showMessage('<i class="fas fa-exclamation-triangle"></i> 加载黑名单失败', false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 加载黑名单失败', false)
   }
 }
 
@@ -1012,13 +1088,15 @@ async function searchUsers(page = 1) {
     searchResults.value = []
     return
   }
+  // 防御：事件对象等非数字入参一律兜底为第 1 页
+  const pageNum = Number.isInteger(page) && page >= 1 ? page : 1
   hasSearched.value = true
   isSearchingUsers.value = true
   searchResults.value = []
   try {
     const response = await api.post('/v1/contacts/search', {
       searchQuery: query,
-      page,
+      page: pageNum,
       size: USER_SEARCH_SIZE,
     })
     if (!response.ok) {
@@ -1033,7 +1111,7 @@ async function searchUsers(page = 1) {
     searchResults.value.forEach(u => { if (u.username) fetchAvatar(u.username) })
   } catch (error) {
     console.error('搜索用户失败:', error)
-    showMessage('<i class="fas fa-times-circle"></i> ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> ' + error.message, false)
   } finally {
     isSearchingUsers.value = false
   }
@@ -1076,10 +1154,10 @@ async function sendFriendRequest(toUsername) {
       throw new Error(errorMessage)
     }
     const message = await response.text()
-    showMessage('<i class="fas fa-paper-plane"></i> ' + message, true)
+    showMessage('<i class="fas fa-check-circle"></i> ' + message, true)
     showAddFriendModal.value = false
   } catch (error) {
-    showMessage('<i class="fas fa-times-circle"></i> ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> ' + error.message, false)
   }
 }
 
@@ -1087,13 +1165,13 @@ async function handleFriendRequest(requestId, accept) {
   try {
     await api.post('/v1/contacts/handle-request', { requestId, accept })
     showMessage(
-        accept ? '<i class="fas fa-check-circle"></i> 好友请求已接受' : '<i class="fas fa-times-circle"></i> 好友请求已拒绝',
+        accept ? '<i class="fas fa-check-circle"></i> 好友请求已接受' : '<i class="fas fa-check-circle"></i> 好友请求已拒绝',
         true
     )
     loadFriendRequests()
     loadContacts()
   } catch (error) {
-    showMessage('<i class="fas fa-times-circle"></i> ' + (error.message || '处理好友请求失败'), false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> ' + (error.message || '处理好友请求失败'), false)
   }
 }
 
@@ -1122,7 +1200,7 @@ async function deleteContact() {
     showMessage('<i class="fas fa-check-circle"></i> ' + message, true)
     loadContacts()
   } catch (error) {
-    showMessage('<i class="fas fa-times-circle"></i> ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> ' + error.message, false)
   }
 }
 
@@ -1137,7 +1215,7 @@ async function blockUser() {
     loadContacts()
     loadBlacklist()
   } catch (error) {
-    showMessage('<i class="fas fa-times-circle"></i> ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> ' + error.message, false)
   }
 }
 
@@ -1151,7 +1229,7 @@ async function unblockUser() {
     showMessage('<i class="fas fa-check-circle"></i> ' + message, true)
     loadBlacklist()
   } catch (error) {
-    showMessage('<i class="fas fa-times-circle"></i> ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> ' + error.message, false)
   }
 }
 
@@ -1174,14 +1252,6 @@ function formatTime(timestamp) {
 }
 
 // ==================== 群组模块逻辑 ====================
-function switchGroupSubTab(tab) {
-  groupSubTab.value = tab
-  if (tab === 'my-groups') loadMyGroups()
-  if (tab === 'managed-groups') loadManagedGroups()
-  if (tab === 'my-requests') loadMyRequests()
-  if (tab === 'pending-requests') loadPendingRequests()
-}
-
 function formatDate(dateString) {
   const date = new Date(dateString)
   return date.getFullYear() + '-' +
@@ -1199,7 +1269,7 @@ async function loadMyGroups() {
     const data = await response.json()
     myGroups.value = data || []
   } catch (error) {
-    showMessage('<i class="fas fa-times-circle"></i> 加载群聊失败: ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 加载群聊失败: ' + error.message, false)
   } finally {
     isLoadingMyGroups.value = false
   }
@@ -1213,7 +1283,7 @@ async function loadManagedGroups() {
     const data = await response.json()
     managedGroups.value = data || []
   } catch (error) {
-    showMessage('<i class="fas fa-times-circle"></i> 加载管理的群聊失败: ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 加载管理的群聊失败: ' + error.message, false)
   } finally {
     isLoadingManagedGroups.value = false
   }
@@ -1227,7 +1297,7 @@ async function loadMyRequests() {
     const data = await response.json()
     myRequests.value = data || []
   } catch (error) {
-    showMessage('<i class="fas fa-times-circle"></i> 加载我的申请失败: ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 加载我的申请失败: ' + error.message, false)
   } finally {
     isLoadingMyRequests.value = false
   }
@@ -1241,7 +1311,7 @@ async function loadPendingRequests() {
     const data = await response.json()
     pendingRequests.value = data || []
   } catch (error) {
-    showMessage('<i class="fas fa-times-circle"></i> 加载待处理申请失败: ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 加载待处理申请失败: ' + error.message, false)
   } finally {
     isLoadingPendingRequests.value = false
   }
@@ -1278,7 +1348,7 @@ async function confirmLeaveGroup() {
     loadMyGroups()
     loadManagedGroups()
   } catch (error) {
-    showMessage('<i class="fas fa-times-circle"></i> 操作失败: ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 操作失败: ' + error.message, false)
   }
 }
 
@@ -1302,7 +1372,7 @@ async function createGroup() {
     loadManagedGroups()
     loadMyGroups()
   } catch (error) {
-    showMessage('<i class="fas fa-times-circle"></i> 创建群聊失败: ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 创建群聊失败: ' + error.message, false)
   }
 }
 
@@ -1316,12 +1386,14 @@ async function searchGroups(page = 1) {
     showMessage('<i class="fas fa-exclamation-circle"></i> 请输入搜索内容', false)
     return
   }
+  // 防御：事件对象等非数字入参一律兜底为第 1 页
+  const pageNum = Number.isInteger(page) && page >= 1 ? page : 1
   hasSearchedGroups.value = true
   isSearchingGroups.value = true
   groupSearchResults.value = []
   try {
     const response = await api.get(
-      '/groups/search?query=' + encodeURIComponent(query) + '&page=' + page + '&size=' + GROUP_SEARCH_SIZE,
+      '/groups/search?query=' + encodeURIComponent(query) + '&page=' + pageNum + '&size=' + GROUP_SEARCH_SIZE,
     )
     if (!response.ok) throw new Error('搜索群聊失败')
     const data = await response.json()
@@ -1330,7 +1402,7 @@ async function searchGroups(page = 1) {
     groupSearchTotalPages.value = data.totalPages || 1
     groupSearchTotal.value = data.total != null ? data.total : groupSearchResults.value.length
   } catch (error) {
-    showMessage('<i class="fas fa-times-circle"></i> 搜索群聊失败: ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 搜索群聊失败: ' + error.message, false)
   } finally {
     isSearchingGroups.value = false
   }
@@ -1356,7 +1428,7 @@ async function requestJoinGroup(groupId) {
     showJoinGroupModal.value = false
     loadMyRequests()
   } catch (error) {
-    showMessage('<i class="fas fa-times-circle"></i> 申请加入失败: ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 申请加入失败: ' + error.message, false)
   }
 }
 
@@ -1367,7 +1439,7 @@ async function cancelJoinRequest(requestId) {
     showMessage('<i class="fas fa-check-circle"></i> 已取消加入申请', true)
     loadMyRequests()
   } catch (error) {
-    showMessage('<i class="fas fa-times-circle"></i> 取消申请失败: ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 取消申请失败: ' + error.message, false)
   }
 }
 
@@ -1379,7 +1451,7 @@ async function handleJoinRequest(requestId, accept) {
     loadManagedGroups()
     loadMyGroups()
   } catch (error) {
-    showMessage('<i class="fas fa-times-circle"></i> 处理申请失败: ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 处理申请失败: ' + error.message, false)
   }
 }
 
@@ -1398,7 +1470,7 @@ async function loadGroupMembers(groupId) {
     const data = await response.json()
     groupMembers.value = data || []
   } catch (error) {
-    showMessage('<i class="fas fa-times-circle"></i> 加载成员失败: ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 加载成员失败: ' + error.message, false)
   } finally {
     isLoadingMembers.value = false
   }
@@ -1413,7 +1485,7 @@ async function kickMember(username) {
     loadManagedGroups()
     loadMyGroups()
   } catch (error) {
-    showMessage('<i class="fas fa-times-circle"></i> 踢出成员失败: ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 踢出成员失败: ' + error.message, false)
   }
 }
 
@@ -1439,1606 +1511,1354 @@ function onConfirmationOverlayClick(e, modal) {
 // ==================== 初始化 ====================
 onMounted(() => {
   loadContacts()
+  loadFriendRequests()
+  loadPendingRequests()
+  loadMyGroups()
 })
 </script>
 
 <style scoped>
-/* 蓝绿主题 - 专业IM风格 */
-.contacts-groups-page {
-  --primary-color: #2563eb;
-  --primary-dark: #1d4ed8;
-  --primary-light: rgba(37, 99, 235, 0.08);
-  --primary-glow: rgba(37, 99, 235, 0.15);
-  --accent-color: #10b981;
-  --accent-light: rgba(16, 185, 129, 0.1);
-  --accent-dark: #059669;
-  --bg-color: #f0f4ff;
-  --card-bg: #ffffff;
-  --text-primary: #1e293b;
-  --text-secondary: #64748b;
-  --text-muted: #94a3b8;
-  --border-color: #e2e8f0;
-  --online-color: #10b981;
-  --offline-color: #94a3b8;
-  --danger-color: #ef4444;
-  --danger-light: rgba(239, 68, 68, 0.1);
-  --danger-dark: #dc2626;
-  --success-color: #10b981;
-  --warning-color: #f59e0b;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
-  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.07), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
-  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.08), 0 4px 6px -4px rgba(0, 0, 0, 0.04);
-  --transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-  min-height: 100vh;
-  background: linear-gradient(180deg, #eff6ff 0%, #f0f4ff 30%, #f8fafc 100%);
+/* ==================== 极简白主题变量 ==================== */
+.cag-layout {
+  --cag-bg: #f0f2f5;
+  --cag-panel: #ffffff;
+  --cag-border: #e8eaed;
+  --cag-border-soft: #f1f3f4;
+  --cag-text: #1a1a1a;
+  --cag-text-2: #5f6368;
+  --cag-text-3: #9aa0a6;
+  --cag-accent: #1a73e8;
+  --cag-accent-hover: #1765cc;
+  --cag-accent-soft: #e8f0fe;
+  --cag-danger: #d93025;
+  --cag-danger-soft: #fce8e6;
+  --cag-online: #34a853;
+  --cag-offline: #c4c4c4;
+  --cag-hover: #f5f6f8;
+  --cag-radius: 10px;
+  --cag-transition: all 0.18s ease;
+
   display: flex;
-  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  background: var(--cag-bg);
+  overflow: hidden;
+  position: relative;
+  font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  color: var(--cag-text);
 }
 
-/* 顶部导航栏 */
-.page-header {
-  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 50%, #1e40af 100%);
-  padding: 16px 20px;
+/* ==================== 左侧导航 ==================== */
+.cag-sidebar {
+  width: 260px;
+  min-width: 220px;
+  flex-shrink: 0;
+  background: var(--cag-panel);
+  border-right: 1px solid var(--cag-border);
   display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cag-sidebar-header {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
-  align-items: center;
-  position: sticky;
-  top: 0;
-  z-index: 100;
-  box-shadow: 0 4px 20px rgba(37, 99, 235, 0.3);
+  padding: 16px 16px 12px 20px;
+  flex-shrink: 0;
 }
 
-.header-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.logo-icon {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.2);
-  backdrop-filter: blur(10px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: white;
-  font-size: 20px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-}
-
-.header-title {
-  display: flex;
-  flex-direction: column;
-}
-
-.header-title h1 {
+.cag-sidebar-header h2 {
   margin: 0;
   font-size: 18px;
   font-weight: 700;
-  color: #ffffff;
-  letter-spacing: 0.5px;
+  color: var(--cag-text);
+  letter-spacing: 0.3px;
 }
 
-.header-subtitle {
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.75);
-  margin-top: 2px;
-}
-
-.header-actions {
+.cag-header-actions {
   display: flex;
-  gap: 8px;
+  gap: 2px;
 }
 
-.header-action-btn {
-  width: 38px;
-  height: 38px;
+.cag-icon-btn {
+  width: 34px;
+  height: 34px;
+  border: none;
+  background: transparent;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.2);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  color: white;
-  font-size: 16px;
   cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: var(--transition);
-}
-
-.header-action-btn:hover {
-  background: rgba(255, 255, 255, 0.35);
-  transform: scale(1.1);
-  box-shadow: 0 0 20px rgba(255, 255, 255, 0.3);
-}
-
-/* 全局消息 */
-.global-message {
-  padding: 12px 16px;
-  font-size: 13px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  animation: fadeIn 0.3s ease;
-  margin: 8px 12px 0;
-  border-radius: 8px;
-  font-weight: 500;
-}
-
-.global-message.success {
-  background: linear-gradient(135deg, rgba(16, 185, 129, 0.1), rgba(16, 185, 129, 0.05));
-  color: #059669;
-  border: 1px solid rgba(16, 185, 129, 0.2);
-}
-
-.global-message.error {
-  background: linear-gradient(135deg, rgba(239, 68, 68, 0.1), rgba(239, 68, 68, 0.05));
-  color: #dc2626;
-  border: 1px solid rgba(239, 68, 68, 0.2);
-}
-
-/* 主导航 Tab */
-.main-tabs {
-  display: flex;
-  background: var(--card-bg);
-  border-bottom: 2px solid var(--border-color);
-  padding: 0;
-  box-shadow: var(--shadow-sm);
-}
-
-.main-tab-item {
-  flex: 1;
-  padding: 14px 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  font-size: 15px;
-  color: var(--text-secondary);
-  cursor: pointer;
-  position: relative;
-  transition: var(--transition);
-  font-weight: 600;
-  letter-spacing: 0.5px;
-}
-
-.main-tab-item:hover {
-  color: var(--primary-color);
-  background: var(--primary-light);
-}
-
-.main-tab-item.active {
-  color: var(--primary-color);
-}
-
-.main-tab-item.active::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 48px;
-  height: 3px;
-  background: linear-gradient(90deg, var(--primary-color), var(--accent-color));
-  border-radius: 3px;
-}
-
-/* 搜索栏 */
-.search-bar {
-  margin: 12px 16px;
-  padding: 10px 16px;
-  background: var(--card-bg);
-  border-radius: 12px;
-  border: 1px solid var(--border-color);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  box-shadow: var(--shadow-sm);
-  transition: var(--transition);
-}
-
-.search-bar:focus-within {
-  border-color: var(--primary-color);
-  box-shadow: 0 0 0 3px var(--primary-glow);
-}
-
-.search-icon {
-  color: var(--primary-color);
-  font-size: 15px;
-}
-
-.search-input {
-  flex: 1;
-  border: none;
-  outline: none;
+  color: var(--cag-text-2);
   font-size: 14px;
-  background: transparent;
-  color: var(--text-primary);
-}
-
-.search-input::placeholder {
-  color: var(--text-muted);
-}
-
-/* 子 Tab */
-.sub-tabs {
-  display: flex;
-  background: var(--card-bg);
-  border-bottom: 1px solid var(--border-color);
-  padding: 0 8px;
-  box-shadow: var(--shadow-sm);
-}
-
-.sub-tab-item {
-  flex: 1;
-  padding: 12px 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  font-size: 13px;
-  color: var(--text-secondary);
-  cursor: pointer;
-  position: relative;
-  transition: var(--transition);
-  font-weight: 500;
+  transition: var(--cag-transition);
 }
 
-.sub-tab-item:hover {
-  color: var(--primary-color);
-  background: var(--primary-light);
+.cag-icon-btn:hover {
+  background: var(--cag-hover);
+  color: var(--cag-accent);
 }
 
-.sub-tab-item.active {
-  color: var(--primary-color);
-  font-weight: 600;
-}
-
-.sub-tab-item.active::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 24px;
-  height: 3px;
-  background: linear-gradient(90deg, var(--primary-color), var(--accent-color));
-  border-radius: 3px;
-}
-
-.tab-badge {
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 9px;
-  background: linear-gradient(135deg, #ef4444, #dc2626);
-  color: white;
-  font-size: 11px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 600;
-  box-shadow: 0 2px 6px rgba(239, 68, 68, 0.3);
-}
-
-/* 过滤器栏 */
-.filter-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 10px 16px;
-  background: var(--card-bg);
-  border-bottom: 1px solid var(--border-color);
-}
-
-.filter-btn {
-  padding: 6px 14px;
-  border: 1px solid var(--border-color);
-  border-radius: 20px;
-  background: var(--card-bg);
-  font-size: 13px;
-  color: var(--text-secondary);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  transition: var(--transition);
-  margin-right: 8px;
-  font-weight: 500;
-}
-
-.filter-btn:hover {
-  border-color: var(--primary-color);
-  color: var(--primary-color);
-  background: var(--primary-light);
-}
-
-.filter-btn.active {
-  background: linear-gradient(135deg, var(--primary-light), rgba(37, 99, 235, 0.12));
-  border-color: var(--primary-color);
-  color: var(--primary-color);
-  font-weight: 600;
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.15);
-}
-
-.filter-btn .online-icon {
-  color: var(--online-color);
-}
-
-.filter-btn .offline-icon {
-  color: var(--offline-color);
-}
-
-.inline-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  background: var(--bg-color);
-  border-radius: 20px;
-  border: 1px solid transparent;
-  transition: var(--transition);
-}
-
-.inline-search:focus-within {
-  border-color: var(--primary-color);
-  background: var(--card-bg);
-}
-
-.inline-search i {
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.inline-search input {
-  border: none;
-  outline: none;
-  font-size: 13px;
-  background: transparent;
-  width: 120px;
-  color: var(--text-primary);
-}
-
-.inline-search input::placeholder {
-  color: var(--text-muted);
-}
-
-/* 创建群聊按钮栏 */
-.create-bar {
-  padding: 10px 16px;
-  background: var(--card-bg);
-  border-bottom: 1px solid var(--border-color);
-  display: flex;
-  justify-content: flex-end;
-}
-
-.create-group-btn {
-  padding: 8px 18px;
-  border: none;
-  border-radius: 10px;
-  background: linear-gradient(135deg, var(--primary-color), var(--primary-dark));
-  color: white;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  transition: var(--transition);
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
-}
-
-.create-group-btn:hover {
-  box-shadow: 0 6px 20px rgba(37, 99, 235, 0.4);
-  transform: translateY(-1px);
-}
-
-/* 内容区域 */
-.page-content {
+.cag-nav {
   flex: 1;
   overflow-y: auto;
+  padding: 4px 12px 12px;
 }
 
-.content-panel {
-  padding: 8px 0;
-}
-
-/* 空状态 */
-.empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 60px 20px;
-  color: var(--text-secondary);
-}
-
-.empty-state i {
-  font-size: 48px;
-  margin-bottom: 16px;
-  opacity: 0.4;
-  background: linear-gradient(135deg, var(--primary-color), var(--accent-color));
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
-
-.empty-state p {
-  font-size: 14px;
-  margin: 0;
-  color: var(--text-muted);
-}
-
-.loading-spinner {
-  font-size: 32px;
-  margin-bottom: 16px;
-  color: var(--primary-color);
-}
-
-/* 联系人分组 */
-.contact-groups {
-  padding: 0 8px;
-}
-
-.contact-group {
-  margin-bottom: 6px;
-}
-
-.group-header {
-  padding: 10px 12px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--primary-color);
-  cursor: pointer;
-  background: transparent;
-  transition: var(--transition);
-  border-radius: 8px;
-  letter-spacing: 0.5px;
+.cag-nav-label {
+  padding: 14px 8px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  color: var(--cag-text-3);
   text-transform: uppercase;
 }
 
-.group-header:hover {
-  background: var(--primary-light);
-}
-
-.group-key {
-  min-width: 24px;
-  text-align: center;
-  background: linear-gradient(135deg, var(--primary-color), var(--primary-dark));
-  color: white;
-  border-radius: 6px;
-  padding: 2px 8px;
-  font-size: 11px;
-}
-
-.group-count {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--text-muted);
-}
-
-.group-header i {
-  font-size: 12px;
-  color: var(--text-muted);
-  transition: var(--transition);
-}
-
-.group-header:hover i {
-  color: var(--primary-color);
-}
-
-.group-list {
-  display: block;
-}
-
-/* 联系人行 */
-.contact-row {
+.cag-nav-item {
+  width: 100%;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 10px 12px;
-  background: var(--card-bg);
-  margin: 0 4px 2px;
+  gap: 10px;
+  padding: 9px 12px;
+  margin-bottom: 2px;
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+  font-size: 14px;
+  font-family: inherit;
+  color: var(--cag-text-2);
   cursor: pointer;
-  transition: var(--transition);
+  text-align: left;
+  transition: var(--cag-transition);
+}
+
+.cag-nav-item i {
+  width: 16px;
+  font-size: 14px;
+  color: var(--cag-text-3);
+  transition: var(--cag-transition);
+  flex-shrink: 0;
+}
+
+.cag-nav-item:hover {
+  background: var(--cag-hover);
+  color: var(--cag-text);
+}
+
+.cag-nav-item:hover i {
+  color: var(--cag-text-2);
+}
+
+.cag-nav-item.active {
+  background: var(--cag-accent-soft);
+  color: var(--cag-accent);
+  font-weight: 600;
+}
+
+.cag-nav-item.active i {
+  color: var(--cag-accent);
+}
+
+.cag-nav-text {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cag-nav-badge {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
   border-radius: 10px;
-  border: 1px solid transparent;
-  box-shadow: var(--shadow-sm);
-}
-
-.contact-row:hover {
-  background: var(--primary-light);
-  border-color: rgba(37, 99, 235, 0.15);
-  box-shadow: var(--shadow-md);
-  transform: translateX(2px);
-}
-
-.contact-main {
+  background: var(--cag-danger);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
   display: flex;
   align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cag-sidebar-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--cag-border-soft);
+  flex-shrink: 0;
+}
+
+.cag-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.cag-stat-num {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--cag-text);
+  line-height: 1.1;
+}
+
+.cag-stat-label {
+  font-size: 12px;
+  color: var(--cag-text-3);
+}
+
+.cag-stat-sep {
+  width: 1px;
+  height: 24px;
+  background: var(--cag-border);
+}
+
+/* ==================== 右侧主体 ==================== */
+.cag-main {
   flex: 1;
   min-width: 0;
-}
-
-.avatar-wrapper {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   position: relative;
-  margin-right: 12px;
 }
 
-.contact-avatar {
-  width: 38px;
-  height: 38px;
+.cag-main-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+  padding: 20px 28px 16px;
+  background: var(--cag-panel);
+  border-bottom: 1px solid var(--cag-border);
+  flex-shrink: 0;
+}
+
+.cag-main-heading h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--cag-text);
+  letter-spacing: 0.3px;
+}
+
+.cag-main-sub {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--cag-text-2);
+}
+
+.cag-main-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* 分段控件 */
+.cag-segmented {
+  display: flex;
+  background: var(--cag-hover);
+  border-radius: 8px;
+  padding: 3px;
+  gap: 2px;
+}
+
+.cag-seg-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 14px;
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--cag-text-2);
+  cursor: pointer;
+  transition: var(--cag-transition);
+  white-space: nowrap;
+}
+
+.cag-seg-btn i {
+  font-size: 10px;
+}
+
+.cag-seg-btn .online-icon {
+  color: var(--cag-online);
+}
+
+.cag-seg-btn .offline-icon {
+  color: var(--cag-offline);
+}
+
+.cag-seg-btn:hover {
+  color: var(--cag-text);
+}
+
+.cag-seg-btn.active {
+  background: var(--cag-panel);
+  color: var(--cag-text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+/* 搜索框 */
+.cag-inline-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  background: var(--cag-bg);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  transition: var(--cag-transition);
+  min-width: 200px;
+}
+
+.cag-inline-search:focus-within {
+  background: var(--cag-panel);
+  border-color: var(--cag-accent);
+  box-shadow: 0 0 0 3px var(--cag-accent-soft);
+}
+
+.cag-inline-search > i {
+  color: var(--cag-text-3);
+  font-size: 13px;
+}
+
+.cag-inline-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--cag-text);
+}
+
+.cag-inline-search input::placeholder {
+  color: var(--cag-text-3);
+}
+
+.cag-search-clear {
+  border: none;
+  background: transparent;
+  color: var(--cag-text-3);
+  cursor: pointer;
+  padding: 2px;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  transition: var(--cag-transition);
+}
+
+.cag-search-clear:hover {
+  color: var(--cag-text);
+}
+
+/* 主按钮 */
+.cag-primary-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 18px;
+  border: none;
+  border-radius: 8px;
+  background: var(--cag-accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: var(--cag-transition);
+}
+
+.cag-primary-btn:hover {
+  background: var(--cag-accent-hover);
+}
+
+.cag-primary-btn i {
+  font-size: 12px;
+}
+
+/* ==================== 内容区 ==================== */
+.cag-main-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 28px 32px;
+}
+
+.cag-panel {
+  max-width: 1100px;
+}
+
+/* 空状态 / 加载 */
+.cag-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 72px 20px;
+  color: var(--cag-text-3);
+}
+
+.cag-empty.sm {
+  padding: 40px 20px;
+}
+
+.cag-empty > i {
+  font-size: 44px;
+  color: #dadce0;
+  margin-bottom: 14px;
+}
+
+.cag-empty.sm > i {
+  font-size: 36px;
+}
+
+.cag-empty p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--cag-text-2);
+}
+
+.cag-empty-hint {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--cag-text-3);
+}
+
+.cag-spinner {
+  color: var(--cag-accent) !important;
+}
+
+/* ==================== 好友分组列表 ==================== */
+.cag-contact-groups {
+  background: var(--cag-panel);
+  border: 1px solid var(--cag-border);
+  border-radius: var(--cag-radius);
+  overflow: hidden;
+}
+
+.cag-group-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  background: var(--cag-border-soft);
+  cursor: pointer;
+  user-select: none;
+  transition: var(--cag-transition);
+}
+
+.cag-group-header:hover {
+  background: #eceff1;
+}
+
+.cag-group-letter {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--cag-text-2);
+  min-width: 16px;
+}
+
+.cag-group-count {
+  font-size: 12px;
+  color: var(--cag-text-3);
+  flex: 1;
+}
+
+.cag-group-arrow {
+  font-size: 11px;
+  color: var(--cag-text-3);
+  transition: transform 0.18s ease;
+}
+
+.cag-group-arrow.collapsed {
+  transform: rotate(-90deg);
+}
+
+.cag-contact-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 16px;
+  cursor: pointer;
+  transition: var(--cag-transition);
+  border-bottom: 1px solid var(--cag-border-soft);
+}
+
+.cag-contact-row:last-child {
+  border-bottom: none;
+}
+
+.cag-contact-row:hover {
+  background: var(--cag-hover);
+}
+
+.cag-contact-row.static {
+  cursor: default;
+}
+
+.cag-avatar-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.cag-avatar {
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
-  background: linear-gradient(135deg, var(--primary-color), var(--accent-color));
-  color: white;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: #fff;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 700;
   background-size: cover;
   background-position: center;
   flex-shrink: 0;
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.2);
 }
 
-.group-avatar {
-  box-shadow: 0 2px 8px rgba(16, 185, 129, 0.25);
+.cag-avatar.lg {
+  width: 44px;
+  height: 44px;
+  font-size: 17px;
 }
 
-.status-dot {
+.cag-avatar.muted {
+  opacity: 0.55;
+  filter: grayscale(1);
+}
+
+.cag-status-dot {
   position: absolute;
-  bottom: 0;
-  right: 0;
+  right: -1px;
+  bottom: -1px;
   width: 11px;
   height: 11px;
   border-radius: 50%;
-  border: 2px solid var(--card-bg);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+  border: 2px solid var(--cag-panel);
 }
 
-.status-dot.online {
-  background: var(--online-color);
-  box-shadow: 0 0 8px rgba(16, 185, 129, 0.5);
+.cag-status-dot.online {
+  background: var(--cag-online);
 }
 
-.status-dot.offline {
-  background: var(--offline-color);
+.cag-status-dot.offline {
+  background: var(--cag-offline);
 }
 
-.contact-info {
+.cag-contact-info {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  flex: 1;
 }
 
-.contact-name {
-  font-size: 15px;
-  color: var(--text-primary);
+.cag-contact-name {
+  font-size: 14px;
   font-weight: 600;
+  color: var(--cag-text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.contact-status {
+.cag-contact-status {
   font-size: 12px;
-  color: var(--text-secondary);
-  margin-top: 2px;
+  color: var(--cag-text-3);
+  margin-top: 1px;
 }
 
-.contact-actions {
+.cag-contact-actions {
   display: flex;
-  gap: 6px;
+  align-items: center;
+  gap: 4px;
   opacity: 0;
-  transform: translateX(8px);
-  transition: var(--transition);
-}
-
-.contact-row:hover .contact-actions {
-  opacity: 1;
-  transform: translateX(0);
-}
-
-.action-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  border: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 14px;
-  transition: var(--transition);
-}
-
-.chat-btn {
-  color: var(--primary-color);
-  background: var(--primary-light);
-}
-
-.chat-btn:hover {
-  background: var(--primary-color);
-  color: white;
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
-}
-
-.delete-btn {
-  color: var(--danger-color);
-  background: var(--danger-light);
-}
-
-.delete-btn:hover {
-  background: var(--danger-color);
-  color: white;
-  box-shadow: 0 4px 12px rgba(239, 68, 68, 0.3);
-}
-
-.block-btn {
-  color: var(--text-secondary);
-  background: rgba(148, 163, 184, 0.1);
-}
-
-.block-btn:hover {
-  background: #f59e0b;
-  color: white;
-  box-shadow: 0 4px 12px rgba(245, 158, 11, 0.3);
-}
-
-.unblock-btn {
-  color: var(--accent-color);
-  background: var(--accent-light);
-}
-
-.unblock-btn:hover {
-  background: var(--accent-color);
-  color: white;
-  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);
-}
-
-/* 请求列表 */
-.request-list {
-  padding: 8px;
-}
-
-.request-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px;
-  background: var(--card-bg);
-  margin-bottom: 6px;
-  border-radius: 12px;
-  border: 1px solid var(--border-color);
-  box-shadow: var(--shadow-sm);
-  transition: var(--transition);
-}
-
-.request-row:hover {
-  box-shadow: var(--shadow-md);
-  border-color: rgba(37, 99, 235, 0.15);
-}
-
-.request-info {
-  display: flex;
-  align-items: center;
-  flex: 1;
-  min-width: 0;
-}
-
-.request-info .contact-avatar {
-  margin-right: 12px;
-}
-
-.request-detail {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.request-name {
-  font-size: 15px;
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
-.request-text {
-  font-size: 13px;
-  color: var(--text-secondary);
-  margin-top: 2px;
-}
-
-.request-time {
-  font-size: 12px;
-  color: var(--text-muted);
-  margin-top: 4px;
-}
-
-.request-btn-group {
-  display: flex;
-  gap: 8px;
-  margin-left: 12px;
+  transition: opacity 0.18s ease;
   flex-shrink: 0;
 }
 
-/* 群组请求卡片 */
-.request-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px 16px;
-  background: var(--card-bg);
-  border-radius: 12px;
-  border: 1px solid var(--border-color);
-  box-shadow: var(--shadow-sm);
-  transition: var(--transition);
-  margin: 0 8px 8px;
+.cag-contact-row:hover .cag-contact-actions {
+  opacity: 1;
 }
 
-.request-card:hover {
-  box-shadow: var(--shadow-md);
-  border-color: rgba(37, 99, 235, 0.15);
-}
-
-.request-card-info {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.request-card-info strong {
-  font-size: 14px;
-  color: var(--text-primary);
-}
-
-.request-meta {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-/* 按钮样式 */
-.btn {
-  padding: 8px 16px;
+.cag-act-btn {
+  width: 32px;
+  height: 32px;
   border: none;
-  border-radius: 8px;
+  background: transparent;
+  border-radius: 50%;
   cursor: pointer;
   font-size: 13px;
-  font-weight: 600;
   display: flex;
   align-items: center;
-  gap: 6px;
-  transition: var(--transition);
-  letter-spacing: 0.3px;
+  justify-content: center;
+  color: var(--cag-text-2);
+  transition: var(--cag-transition);
 }
 
-.btn-accept {
-  background: linear-gradient(135deg, var(--primary-color), var(--primary-dark));
-  color: white;
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
+.cag-act-btn:hover {
+  background: rgba(0, 0, 0, 0.06);
 }
 
-.btn-accept:hover {
-  box-shadow: 0 6px 20px rgba(37, 99, 235, 0.4);
-  transform: translateY(-1px);
+.cag-act-btn.chat:hover {
+  background: var(--cag-accent-soft);
+  color: var(--cag-accent);
 }
 
-.btn-reject {
-  background: #f1f5f9;
-  color: var(--text-secondary);
+.cag-act-btn.danger:hover {
+  background: var(--cag-danger-soft);
+  color: var(--cag-danger);
 }
 
-.btn-reject:hover {
-  background: #e2e8f0;
-  color: var(--text-primary);
+.cag-act-btn.neutral:hover {
+  background: #fef7e0;
+  color: #b06000;
 }
 
-.btn-delete {
-  background: linear-gradient(135deg, var(--danger-color), var(--danger-dark));
-  color: white;
-  box-shadow: 0 4px 12px rgba(239, 68, 68, 0.3);
-}
-
-.btn-delete:hover {
-  box-shadow: 0 6px 20px rgba(239, 68, 68, 0.4);
-  transform: translateY(-1px);
-}
-
-.btn-chat {
-  background: linear-gradient(135deg, #3b82f6, #2563eb);
-  color: white;
-  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
-}
-
-.btn-chat:hover {
-  box-shadow: 0 6px 20px rgba(59, 130, 246, 0.4);
-  transform: translateY(-1px);
-}
-
-.btn-leave {
-  background: linear-gradient(135deg, var(--danger-color), var(--danger-dark));
-  color: white;
-  box-shadow: 0 4px 12px rgba(239, 68, 68, 0.3);
-}
-
-.btn-leave:hover {
-  box-shadow: 0 6px 20px rgba(239, 68, 68, 0.4);
-  transform: translateY(-1px);
-}
-
-.btn-manage {
-  background: linear-gradient(135deg, #f59e0b, #d97706);
-  color: white;
-  box-shadow: 0 4px 12px rgba(245, 158, 11, 0.3);
-}
-
-.btn-manage:hover {
-  box-shadow: 0 6px 20px rgba(245, 158, 11, 0.4);
-  transform: translateY(-1px);
-}
-
-.btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-  box-shadow: none;
-}
-
-.btn-kick {
-  background: linear-gradient(135deg, var(--danger-color), var(--danger-dark));
-  color: white;
-  padding: 6px 12px;
-  font-size: 12px;
-  box-shadow: 0 2px 8px rgba(239, 68, 68, 0.3);
-}
-
-.btn-kick:hover {
-  box-shadow: 0 4px 12px rgba(239, 68, 68, 0.4);
-  transform: translateY(-1px);
-}
-
-.btn-disabled {
-  background: #e2e8f0;
-  color: #94a3b8;
-  cursor: not-allowed;
-  box-shadow: none;
-}
-
-.btn-disabled i {
-  color: #94a3b8;
-}
-
-.btn-add {
-  background: linear-gradient(135deg, var(--primary-color), var(--primary-dark));
-  color: white;
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
-  font-weight: 600;
-  letter-spacing: 0.3px;
-}
-
-.btn-add:hover {
-  background: linear-gradient(135deg, #3b82f6, #2563eb);
-  box-shadow: 0 6px 20px rgba(37, 99, 235, 0.5);
-  transform: translateY(-1px);
-}
-
-.btn-add:active {
-  transform: translateY(0);
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.3);
-}
-
-/* 黑名单列表 */
-.blacklist-list {
-  padding: 8px;
-}
-
-/* 群组卡片网格 */
-.group-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-  gap: 12px;
-  padding: 12px 16px;
-}
-
-.group-card {
-  background: var(--card-bg);
-  border-radius: 12px;
-  padding: 16px;
-  border: 1px solid var(--border-color);
-  box-shadow: var(--shadow-sm);
-  transition: var(--transition);
+/* ==================== 请求 / 通用列表 ==================== */
+.cag-list {
   display: flex;
   flex-direction: column;
-}
-
-.group-card:hover {
-  box-shadow: var(--shadow-md);
-  border-color: rgba(37, 99, 235, 0.15);
-  transform: translateY(-2px);
-}
-
-.group-card-body {
-  flex: 1;
-}
-
-.group-name {
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--text-primary);
-  margin-bottom: 8px;
-  display: flex;
-  align-items: center;
   gap: 8px;
 }
 
-.badge {
-  padding: 2px 8px;
+.cag-request-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+  background: var(--cag-panel);
+  border: 1px solid var(--cag-border);
+  border-radius: var(--cag-radius);
+  transition: var(--cag-transition);
+}
+
+.cag-request-row:hover {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
+.cag-request-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.cag-request-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--cag-text);
+}
+
+.cag-request-name strong {
+  color: var(--cag-text);
+}
+
+.cag-request-text {
+  font-size: 13px;
+  color: var(--cag-text-2);
+}
+
+.cag-request-time {
+  font-size: 12px;
+  color: var(--cag-text-3);
+  margin-top: 2px;
+}
+
+.cag-request-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* ==================== 按钮 ==================== */
+.cag-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 16px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: var(--cag-transition);
+  white-space: nowrap;
+}
+
+.cag-btn i {
+  font-size: 12px;
+}
+
+.cag-btn.sm {
+  padding: 7px 13px;
+  font-size: 12px;
+}
+
+.cag-btn.primary {
+  background: var(--cag-accent);
+  color: #fff;
+}
+
+.cag-btn.primary:hover:not(:disabled) {
+  background: var(--cag-accent-hover);
+}
+
+.cag-btn.ghost {
+  background: var(--cag-panel);
+  border-color: var(--cag-border);
+  color: var(--cag-text-2);
+}
+
+.cag-btn.ghost:hover:not(:disabled) {
+  background: var(--cag-hover);
+  color: var(--cag-text);
+}
+
+.cag-btn.danger {
+  background: var(--cag-danger);
+  color: #fff;
+}
+
+.cag-btn.danger:hover:not(:disabled) {
+  background: #b3261e;
+}
+
+.cag-btn.danger-text {
+  color: var(--cag-danger);
+}
+
+.cag-btn.danger-text:hover:not(:disabled) {
+  background: var(--cag-danger-soft);
+  border-color: #f6c7c3;
+}
+
+.cag-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ==================== 群聊卡片 ==================== */
+.cag-group-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 12px;
+}
+
+.cag-group-card {
+  display: flex;
+  flex-direction: column;
+  background: var(--cag-panel);
+  border: 1px solid var(--cag-border);
+  border-radius: var(--cag-radius);
+  padding: 16px;
+  transition: var(--cag-transition);
+}
+
+.cag-group-card:hover {
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  border-color: #dadce0;
+}
+
+.cag-group-card-top {
+  display: flex;
+  gap: 12px;
+}
+
+.cag-group-card-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.cag-group-card-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--cag-text);
+  margin-bottom: 6px;
+  word-break: break-all;
+}
+
+.cag-group-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+  color: var(--cag-text-2);
+}
+
+.cag-group-meta i {
+  color: var(--cag-text-3);
+  margin-right: 3px;
+}
+
+.cag-group-desc {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--cag-bg);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--cag-text-2);
+  word-break: break-word;
+}
+
+.cag-group-card-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--cag-border-soft);
+}
+
+.cag-group-card-actions .cag-btn {
+  flex: 1;
+}
+
+/* 标签 */
+.cag-tag {
+  padding: 1px 7px;
   border-radius: 4px;
   font-size: 11px;
   font-weight: 600;
-}
-
-.badge-owner {
-  background: linear-gradient(135deg, #f59e0b, #d97706);
-  color: white;
-}
-
-.badge-full {
-  background: linear-gradient(135deg, var(--danger-color), var(--danger-dark));
-  color: white;
-}
-
-.group-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  font-size: 12px;
-  color: var(--text-secondary);
-  margin-bottom: 8px;
-}
-
-.group-meta i {
-  margin-right: 3px;
-  color: var(--text-muted);
-}
-
-.group-description {
-  font-size: 13px;
-  color: var(--text-secondary);
-  line-height: 1.5;
-  margin-top: 6px;
-  padding: 8px 12px;
-  background: var(--bg-color);
-  border-radius: 8px;
-}
-
-.group-card-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border-color);
-}
-
-.group-card-actions .btn {
-  flex: 1;
-  justify-content: center;
-}
-
-/* 弹窗样式 */
-.modal {
-  --primary-color: #2563eb;
-  --primary-dark: #1d4ed8;
-  --primary-light: rgba(37, 99, 235, 0.08);
-  --primary-glow: rgba(37, 99, 235, 0.15);
-  --accent-color: #10b981;
-  --accent-light: rgba(16, 185, 129, 0.1);
-  --accent-dark: #059669;
-  --bg-color: #f0f4ff;
-  --card-bg: #ffffff;
-  --text-primary: #1e293b;
-  --text-secondary: #64748b;
-  --text-muted: #94a3b8;
-  --border-color: #e2e8f0;
-  --online-color: #10b981;
-  --offline-color: #94a3b8;
-  --danger-color: #ef4444;
-  --danger-light: rgba(239, 68, 68, 0.1);
-  --danger-dark: #dc2626;
-  --success-color: #10b981;
-  --warning-color: #f59e0b;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
-  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.07), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
-  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.08), 0 4px 6px -4px rgba(0, 0, 0, 0.04);
-  --transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background: rgba(15, 23, 42, 0.6);
-  backdrop-filter: blur(4px);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  z-index: 1000;
-  animation: fadeIn 0.2s ease;
-}
-
-.modal-content {
-  background: #ffffff;
-  width: 90%;
-  max-width: 480px;
-  border-radius: 16px;
-  overflow: hidden;
-  animation: slideUp 0.3s ease;
-  box-shadow: 0 25px 50px rgba(0, 0, 0, 0.15);
-  max-height: 90vh;
-  display: flex;
-  flex-direction: column;
-}
-
-.modal-header {
-  padding: 16px 20px;
-  background: linear-gradient(135deg, #2563eb, #1d4ed8);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.modal-header h2 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: #ffffff;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.close-modal {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  border: none;
-  background: rgba(255, 255, 255, 0.2);
-  color: white;
-  cursor: pointer;
-  font-size: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.close-modal:hover {
-  background: rgba(255, 255, 255, 0.35);
-  transform: rotate(90deg);
-}
-
-.modal-body {
-  padding: 10px;
-  overflow-y: auto;
-  flex: 1;
-}
-
-/* 添加好友弹窗 */
-.add-friend-modal {
-  max-width: 560px;
-  min-height: 440px;
-  max-height: 80vh;
-}
-
-.add-friend-search {
-  padding: 6px 8px 14px;
-}
-
-.add-friend-search-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 16px;
-  background: #f0f4ff;
-  border-radius: 12px;
-  border: 1px solid #e2e8f0;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.add-friend-search-bar:focus-within {
-  border-color: #2563eb;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
-  background: #ffffff;
-}
-
-.add-friend-search-bar .search-icon {
-  color: #2563eb;
-  font-size: 16px;
-  flex-shrink: 0;
-}
-
-.add-friend-search-input {
-  flex: 1;
-  border: none;
-  outline: none;
-  font-size: 14px;
-  background: transparent;
-  color: #1e293b;
-}
-
-.add-friend-search-input::placeholder {
-  color: #94a3b8;
-}
-
-.add-friend-search-btn {
-  padding: 8px 20px;
-  border: none;
-  border-radius: 8px;
-  background: linear-gradient(135deg, #2563eb, #1d4ed8);
-  color: white;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
   white-space: nowrap;
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
 }
 
-.add-friend-search-btn:hover:not(:disabled) {
-  box-shadow: 0 6px 20px rgba(37, 99, 235, 0.4);
-  transform: translateY(-1px);
+.cag-tag.owner {
+  background: #fef7e0;
+  color: #b06000;
 }
 
-.add-friend-search-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-  box-shadow: none;
+.cag-tag.full {
+  background: var(--cag-danger-soft);
+  color: var(--cag-danger);
 }
 
-.add-friend-hint {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 48px 20px;
-  color: #94a3b8;
-}
-
-.add-friend-hint i {
-  font-size: 56px;
-  margin-bottom: 20px;
-  opacity: 0.3;
-  background: linear-gradient(135deg, #2563eb, #10b981);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
-
-.add-friend-hint h3 {
-  margin: 0 0 8px;
-  font-size: 16px;
-  font-weight: 600;
-  color: #64748b;
-}
-
-.add-friend-hint p {
-  margin: 0;
-  font-size: 13px;
-  color: #94a3b8;
-}
-
-.add-friend-results {
-  padding: 0 8px;
-}
-
-.pagination-bar {
+/* ==================== 全局提示 ==================== */
+.cag-toast {
+  position: absolute;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 200;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 12px;
-  margin-top: 10px;
-  padding: 12px 8px 2px;
-  border-top: 1px solid #e2e8f0;
-}
-
-.pager-btn {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
-  color: #475569;
-  padding: 5px 14px;
-  font-size: 12px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  transition: all 0.2s ease;
-}
-
-.pager-btn:hover:not(:disabled) {
-  border-color: #2563eb;
-  color: #2563eb;
-  background: #eff6ff;
-}
-
-.pager-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.pager-info {
-  font-size: 13px;
-  color: #64748b;
-  min-width: 64px;
-  text-align: center;
-}
-
-.results-header {
-  padding: 8px 8px 12px;
-  font-size: 13px;
-  color: #64748b;
-  border-bottom: 1px solid #e2e8f0;
-  margin-bottom: 4px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.results-header strong {
-  color: #2563eb;
-  font-weight: 700;
-}
-
-.results-header i {
-  color: #f59e0b;
-  margin-right: 4px;
-}
-
-.recommend-header {
-  border-bottom-color: rgba(245, 158, 11, 0.2);
-}
-
-.refresh-btn {
-  padding: 5px 12px;
-  border: 1px solid #e2e8f0;
-  border-radius: 16px;
-  background: linear-gradient(135deg, #fffbeb, #fef3c7);
-  color: #d97706;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.refresh-btn:hover:not(:disabled) {
-  background: linear-gradient(135deg, #fef3c7, #fde68a);
-  border-color: #f59e0b;
-  color: #b45309;
-  transform: translateY(-1px);
-  box-shadow: 0 2px 8px rgba(245, 158, 11, 0.25);
-}
-
-.refresh-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.refresh-btn i.fa-spin {
-  animation: fa-spin 1s infinite linear;
-}
-
-.add-friend-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 14px;
-  background: #ffffff;
-  border-radius: 12px;
-  border: 1px solid #e2e8f0;
-  margin-bottom: 8px;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.add-friend-item:hover {
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.07), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
-  border-color: rgba(37, 99, 235, 0.2);
-}
-
-.add-friend-user-info {
-  display: flex;
-  align-items: center;
-  flex: 1;
-  min-width: 0;
-  cursor: pointer;
-}
-
-.add-friend-user-info .avatar-wrapper {
-  margin-right: 12px;
-}
-
-.add-friend-user-detail {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.add-friend-username {
-  font-size: 15px;
-  font-weight: 600;
-  color: #1e293b;
-}
-
-.add-friend-status {
-  font-size: 12px;
-  color: #64748b;
-  margin-top: 2px;
-}
-
-.add-friend-action {
-  flex-shrink: 0;
-  margin-left: 12px;
-}
-
-.form-group {
-  margin-bottom: 16px;
-}
-
-.form-group label {
-  display: block;
-  margin-bottom: 6px;
-  font-size: 13px;
-  font-weight: 600;
-  color: #1e293b;
-}
-
-.form-group label i {
-  margin-right: 6px;
-  color: #2563eb;
-}
-
-.form-input {
-  width: 100%;
-  padding: 10px 14px;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  font-size: 14px;
-  color: #1e293b;
-  background: #f0f4ff;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-  outline: none;
-  box-sizing: border-box;
-}
-
-.form-input:focus {
-  border-color: #2563eb;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
-  background: #ffffff;
-}
-
-.form-input::placeholder {
-  color: #94a3b8;
-}
-
-textarea.form-input {
-  resize: vertical;
-  font-family: inherit;
-}
-
-.modal-footer {
-  padding: 12px 0 0;
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  border-top: 1px solid #e2e8f0;
-  margin-top: 4px;
-}
-
-/* 确认弹窗 */
-.confirmation-modal {
-  --primary-color: #2563eb;
-  --primary-dark: #1d4ed8;
-  --primary-light: rgba(37, 99, 235, 0.08);
-  --primary-glow: rgba(37, 99, 235, 0.15);
-  --accent-color: #10b981;
-  --accent-light: rgba(16, 185, 129, 0.1);
-  --accent-dark: #059669;
-  --bg-color: #f0f4ff;
-  --card-bg: #ffffff;
-  --text-primary: #1e293b;
-  --text-secondary: #64748b;
-  --text-muted: #94a3b8;
-  --border-color: #e2e8f0;
-  --online-color: #10b981;
-  --offline-color: #94a3b8;
-  --danger-color: #ef4444;
-  --danger-light: rgba(239, 68, 68, 0.1);
-  --danger-dark: #dc2626;
-  --success-color: #10b981;
-  --warning-color: #f59e0b;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
-  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.07), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
-  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.08), 0 4px 6px -4px rgba(0, 0, 0, 0.04);
-  --transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background: rgba(15, 23, 42, 0.6);
-  backdrop-filter: blur(4px);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  z-index: 1000;
-  animation: fadeIn 0.2s ease;
-}
-
-.confirmation-content {
-  background: #ffffff;
-  width: 90%;
-  max-width: 380px;
-  border-radius: 16px;
-  padding: 28px 24px;
-  text-align: center;
-  animation: slideUp 0.3s ease;
-  box-shadow: 0 25px 50px rgba(0, 0, 0, 0.15);
-}
-
-.confirmation-content h3 {
-  margin: 0 0 12px;
-  font-size: 17px;
-  font-weight: 700;
-  color: #1e293b;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   gap: 8px;
-}
-
-.confirmation-content h3 i {
-  color: #f59e0b;
-  font-size: 20px;
-}
-
-.confirmation-content p {
-  margin: 0 0 24px;
-  font-size: 14px;
-  color: #64748b;
-  line-height: 1.6;
-}
-
-.confirmation-buttons {
-  display: flex;
-  gap: 12px;
-}
-
-.confirmation-buttons .btn {
-  flex: 1;
-  justify-content: center;
-  padding: 10px 16px;
-}
-
-/* 搜索结果弹窗列表 */
-.contact-list {
-  padding: 0;
-  max-height: 400px;
-  overflow-y: auto;
-}
-
-.contact-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 16px;
-  border-bottom: 1px solid #e2e8f0;
-  cursor: pointer;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.contact-item:last-child {
-  border-bottom: none;
-}
-
-.contact-item:hover {
-  background: rgba(37, 99, 235, 0.08);
-}
-
-.contact-item .contact-actions {
-  opacity: 1;
-  transform: translateX(0);
-}
-
-.contact-item .contact-info {
-  flex-direction: row;
-  align-items: center;
-  gap: 12px;
-}
-
-.contact-item .contact-avatar {
-  margin-right: 0;
-}
-
-.contact-detail {
-  display: flex;
-  flex-direction: column;
-}
-
-.search-result-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.search-result-item {
-  padding: 14px;
-  background: #f0f4ff;
-  border-radius: 12px;
-  border: 1px solid #e2e8f0;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.search-result-item:hover {
-  border-color: rgba(37, 99, 235, 0.2);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-}
-
-.search-result-item .group-info {
-  margin-bottom: 10px;
-}
-
-.search-result-item .group-actions {
-  display: flex;
-  justify-content: flex-end;
-}
-
-/* 成员列表 */
-.members-list {
-  max-height: 360px;
-  overflow-y: auto;
-  margin-bottom: 8px;
-}
-
-.member-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 10px 12px;
-  border-bottom: 1px solid #e2e8f0;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  padding: 11px 18px;
   border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  background: var(--cag-panel);
+  border: 1px solid var(--cag-border);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
 }
 
-.member-item:hover {
-  background: rgba(37, 99, 235, 0.08);
+.cag-toast.success {
+  color: #137333;
+  border-color: #ceead6;
 }
 
-.member-info {
+.cag-toast.error {
+  color: var(--cag-danger);
+  border-color: #f6c7c3;
+}
+
+.cag-toast-enter-active,
+.cag-toast-leave-active {
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+.cag-toast-enter-from,
+.cag-toast-leave-to {
+  opacity: 0;
+  transform: translate(-50%, -12px);
+}
+
+/* ==================== 弹窗 ==================== */
+.cag-modal {
+  position: absolute;
+  inset: 0;
+  z-index: 100;
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(3px);
+  animation: cag-fade-in 0.16s ease;
 }
 
-.member-username {
-  font-size: 14px;
-  font-weight: 500;
-  color: #1e293b;
+.cag-modal-content {
+  width: 100%;
+  max-width: 440px;
+  max-height: 100%;
+  background: var(--cag-panel);
+  border: 1px solid var(--cag-border);
+  border-radius: 12px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.14);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: cag-modal-in 0.18s ease;
 }
 
-/* 动画 */
-@keyframes fadeIn {
+@keyframes cag-fade-in {
   from { opacity: 0; }
   to { opacity: 1; }
 }
 
-@keyframes slideUp {
-  from { transform: translateY(20px) scale(0.97); opacity: 0; }
-  to { transform: translateY(0) scale(1); opacity: 1; }
+@keyframes cag-modal-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.cag-modal-content.lg {
+  max-width: 560px;
+}
+
+.cag-modal-content.confirm {
+  max-width: 400px;
+}
+
+.cag-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--cag-border);
+  flex-shrink: 0;
+}
+
+.cag-modal-header h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--cag-text);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cag-modal-header h2 i {
+  color: var(--cag-accent);
+  font-size: 15px;
+}
+
+.cag-modal-close {
+  width: 30px;
+  height: 30px;
+  border: none;
+  background: transparent;
+  border-radius: 50%;
+  color: var(--cag-text-2);
+  cursor: pointer;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: var(--cag-transition);
+}
+
+.cag-modal-close:hover {
+  background: var(--cag-hover);
+  color: var(--cag-text);
+}
+
+.cag-modal-body {
+  padding: 20px 22px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.cag-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 22px;
+  border-top: 1px solid var(--cag-border);
+  flex-shrink: 0;
+}
+
+/* 弹窗搜索栏 */
+.cag-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px 9px 14px;
+  background: var(--cag-bg);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  transition: var(--cag-transition);
+  margin-bottom: 16px;
+}
+
+.cag-search-bar:focus-within {
+  background: var(--cag-panel);
+  border-color: var(--cag-accent);
+  box-shadow: 0 0 0 3px var(--cag-accent-soft);
+}
+
+.cag-search-bar > i {
+  color: var(--cag-text-3);
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.cag-search-bar input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 14px;
+  font-family: inherit;
+  color: var(--cag-text);
+}
+
+.cag-search-bar input::placeholder {
+  color: var(--cag-text-3);
+}
+
+/* 结果列表 */
+.cag-results-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 10px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--cag-border-soft);
+  font-size: 13px;
+  color: var(--cag-text-2);
+}
+
+.cag-results-header strong {
+  color: var(--cag-accent);
+  font-weight: 700;
+}
+
+.cag-results-header i {
+  color: #f9ab00;
+  margin-right: 4px;
+}
+
+.cag-text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid var(--cag-border);
+  border-radius: 14px;
+  background: var(--cag-panel);
+  color: var(--cag-text-2);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: var(--cag-transition);
+}
+
+.cag-text-btn:hover:not(:disabled) {
+  background: var(--cag-hover);
+  color: var(--cag-text);
+}
+
+.cag-text-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.cag-result-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.cag-result-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--cag-border-soft);
+  transition: var(--cag-transition);
+}
+
+.cag-result-item:last-child {
+  border-bottom: none;
+}
+
+.cag-result-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.cag-result-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cag-result-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--cag-text);
+}
+
+.cag-result-desc {
+  font-size: 12px;
+  color: var(--cag-text-3);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cag-result-desc i {
+  margin-right: 3px;
+}
+
+/* 分页 */
+.cag-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding-top: 14px;
+  margin-top: 6px;
+  border-top: 1px solid var(--cag-border-soft);
+}
+
+.cag-pager-btn {
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--cag-border);
+  border-radius: 6px;
+  background: var(--cag-panel);
+  color: var(--cag-text-2);
+  cursor: pointer;
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: var(--cag-transition);
+}
+
+.cag-pager-btn:hover:not(:disabled) {
+  border-color: var(--cag-accent);
+  color: var(--cag-accent);
+  background: var(--cag-accent-soft);
+}
+
+.cag-pager-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.cag-pager-info {
+  font-size: 13px;
+  color: var(--cag-text-2);
+  min-width: 56px;
+  text-align: center;
+}
+
+/* 表单 */
+.cag-form-group {
+  margin-bottom: 16px;
+}
+
+.cag-form-group:last-child {
+  margin-bottom: 0;
+}
+
+.cag-form-group label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cag-text-2);
+}
+
+.cag-form-input {
+  width: 100%;
+  padding: 10px 14px;
+  border: 1px solid var(--cag-border);
+  border-radius: 8px;
+  font-size: 14px;
+  font-family: inherit;
+  color: var(--cag-text);
+  background: var(--cag-bg);
+  outline: none;
+  box-sizing: border-box;
+  transition: var(--cag-transition);
+}
+
+.cag-form-input:focus {
+  background: var(--cag-panel);
+  border-color: var(--cag-accent);
+  box-shadow: 0 0 0 3px var(--cag-accent-soft);
+}
+
+.cag-form-input::placeholder {
+  color: var(--cag-text-3);
+}
+
+textarea.cag-form-input {
+  resize: vertical;
+}
+
+/* 成员列表 */
+.cag-member-list {
+  max-height: 340px;
+  overflow-y: auto;
+}
+
+.cag-member-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 10px;
+  border-radius: 8px;
+  transition: var(--cag-transition);
+}
+
+.cag-member-item:hover {
+  background: var(--cag-hover);
+}
+
+.cag-member-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cag-member-name {
+  font-size: 14px;
+  color: var(--cag-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 确认弹窗 */
+.cag-confirm-body {
+  padding: 26px 24px 22px;
+  text-align: center;
+}
+
+.cag-confirm-icon {
+  width: 48px;
+  height: 48px;
+  margin: 0 auto 14px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+}
+
+.cag-confirm-icon.danger {
+  background: var(--cag-danger-soft);
+  color: var(--cag-danger);
+}
+
+.cag-confirm-icon.warn {
+  background: #fef7e0;
+  color: #b06000;
+}
+
+.cag-confirm-icon.ok {
+  background: var(--cag-accent-soft);
+  color: var(--cag-accent);
+}
+
+.cag-confirm-body h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--cag-text);
+}
+
+.cag-confirm-body p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--cag-text-2);
+}
+
+/* 滚动条 */
+.cag-nav::-webkit-scrollbar,
+.cag-main-body::-webkit-scrollbar,
+.cag-modal-body::-webkit-scrollbar,
+.cag-member-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.cag-nav::-webkit-scrollbar-thumb,
+.cag-main-body::-webkit-scrollbar-thumb,
+.cag-modal-body::-webkit-scrollbar-thumb,
+.cag-member-list::-webkit-scrollbar-thumb {
+  background: #dadce0;
+  border-radius: 4px;
+}
+
+.cag-nav::-webkit-scrollbar-thumb:hover,
+.cag-main-body::-webkit-scrollbar-thumb:hover,
+.cag-modal-body::-webkit-scrollbar-thumb:hover,
+.cag-member-list::-webkit-scrollbar-thumb:hover {
+  background: #bdc1c6;
+}
+
+.cag-nav::-webkit-scrollbar-track,
+.cag-main-body::-webkit-scrollbar-track,
+.cag-modal-body::-webkit-scrollbar-track,
+.cag-member-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 窄屏适配 */
+@media (max-width: 900px) {
+  .cag-sidebar {
+    width: 200px;
+    min-width: 180px;
+  }
+
+  .cag-main-header {
+    padding: 16px 18px 14px;
+  }
+
+  .cag-main-body {
+    padding: 16px 18px 28px;
+  }
+
+  .cag-main-tools {
+    width: 100%;
+  }
+
+  .cag-inline-search {
+    flex: 1;
+  }
 }
 </style>

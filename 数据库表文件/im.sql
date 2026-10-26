@@ -2,21 +2,6 @@ SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
 
 -- ----------------------------
--- Table structure for bwl_memo
--- ----------------------------
-DROP TABLE IF EXISTS `bwl_memo`;
-CREATE TABLE `bwl_memo`  (
-  `id` bigint(20) NOT NULL AUTO_INCREMENT,
-  `audio_path` varchar(255) DEFAULT NULL,
-  `content` varchar(1000) DEFAULT NULL,
-  `created_time` datetime(6) NOT NULL,
-  `username` varchar(255) NOT NULL,
-  PRIMARY KEY (`id`) USING BTREE,
-  INDEX `idx_username`(`username`) USING BTREE,
-  INDEX `idx_created_time`(`created_time`) USING BTREE
-) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
-
--- ----------------------------
 -- Table structure for chatql
 -- ----------------------------
 DROP TABLE IF EXISTS `chatql`;
@@ -172,22 +157,6 @@ CREATE TABLE `ql`  (
   INDEX `idx_owner`(`owner`) USING BTREE,
   INDEX `idx_name`(`name`) USING BTREE,
   INDEX `idx_created_at`(`created_at`) USING BTREE
-) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
-
--- ----------------------------
--- Table structure for rc_schedule
--- ----------------------------
-DROP TABLE IF EXISTS `rc_schedule`;
-CREATE TABLE `rc_schedule`  (
-  `id` bigint(20) NOT NULL AUTO_INCREMENT,
-  `content` varchar(5000) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
-  `created_at` datetime(6) DEFAULT NULL,
-  `priority` int(11) NOT NULL,
-  `schedule_time` datetime(6) NOT NULL,
-  `updated_at` datetime(6) DEFAULT NULL,
-  `user_id` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
-  PRIMARY KEY (`id`) USING BTREE,
-  INDEX `idx_user_schedule_time`(`user_id`, `schedule_time`) USING BTREE
 ) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
 
 -- ----------------------------

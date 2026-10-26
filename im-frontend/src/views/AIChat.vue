@@ -19,75 +19,87 @@
 
     <div class="ai-chat-container">
       <div class="ai-chat-messages" ref="messagesContainerRef">
-        <div
-          v-if="messages.length === 0"
-          class="ai-chat-welcome"
-          :class="{ 'ai-chat-welcome-visible': welcomeVisible }"
-        >
-          <h2>欢迎使用智能对话助手</h2>
-          <p>选择适合您需求的模型开始对话，优化的响应机制，确保您获得流畅的对话体验</p>
+        <div class="ai-chat-messages-inner">
+          <div
+            v-if="!hasConversation"
+            class="ai-chat-welcome"
+            :class="{ 'ai-chat-welcome-visible': welcomeVisible }"
+          >
+            <h2>欢迎使用智能对话助手</h2>
+            <p>选择适合您需求的模型开始对话，优化的响应机制，确保您获得流畅的对话体验</p>
 
-          <div class="ai-chat-features">
-            <div class="ai-chat-feature">
-              <i class="fas fa-brain"></i>
-              <h3>智能对话</h3>
-              <p>自然流畅的流式交流体验</p>
-            </div>
-            <div class="ai-chat-feature">
-              <i class="fas fa-exchange-alt"></i>
-              <h3>多模型切换</h3>
-              <p>根据需求选择不同能力</p>
-            </div>
-            <div class="ai-chat-feature">
-              <i class="fas fa-shield-alt"></i>
-              <h3>满血模型</h3>
-              <p>由火山方舟提供支持，多模型在线解答</p>
+            <div class="ai-chat-features">
+              <div class="ai-chat-feature">
+                <i class="fas fa-brain"></i>
+                <h3>智能对话</h3>
+                <p>自然流畅的流式交流体验</p>
+              </div>
+              <div class="ai-chat-feature">
+                <i class="fas fa-exchange-alt"></i>
+                <h3>多模型切换</h3>
+                <p>根据需求选择不同能力</p>
+              </div>
+              <div class="ai-chat-feature">
+                <i class="fas fa-shield-alt"></i>
+                <h3>满血模型</h3>
+                <p>由火山方舟提供支持，多模型在线解答</p>
+              </div>
             </div>
           </div>
-        </div>
 
-        <template v-for="(pair, pairIdx) in messagePairs" :key="pair.pairIndex">
-          <div class="ai-chat-message-group" :data-pair="pair.pairIndex">
-            <div class="ai-chat-message ai-chat-user-message">
-              <div>{{ pair.userContent }}</div>
-              <span class="ai-chat-message-time">{{ pair.time }}</span>
+          <template v-for="pair in messagePairs" :key="pair.pairIndex">
+            <div v-if="pair.type === 'notice'" class="ai-chat-notice">
+              <i class="fas fa-exchange-alt"></i> {{ pair.content }}
               <button
-                class="ai-chat-delete-btn"
-                title="删除此对话"
+                class="ai-chat-notice-del"
+                title="移除此提示"
                 @click="deleteMessagePair(pair.pairIndex)"
               >&#10005;</button>
             </div>
-          </div>
+            <template v-else>
+              <div class="ai-chat-message-group" :data-pair="pair.pairIndex">
+                <div class="ai-chat-message ai-chat-user-message">
+                  <div>{{ pair.userContent }}</div>
+                  <span class="ai-chat-message-time">{{ pair.time }}</span>
+                  <button
+                    class="ai-chat-delete-btn"
+                    title="删除此对话"
+                    @click="deleteMessagePair(pair.pairIndex)"
+                  >&#10005;</button>
+                </div>
+              </div>
+              <div
+                v-if="pair.botContent"
+                class="ai-chat-message ai-chat-bot-message"
+              >
+                <div
+                  class="ai-chat-streaming-content rendered"
+                  v-html="pair.botContentHtml"
+                ></div>
+                <span class="ai-chat-message-time">{{ pair.botTime }}</span>
+              </div>
+            </template>
+          </template>
+
           <div
-            v-if="pair.botContent"
+            v-if="isStreaming && streamingContent"
             class="ai-chat-message ai-chat-bot-message"
+            ref="streamingMessageRef"
           >
             <div
-              class="ai-chat-streaming-content rendered"
-              v-html="pair.botContentHtml"
+              class="ai-chat-streaming-content"
+              :class="{ rendered: streamingFinished }"
+              v-html="streamingFinished ? renderedStreamingContent : streamingRawText"
             ></div>
-            <span class="ai-chat-message-time">{{ pair.botTime }}</span>
+            <span class="ai-chat-message-time">{{ streamingTime }}</span>
           </div>
-        </template>
 
-        <div
-          v-if="isStreaming && streamingContent"
-          class="ai-chat-message ai-chat-bot-message"
-          ref="streamingMessageRef"
-        >
-          <div
-            class="ai-chat-streaming-content"
-            :class="{ rendered: streamingFinished }"
-            v-html="streamingFinished ? renderedStreamingContent : streamingRawText"
-          ></div>
-          <span class="ai-chat-message-time">{{ streamingTime }}</span>
-        </div>
-
-        <div v-if="isTyping" class="ai-chat-typing-indicator">
-          <span></span>
-          <span></span>
-          <span></span>
-          <div class="ai-chat-model-info">使用 {{ currentModelLabel }} 模型思考中...</div>
+          <div v-if="isTyping" class="ai-chat-typing-indicator">
+            <span></span>
+            <span></span>
+            <span></span>
+            <div class="ai-chat-model-info">使用 {{ currentModelLabel }} 模型思考中...</div>
+          </div>
         </div>
       </div>
 
@@ -132,7 +144,7 @@ const streamingMessageRef = ref(null)
 const inputRef = ref(null)
 
 const userInput = ref('')
-const currentModel = ref('flash')
+const currentModel = ref('deepseek-4.1-flash')
 const isStreaming = ref(false)
 const isTyping = ref(false)
 const welcomeVisible = ref(false)
@@ -143,21 +155,24 @@ const renderedStreamingContent = ref('')
 const streamingTime = ref('')
 const currentPairId = ref(-1)
 
-const messages = ref([])
 const messagePairs = ref([])
 let pairIndex = 0
 let abortController = null
 
+// key 必须与后端 AIChatService.modelConfigMap 的键完全一致，否则会返回「无效的模型选择」
 const models = [
-  { key: 'flash', label: 'DeepSeek V4 Flash', icon: 'fas fa-leaf' },
-  { key: 'pro', label: 'DeepSeek V4 Pro', icon: 'fas fa-bolt' },
-  { key: 'glm5.2', label: 'GLM5.2', icon: 'fas fa-rocket' }
+  { key: 'deepseek-4.1-flash', label: 'DeepSeek V4.1 Flash', icon: 'fas fa-leaf' },
+  { key: 'Kimi-3.1-Pro', label: 'Kimi K3.1 Pro', icon: 'fas fa-bolt' },
+  { key: 'GLM 5.3-flash', label: 'GLM5.3 Flash', icon: 'fas fa-rocket' }
 ]
 
 const currentModelLabel = computed(() => {
   const model = models.find(m => m.key === currentModel.value)
   return model ? model.label : ''
 })
+
+// 是否存在真实对话（模型切换提示行不计入），用于控制欢迎语显隐
+const hasConversation = computed(() => messagePairs.value.some(p => p.type !== 'notice'))
 
 const getAuthHeaders = () => {
   const accessToken = getAccessToken()
@@ -171,6 +186,9 @@ const getAuthHeaders = () => {
 const buildConversationHistory = () => {
   const history = []
   for (const pair of messagePairs.value) {
+    if (pair.type === 'notice') continue
+    // 只携带当前模型下的对话历史，切换前其他模型的上下文不混入
+    if (pair.model !== currentModel.value) continue
     history.push({ role: 'user', content: pair.userContent })
     if (pair.botContent) {
       history.push({ role: 'assistant', content: pair.botContent })
@@ -279,13 +297,19 @@ const scrollToBottom = () => {
 }
 
 const switchModel = (modelKey) => {
+  if (modelKey === currentModel.value) return
+  // 生成中的回答先中断，避免残留到切换后的模型上
+  if (isStreaming.value) stopStreaming()
+  const target = models.find(m => m.key === modelKey)
   currentModel.value = modelKey
-  messagePairs.value = []
-  messages.value = []
-  streamingContent.value = ''
-  streamingRawText.value = ''
-  streamingFinished.value = false
-  renderedStreamingContent.value = ''
+  // 对话保留，只在流中插入一行切换提示
+  messagePairs.value.push({
+    pairIndex: pairIndex++,
+    type: 'notice',
+    content: `已切换到 ${target ? target.label : modelKey}`,
+    time: getTimeString()
+  })
+  scrollToBottom()
 }
 
 const deleteMessagePair = (pairId) => {
@@ -309,6 +333,8 @@ const sendMessage = async () => {
 
   messagePairs.value.push({
     pairIndex: currentPair,
+    type: 'chat',
+    model: currentModel.value,
     userContent: rawMessage,
     botContent: '',
     botContentHtml: '',
@@ -461,20 +487,39 @@ onMounted(() => {
 
 <style scoped>
 .ai-chat-wrapper {
+  --ai-bg: #f0f2f5;
+  --ai-panel: #ffffff;
+  --ai-border: #e8eaed;
+  --ai-border-soft: #f1f3f4;
+  --ai-text: #1a1a1a;
+  --ai-text-2: #5f6368;
+  --ai-text-3: #9aa0a6;
+  --ai-accent: #1a73e8;
+  --ai-accent-hover: #1765cc;
+  --ai-accent-soft: #e8f0fe;
+  --ai-danger: #d93025;
+  --ai-danger-soft: #fce8e6;
+  --ai-hover: #f5f6f8;
+  --ai-radius: 10px;
+
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: #f5f7ff;
+  background: var(--ai-bg);
   overflow: hidden;
+  font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  color: var(--ai-text);
 }
 
+/* ==================== 顶部栏 ==================== */
 .ai-chat-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 16px 24px;
-  background: #fff;
-  border-bottom: 1px solid #e0e0e0;
+  gap: 16px;
+  padding: 14px 24px;
+  background: var(--ai-panel);
+  border-bottom: 1px solid var(--ai-border);
   flex-shrink: 0;
 }
 
@@ -482,94 +527,91 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
 }
 
 .ai-chat-title {
-  font-size: 22px;
-  font-weight: 600;
-  color: #1a1a2e;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ai-text);
   margin: 0;
-  background: linear-gradient(90deg, #4a6bff, #7b4fff);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
 }
 
+/* 模型切换：分段控件 */
 .ai-chat-model-selector {
   display: flex;
-  gap: 8px;
-  background: #fff;
-  padding: 6px;
-  border-radius: 12px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  gap: 2px;
+  background: var(--ai-hover);
+  padding: 3px;
+  border-radius: 8px;
+  flex-shrink: 0;
 }
 
 .ai-chat-model-btn {
-  padding: 8px 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
   border: none;
-  border-radius: 8px;
+  border-radius: 6px;
   background: transparent;
+  font-size: 13px;
   font-weight: 500;
-  font-size: 14px;
+  font-family: inherit;
   cursor: pointer;
-  transition: all 0.3s ease;
-  position: relative;
-  overflow: hidden;
-  color: #333;
+  color: var(--ai-text-2);
+  white-space: nowrap;
+  transition: all 0.18s ease;
+}
+
+.ai-chat-model-btn i {
+  font-size: 12px;
+}
+
+.ai-chat-model-btn:hover:not(.active) {
+  color: var(--ai-text);
 }
 
 .ai-chat-model-btn.active {
-  background: #4a6bff;
-  color: #fff;
+  background: var(--ai-panel);
+  color: var(--ai-text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
-.ai-chat-model-btn:not(.active):hover {
-  background: #f0f2ff;
-}
-
-.ai-chat-model-btn::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 0;
-  height: 2px;
-  background: #4a6bff;
-  transition: width 0.3s ease;
-}
-
-.ai-chat-model-btn:not(.active):hover::after {
-  width: 60%;
-}
-
+/* ==================== 消息区 ==================== */
 .ai-chat-container {
   display: flex;
   flex-direction: column;
   flex: 1;
-  background: #fff;
-  margin: 16px 24px 24px;
-  border-radius: 12px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  background: var(--ai-panel);
   overflow: hidden;
 }
 
 .ai-chat-messages {
   flex: 1;
-  padding: 20px;
   overflow-y: auto;
+}
+
+.ai-chat-messages-inner {
+  width: 100%;
+  padding: 24px;
   display: flex;
   flex-direction: column;
   gap: 16px;
-  background: linear-gradient(180deg, #f9faff 0%, #ffffff 100%);
+  min-height: 100%;
 }
 
+/* ==================== 欢迎页 ==================== */
 .ai-chat-welcome {
   text-align: center;
-  padding: 30px 20px;
+  padding: 40px 20px;
+  margin: auto 0;
   opacity: 0;
-  transform: translateY(20px);
-  transition: all 0.5s ease;
+  transform: translateY(12px);
+  transition: opacity 0.4s ease, transform 0.4s ease;
 }
 
 .ai-chat-welcome-visible {
@@ -578,72 +620,116 @@ onMounted(() => {
 }
 
 .ai-chat-welcome h2 {
-  font-size: 1.6em;
-  margin-bottom: 8px;
-  color: #1a1a2e;
+  font-size: 20px;
+  font-weight: 700;
+  margin: 0 0 8px;
+  color: var(--ai-text);
 }
 
 .ai-chat-welcome p {
-  color: #6c757d;
-  max-width: 600px;
+  color: var(--ai-text-2);
+  max-width: 560px;
   margin: 0 auto;
-  font-size: 14px;
+  font-size: 13px;
+  line-height: 1.7;
 }
 
 .ai-chat-features {
   display: flex;
   justify-content: center;
-  gap: 16px;
-  margin-top: 20px;
+  gap: 12px;
+  margin-top: 24px;
   flex-wrap: wrap;
 }
 
 .ai-chat-feature {
-  background: #fff;
-  padding: 15px;
-  border-radius: 10px;
-  width: 160px;
+  background: var(--ai-panel);
+  padding: 18px;
+  border-radius: var(--ai-radius, 10px);
+  width: 170px;
   text-align: center;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
-  transition: transform 0.3s ease;
+  border: 1px solid var(--ai-border-soft);
+  transition: border-color 0.18s ease;
 }
 
 .ai-chat-feature:hover {
-  transform: translateY(-4px);
+  border-color: #dadce0;
 }
 
 .ai-chat-feature i {
-  font-size: 22px;
-  color: #4a6bff;
-  margin-bottom: 8px;
+  font-size: 20px;
+  color: var(--ai-accent);
+  margin-bottom: 10px;
   display: inline-block;
 }
 
 .ai-chat-feature h3 {
-  font-size: 0.95em;
-  margin-bottom: 4px;
-  color: #333;
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0 0 4px;
+  color: var(--ai-text);
 }
 
 .ai-chat-feature p {
-  font-size: 0.78em;
-  color: #6c757d;
+  font-size: 12px;
+  color: var(--ai-text-2);
   margin: 0;
+  line-height: 1.6;
 }
 
+/* ==================== 模型切换提示行 ==================== */
+.ai-chat-notice {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 12px;
+  background: var(--ai-accent-soft);
+  color: var(--ai-accent);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.ai-chat-notice i {
+  font-size: 10px;
+}
+
+.ai-chat-notice-del {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 10px;
+  line-height: 1;
+  padding: 0 0 0 2px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.ai-chat-notice:hover .ai-chat-notice-del {
+  opacity: 0.55;
+}
+
+.ai-chat-notice:hover .ai-chat-notice-del:hover {
+  opacity: 1;
+}
+
+/* ==================== 消息气泡 ==================== */
 .ai-chat-message {
-  max-width: 80%;
-  padding: 14px 18px;
-  border-radius: 18px;
+  max-width: 78%;
+  padding: 12px 16px;
+  border-radius: 12px;
   position: relative;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
   word-break: break-word;
+  font-size: 14px;
+  line-height: 1.7;
 }
 
 .ai-chat-user-message {
   align-self: flex-end;
-  background: #4a6bff;
-  color: #fff;
+  background: var(--ai-accent-soft);
+  color: var(--ai-text);
   border-bottom-right-radius: 4px;
 }
 
@@ -653,8 +739,9 @@ onMounted(() => {
 
 .ai-chat-bot-message {
   align-self: flex-start;
-  background: #fff;
-  border: 1px solid #e0e0e0;
+  background: var(--ai-panel);
+  border: 1px solid var(--ai-border);
+  color: var(--ai-text);
   border-bottom-left-radius: 4px;
 }
 
@@ -668,45 +755,38 @@ onMounted(() => {
   position: absolute;
   top: -8px;
   right: -8px;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
-  border: 2px solid #e0e0e0;
-  background: #fff;
-  color: #6c757d;
-  font-size: 12px;
+  border: 1px solid var(--ai-border);
+  background: var(--ai-panel);
+  color: var(--ai-text-3);
+  font-size: 11px;
   cursor: pointer;
   display: none;
   align-items: center;
   justify-content: center;
   line-height: 1;
   padding: 0;
-  transition: all 0.3s ease;
+  transition: all 0.18s ease;
   z-index: 10;
 }
 
 .ai-chat-delete-btn:hover {
-  background: #dc3545;
+  background: var(--ai-danger);
   color: #fff;
-  border-color: #dc3545;
+  border-color: var(--ai-danger);
 }
 
 .ai-chat-message-time {
   display: block;
-  font-size: 0.72em;
-  opacity: 0.8;
+  font-size: 11px;
+  color: var(--ai-text-3);
   margin-top: 4px;
   text-align: right;
 }
 
-.ai-chat-user-message .ai-chat-message-time {
-  color: rgba(255, 255, 255, 0.7);
-}
-
-.ai-chat-bot-message .ai-chat-message-time {
-  color: #6c757d;
-}
-
+/* ==================== Markdown 渲染内容 ==================== */
 .ai-chat-streaming-content {
   white-space: pre-wrap;
   word-break: break-word;
@@ -721,10 +801,10 @@ onMounted(() => {
 .ai-chat-streaming-content.rendered :deep(h3) {
   margin: 12px 0 6px 0;
   font-weight: 600;
-  color: #1a1a2e;
+  color: var(--ai-text);
 }
 
-.ai-chat-streaming-content.rendered :deep(h1) { font-size: 1.3em; }
+.ai-chat-streaming-content.rendered :deep(h1) { font-size: 1.25em; }
 .ai-chat-streaming-content.rendered :deep(h2) { font-size: 1.15em; }
 .ai-chat-streaming-content.rendered :deep(h3) { font-size: 1.05em; }
 
@@ -746,49 +826,49 @@ onMounted(() => {
 
 .ai-chat-streaming-content.rendered :deep(strong) {
   font-weight: 600;
-  color: #2c3e50;
+  color: var(--ai-text);
 }
 
 .ai-chat-streaming-content.rendered :deep(em) {
   font-style: italic;
-  color: #555;
+  color: var(--ai-text-2);
 }
 
 .ai-chat-streaming-content.rendered :deep(code) {
-  background: #f0f0f0;
+  background: var(--ai-bg);
   padding: 2px 6px;
   border-radius: 4px;
   font-family: 'Consolas', 'Courier New', monospace;
-  font-size: 0.9em;
-  color: #e74c3c;
+  font-size: 0.88em;
+  color: #c5221f;
 }
 
 .ai-chat-streaming-content.rendered :deep(hr) {
   border: none;
-  border-top: 1px solid #ddd;
+  border-top: 1px solid var(--ai-border);
   margin: 12px 0;
 }
 
+/* ==================== 思考中 ==================== */
 .ai-chat-typing-indicator {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 14px 18px;
-  background: #fff;
-  border-radius: 18px;
-  border: 1px solid #e0e0e0;
+  padding: 12px 16px;
+  background: var(--ai-panel);
+  border: 1px solid var(--ai-border);
+  border-radius: 12px;
   align-self: flex-start;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-  max-width: 250px;
 }
 
 .ai-chat-typing-indicator span {
-  width: 8px;
-  height: 8px;
-  background: #6c757d;
+  width: 7px;
+  height: 7px;
+  background: var(--ai-text-3);
   border-radius: 50%;
   display: inline-block;
   animation: aiChatTyping 1.4s infinite ease-in-out;
+  flex-shrink: 0;
 }
 
 .ai-chat-typing-indicator span:nth-child(1) { animation-delay: 0s; }
@@ -796,66 +876,76 @@ onMounted(() => {
 .ai-chat-typing-indicator span:nth-child(3) { animation-delay: 0.4s; }
 
 .ai-chat-model-info {
-  font-size: 0.7em;
-  color: #6c757d;
-  margin-top: 4px;
+  font-size: 12px;
+  color: var(--ai-text-2);
+  margin-left: 4px;
   white-space: nowrap;
 }
 
+/* ==================== 输入区 ==================== */
 .ai-chat-input-container {
   display: flex;
-  padding: 14px 20px;
-  background: #fff;
-  border-top: 1px solid #e0e0e0;
+  padding: 14px 24px;
+  background: var(--ai-panel);
+  border-top: 1px solid var(--ai-border);
   align-items: flex-end;
   flex-shrink: 0;
+  gap: 10px;
 }
 
 .ai-chat-input {
   flex: 1;
-  padding: 10px 18px;
-  border: 1px solid #e0e0e0;
-  border-radius: 22px;
+  min-width: 0;
+  padding: 10px 16px;
+  border: 1px solid var(--ai-border);
+  border-radius: 10px;
   resize: none;
   max-height: 150px;
   outline: none;
-  transition: all 0.3s ease;
+  transition: all 0.18s ease;
   font-size: 14px;
-  background: #f9f9f9;
+  line-height: 1.6;
+  background: var(--ai-bg);
+  color: var(--ai-text);
   font-family: inherit;
-  line-height: 1.5;
+}
+
+.ai-chat-input::placeholder {
+  color: var(--ai-text-3);
 }
 
 .ai-chat-input:focus {
-  border-color: #6a85ff;
-  box-shadow: 0 0 0 3px rgba(74, 107, 255, 0.15);
-  background: #fff;
+  border-color: var(--ai-accent);
+  box-shadow: 0 0 0 3px var(--ai-accent-soft);
+  background: var(--ai-panel);
 }
 
-.ai-chat-send-btn {
-  width: 46px;
-  height: 46px;
-  border-radius: 50%;
+.ai-chat-input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ai-chat-send-btn,
+.ai-chat-stop-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
   border: none;
-  background: #4a6bff;
   color: #fff;
-  margin-left: 10px;
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: background 0.18s ease;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 8px rgba(74, 107, 255, 0.3);
   flex-shrink: 0;
 }
 
-.ai-chat-send-btn:hover:not(:disabled) {
-  background: #6a85ff;
-  transform: translateY(-2px);
+.ai-chat-send-btn {
+  background: var(--ai-accent);
 }
 
-.ai-chat-send-btn:active:not(:disabled) {
-  transform: translateY(0);
+.ai-chat-send-btn:hover:not(:disabled) {
+  background: var(--ai-accent-hover);
 }
 
 .ai-chat-send-btn:disabled {
@@ -864,34 +954,19 @@ onMounted(() => {
 }
 
 .ai-chat-send-btn i {
-  font-size: 18px;
+  font-size: 16px;
 }
 
 .ai-chat-stop-btn {
-  width: 46px;
-  height: 46px;
-  border-radius: 50%;
-  border: none;
-  background: #dc3545;
-  color: #fff;
-  margin-left: 10px;
-  cursor: pointer;
-  transition: all 0.3s ease;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 4px 8px rgba(220, 53, 69, 0.3);
-  animation: aiChatPulse 1.5s infinite;
-  flex-shrink: 0;
+  background: var(--ai-danger);
 }
 
 .ai-chat-stop-btn:hover {
-  background: #c82333;
-  transform: scale(1.1);
+  background: #b3261e;
 }
 
 .ai-chat-stop-btn i {
-  font-size: 16px;
+  font-size: 14px;
 }
 
 @keyframes aiChatTyping {
@@ -899,24 +974,47 @@ onMounted(() => {
   30% { transform: translateY(-5px); }
 }
 
-@keyframes aiChatPulse {
-  0%, 100% { box-shadow: 0 4px 8px rgba(220, 53, 69, 0.3); }
-  50% { box-shadow: 0 4px 16px rgba(220, 53, 69, 0.6); }
+/* ==================== 滚动条 ==================== */
+.ai-chat-messages::-webkit-scrollbar {
+  width: 8px;
 }
 
+.ai-chat-messages::-webkit-scrollbar-thumb {
+  background: #dadce0;
+  border-radius: 4px;
+}
+
+.ai-chat-messages::-webkit-scrollbar-thumb:hover {
+  background: #bdc1c6;
+}
+
+.ai-chat-messages::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ==================== 窄屏适配 ==================== */
 @media (max-width: 768px) {
   .ai-chat-header {
     flex-direction: column;
-    gap: 12px;
+    align-items: stretch;
+    gap: 10px;
     padding: 12px 16px;
   }
 
-  .ai-chat-container {
-    margin: 8px 12px 12px;
+  .ai-chat-model-selector {
+    overflow-x: auto;
+  }
+
+  .ai-chat-messages-inner {
+    padding: 16px;
   }
 
   .ai-chat-message {
     max-width: 90%;
+  }
+
+  .ai-chat-input-container {
+    padding: 12px 16px;
   }
 
   .ai-chat-features {
@@ -929,17 +1027,8 @@ onMounted(() => {
 }
 
 @media (max-width: 480px) {
-  .ai-chat-model-selector {
-    flex-wrap: wrap;
-    justify-content: center;
-  }
-
   .ai-chat-feature {
     width: 100%;
-  }
-
-  .ai-chat-input {
-    padding: 8px 14px;
   }
 
   .ai-chat-send-btn,

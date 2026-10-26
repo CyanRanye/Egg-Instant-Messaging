@@ -1,7 +1,7 @@
 <template>
-  <div class="chat-container" :style="themeVars">
+  <div class="chat-container">
     <div class="chat-header">
-      <div>世界大厅🌍</div>
+      <div class="header-title">世界大厅</div>
       <div class="header-status">
         <div class="connection-status">
           <span class="status-indicator" :class="statusClass"></span>
@@ -50,7 +50,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, nextTick } from 'vue'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
 
@@ -66,168 +66,6 @@ let currentUser = ''
 let socket = null
 let reconnectAttempts = 0
 let reconnectTimer = null
-let messageOffset = 50
-
-const theme = ref('day')
-
-const THEMES = {
-  dawn: {
-    '--chat-bg': 'linear-gradient(180deg, #fff7ed 0%, #fdf2f8 100%)',
-    '--messages-bg': '#fefcf9',
-    '--header-bg': 'linear-gradient(135deg, #ed8936, #f6ad55)',
-    '--header-shadow': '0 2px 12px rgba(237, 137, 54, 0.25)',
-    '--sent-bg': 'linear-gradient(135deg, #fed7aa, #fbd38d)',
-    '--sent-color': '#7c2d12',
-    '--sent-time-color': '#b45309',
-    '--received-bg': '#ffffff',
-    '--received-color': '#334155',
-    '--received-border': '#e2e8f0',
-    '--system-bg': '#fff7ed',
-    '--system-color': '#9a3412',
-    '--system-border': '#fed7aa',
-    '--input-bg': '#ffffff',
-    '--input-field-bg': '#f8fafc',
-    '--input-field-color': '#334155',
-    '--input-field-placeholder': '#94a3b8',
-    '--input-field-focus-border': '#ed8936',
-    '--input-field-focus-shadow': 'rgba(237, 137, 54, 0.15)',
-    '--send-bg': 'linear-gradient(135deg, #ed8936, #f6ad55)',
-    '--send-shadow': '0 2px 6px rgba(237, 137, 54, 0.3)',
-    '--send-hover-shadow': '0 4px 14px rgba(237, 137, 54, 0.4)',
-    '--send-hover-bg': 'linear-gradient(135deg, #d97706, #ed8936)',
-    '--load-more-bg': 'linear-gradient(135deg, #ed8936, #f6ad55)',
-    '--load-more-hover-bg': 'linear-gradient(135deg, #d97706, #ed8936)',
-    '--load-more-shadow': '0 2px 6px rgba(237, 137, 54, 0.2)',
-    '--load-more-hover-shadow': '0 4px 12px rgba(237, 137, 54, 0.3)',
-    '--time-color': '#94a3b8',
-    '--ip-region-color': '#94a3b8',
-    '--message-hover-shadow': '0 4px 12px rgba(237, 137, 54, 0.12)',
-    '--modal-btn-bg': 'linear-gradient(135deg, #ed8936, #f6ad55)',
-    '--modal-btn-hover-bg': 'linear-gradient(135deg, #d97706, #ed8936)',
-    '--modal-btn-shadow': '0 2px 6px rgba(237, 137, 54, 0.3)',
-  },
-  day: {
-    '--chat-bg': 'linear-gradient(180deg, #e0f2fe 0%, #f8fafc 100%)',
-    '--messages-bg': '#f8fafc',
-    '--header-bg': 'linear-gradient(135deg, #1e88e5, #42a5f5)',
-    '--header-shadow': '0 2px 12px rgba(30, 136, 229, 0.25)',
-    '--sent-bg': 'linear-gradient(135deg, #e3f2fd, #bbdefb)',
-    '--sent-color': '#1565c0',
-    '--sent-time-color': '#64b5f6',
-    '--received-bg': '#ffffff',
-    '--received-color': '#334155',
-    '--received-border': '#e2e8f0',
-    '--system-bg': '#e8f0fe',
-    '--system-color': '#1e40af',
-    '--system-border': '#d0e0f8',
-    '--input-bg': '#ffffff',
-    '--input-field-bg': '#f8fafc',
-    '--input-field-color': '#334155',
-    '--input-field-placeholder': '#94a3b8',
-    '--input-field-focus-border': '#42a5f5',
-    '--input-field-focus-shadow': 'rgba(66, 165, 245, 0.15)',
-    '--send-bg': 'linear-gradient(135deg, #1e88e5, #42a5f5)',
-    '--send-shadow': '0 2px 6px rgba(30, 136, 229, 0.3)',
-    '--send-hover-shadow': '0 4px 14px rgba(30, 136, 229, 0.4)',
-    '--send-hover-bg': 'linear-gradient(135deg, #1976d2, #1e88e5)',
-    '--load-more-bg': 'linear-gradient(135deg, #1e88e5, #42a5f5)',
-    '--load-more-hover-bg': 'linear-gradient(135deg, #1976d2, #1e88e5)',
-    '--load-more-shadow': '0 2px 6px rgba(30, 136, 229, 0.2)',
-    '--load-more-hover-shadow': '0 4px 12px rgba(30, 136, 229, 0.3)',
-    '--time-color': '#94a3b8',
-    '--ip-region-color': '#94a3b8',
-    '--message-hover-shadow': '0 4px 12px rgba(30, 136, 229, 0.12)',
-    '--modal-btn-bg': 'linear-gradient(135deg, #1e88e5, #42a5f5)',
-    '--modal-btn-hover-bg': 'linear-gradient(135deg, #1976d2, #1e88e5)',
-    '--modal-btn-shadow': '0 2px 6px rgba(30, 136, 229, 0.3)',
-  },
-  dusk: {
-    '--chat-bg': 'linear-gradient(180deg, #fef3c7 0%, #fed7aa 100%)',
-    '--messages-bg': '#fffbf0',
-    '--header-bg': 'linear-gradient(135deg, #d97706, #f59e0b)',
-    '--header-shadow': '0 2px 12px rgba(217, 119, 6, 0.25)',
-    '--sent-bg': 'linear-gradient(135deg, #fbbf24, #f59e0b)',
-    '--sent-color': '#78350f',
-    '--sent-time-color': '#b45309',
-    '--received-bg': '#ffffff',
-    '--received-color': '#334155',
-    '--received-border': '#e2e8f0',
-    '--system-bg': '#fef3c7',
-    '--system-color': '#92400e',
-    '--system-border': '#fcd34d',
-    '--input-bg': '#ffffff',
-    '--input-field-bg': '#f8fafc',
-    '--input-field-color': '#334155',
-    '--input-field-placeholder': '#94a3b8',
-    '--input-field-focus-border': '#f59e0b',
-    '--input-field-focus-shadow': 'rgba(245, 158, 11, 0.15)',
-    '--send-bg': 'linear-gradient(135deg, #d97706, #f59e0b)',
-    '--send-shadow': '0 2px 6px rgba(217, 119, 6, 0.3)',
-    '--send-hover-shadow': '0 4px 14px rgba(217, 119, 6, 0.4)',
-    '--send-hover-bg': 'linear-gradient(135deg, #b45309, #d97706)',
-    '--load-more-bg': 'linear-gradient(135deg, #d97706, #f59e0b)',
-    '--load-more-hover-bg': 'linear-gradient(135deg, #b45309, #d97706)',
-    '--load-more-shadow': '0 2px 6px rgba(217, 119, 6, 0.2)',
-    '--load-more-hover-shadow': '0 4px 12px rgba(217, 119, 6, 0.3)',
-    '--time-color': '#94a3b8',
-    '--ip-region-color': '#94a3b8',
-    '--message-hover-shadow': '0 4px 12px rgba(217, 119, 6, 0.12)',
-    '--modal-btn-bg': 'linear-gradient(135deg, #d97706, #f59e0b)',
-    '--modal-btn-hover-bg': 'linear-gradient(135deg, #b45309, #d97706)',
-    '--modal-btn-shadow': '0 2px 6px rgba(217, 119, 6, 0.3)',
-  },
-  night: {
-    '--chat-bg': 'linear-gradient(180deg, #0f172a 0%, #1e1b4b 100%)',
-    '--messages-bg': '#1a1a2e',
-    '--header-bg': 'linear-gradient(135deg, #312e81, #4338ca)',
-    '--header-shadow': '0 2px 12px rgba(67, 56, 202, 0.25)',
-    '--sent-bg': 'linear-gradient(135deg, #4338ca, #6366f1)',
-    '--sent-color': '#e0e7ff',
-    '--sent-time-color': '#a5b4fc',
-    '--received-bg': '#2d2d4a',
-    '--received-color': '#e2e8f0',
-    '--received-border': '#3e3e5c',
-    '--system-bg': '#1e1b4b',
-    '--system-color': '#c7d2fe',
-    '--system-border': '#3730a3',
-    '--input-bg': '#1e1e3a',
-    '--input-field-bg': '#2d2d4a',
-    '--input-field-color': '#e2e8f0',
-    '--input-field-placeholder': '#64748b',
-    '--input-field-focus-border': '#6366f1',
-    '--input-field-focus-shadow': 'rgba(99, 102, 241, 0.15)',
-    '--send-bg': 'linear-gradient(135deg, #4338ca, #6366f1)',
-    '--send-shadow': '0 2px 6px rgba(99, 102, 241, 0.3)',
-    '--send-hover-shadow': '0 4px 14px rgba(99, 102, 241, 0.4)',
-    '--send-hover-bg': 'linear-gradient(135deg, #3730a3, #4f46e5)',
-    '--load-more-bg': 'linear-gradient(135deg, #4338ca, #6366f1)',
-    '--load-more-hover-bg': 'linear-gradient(135deg, #3730a3, #4f46e5)',
-    '--load-more-shadow': '0 2px 6px rgba(99, 102, 241, 0.2)',
-    '--load-more-hover-shadow': '0 4px 12px rgba(99, 102, 241, 0.3)',
-    '--time-color': '#94a3b8',
-    '--ip-region-color': '#94a3b8',
-    '--message-hover-shadow': '0 4px 12px rgba(99, 102, 241, 0.12)',
-    '--modal-btn-bg': 'linear-gradient(135deg, #4338ca, #6366f1)',
-    '--modal-btn-hover-bg': 'linear-gradient(135deg, #3730a3, #4f46e5)',
-    '--modal-btn-shadow': '0 2px 6px rgba(99, 102, 241, 0.3)',
-  },
-}
-
-const themeVars = computed(() => THEMES[theme.value])
-
-function updateTheme() {
-  const hour = new Date().getHours()
-  if (hour >= 6 && hour < 8) {
-    theme.value = 'dawn'
-  } else if (hour >= 8 && hour < 17) {
-    theme.value = 'day'
-  } else if (hour >= 17 && hour < 19) {
-    theme.value = 'dusk'
-  } else {
-    theme.value = 'night'
-  }
-}
-
 const MAX_RECONNECT_ATTEMPTS = 10
 const INITIAL_RECONNECT_DELAY = 1000
 const MAX_RECONNECT_DELAY = 60000
@@ -485,7 +323,6 @@ onMounted(() => {
     return
   }
 
-  updateTheme()
   currentUser = getUsername()
   connectWebSocket()
 })
@@ -500,83 +337,92 @@ onUnmounted(() => {
 
 <style scoped>
 .chat-container {
+  --wc-bg: #f0f2f5;
+  --wc-panel: #ffffff;
+  --wc-border: #e8eaed;
+  --wc-border-soft: #f1f3f4;
+  --wc-text: #1a1a1a;
+  --wc-text-2: #5f6368;
+  --wc-text-3: #9aa0a6;
+  --wc-accent: #1a73e8;
+  --wc-accent-hover: #1765cc;
+  --wc-accent-soft: #e8f0fe;
+  --wc-danger: #d93025;
+  --wc-online: #34a853;
+  --wc-hover: #f5f6f8;
+
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: var(--chat-bg, #f0f4f8);
+  background: var(--wc-bg);
   position: relative;
-  transition: background 1s ease;
+  font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  color: var(--wc-text);
 }
 
+/* ==================== 顶部栏 ==================== */
 .chat-header {
-  padding: 16px 20px;
-  background: var(--header-bg, linear-gradient(135deg, #1e88e5, #42a5f5));
-  color: #fff;
-  text-align: center;
-  font-size: 18px;
-  font-weight: 600;
-  box-shadow: var(--header-shadow, 0 2px 12px rgba(30, 136, 229, 0.25));
-  z-index: 1;
-  position: relative;
+  padding: 12px 20px;
+  background: var(--wc-panel);
+  border-bottom: 1px solid var(--wc-border);
+  color: var(--wc-text);
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-shrink: 0;
 }
 
+.header-title {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+
 .header-status {
   display: flex;
   align-items: center;
-  gap: 15px;
+  gap: 12px;
 }
 
-.connection-status,
-.filter-status {
+.connection-status {
   display: flex;
   align-items: center;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 400;
-  opacity: 0.9;
+  color: var(--wc-text-2);
 }
 
 .status-indicator {
   display: inline-block;
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  margin-right: 8px;
-  transition: all 0.3s ease;
+  margin-right: 6px;
+  background: var(--wc-text-3);
+  flex-shrink: 0;
 }
 
 .status-connected {
-  background: #69f0ae;
-  box-shadow: 0 0 8px rgba(105, 240, 174, 0.6);
+  background: var(--wc-online);
 }
 
 .status-disconnected {
-  background: #ff5252;
+  background: var(--wc-danger);
   animation: pulse 1.5s infinite;
 }
 
-.status-filter {
-  background: #ffc107;
-  box-shadow: 0 0 8px rgba(255, 193, 7, 0.5);
-}
-
 @keyframes pulse {
-  0% { opacity: 0.5; }
+  0% { opacity: 0.35; }
   50% { opacity: 1; }
-  100% { opacity: 0.5; }
+  100% { opacity: 0.35; }
 }
 
+/* ==================== 消息区 ==================== */
 .chat-messages {
   flex: 1;
   padding: 20px;
   overflow-y: auto;
-  position: relative;
-  z-index: 1;
-  scroll-behavior: smooth;
-  background: var(--messages-bg, #f8fafc);
+  background: var(--wc-bg);
   display: flex;
   flex-direction: column;
 }
@@ -588,9 +434,8 @@ onUnmounted(() => {
 
 .message-ip-region {
   font-size: 11px;
-  color: var(--ip-region-color, #94a3b8);
-  opacity: 0.85;
-  margin-bottom: 2px;
+  color: var(--wc-text-3);
+  margin-bottom: 3px;
   padding: 0 4px;
 }
 
@@ -603,64 +448,48 @@ onUnmounted(() => {
 }
 
 .message {
-  margin-bottom: 15px;
-  padding: 12px 18px;
-  border-radius: 20px;
+  margin-bottom: 12px;
+  padding: 10px 16px;
+  border-radius: 12px;
   word-break: break-word;
-  position: relative;
-  animation: fadeIn 0.4s cubic-bezier(0.18, 0.89, 0.32, 1.28);
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.06);
-  transition: all 0.3s;
-  min-width: 80px;
-  max-width: 90%;
+  animation: fadeIn 0.22s ease;
+  max-width: 78%;
   width: fit-content;
-}
-
-.message:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--message-hover-shadow, 0 4px 12px rgba(30, 136, 229, 0.12));
 }
 
 .message.sent {
   margin-left: auto;
-  background: var(--sent-bg, linear-gradient(135deg, #e3f2fd, #bbdefb));
-  color: var(--sent-color, #1565c0);
-  border-bottom-right-radius: 5px;
-  border-bottom-left-radius: 20px;
+  background: var(--wc-accent-soft);
+  color: var(--wc-text);
+  border-bottom-right-radius: 4px;
 }
 
 .message.received {
   margin-right: auto;
-  background: var(--received-bg, #fff);
-  color: var(--received-color, #334155);
-  border: 1px solid var(--received-border, #e2e8f0);
-  border-bottom-left-radius: 5px;
-  border-bottom-right-radius: 20px;
+  background: var(--wc-panel);
+  color: var(--wc-text);
+  border: 1px solid var(--wc-border);
+  border-bottom-left-radius: 4px;
 }
 
 .message.system {
-  margin-left: auto;
-  margin-right: auto;
-  background: var(--system-bg, #e8f0fe);
-  color: var(--system-color, #1e40af);
+  margin: 0 auto 12px;
+  background: var(--wc-panel);
+  color: var(--wc-text-2);
   text-align: center;
-  font-size: 13px;
-  padding: 8px 16px;
+  font-size: 12px;
+  padding: 6px 14px;
   border-radius: 12px;
-  border: 1px solid var(--system-border, #d0e0f8);
+  border: 1px solid var(--wc-border);
+  max-width: 70%;
 }
 
 .message-time {
   display: block;
   font-size: 11px;
-  color: var(--time-color, #94a3b8);
+  color: var(--wc-text-3);
   margin-top: 4px;
   text-align: right;
-  opacity: 0.8;
-}
-
-.message.sent .message-time {
-  color: var(--sent-time-color, #64b5f6);
 }
 
 .message-content {
@@ -675,22 +504,21 @@ onUnmounted(() => {
 @keyframes fadeIn {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.95);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 
+/* ==================== 输入区 ==================== */
 .chat-input {
   display: flex;
-  padding: 15px;
-  background: var(--input-bg, #fff);
-  z-index: 1;
-  position: relative;
-  box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.05);
-  flex-wrap: wrap;
+  flex-direction: column;
+  padding: 14px 20px;
+  background: var(--wc-panel);
+  border-top: 1px solid var(--wc-border);
   gap: 10px;
   flex-shrink: 0;
 }
@@ -703,98 +531,98 @@ onUnmounted(() => {
 
 .chat-input-controls input {
   flex: 1;
-  padding: 12px 20px;
-  border: 1px solid var(--received-border, #e2e8f0);
-  border-radius: 25px;
+  min-width: 0;
+  padding: 10px 16px;
+  border: 1px solid var(--wc-border);
+  border-radius: 8px;
   outline: none;
-  font-size: 15px;
-  transition: all 0.3s;
-  background: var(--input-field-bg, #f8fafc);
-  color: var(--input-field-color, #334155);
+  font-size: 14px;
+  font-family: inherit;
+  transition: all 0.18s ease;
+  background: var(--wc-bg);
+  color: var(--wc-text);
 }
 
 .chat-input-controls input::placeholder {
-  color: var(--input-field-placeholder, #94a3b8);
+  color: var(--wc-text-3);
 }
 
 .chat-input-controls input:focus {
-  border-color: var(--input-field-focus-border, #42a5f5);
-  box-shadow: 0 0 0 3px var(--input-field-focus-shadow, rgba(66, 165, 245, 0.15));
-  background: var(--input-bg, #fff);
+  border-color: var(--wc-accent);
+  box-shadow: 0 0 0 3px var(--wc-accent-soft);
+  background: var(--wc-panel);
 }
 
 .send-button {
   padding: 0 22px;
-  background: var(--send-bg, linear-gradient(135deg, #1e88e5, #42a5f5));
+  background: var(--wc-accent);
   color: #fff;
   border: none;
-  border-radius: 25px;
+  border-radius: 8px;
   cursor: pointer;
-  font-size: 15px;
-  font-weight: 500;
-  transition: all 0.3s;
-  height: 44px;
-  box-shadow: var(--send-shadow, 0 2px 6px rgba(30, 136, 229, 0.3));
+  font-size: 14px;
+  font-weight: 600;
+  font-family: inherit;
+  transition: background 0.18s ease;
+  height: 42px;
   white-space: nowrap;
 }
 
 .send-button:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--send-hover-shadow, 0 4px 14px rgba(30, 136, 229, 0.4));
-  background: var(--send-hover-bg, linear-gradient(135deg, #1976d2, #1e88e5));
-}
-
-.send-button:active {
-  transform: translateY(0);
-  box-shadow: var(--send-shadow, 0 2px 6px rgba(30, 136, 229, 0.3));
+  background: var(--wc-accent-hover);
 }
 
 .load-more-btn {
-  background: var(--load-more-bg, linear-gradient(135deg, #1e88e5, #42a5f5));
-  color: #fff;
-  border: none;
+  background: var(--wc-panel);
+  color: var(--wc-text-2);
+  border: 1px solid var(--wc-border);
   padding: 8px 16px;
-  border-radius: 20px;
+  border-radius: 8px;
   cursor: pointer;
-  font-size: 14px;
-  transition: all 0.3s;
+  font-size: 13px;
+  font-family: inherit;
   width: 100%;
-  box-shadow: var(--load-more-shadow, 0 2px 6px rgba(30, 136, 229, 0.2));
+  transition: all 0.18s ease;
 }
 
 .load-more-btn:hover {
-  background: var(--load-more-hover-bg, linear-gradient(135deg, #1976d2, #1e88e5));
-  box-shadow: var(--load-more-hover-shadow, 0 4px 12px rgba(30, 136, 229, 0.3));
+  background: var(--wc-hover);
+  color: var(--wc-text);
 }
 
+/* ==================== 弹窗（蒙层限制在本页内） ==================== */
 .custom-modal {
   display: none;
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background-color: rgba(0, 0, 0, 0.4);
-  z-index: 1000;
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(3px);
   justify-content: center;
   align-items: center;
 }
 
 .custom-modal-content {
-  background-color: #fff;
+  background-color: var(--wc-panel);
+  border: 1px solid var(--wc-border);
   padding: 24px;
   border-radius: 12px;
   max-width: 300px;
   width: 90%;
   text-align: center;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.12);
-  animation: modalFadeIn 0.3s ease-out;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.14);
+  animation: modalFadeIn 0.2s ease-out;
+}
+
+.custom-modal-content p {
+  font-size: 13px;
+  color: var(--wc-text-2);
 }
 
 @keyframes modalFadeIn {
   from {
     opacity: 0;
-    transform: translateY(-20px);
+    transform: translateY(-8px);
   }
   to {
     opacity: 1;
@@ -810,26 +638,41 @@ onUnmounted(() => {
 }
 
 .custom-modal-button {
-  padding: 8px 20px;
-  border-radius: 20px;
+  padding: 8px 22px;
+  border-radius: 8px;
   border: none;
   cursor: pointer;
-  font-size: 14px;
-  transition: all 0.3s;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  transition: background 0.18s ease;
 }
 
 .custom-modal-button-primary {
-  background: var(--modal-btn-bg, linear-gradient(135deg, #1e88e5, #42a5f5));
+  background: var(--wc-accent);
   color: #fff;
-  box-shadow: var(--modal-btn-shadow, 0 2px 6px rgba(30, 136, 229, 0.3));
-}
-
-.custom-modal-button:hover {
-  opacity: 0.9;
 }
 
 .custom-modal-button-primary:hover {
-  background: var(--modal-btn-hover-bg, linear-gradient(135deg, #1976d2, #1e88e5));
+  background: var(--wc-accent-hover);
+}
+
+/* ==================== 滚动条 ==================== */
+.chat-messages::-webkit-scrollbar {
+  width: 8px;
+}
+
+.chat-messages::-webkit-scrollbar-thumb {
+  background: #dadce0;
+  border-radius: 4px;
+}
+
+.chat-messages::-webkit-scrollbar-thumb:hover {
+  background: #bdc1c6;
+}
+
+.chat-messages::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 @media (max-width: 768px) {

@@ -70,7 +70,10 @@ public class UploadsProxyController {
     }
 
     /**
-     * ZIP 文件与备忘录音有独立的鉴权下载接口，不允许通过公开的 /uploads/** 直接读取。
+     * ZIP 文件有独立的鉴权下载接口，不允许通过公开的 /uploads/** 直接读取。
+     *
+     * <p>{@code bwl/} 是已下线的备忘录模块的历史目录，功能已移除，但历史录音仍可能留在对象存储里；
+     * 继续拦截是为了避免这些曾被当作私有数据的上传物变成公开可下载。</p>
      */
     private boolean isPrivateKey(String key) {
         return key.startsWith("wj/") || key.startsWith("bwl/");

@@ -38,17 +38,17 @@ public class AIChatService {
     @PostConstruct
     public void init() {
         arkService = ArkService.builder().apiKey(apiKey).build();
-        modelConfigMap.put("glm5.2", new ModelConfig(
-                "ep-20260714171550-xk9b6",
-                "我是GLM5.2模型"
+        modelConfigMap.put("deepseek-4.1-flash", new ModelConfig(
+                "ep-20261027014628-8d2m9",
+                "我是DeepSeek V4.1-flash"
         ));
-        modelConfigMap.put("pro", new ModelConfig(
-                "ep-20260607063326-8nrpm",
-                "我是DeepSeek V4-pro模型"
+        modelConfigMap.put("Kimi-3.1-Pro", new ModelConfig(
+                "ep-20261027014838-n552j",
+                "我是Kimi K3.1-Pro"
         ));
-        modelConfigMap.put("flash", new ModelConfig(
-                "ep-20260607063239-9lfv2",
-                "我是DeepSeek V4-flash模型"
+        modelConfigMap.put("GLM 5.3-flash", new ModelConfig(
+                "ep-20261027014936-nhsrc",
+                "我是GLM5.3-flash"
         ));
     }
 

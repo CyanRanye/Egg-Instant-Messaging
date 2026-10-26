@@ -73,12 +73,6 @@ const routes = [
     meta: { title: '屏幕录制 - ' + DEFAULT_TITLE },
   },
   {
-    path: '/service',
-    name: 'service',
-    component: () => import('@/views/ServiceHub.vue'),
-    meta: { title: '服务中心 - ' + DEFAULT_TITLE },
-  },
-  {
     path: '/ai-chat',
     name: 'ai-chat',
     component: () => import('@/views/AIChat.vue'),

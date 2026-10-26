@@ -95,7 +95,7 @@ services:
     restart: unless-stopped
     networks: [eim-net]
 
-  # S3 兼容对象存储：头像 / 聊天图片 / 朋友圈 / 备忘录音 / ZIP
+  # S3 兼容对象存储：头像 / 聊天图片 / 朋友圈 / ZIP
   # 默认命令为 weed mini -dir=/data，S3 :8333 / Filer :8888 / Admin :12535
   seaweedfs:
     # 生产建议固定版本；若该 tag 拉取失败，可临时改为 latest

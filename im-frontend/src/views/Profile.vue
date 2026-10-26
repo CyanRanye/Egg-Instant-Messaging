@@ -1,179 +1,181 @@
 <template>
   <div class="pr-container">
-    <div class="pr-search-bar">
-      <div class="pr-search-input-wrapper">
-        <i class="fas fa-search pr-search-icon"></i>
-        <input
-          type="text"
-          v-model="searchKeyword"
-          placeholder="搜索用户以查看资料..."
-          @keydown.enter="searchUser"
-        >
-        <button class="pr-search-btn" @click="searchUser" :disabled="!searchKeyword.trim()">
-          搜索
-        </button>
+    <div class="pr-content">
+      <div class="pr-search-bar">
+        <div class="pr-search-input-wrapper">
+          <i class="fas fa-search pr-search-icon"></i>
+          <input
+            type="text"
+            v-model="searchKeyword"
+            placeholder="搜索用户以查看资料..."
+            @keydown.enter="searchUser"
+          >
+          <button class="pr-search-btn" @click="searchUser" :disabled="!searchKeyword.trim()">
+            搜索
+          </button>
+        </div>
       </div>
-    </div>
 
-    <div class="pr-stats-row">
-      <div class="pr-stat-card">
-        <div class="pr-stat-icon" style="background: linear-gradient(135deg, #6366f1, #8b5cf6);">
-          <i class="fas fa-images"></i>
-        </div>
-        <div class="pr-stat-info">
-          <div class="pr-stat-value">{{ works.length }}</div>
-          <div class="pr-stat-desc">作品</div>
-        </div>
-      </div>
-      <div class="pr-stat-card">
-        <div class="pr-stat-icon" style="background: linear-gradient(135deg, #f59e0b, #ef4444);">
-          <i class="fas fa-star"></i>
-        </div>
-        <div class="pr-stat-info">
-          <div class="pr-stat-value">LV{{ profileData.level || 0 }}</div>
-          <div class="pr-stat-desc">等级</div>
-        </div>
-      </div>
-      <div class="pr-stat-card">
-        <div class="pr-stat-icon" style="background: linear-gradient(135deg, #10b981, #06b6d4);">
-          <i class="fas fa-calendar-alt"></i>
-        </div>
-        <div class="pr-stat-info">
-          <div class="pr-stat-value">{{ joinDateShort || '--' }}</div>
-          <div class="pr-stat-desc">加入时间</div>
-        </div>
-      </div>
-    </div>
-
-    <div class="pr-main-content">
-      <div class="pr-left-column">
-        <div class="pr-card pr-profile-card">
-          <div class="pr-card-header">
-            <div class="pr-avatar-section">
-              <div class="pr-avatar-wrapper">
-                <img :src="avatarSrc" alt="头像" class="pr-avatar-img">
-                <div class="pr-avatar-overlay" @click="triggerAvatarUpload" title="更换头像">
-                  <i class="fas fa-camera"></i>
-                  <input type="file" ref="avatarInputRef" accept="image/*" style="display:none" @change="handleAvatarUpload">
-                </div>
-              </div>
-              <div class="pr-user-title">
-                <h2 class="pr-user-name">{{ profileData.username || '用户' }}</h2>
-                <div class="pr-user-tags">
-                  <span class="pr-tag pr-tag-gender" :class="genderTagClass">
-                    <i :class="genderIconClass"></i> {{ genderDisplayText }}
-                  </span>
-                  <span class="pr-tag pr-tag-region" v-if="ageRegionText">
-                    <i class="fas fa-map-marker-alt"></i> {{ ageRegionText }}
-                  </span>
-                  <span class="pr-tag pr-tag-ip-region pr-tag-clickable" v-if="profileData.titleName" :style="{ color: profileData.titleColor, borderColor: profileData.titleColor, background: profileData.titleColor + '1a' }" @click="showLevelTitlesModal = true" title="点击查看所有等级头衔">
-                    <i class="fas fa-medal"></i> {{ profileData.titleName }}
-                  </span>
-                  <span class="pr-tag pr-tag-ip-region" v-if="profileData.ipRegion">
-                    <i class="fas fa-map-marker-alt"></i> IP属地：{{ profileData.ipRegion }}
-                  </span>
-                </div>
-              </div>
-            </div>
-            <p class="pr-user-bio">{{ profileData.bio || '这个人很懒，什么都没留下...' }}</p>
-            <div class="pr-level-bar" v-if="profileData.level">
-              <div class="pr-level-track">
-                <div class="pr-level-fill" :style="{ width: profileData.level * 10 + '%' }"></div>
-              </div>
-              <span class="pr-level-label">LV{{ profileData.level }}</span>
-            </div>
+      <div class="pr-stats-row">
+        <div class="pr-stat-card">
+          <div class="pr-stat-icon" style="background: linear-gradient(135deg, #6366f1, #8b5cf6);">
+            <i class="fas fa-images"></i>
+          </div>
+          <div class="pr-stat-info">
+            <div class="pr-stat-value">{{ works.length }}</div>
+            <div class="pr-stat-desc">作品</div>
           </div>
         </div>
+        <div class="pr-stat-card">
+          <div class="pr-stat-icon" style="background: linear-gradient(135deg, #f59e0b, #ef4444);">
+            <i class="fas fa-star"></i>
+          </div>
+          <div class="pr-stat-info">
+            <div class="pr-stat-value">LV{{ profileData.level || 0 }}</div>
+            <div class="pr-stat-desc">等级</div>
+          </div>
+        </div>
+        <div class="pr-stat-card">
+          <div class="pr-stat-icon" style="background: linear-gradient(135deg, #10b981, #06b6d4);">
+            <i class="fas fa-calendar-alt"></i>
+          </div>
+          <div class="pr-stat-info">
+            <div class="pr-stat-value">{{ joinDateShort || '--' }}</div>
+            <div class="pr-stat-desc">加入时间</div>
+          </div>
+        </div>
+      </div>
 
-        <div class="pr-card pr-form-card">
-          <h3 class="pr-section-title">
-            <i class="fas fa-user-edit"></i> 编辑资料
-          </h3>
-          <form @submit.prevent="handleSaveProfile">
-            <div class="pr-form-row">
+      <div class="pr-main-content">
+        <div class="pr-left-column">
+          <div class="pr-card pr-profile-card">
+            <div class="pr-card-header">
+              <div class="pr-avatar-section">
+                <div class="pr-avatar-wrapper">
+                  <img :src="avatarSrc" alt="头像" class="pr-avatar-img">
+                  <div class="pr-avatar-overlay" @click="triggerAvatarUpload" title="更换头像">
+                    <i class="fas fa-camera"></i>
+                    <input type="file" ref="avatarInputRef" accept="image/*" style="display:none" @change="handleAvatarUpload">
+                  </div>
+                </div>
+                <div class="pr-user-title">
+                  <h2 class="pr-user-name">{{ profileData.username || '用户' }}</h2>
+                  <div class="pr-user-tags">
+                    <span class="pr-tag pr-tag-gender" :class="genderTagClass">
+                      <i :class="genderIconClass"></i> {{ genderDisplayText }}
+                    </span>
+                    <span class="pr-tag pr-tag-region" v-if="ageRegionText">
+                      <i class="fas fa-map-marker-alt"></i> {{ ageRegionText }}
+                    </span>
+                    <span class="pr-tag pr-tag-ip-region pr-tag-clickable" v-if="profileData.titleName" :style="{ color: profileData.titleColor, borderColor: profileData.titleColor, background: profileData.titleColor + '1a' }" @click="showLevelTitlesModal = true" title="点击查看所有等级头衔">
+                      <i class="fas fa-medal"></i> {{ profileData.titleName }}
+                    </span>
+                    <span class="pr-tag pr-tag-ip-region" v-if="profileData.ipRegion">
+                      <i class="fas fa-map-marker-alt"></i> IP属地：{{ profileData.ipRegion }}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <p class="pr-user-bio">{{ profileData.bio || '这个人很懒，什么都没留下...' }}</p>
+              <div class="pr-level-bar" v-if="profileData.level">
+                <div class="pr-level-track">
+                  <div class="pr-level-fill" :style="{ width: profileData.level * 10 + '%' }"></div>
+                </div>
+                <span class="pr-level-label">LV{{ profileData.level }}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="pr-card pr-form-card">
+            <h3 class="pr-section-title">
+              <i class="fas fa-user-edit"></i> 编辑资料
+            </h3>
+            <form @submit.prevent="handleSaveProfile">
+              <div class="pr-form-row">
+                <div class="pr-form-group">
+                  <label>性别</label>
+                  <select v-model="formData.gender">
+                    <option value="SECRET">保密</option>
+                    <option value="MALE">男</option>
+                    <option value="FEMALE">女</option>
+                  </select>
+                </div>
+                <div class="pr-form-group">
+                  <label>年龄</label>
+                  <input type="number" v-model="formData.age" min="1" max="120" placeholder="年龄">
+                </div>
+              </div>
               <div class="pr-form-group">
-                <label>性别</label>
-                <select v-model="formData.gender">
-                  <option value="SECRET">保密</option>
-                  <option value="MALE">男</option>
-                  <option value="FEMALE">女</option>
+                <label>手机号</label>
+                <input type="tel" v-model="formData.phone" placeholder="11位手机号码">
+                <div class="pr-field-error" v-if="phoneError">{{ phoneError }}</div>
+              </div>
+              <div class="pr-form-group">
+                <label>地区</label>
+                <select v-model="formData.region">
+                  <option value="">请选择省份</option>
+                  <option v-for="r in regions" :key="r" :value="r">{{ r }}</option>
                 </select>
               </div>
               <div class="pr-form-group">
-                <label>年龄</label>
-                <input type="number" v-model="formData.age" min="1" max="120" placeholder="年龄">
+                <label>邮箱（登录凭证）</label>
+                <input type="email" v-model="formData.email" placeholder="您的邮箱地址">
+                <div class="pr-field-error" v-if="emailError">{{ emailError }}</div>
               </div>
-            </div>
-            <div class="pr-form-group">
-              <label>手机号</label>
-              <input type="tel" v-model="formData.phone" placeholder="11位手机号码">
-              <div class="pr-field-error" v-if="phoneError">{{ phoneError }}</div>
-            </div>
-            <div class="pr-form-group">
-              <label>地区</label>
-              <select v-model="formData.region">
-                <option value="">请选择省份</option>
-                <option v-for="r in regions" :key="r" :value="r">{{ r }}</option>
-              </select>
-            </div>
-            <div class="pr-form-group">
-              <label>邮箱（登录凭证）</label>
-              <input type="email" v-model="formData.email" placeholder="您的邮箱地址">
-              <div class="pr-field-error" v-if="emailError">{{ emailError }}</div>
-            </div>
-            <div class="pr-form-group">
-              <label>个人简介</label>
-              <textarea v-model="formData.bio" placeholder="介绍一下自己吧..."></textarea>
-            </div>
-            <div class="pr-form-actions">
-              <button type="submit" class="pr-btn pr-btn-primary">
-                <i class="fas fa-save"></i> 保存更改
-              </button>
-              <button type="button" class="pr-btn pr-btn-outline" @click="showPasswordModal = true">
-                <i class="fas fa-lock"></i> 修改密码
-              </button>
-            </div>
-            <div class="pr-form-feedback" v-if="profileMessage">
-              <i class="fas fa-check-circle"></i> {{ profileMessage }}
-            </div>
-          </form>
-        </div>
-      </div>
-
-      <div class="pr-right-column">
-        <div class="pr-card pr-works-card">
-          <h3 class="pr-section-title">
-            <i class="fas fa-images"></i> 我的作品
-          </h3>
-          <div
-            class="pr-upload-zone"
-            :class="{ 'pr-uploading': uploading }"
-            @click="triggerWorkUpload"
-            @dragover.prevent="onDragOver"
-            @dragleave="onDragLeave"
-            @drop.prevent="onDrop"
-          >
-            <div class="pr-upload-icon-wrap">
-              <i :class="uploading ? 'fas fa-spinner fa-spin' : 'fas fa-cloud-upload-alt'"></i>
-            </div>
-            <p class="pr-upload-text">
-              {{ uploading ? `上传中... ${uploadFileCount}个文件` : '点击或拖拽文件到此处上传' }}
-            </p>
-            <input type="file" ref="workInputRef" accept="image/*,video/*" multiple style="display:none" @change="handleWorkUpload">
-          </div>
-          <div class="pr-works-grid" v-if="works.length > 0">
-            <div v-for="work in works" :key="work.id" class="pr-work-card">
-              <img :src="getWorkUrl(work.path)" alt="作品" class="pr-work-image">
-              <div class="pr-work-overlay">
-                <button class="pr-work-delete" title="删除" @click.stop="deleteWork(work.id)">
-                  <i class="fas fa-trash"></i>
+              <div class="pr-form-group">
+                <label>个人简介</label>
+                <textarea v-model="formData.bio" placeholder="介绍一下自己吧..."></textarea>
+              </div>
+              <div class="pr-form-actions">
+                <button type="submit" class="pr-btn pr-btn-primary">
+                  <i class="fas fa-save"></i> 保存更改
+                </button>
+                <button type="button" class="pr-btn pr-btn-outline" @click="showPasswordModal = true">
+                  <i class="fas fa-lock"></i> 修改密码
                 </button>
               </div>
-            </div>
+              <div class="pr-form-feedback" v-if="profileMessage">
+                <i class="fas fa-check-circle"></i> {{ profileMessage }}
+              </div>
+            </form>
           </div>
-          <div class="pr-works-empty" v-else>
-            <i class="fas fa-inbox pr-empty-icon"></i>
-            <p>暂无作品，上传你的第一个作品吧</p>
+        </div>
+
+        <div class="pr-right-column">
+          <div class="pr-card pr-works-card">
+            <h3 class="pr-section-title">
+              <i class="fas fa-images"></i> 我的作品
+            </h3>
+            <div
+              class="pr-upload-zone"
+              :class="{ 'pr-uploading': uploading }"
+              @click="triggerWorkUpload"
+              @dragover.prevent="onDragOver"
+              @dragleave="onDragLeave"
+              @drop.prevent="onDrop"
+            >
+              <div class="pr-upload-icon-wrap">
+                <i :class="uploading ? 'fas fa-spinner fa-spin' : 'fas fa-cloud-upload-alt'"></i>
+              </div>
+              <p class="pr-upload-text">
+                {{ uploading ? `上传中... ${uploadFileCount}个文件` : '点击或拖拽文件到此处上传' }}
+              </p>
+              <input type="file" ref="workInputRef" accept="image/*,video/*" multiple style="display:none" @change="handleWorkUpload">
+            </div>
+            <div class="pr-works-grid" v-if="works.length > 0">
+              <div v-for="work in works" :key="work.id" class="pr-work-card">
+                <img :src="getWorkUrl(work.path)" alt="作品" class="pr-work-image">
+                <div class="pr-work-overlay">
+                  <button class="pr-work-delete" title="删除" @click.stop="deleteWork(work.id)">
+                    <i class="fas fa-trash"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div class="pr-works-empty" v-else>
+              <i class="fas fa-inbox pr-empty-icon"></i>
+              <p>暂无作品，上传你的第一个作品吧</p>
+            </div>
           </div>
         </div>
       </div>
