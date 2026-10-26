@@ -45,9 +45,9 @@ spring:
             namespace: cyanranye
             group-id: DEFAULT_GROUP
             data-id: im-gateway-flow-rules.json
-            data-type: json
+            # custom: 走下方 converter-class 指定的转换器;用 json 会套用内置转换器(产出 List)而抛 ClassCastException
+            data-type: custom
             rule-type: gw-flow
-            # 网关规则必须是 Set<GatewayFlowRule>,默认转换器产出 List 会抛 ClassCastException
             converter-class: com.im.gateway.config.GatewayFlowRuleConverter
         degrade:                   # 熔断降级规则(im-gateway-degrade-rules.json)
           nacos:

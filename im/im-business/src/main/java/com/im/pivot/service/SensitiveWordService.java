@@ -8,7 +8,6 @@ import java.util.List;
 
 /**
  * 敏感词过滤服务
- *
  * 基于 {@link AhoCorasickFilter}（Aho-Corasick 多模式匹配）对消息文本做敏感词打码。
  * 词表 MVP 内置少量示例词，后续可扩展为从配置/DB/文件热加载
  */
