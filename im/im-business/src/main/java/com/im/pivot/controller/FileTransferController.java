@@ -2,18 +2,19 @@ package com.im.pivot.controller;
 
 import com.im.pivot.service.FileTransferService;
 import com.im.pivot.entity.FileTransfer;
+import com.im.pivot.storage.ObjectStorageService;
+import com.im.pivot.storage.StorageKeys;
+import com.im.pivot.storage.StoredObject;
 import com.im.common.result.R;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.Resource;
-import org.springframework.core.io.UrlResource;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
 
 /**
@@ -25,6 +26,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class FileTransferController {
     private final FileTransferService fileTransferService;
+    private final ObjectStorageService storage;
 
     /**
      * 上传文件
@@ -109,17 +111,24 @@ public class FileTransferController {
                     .findFirst()
                     .orElseThrow(() -> new RuntimeException("文件不存在或无权访问"));
 
-            Path filePath = Paths.get(fileTransfer.getFilePath());
-            Resource resource = new UrlResource(filePath.toUri());
+            StoredObject object = storage.get(StorageKeys.toKey(fileTransfer.getFilePath()));
+            String filename = fileTransfer.getFileName() != null
+                    ? fileTransfer.getFileName()
+                    : StorageKeys.basename(object.key());
 
-            if (resource.exists() || resource.isReadable()) {
-                String encodedFilename = buildContentDisposition(fileTransfer.getFileName());
-                return ResponseEntity.ok()
-                        .header(HttpHeaders.CONTENT_DISPOSITION, encodedFilename)
-                        .body(resource);
-            } else {
-                throw new RuntimeException("无法读取文件");
+            ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
+                    .header(HttpHeaders.CONTENT_DISPOSITION, buildContentDisposition(filename));
+            if (object.contentType() != null && !object.contentType().isBlank()) {
+                try {
+                    builder.contentType(MediaType.parseMediaType(object.contentType()));
+                } catch (IllegalArgumentException ignored) {
+                    // 无法解析的 Content-Type 交给浏览器按默认类型处理
+                }
             }
+            if (object.size() >= 0) {
+                builder.contentLength(object.size());
+            }
+            return builder.body(object.toResource());
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         }

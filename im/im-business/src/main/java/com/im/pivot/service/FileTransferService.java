@@ -1,36 +1,40 @@
 package com.im.pivot.service;
 
+import com.im.pivot.entity.FileTransfer;
+import com.im.pivot.repository.FileTransferRepository;
+import com.im.pivot.storage.ObjectStorageService;
+import com.im.pivot.storage.StorageKeys;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
+
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
-import com.im.pivot.entity.FileTransfer;
-import java.util.Enumeration;
-import com.im.pivot.repository.FileTransferRepository;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Service;
-import org.springframework.web.multipart.MultipartFile;
 
 /**
  * 文件传输服务
  */
 @Service
 public class FileTransferService {
+
+    private static final String ZIP_KEY_PREFIX = "wj/";
+
     private final FileTransferRepository fileTransferRepository;
-    private final Path fileStorageLocation;
+    private final ObjectStorageService storage;
     private final long maxFileSize;
 
     public FileTransferService(FileTransferRepository fileTransferRepository,
-                                 @Value("${file.upload-dir}") String uploadDir,
-                                 @Value("${spring.servlet.multipart.max-file-size}") String maxFileSize) {
+                               ObjectStorageService storage,
+                               @Value("${spring.servlet.multipart.max-file-size}") String maxFileSize) {
         this.fileTransferRepository = fileTransferRepository;
-        // 不在启动时创建目录，有文件保存时才创建（见 saveFileTransfer）
-        this.fileStorageLocation = Paths.get(uploadDir + "wj").toAbsolutePath().normalize();
+        this.storage = storage;
         // 解析配置的文件大小限制（如 "500MB"）
         this.maxFileSize = parseFileSize(maxFileSize);
     }
@@ -46,7 +50,8 @@ public class FileTransferService {
 
         // 验证文件类型
         if (!allowedMimeTypes.contains(file.getContentType()) &&
-                !file.getOriginalFilename().toLowerCase().endsWith(".zip")) {
+                (file.getOriginalFilename() == null ||
+                        !file.getOriginalFilename().toLowerCase().endsWith(".zip"))) {
             throw new RuntimeException("只允许上传ZIP文件");
         }
 
@@ -56,20 +61,16 @@ public class FileTransferService {
         }
 
         try {
-            // 有文件保存时才创建目录（避免启动时产生空目录）
-            Files.createDirectories(this.fileStorageLocation);
-
-            // 生成唯一文件名
-            String fileName = UUID.randomUUID().toString() + ".zip";
-            Path targetLocation = this.fileStorageLocation.resolve(fileName);
-            Files.copy(file.getInputStream(), targetLocation, StandardCopyOption.REPLACE_EXISTING);
+            // 生成唯一文件名，数据库只存对象 key，不再存绝对路径
+            String key = ZIP_KEY_PREFIX + UUID.randomUUID() + ".zip";
+            storage.put(key, file);
 
             // 保存到数据库
             FileTransfer fileTransfer = new FileTransfer();
             fileTransfer.setSenderUsername(senderUsername);
             fileTransfer.setReceiverUsername(receiverUsername);
             fileTransfer.setSentTime(LocalDateTime.now());
-            fileTransfer.setFilePath(targetLocation.toString());
+            fileTransfer.setFilePath(key);
             fileTransfer.setFileSize(file.getSize());
             fileTransfer.setFileName(file.getOriginalFilename());
 
@@ -97,8 +98,8 @@ public class FileTransferService {
         }
 
         try {
-            // 删除物理文件
-            Files.deleteIfExists(Paths.get(fileTransfer.getFilePath()));
+            // 删除对象存储中的文件（兼容旧记录里的绝对路径）
+            storage.delete(StorageKeys.toKey(fileTransfer.getFilePath()));
             // 删除数据库记录
             fileTransferRepository.delete(fileTransfer);
         } catch (IOException ex) {
@@ -116,8 +117,43 @@ public class FileTransferService {
             throw new RuntimeException("无权查看此文件内容");
         }
 
+        Path zipPath = null;
+        try {
+            // 对象存储无法直接随机读取，先落到临时文件再解析
+            zipPath = Files.createTempFile("eim-zip-", ".zip");
+            try (InputStream in = storage.get(StorageKeys.toKey(fileTransfer.getFilePath())).stream()) {
+                Files.copy(in, zipPath, StandardCopyOption.REPLACE_EXISTING);
+            }
+
+            List<String> contents = readZipContents(zipPath);
+
+            // 排序逻辑保持不变
+            contents.sort((a, b) -> {
+                boolean aIsDir = a.contains(" (目录)");
+                boolean bIsDir = b.contains(" (目录)");
+
+                if (aIsDir && !bIsDir) return -1;
+                if (!aIsDir && bIsDir) return 1;
+
+                return a.compareTo(b);
+            });
+
+            return contents;
+        } catch (IOException ex) {
+            throw new RuntimeException("读取ZIP文件内容失败: " + ex.getMessage(), ex);
+        } finally {
+            if (zipPath != null) {
+                try {
+                    Files.deleteIfExists(zipPath);
+                } catch (IOException ignored) {
+                    // 临时文件清理失败不影响主流程
+                }
+            }
+        }
+    }
+
+    private List<String> readZipContents(Path zipPath) {
         List<String> contents = new ArrayList<>();
-        Path zipPath = Paths.get(fileTransfer.getFilePath());
 
         try (ZipFile zipFile = new ZipFile(zipPath.toFile())) {
             Enumeration<? extends ZipEntry> entries = zipFile.entries();
@@ -144,26 +180,14 @@ public class FileTransferService {
 
                 contents.add(entryInfo.toString());
             }
+            return contents;
         } catch (IOException ex) {
             try {
-                contents = tryWithApacheCommonsCompress(zipPath);
+                return tryWithApacheCommonsCompress(zipPath);
             } catch (Exception e) {
                 throw new RuntimeException("读取ZIP文件内容失败: " + ex.getMessage(), ex);
             }
         }
-
-        // 排序逻辑保持不变
-        contents.sort((a, b) -> {
-            boolean aIsDir = a.contains(" (目录)");
-            boolean bIsDir = b.contains(" (目录)");
-
-            if (aIsDir && !bIsDir) return -1;
-            if (!aIsDir && bIsDir) return 1;
-
-            return a.compareTo(b);
-        });
-
-        return contents;
     }
 
     // 备选方案
@@ -196,7 +220,7 @@ public class FileTransferService {
     private String formatFileSize(long size) {
         if (size < 1024) return size + " B";
         int exp = (int) (Math.log(size) / Math.log(1024));
-        char pre = "KMGTPE".charAt(exp-1);
+        char pre = "KMGTPE".charAt(exp - 1);
         return String.format("%.1f %sB", size / Math.pow(1024, exp), pre);
     }
 

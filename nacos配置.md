@@ -247,6 +247,24 @@ logging:
 # 文件上传总夹
 file:
   upload-dir: uploads/
+# 对象存储（S3 兼容：SeaweedFS / RustFS / MinIO 等）
+# type=local: 继续使用 uploads/ 本地目录（默认，行为与改造前一致）
+# type=s3:    写入对象存储；对外 URL 仍是 /uploads/**，由 im-business 从对象存储回源
+# 启动时自动检查对象存储连接；连接失败会降级为本地存储，并在控制台打印当前生效的 type
+# 容器化部署请使用 Docker/deploy/nacos-config/im.yml（endpoint 为 seaweedfs:8333）
+# Nacos 中的 dataId 为 im（不带 .yml 后缀，对应 spring.config.import: nacos:im）
+# 注意: access-key/secret-key 必须与 SeaweedFS 启动时的
+#       AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY 完全一致
+storage:
+  type: s3
+  s3:
+    endpoint: http://127.0.0.1:8333   # weed mini 默认 S3 端口；im-business 在 Docker 中时改为 http://host.docker.internal:8333
+    access-key: xxxxxxxxx
+    secret-key: xxxxxxxxx
+    bucket: eim-uploads
+    region: us-east-1
+    path-style: true                  # 自建 S3 兼容存储使用 path-style
+    auto-create-bucket: true          # 桶不存在时自动创建
 # 百度地图AK配置
 baidu:
   ak: xxxxxxxxxxxxx

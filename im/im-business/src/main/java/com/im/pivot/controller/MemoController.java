@@ -13,7 +13,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
-import java.net.MalformedURLException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -93,7 +92,7 @@ public class MemoController {
     @GetMapping("/download/{fileName:.+}")
     public ResponseEntity<Resource> downloadAudioFile(
             @PathVariable String fileName,
-            @RequestHeader("X-Username") String username) throws MalformedURLException {
+            @RequestHeader("X-Username") String username) throws IOException {
 
         // 验证用户权限
 

@@ -14,6 +14,11 @@
     <name>im-business</name>
     <description>EIM即时通讯平台 - 业务模块</description>
 
+    <properties>
+        <!-- AWS SDK v2：用于访问 SeaweedFS 等 S3 兼容对象存储 -->
+        <aws.sdk.version>2.46.7</aws.sdk.version>
+    </properties>
+
     <dependencies>
         <!-- 公共模块（8 小时窗口日志滚动策略等） -->
         <dependency>
@@ -151,6 +156,29 @@
             <groupId>org.bouncycastle</groupId>
             <artifactId>bcprov-jdk15on</artifactId>
             <version>LATEST</version>
+        </dependency>
+        <!-- S3 兼容对象存储（SeaweedFS / RustFS / MinIO 等） -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>s3</artifactId>
+            <version>${aws.sdk.version}</version>
+            <exclusions>
+                <!-- 只使用同步 url-connection 客户端，排除未使用的 HTTP 实现 -->
+                <exclusion>
+                    <groupId>software.amazon.awssdk</groupId>
+                    <artifactId>apache5-client</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>software.amazon.awssdk</groupId>
+                    <artifactId>netty-nio-client</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <!-- AWS SDK 同步 HTTP 客户端（轻量，避免额外引入 Netty） -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>url-connection-client</artifactId>
+            <version>${aws.sdk.version}</version>
         </dependency>
         <!-- Nacos 配置中心 -->
         <dependency>

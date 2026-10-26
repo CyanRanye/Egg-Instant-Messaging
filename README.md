@@ -6,7 +6,8 @@
 - **前端**:Vue 3.5 / Vite 8 / Pinia
 - **桌面端**:Electron 34 / electron-builder(NSIS 安装包)
 - **数据库**:MySQL 8.0
-- **Docker**:内置 Docker Compose 编排,一条命令拉起基础设施 + 全部微服务
+- **对象存储**:SeaweedFS 4.51(S3 兼容)+ AWS SDK v2;`/uploads/**` 前端零改动,启动检查连通性,失败自动回退本地 `uploads/`
+- **Docker**:内置 Docker Compose 编排,一条命令拉起基础设施 + SeaweedFS + 全部微服务
 - **消息可靠性**:私聊异步持久化(Snowflake ID + `client_id` 幂等 + 批量 `INSERT IGNORE`)、Redis 未读计数、撤回补偿、多连接投递
 - **高并发扇出**:世界频道 / 群聊 / 直播 / 聊天室统一扇出引擎(有界队列 + 虚拟线程 worker + 慢客户端丢弃)
 - **压测数据**:统一见 [`压测报告.md`](压测报告.md)
@@ -97,6 +98,8 @@
 | 缓存 / 订阅 | Redis(跨节点消息、在线状态、未读计数、用户→节点路由、IP 黑名单缓存) |
 | 本地缓存 | Caffeine(私聊好友关系) |
 | 数据访问 | Spring Data JPA(Hibernate)、MySQL 8、P6Spy(SQL 日志) |
+| 对象存储 | SeaweedFS 4.51(S3 兼容)、AWS SDK v2、path-style、启动健康检查 + 本地回退 |
+| 日志 | Logback 控制台 + 可选 8 小时窗口文件滚动(`LogConfig.LOG_FILE_ENABLED`,默认关闭);文件只写本地 `los/`,不进入对象存储 |
 | 实时通信 | Spring WebSocket(9 个信令端点)+ 自研多频道扇出引擎 |
 | 安全 | JWT(双 Token)、网关与业务本地验签(HS512)、RSA + AES 接口加密、BCrypt 密码散列、网关 IP 黑名单(Redis) |
 | 外部服务 | 火山方舟 Ark(LLM)、百度地图、163 SMTP(邮件验证码) |
@@ -129,32 +132,39 @@
 ```mermaid
 flowchart TB
     subgraph Client["客户端层"]
-        Web["Web 前端<br/>Vue 3 + Vite + Pinia<br/>(HTTPS :5173)"]
+        Web["Web 前端<br/>Vue 3 + Vite + Pinia"]
         Desk["Electron 桌面端<br/>主进程 + preload + 渲染层"]
     end
 
     subgraph Access["接入层"]
-        GW["im-gateway (HTTPS :8443)<br/>Spring Cloud Gateway · WebFlux<br/>JWT 本地验签(HTTP + WS, HS512)<br/>Sentinel 限流 · 真实 IP<br/>IP 黑名单(Redis)"]
+        NG["Nginx :80<br/>静态托管 + /api /uploads /wss 反代"]
+        GW["im-gateway :8443 (HTTPS)<br/>Spring Cloud Gateway · WebFlux<br/>JWT 本地验签(HTTP + WS, HS512)<br/>Sentinel 限流 · 真实 IP<br/>IP 黑名单(Redis)"]
     end
 
     subgraph Service["微服务层"]
-        AUTH["im-auth (:8081)<br/>JWT 签发 / 刷新 · 密钥托管<br/>邮箱验证码"]
-        BIZ["im-business (:8080) × N<br/>REST API + 9 个 WS 端点<br/>本地二次验签<br/>多频道扇出引擎<br/>私聊异步持久化消费者"]
-        SFU["sfu-server (:3350)<br/>Node.js + mediasoup<br/>simulcast · 观众选层"]
+        AUTH["im-auth :8081<br/>JWT 签发 / 刷新 · 密钥托管<br/>邮箱验证码"]
+        BIZ["im-business :8080 × N<br/>REST API + 9 个 WS 端点<br/>本地二次验签 · 多频道扇出<br/>私聊异步持久化消费者<br/>ObjectStorageService 路由"]
+        SFU["sfu-server :3350<br/>Node.js + mediasoup<br/>simulcast · 观众选层"]
     end
 
-    subgraph Infra["中间件层"]
+    subgraph Data["数据 / 基础设施"]
         NACOS["Nacos<br/>注册中心 + 配置中心"]
         MYSQL[("MySQL 8<br/>users / private_messages / chatql ...")]
         REDIS[("Redis<br/>online / unread / user-node<br/>node channel / world cache / IP blacklist")]
         MQ["RocketMQ<br/>PRIVATE_CHAT_PERSIST<br/>GROUP_CHAT / GROUP_FANOUT"]
+        FS[("SeaweedFS 4.51<br/>S3 :8333 · Filer :8888 · Admin :12535<br/>eim-uploads 桶")]
+        LOCAL[("uploads/ 本地盘<br/>仅回退 / 历史文件")]
     end
 
-    Web -->|"HTTPS / WSS"| GW
-    Desk -->|"HTTPS / WSS"| GW
+    Ops["运维浏览器<br/>Filer / Admin UI"]
+
+    Web -->|"页面 / 静态资源"| NG
+    Desk -->|"HTTPS / WSS :8443"| GW
+    Web -->|"HTTPS / WSS :8443"| GW
+    NG -->|"/api/** /uploads/** /wss/**"| GW
     Web -->|"WebRTC 媒体流 (DTLS/SRTP UDP)"| SFU
     Desk -->|"WebRTC 媒体流 (DTLS/SRTP UDP)"| SFU
-    GW -->|"/api/**  /wss/** (+ X-Username)"| BIZ
+    GW -->|"/api/** /wss/** /uploads/** (+ X-Username)"| BIZ
     BIZ -->|"签发 / 刷新令牌(X-Internal-Secret)"| AUTH
     BIZ -->|"内部 WebSocket 信令"| SFU
     AUTH --> NACOS
@@ -165,9 +175,12 @@ flowchart TB
     BIZ --> MYSQL
     BIZ --> REDIS
     BIZ --> MQ
+    BIZ -->|"S3 Put / Get / Delete<br/>path-style"| FS
+    BIZ -.->|"启动检查失败自动回退"| LOCAL
+    FS -.->|"Filer / Admin 调试"| Ops
 ```
 
-> `im-gateway` 与 `im-business` 各自持有同一份 HS512 密钥(`jwt.secret-key`),在本地完成 JWT 验签;`im-auth` 只负责签发 / 刷新令牌与托管密钥,不参与业务请求的校验。
+> `im-gateway` 与 `im-business` 各自持有同一份 HS512 密钥(`jwt.secret-key`),在本地完成 JWT 验签;`im-auth` 只负责签发 / 刷新令牌与托管密钥,不参与业务请求的校验。开启文件日志后仍只写本地 `los/`,不进入 SeaweedFS。
 
 ### 消息链路(核心亮点)
 
@@ -224,7 +237,7 @@ flowchart TB
 | `im-common` | - | 公共库:统一响应体 `R`、分页结果 `PageResult`、JWT 本地验签 `JwtVerifier`、统一异常、自定义日志滚动策略 |
 | `im-gateway` | 8443(HTTPS) | 统一入口:JWT 本地验签全局过滤器(HTTP + WS)、IP 黑名单过滤(Redis)、Sentinel 限流、HSTS、客户端真实 IP 解析与透传、剥离伪造内部密钥头 |
 | `im-auth` | 8081 | 令牌签发与密钥托管:登录 / 注册 / 邮箱验证码、JWT 签发与刷新、内部服务密钥校验 |
-| `im-business` | 8080 | 业务核心:用户 / 好友 / 群组 / 消息 / 朋友圈 / 日程 / 文件 / AI / IP 黑名单管理 / 服务监控 / 后台管理等 REST API;9 个 WebSocket 端点;`WorldFanoutEngine` 多频道扇出;私聊异步持久化 consumer;Redis 未读计数与 `user → node` 路由 |
+| `im-business` | 8080 | 业务核心:用户 / 好友 / 群组 / 消息 / 朋友圈 / 日程 / 文件 / AI / IP 黑名单管理 / 服务监控 / 后台管理等 REST API;9 个 WebSocket 端点;`WorldFanoutEngine` 多频道扇出;私聊异步持久化 consumer;Redis 未读计数与 `user → node` 路由;`ObjectStorageService`(SeaweedFS / 本地回退)与 `/uploads/**` 回源 |
 | `sfu-server` | 3350 | 流媒体服务(Node.js + mediasoup):WebRTC SFU 媒体中转、多人房间管理、simulcast 多层转发与观众选层(`set_preferred_layers`)、媒体面 UDP |
 
 > 模块间通过 Nacos 服务发现通信;`im-business` 调用 `im-auth` 签发 Token 时携带 `X-Internal-Secret` 内部密钥,**且网关会主动剥离外部请求伪造的该请求头**,防止越权调用。`im-gateway`、`im-business` 与 `im-auth` 共用同一份 HS512 密钥,前两者在本地完成验签,`im-auth` 不参与业务请求校验。`sfu-server` 作为独立媒体服务,负责**直播**的媒体流中转(语音通话走 P2P 直连、不经 SFU),信令由 `im-business` 的 WebSocket 端点协调。
@@ -518,6 +531,80 @@ flowchart LR
 - **过滤时机**:每条文本消息在后端入口处打码后再落库 / 转发 / 广播
 - **部署**:全新环境由 `数据库表文件/im.sql` 建表并初始化;已部署环境手动执行一次 `数据库表文件/migration_sensitive_words.sql`。
 
+### 5.9 文件存储链路(SeaweedFS + 本地回退)
+
+文件读写统一走 `ObjectStorageService`,业务代码不直接操作磁盘或 S3 SDK。`ResilientObjectStorageService` 作为 `@Primary` 实现,启动时检查对象存储连通性,失败自动回退本地。
+
+```mermaid
+sequenceDiagram
+    participant C as 客户端
+    participant GW as 网关 :8443
+    participant B as im-business
+    participant R as ResilientObjectStorageService
+    participant S as SeaweedFS S3
+    participant L as 本地 uploads/
+
+    C->>GW: POST /api/... (multipart)
+    GW->>B: 转发 + X-Username
+    B->>B: 校验类型 / 大小 → 生成对象 key
+    B->>R: put(key, file)
+    alt 启动时 S3 连接成功
+        R->>S: PutObject(path-style)
+        S-->>R: ETag
+    else S3 不可用
+        R->>L: 写入 uploads/<key>
+    end
+    R-->>B: 成功
+    B-->>C: 返回相对路径 / 头像文件名
+```
+
+读链路保持兼容前端:
+
+```text
+浏览器 GET /uploads/{key}
+  → Nginx / 网关 /uploads/** (白名单放行)
+  → im-business UploadsProxyController
+  → ObjectStorageService.get(key)
+  → SeaweedFS GetObject 或本地 uploads/{key}
+  → 流式返回图片 / 音频
+```
+
+启动时会输出当前生效的存储类型:
+
+```text
+[存储] 对象存储连接成功，当前使用对象存储: type=s3
+[存储] 当前存储类型: 对象存储 (type=s3)
+```
+
+或连接失败时:
+
+```text
+[存储] 对象存储连接失败: ...，已降级为本地存储: type=local, dir=...
+[存储] 当前存储类型: 本地 (type=local)
+```
+
+**对象 key 映射**:
+
+| 业务 | 对象 key |
+| --- | --- |
+| 聊天图片 | `chat-images/img_<uuid>.<ext>` |
+| 朋友圈图片 | `pyq/<uuid>_<原文件名>` |
+| 头像 | `<uuid>_<原文件名>`(桶根目录) |
+| 作品 | `work_<uuid>_<原文件名>` |
+| 备忘录音 | `bwl/<uuid>.mp3` |
+| ZIP 文件 | `wj/<uuid>.zip` |
+| 帖子附件 | `tz/<uuid>_<原文件名>` |
+
+**要点**:
+
+- **前端 URL 不变**:对外始终是 `/uploads/**`;S3 模式下由 `UploadsProxyController` 回源,local 模式下由 `StaticResourceConfig` 提供静态映射。
+- **失败回退**:`storage.type=s3` 但连接失败 / 配置缺失 / 桶不可用时,整个进程统一切到本地 `uploads/`,避免同一进程内 S3 与本地混写。启动成功后中途宕机不会自动切换,需重启。
+- **可重复读取**:S3 上传使用 `RequestBody.fromContentProvider(() -> file.getInputStream())`,每次 SDK 申请流都重新打开,避免 `Content input stream does not support mark/reset`;任意 `InputStream` 上传则先落临时文件再 `RequestBody.fromFile`。
+- **私有文件**:ZIP 与备忘录音有独立鉴权下载接口,不会通过公开的 `/uploads/**` 直接暴露。
+- **日志不落对象存储**:文件日志由 `im-common` 的 `LogConfig.LOG_FILE_ENABLED` 控制(默认 `false`,只输出控制台);开启后写本地 `los/`,Docker 部署挂 `im-logs:/app/los`,容器重建不丢日志。
+
+
+
 ---
 
 ## 六、数据库设计
@@ -525,6 +612,8 @@ flowchart LR
 数据库为 MySQL 8.0,库名 `im`,建表脚本见 [`数据库表文件/im.sql`](数据库表文件/im.sql)。
 
 > 说明:所有表统一使用 **InnoDB** 引擎与 **utf8mb4_0900_ai_ci** 字符集,**禁止任何物理外键**,核心表之间采用逻辑外键 + 应用层校验,方便 IM 高频写入场景;索引覆盖了高频查询路径的复合索引,尽量避免全表扫描
+>
+
 
 ### 6.1 ER 图(核心表)
 
@@ -711,60 +800,71 @@ erDiagram
     }
 ```
 
-> **私聊表 Phase 2 变更**:`private_messages.id` 改为 Snowflake 生成(去掉 `AUTO_INCREMENT`),新增 `client_id`,唯一索引 `uk_private_sender_client(sender_id, client_id)`;`id` 超过 JS 安全整数范围,序列化时统一转字符串。`sent_time` 以 `yyyy-MM-dd HH:mm:ss` 字符串绑定,避免 `serverTimezone=UTC` 与 JPA 读取之间的 8 小时偏移。迁移脚本见 [`数据库表文件/migration_phase2_private_chat.sql`](数据库表文件/migration_phase2_private_chat.sql)。
-
 ---
 
 ## 七、目录结构
 
 ```text
 EIM即时通讯平台/
-├── Docker/                    # Docker 部署(一键启动全部组件)
-│   ├── docker-compose.yml     #   Compose 编排
-│   ├── .env.example           #   环境变量模板(密钥等,复制为 .env)
-│   ├── deploy/
-│   │   ├── nacos-init.sh      #   Nacos 初始化:建命名空间 cyanranye 并发布配置
-│   │   ├── nacos-config/      #   容器化服务配置(im / im-auth / im-gateway)
-│   │   └── rocketmq/          #   RocketMQ broker.conf 容器化配置
-├── im/                        # Java 后端(Spring Cloud Alibaba 微服务)
-│   ├── im-common/             #   公共模块(统一响应、日志)
-│   ├── im-auth/               #   令牌签发服务(:8081,签发/刷新/密钥托管,Dockerfile 多阶段构建)
-│   ├── im-business/           #   业务核心(:8080, REST + WebSocket,扇出引擎,私聊异步持久化)
-│   ├── im-gateway/            #   网关(:8443, Spring Cloud Gateway,Dockerfile 多阶段构建)
-├── im-frontend/               # Web 前端(Vue 3 + Vite,含 Dockerfile + nginx.conf)
+├── Docker/                         # Docker 部署(一键启动全部组件)
+│   ├── docker-compose.yml          #   Compose 编排(含 SeaweedFS)
+│   ├── .env.example                #   环境变量模板(密钥 / S3 凭据 / SeaweedFS 控制台密码)
+│   └── deploy/
+│       ├── nacos-init.sh           #   Nacos 初始化:建命名空间 cyanranye 并发布配置
+│       ├── nacos-config/           #   容器化服务配置(im / im-auth / im-gateway)
+│       └── rocketmq/               #   RocketMQ broker.conf 容器化配置
+├── im/                             # Java 后端(Spring Cloud Alibaba 微服务)
+│   ├── im-common/                  #   公共模块(统一响应、JWT 验签、日志滚动)
+│   ├── im-auth/                    #   令牌签发服务(:8081)
+│   ├── im-business/                #   业务核心(:8080, REST + WebSocket + SFU 信令)
+│   │   └── src/main/java/com/im/pivot/
+│   │       ├── controller/         #   REST 控制器(含 UploadsProxyController)
+│   │       ├── storage/            #   ObjectStorageService / Local / S3 / Resilient
+│   │       ├── handler/            #   9 个 WebSocket 端点
+│   │       ├── service/            #   业务服务(文件、备忘、消息持久化等)
+│   │       └── ...
+│   └── im-gateway/                 #   网关(:8443, Spring Cloud Gateway)
+├── im-frontend/                    # Web 前端(Vue 3 + Vite,含 Dockerfile + nginx.conf)
 │   └── src/
-│       ├── views/             #   页面(40+)
-│       ├── components/        #   公共组件
-│       ├── stores/            #   Pinia 状态
-│       ├── router/            #   路由
-│       ├── js/                #   加密、Token、IP、录制、远程控制等
-│       └── cdn-js/            #   STOMP / WebRTC / SweetAlert 等本地化依赖
-├── electron/                  # Electron 桌面端
-│   ├── main.js                #   主进程(窗口、托盘、IPC、屏幕/音频捕获)
-│   ├── preload.js             #   预加载脚本(安全暴露 IPC)
-│   └── input-simulator.js     #   键鼠输入模拟
-├── sfu-server/                #   SFU服务器(:3350，含 Dockerfile)
+│       ├── views/                  #   页面(40+)
+│       ├── components/             #   公共组件
+│       ├── stores/                 #   Pinia 状态
+│       ├── router/                 #   路由
+│       ├── js/                     #   加密、Token、IP、录制、远程控制等
+│       └── cdn-js/                 #   STOMP / WebRTC / SweetAlert 等本地化依赖
+├── electron/                       # Electron 桌面端
+│   ├── main.js                     #   主进程(窗口、托盘、IPC、屏幕/音频捕获)
+│   ├── preload.js                  #   预加载脚本(安全暴露 IPC)
+│   └── input-simulator.js          #   键鼠输入模拟
+├── sfu-server/                     #   SFU 媒体服务(:3350, Node.js + mediasoup)
 ├── 数据库表文件/
-│   ├── im.sql                 #   MySQL 建表脚本
-│   └── migration_phase2_private_chat.sql  #   私聊 Phase 2 迁移(id → Snowflake、client_id)
-├── 压测报告.md     #   单机连接/私聊/世界频道压测报告
-└── nacos配置.md               #   各服务 Nacos 配置参考
+│   └── im.sql                      #   MySQL 建表脚本
+├── 压测报告.md                      #   压测报告
+└── nacos配置.md                    #   各服务 Nacos 配置参考
+```
+
+运行时目录(不提交):
+
+```text
+im/im-business/uploads/ 或 im/uploads/   # 本地回退文件(以启动工作目录为准)
+im/los/ 或 im/im-business/los/           # 本地文件日志(开启 LOG_FILE_ENABLED 时,以启动工作目录为准)
+SeaweedFS 的 data/                        # 建议放仓库外,如 C:\Users\<user>\Documents\SeaweedFS\data
 ```
 
 ---
 
 ## 八、Docker 一键部署
 
-> 平台提供一套完整的 **Docker Compose 编排**,一条命令即可拉起**基础设施(MySQL / Redis / Nacos / RocketMQ)+ 后端微服务 + SFU 流媒体 + Web 前端**,无需手工安装中间件、建库导表或发布 Nacos 配置。镜像均由项目内置 Dockerfile **多阶段本地构建**。
+> 平台提供一套完整的 **Docker Compose 编排**,一条命令即可拉起**基础设施(MySQL / Redis / Nacos / RocketMQ / SeaweedFS)+ 后端微服务 + SFU 流媒体 + Web 前端**,无需手工安装中间件、建库导表或发布 Nacos 配置。后端 / 前端 / 网关镜像由项目内置 Dockerfile **多阶段本地构建**,SeaweedFS 使用官方镜像。
 
 ### 8.1 部署文件说明
 
 | 文件 | 说明 |
 | --- | --- |
-| `Docker/docker-compose.yml` | Compose 编排(基础设施 + 微服务 + SFU + 前端) |
-| `Docker/.env.example` | 环境变量模板,部署前复制为 `.env` 并填写密钥 |
-| `Docker/deploy/nacos-init.sh` | Nacos 初始化脚本:自动创建命名空间 `cyanranye` 并发布三份配置 |
-| `Docker/deploy/nacos-config/*.yml` | 容器化服务配置(`im.yml` / `im-auth.yml` / `im-gateway.yml`) |
+| `Docker/docker-compose.yml` | Compose 编排(基础设施 + SeaweedFS + 微服务 + SFU + 前端) |
+| `Docker/.env.example` | 环境变量模板,部署前复制为 `.env` 并填写密钥(含 S3 凭据 / SeaweedFS 控制台密码) |
+| `Docker/deploy/nacos-init.sh` | Nacos 初始化脚本:自动创建命名空间 `cyanranye`,发布 `im` / `im-auth` / `im-gateway` 及 Sentinel JSON 规则 |
+| `Docker/deploy/nacos-config/*.yml` | 容器化服务配置文件(`im.yml` / `im-auth.yml` / `im-gateway.yml`),`nacos-init` 发布时的 dataId 为 `im` / `im-auth` / `im-gateway` |
 | `Docker/deploy/rocketmq/broker.conf` | RocketMQ Broker 容器化配置(服务名互访、Topic 自动创建) |
 
 ### 8.2 前置要求
@@ -784,6 +884,9 @@ EIM即时通讯平台/
 | 8848 / 9848 | Nacos |
 | 9876 | RocketMQ NameServer |
 | 10909/10911/10912 | RocketMQ Broker |
+| 8333 | SeaweedFS S3 API |
+| 127.0.0.1:8888 | SeaweedFS Filer UI(仅本机,未鉴权,勿暴露公网) |
+| 127.0.0.1:12535 | SeaweedFS Admin UI(仅本机,用户名 `admin`) |
 | 3350 | SFU 信令 |
 | 40000-49999/UDP | SFU 媒体流(直播) |
 
@@ -793,7 +896,9 @@ EIM即时通讯平台/
 # 1. 进入部署目录
 cd Docker
 
-# 2. 生成 .env 并填写密钥(必填: JWT_SECRET / INTERNAL_SECRET / RSA_PRIVATE_KEY)
+# 2. 生成 .env 并填写密钥
+#    必填: JWT_SECRET / INTERNAL_SECRET / RSA_PRIVATE_KEY
+#    建议替换: S3_SECRET_KEY / S3_ADMIN_PASSWORD
 cp .env.example .env
 
 # 3. 构建镜像并启动全部容器(首次构建较慢,后端走 Maven 多阶段缓存)
@@ -804,7 +909,7 @@ docker compose ps
 docker compose logs -f
 ```
 
-> 首次启动:MySQL 容器会在**首次建库时自动导入 `数据库表文件/im.sql`**;`nacos-init` 容器会在 Nacos 就绪后自动创建命名空间 `cyanranye` 并发布 `im` / `im-auth` / `im-gateway` 三份配置,整体就绪需等待数分钟。
+> 首次启动:MySQL 容器会在**首次建库时自动导入 `数据库表文件/im.sql`**;`nacos-init` 容器会在 Nacos 就绪后自动创建命名空间 `cyanranye`,并发布 `im` / `im-auth` / `im-gateway` 配置及 Sentinel JSON 规则;SeaweedFS 会按 `S3_BUCKET` 自动创建 `eim-uploads` 桶。整体就绪需等待数分钟,`im-business` 会等 SeaweedFS 健康检查通过后再启动。
 
 ### 8.4 访问入口
 
@@ -813,6 +918,9 @@ docker compose logs -f
 | Web 前端 | `http://宿主机IP/` | Vue3 构建产物 + Nginx |
 | 应用网关 | `https://宿主机IP:8443` | 自签证书,浏览器需手动信任 |
 | Nacos 控制台 | `http://宿主机IP:8848/nacos` | 建议仅内网/本机使用 |
+| SeaweedFS S3 | `http://宿主机IP:8333` | 桶 `eim-uploads`,凭据见 `.env` 的 `S3_ACCESS_KEY` / `S3_SECRET_KEY` |
+| SeaweedFS Filer UI | `http://127.0.0.1:8888/buckets/eim-uploads/` | 仅本机;未鉴权,勿暴露公网 |
+| SeaweedFS Admin UI | `http://127.0.0.1:12535` | 仅本机;用户名 `admin`,密码见 `S3_ADMIN_PASSWORD` |
 
 ### 8.5 密钥要点(`.env`)
 
@@ -821,6 +929,11 @@ docker compose logs -f
 | `JWT_SECRET` | `openssl rand -base64 64`;`im-auth` / `im-business` / `im-gateway` 共用同一值 |
 | `INTERNAL_SECRET` | `openssl rand -hex 32` |
 | `RSA_PRIVATE_KEY` | 生成 RSA 2048 后转单行 PKCS#8 Base64(见 `.env.example` 注释) |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | SeaweedFS 初始 S3 凭据,同时注入 `im-business` 的 `storage.s3`;生产必须替换 |
+| `S3_BUCKET` | 对象存储桶名,默认 `eim-uploads`;SeaweedFS 启动时自动创建 |
+| `S3_ADMIN_PASSWORD` | SeaweedFS Admin UI 密码(用户名 `admin`);生产必须替换 |
+| `STORAGE_TYPE` | `s3`(默认,使用 SeaweedFS)或 `local`(回退本地 `uploads/`) |
+| `S3_REGION` | AWS SDK region,默认 `us-east-1`,自建 S3 兼容存储可不改 |
 
 可选:`MAIL_USERNAME` / `MAIL_PASSWORD`(163 SMTP)、`AI_API_KEY`(AI 对话)、`BAIDU_AK`(位置共享)、`SFU_ANNOUNCED_IP`(局域网演示填宿主机 IP,见下)。
 
@@ -828,6 +941,10 @@ docker compose logs -f
 
 - **直播/语音可用性**:浏览器会直连 `SFU_ANNOUNCED_IP` 的 UDP 40000-49999 端口接收媒体流——仅本机演示填 `127.0.0.1`,局域网需填宿主机局域网 IP(如 `192.168.1.100`)。
 - **8443 固定暴露**:前端部分 JS 的 WebSocket / 资源地址硬编码为 `主机名:8443`,因此网关 8443 端口必须对外暴露。
+- **对象存储**:默认 `STORAGE_TYPE=s3`,头像 / 聊天图片 / 朋友圈 / 备忘录音 / ZIP 写入 SeaweedFS 的 `eim-uploads` 桶;对外 URL 仍是 `/uploads/**`,由 `im-business` 回源。切回本地盘只需把 `.env` 的 `STORAGE_TYPE` 改为 `local`。
+- **SeaweedFS 凭据**:`S3_ACCESS_KEY` / `S3_SECRET_KEY` 同时用于 SeaweedFS 初始化和 `im-business` 的 `storage.s3`;两处由同一组 `.env` 注入,请勿只改一边。`S3_ADMIN_PASSWORD` 仅用于 Admin UI。`weed mini` 的初始 S3 凭据在**首次启动**时写入 `seaweedfs-data`;已有数据卷时直接改 `.env` 不一定覆盖旧凭据,生产环境请通过 Admin UI / `weed shell` 管理凭据,测试环境可 `docker compose down -v` 后重建。
+- **SeaweedFS 控制台安全**:Filer UI(8888)未鉴权,默认只映射到 `127.0.0.1`;Admin UI(12535)默认也只映射到本机,并设置了密码。不要直接把 8888/12535 暴露到公网。
+- **日志**:文件日志默认关闭;开启 `LogConfig.LOG_FILE_ENABLED` 后写本地 `los/`,Compose 已挂 `im-logs:/app/los`,不进入 SeaweedFS;`docker compose down -v` 会同时删除 `seaweedfs-data` 与 `im-logs` 卷。
 - **修改配置**:业务配置全部托管在 Nacos(命名空间 `cyanranye`),由 `nacos-init` 自动发布;需改配置时直接修改 `Docker/deploy/nacos-config/*.yml`,再重建 `nacos-init` 容器生效。
 - **RocketMQ 换镜像版本**:`docker-compose.yml` 中 broker.conf 的挂载路径带版本号(`rocketmq-5.3.1/conf/`),升级镜像 tag 时需同步修改挂载路径。
 - **停止 / 清理**:
@@ -854,6 +971,7 @@ docker compose logs -f
 | Redis | 5.X |
 | RocketMQ | 4.x / 5.x(默认 127.0.0.1:9876) |
 | Nacos | 2.x / 3.x(注册 + 配置中心) |
+| SeaweedFS | 4.51(S3 兼容;可用官方二进制或 Docker;也可用 `STORAGE_TYPE=local` 跳过) |
 
 ### 9.2 初始化基础设施
 
@@ -870,13 +988,54 @@ docker compose logs -f
 
 4. 启动 Nacos(8848),按 [`nacos配置.md`](nacos配置.md) 创建以下配置(服务名即 dataId 前缀):
 
-   | dataId | 服务 |
-   | --- | --- |
-   | `im-gateway.yml` | 网关(8443) |
-   | `im-auth.yml` | 令牌签发(8081) |
-   | `im.yml` | 业务核心(8080) |
+   | dataId | 对应配置文件 | 服务 |
+   | --- | --- | --- |
+   | `im-gateway` | `im-gateway.yml` | 网关(8443) |
+   | `im-auth` | `im-auth.yml` | 令牌签发(8081) |
+   | `im` | `im.yml` | 业务核心(8080) |
 
-   > `im-gateway.yml` 与 `im.yml` 需配置 `jwt.secret-key`,且与 `im-auth.yml` 的值完全一致(对应环境变量 `JWT_SECRET`)。
+   > `spring.config.import` 使用**不带后缀的 dataId**(`nacos:im` / `nacos:im-auth` / `nacos:im-gateway`)。`im-gateway` 与 `im` 需配置 `jwt.secret-key`,且与 `im-auth` 的值完全一致(对应环境变量 `JWT_SECRET`)。
+
+5. 启动 SeaweedFS(S3 模式必需;只用本地盘可跳过并把 `storage.type` 设为 `local`):
+
+   **方式 A:Docker**
+
+   ```bash
+   docker run -d --name eim-seaweedfs \
+     -p 8333:8333 -p 127.0.0.1:8888:8888 -p 127.0.0.1:12535:12535 \
+     -e AWS_ACCESS_KEY_ID=eimadmin \
+     -e AWS_SECRET_ACCESS_KEY=CHANGE_ME_S3_SECRET \
+     -e S3_BUCKET=eim-uploads \
+     -v seaweedfs-data:/data \
+     chrislusf/seaweedfs:4.51 \
+     mini -dir=/data -admin.allowInsecureBind -admin.password=CHANGE_ME_ADMIN_PASSWORD
+   ```
+
+   > Admin UI 默认只监听容器内 `127.0.0.1`,所以 Docker 方式需要 `-admin.allowInsecureBind`;`-admin.password` 用于避免无鉴权控制台暴露。
+
+   **方式 B:Windows / Linux 原生二进制**
+
+   ```powershell
+   cd C:\Users\<user>\Documents\SeaweedFS
+   $env:AWS_ACCESS_KEY_ID="eimadmin"
+   $env:AWS_SECRET_ACCESS_KEY="CHANGE_ME_S3_SECRET"
+   $env:S3_BUCKET="eim-uploads"
+   .\weed.exe mini -dir="C:\Users\<user>\Documents\SeaweedFS\data"
+   ```
+
+   启动后 S3 端点为 `http://127.0.0.1:8333`,Admin UI 为 `http://127.0.0.1:12535`。然后在 Nacos 的 `im` 配置中设置:
+
+   ```yaml
+   storage:
+     type: s3
+     s3:
+       endpoint: http://127.0.0.1:8333
+       access-key: eimadmin
+       secret-key: CHANGE_ME_S3_SECRET
+       bucket: eim-uploads
+   ```
+
+   > 若 im-business 在 Docker 中、SeaweedFS 在宿主机,`endpoint` 改为 `http://host.docker.internal:8333`。
 
 ### 9.3 启动后端
 
@@ -898,7 +1057,24 @@ mvn spring-boot:run -pl im-business
 mvn spring-boot:run -pl im-gateway
 ```
 
-> 已有数据库从旧版本升级时,先执行 [`数据库表文件/migration_phase2_private_chat.sql`](数据库表文件/migration_phase2_private_chat.sql);全新部署直接导入 `im.sql` 即可。
+**对象存储配置(二选一)**:
+
+- 直接改 Nacos 的 `im` 配置(`storage.type=s3`、endpoint、access-key、secret-key、bucket),重启 `im-business`;
+- 或在启动 `im-business` 前设置环境变量(`Docker/deploy/nacos-config/im.yml` 中的 `${...}` 占位符会读取):
+
+  ```powershell
+  $env:STORAGE_TYPE="s3"
+  $env:S3_ENDPOINT="http://127.0.0.1:8333"
+  $env:S3_ACCESS_KEY="eimadmin"
+  $env:S3_SECRET_KEY="CHANGE_ME_S3_SECRET"
+  $env:S3_BUCKET="eim-uploads"
+  $env:S3_REGION="us-east-1"
+  mvn spring-boot:run -pl im-business
+  ```
+
+**IDEA 启动提示**:
+
+如果运行 `ImApplication` 报 `Command line is too long`,这是 Windows 命令行 32KB 限制导致的 classpath 过长(当前依赖约 349 个 jar)。在 `Run` → `Edit Configurations` → `Modify options` → `Shorten command line` 选择 **`@argfile`** 即可,不影响任何业务行为。
 
 验证:
 - SFU 服务:`http://localhost:3350`(mediasoup HTTP API)
@@ -944,13 +1120,19 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 | `rocketmq.name-server` | RocketMQ 地址,默认 `127.0.0.1:9876`;私聊使用 `PRIVATE_CHAT_PERSIST`,群聊使用 `GROUP_CHAT` / `GROUP_FANOUT` |
 | `spring.data.redis.*` | Redis 地址与连接池;未读计数、`user → node` 路由、节点频道、IP 黑名单共用 |
 | `spring.datasource.*` | MySQL 连接(HikariCP 连接池);URL 建议常开 `rewriteBatchedStatements=true` |
+| `storage.type` | `local`(默认,写本地 `uploads/`)或 `s3`(写 SeaweedFS 等 S3 兼容存储);Docker 模板默认 `s3` |
+| `storage.s3.endpoint` | S3 端点,容器内 `http://seaweedfs:8333`,本机 `http://127.0.0.1:8333` |
+| `storage.s3.access-key` / `secret-key` | S3 凭据,必须与 SeaweedFS 启动时的 `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` 一致 |
+| `storage.s3.bucket` | 桶名,默认 `eim-uploads`;`auto-create-bucket=true` 时不存在会自动创建 |
+| `storage.s3.region` / `path-style` | 自建 S3 兼容存储使用 `us-east-1` + `path-style: true` |
+| `file.upload-dir` | 本地存储/回退目录,默认 `uploads/` |
+| `spring.servlet.multipart.max-file-size` | 单文件上限,默认 `500MB`;ZIP 上传与聊天图片分别还有更小的业务限制 |
+| `logging` / `logback-spring.xml` / `LogConfig.LOG_FILE_ENABLED` | 日志级别与 8 小时窗口滚动;文件日志默认关闭,开启后只写本地 `los/`,与 `storage` 配置无关 |
 | `ws.world.*` | 扇出参数:`outbound-queue-capacity=64`、`max-drops-before-close=500`、`fanout-workers=128`、`fanout-shards=16` |
 | `contact.cache.*` | 私聊好友关系 Caffeine 缓存:`max-size=200000`、`ttl-seconds=60` |
 | `ws.max-text-buffer-size` / `ws.max-binary-buffer-size` | WS session buffer,默认 1MB;高连接场景建议 64KB / 128KB |
 | `auth.service.url` | `im-auth` 地址,默认 `http://localhost:8081`;仅登录 / 刷新令牌时调用 |
 | `im.sfu.url` | `sfu-server` 内部 WebSocket 地址,默认 `ws://127.0.0.1:3350` |
-
-> **开源提示**:提交公开仓库前,请把 `nacos配置.md`、`.env`、Nacos 实际配置中的真实密钥(数据库密码、JWT / RSA / 内部密钥、邮箱 / AI / 地图 Key)全部替换为占位符;本 README 只保留占位示例,不要提交真实凭据。
 
 ---
 
@@ -964,6 +1146,8 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 6. **密码安全**:密码使用 BCrypt 散列存储。
 7. **网关 IP 黑名单(Redis 驱动)**:黑名单由管理端在 `im-business` 维护,MySQL 持久化 + Redis 缓存(`ip:blacklist:{ip}`,键无 TTL);`im-gateway` 全局过滤器在认证之前对每个请求解析真实 IP,命中缓存键即返回 403。业务启动时按批(200 条)将库中 IP 灌入 Redis(已有键跳过),增删走接口即时写/删缓存、无需重启;网关兜底 fail-open,Redis 异常时放行保证可用性。
 8. **WS 连接标识**:握手阶段记录 `username`、`deviceId`(`did`)、客户端真实 IP;业务侧按 `sessionId` 登记每条真实连接,支持同一账号多连接识别与后续顶号治理。
+9. **对象存储安全**:SeaweedFS 桶默认私有,浏览器访问的 `/uploads/**` 由 `im-business` 回源;ZIP 与备忘录音有独立鉴权下载接口,不会通过公开路径直接暴露。Filer UI 未鉴权、Admin UI 有密码,Compose 默认都把这两个控制台端口映射到 `127.0.0.1`,不要暴露公网。生产环境必须替换 `S3_SECRET_KEY` / `S3_ADMIN_PASSWORD`。
+10. **日志本地化**:文件日志默认关闭;开启 `LogConfig.LOG_FILE_ENABLED` 后只写本地 `los/`,不进入 SeaweedFS;Docker 使用 `im-logs` 卷持久化,避免容器重建丢日志。
 
 ---
 
@@ -971,15 +1155,11 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 
 | 问题 | 排查建议 |
 | --- | --- |
-| 前端 401 | 确认 `im-gateway`、`im-business` 已配置 `jwt.secret-key` 且与 `im-auth` 的 `JWT_SECRET` 完全一致;检查 Token 是否过期 |
 | WebSocket 连不上 | 确认 `im-business` 已启动、网关 `wss` 路由与 `vite.config.js` 中 `VITE_WSS_TARGET` 一致 |
 | 消息无法跨端送达 | 确认 RocketMQ NameServer 可达,且 `PRIVATE_CHAT_PERSIST` / `GROUP_CHAT` / `GROUP_FANOUT` 的消费者组正常 |
-| 启动即退出 | 检查 Nacos 配置是否齐全、MySQL / Redis / RocketMQ 是否就绪(`RocketMQStartupChecker` 会做启动检查) |
-| 上传文件失败 | 检查 `file.upload-dir` 目录权限与 `spring.servlet.multipart.max-file-size` |
+| 上传文件失败 | 先看控制台 `[存储] 当前存储类型`;S3 模式检查 endpoint / S3 凭据 / 桶,local 模式检查 `file.upload-dir` 权限与 `spring.servlet.multipart.max-file-size` |
+| 头像/图片上传报 `Content input stream does not support mark/reset` | 旧实现使用了 `RequestBody.fromInputStream`;当前已改为 `fromContentProvider`,请重新编译并**重启** im-business |
 | 私聊时间整体偏移 8 小时 | 检查 JDBC URL 的 `serverTimezone`;`sent_time` 已按字符串绑定,若仍偏移,确认是否走了旧的 `Timestamp` 写入路径 |
-| 撤回后对方仍能看到原消息 | 确认撤回事件 `messageId` 已字符串化(Snowflake 防 JS 丢精度),且前端维护了 `recalledMessageIds`;未落库的撤回要写 pending recall |
-| 未读红点清不掉 | 确认调用了 `POST /api/v1/private-messages/mark-all-read`,并检查 Redis `im:unread:*` 是否已清理 |
 | 高连接数下 OOM | 把 `ws.max-text-buffer-size` / `ws.max-binary-buffer-size` 从 1MB 降到 64KB / 128KB,并确认堆大小 |
 | 世界频道消息延迟高/丢失 | 检查 `ws.world.fanout-workers` / `fanout-shards` / 队列丢弃日志;大频道需要拆房间或多节点 |
-
 ---

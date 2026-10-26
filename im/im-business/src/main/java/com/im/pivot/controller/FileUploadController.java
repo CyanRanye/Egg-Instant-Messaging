@@ -1,19 +1,15 @@
 package com.im.pivot.controller;
 
+import com.im.pivot.storage.ObjectStorageService;
+import com.im.pivot.storage.StorageKeys;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -24,11 +20,13 @@ import java.util.regex.Pattern;
 @RequestMapping("/api/v1/files")
 @RequiredArgsConstructor
 public class FileUploadController {
-    // 聊天图片存储目录
-    private static final String CHAT_IMAGE_DIR = "uploads/chat-images/";
+    // 聊天图片在对象存储中的 key 前缀（对外仍是 /uploads/chat-images/...）
+    private static final String CHAT_IMAGE_PREFIX = "chat-images/";
     // 放宽的安全配置
     private static final Pattern EXTENSION_PATTERN =
             Pattern.compile("^\\.(jpg|jpeg|png|gif|webp|bmp)$", Pattern.CASE_INSENSITIVE);
+
+    private final ObjectStorageService storage;
 
     @PostMapping("/upload-chat-image")
     public ResponseEntity<?> uploadChatImage(
@@ -51,16 +49,8 @@ public class FileUploadController {
                 return errorResponse("图片大小不能超过20MB");
             }
 
-            // 4. 创建上传目录
-            Path uploadPath = Paths.get(CHAT_IMAGE_DIR).toAbsolutePath().normalize();
-            if (!Files.exists(uploadPath)) {
-                Files.createDirectories(uploadPath);
-            }
-
-            // 5. 处理文件名（放宽文件名限制）
-            String originalFilename = StringUtils.cleanPath(
-                    Objects.requireNonNull(file.getOriginalFilename())
-            );
+            // 4. 处理文件名（仅保留文件名部分，避免路径注入）
+            String originalFilename = StorageKeys.safeName(file.getOriginalFilename());
 
             // 仅验证扩展名
             String fileExtension = "";
@@ -74,23 +64,13 @@ public class FileUploadController {
                 return errorResponse("文件缺少扩展名");
             }
 
-            // 6. 生成唯一文件名
+            // 5. 生成唯一文件名
             String uniqueFileName = "img_" + UUID.randomUUID() + fileExtension.toLowerCase();
-            Path filePath = uploadPath.resolve(uniqueFileName).normalize();
 
-            // 基本路径安全检查
-            if (!filePath.startsWith(uploadPath)) {
-                return errorResponse("非法文件路径");
-            }
+            // 6. 保存文件
+            storage.put(CHAT_IMAGE_PREFIX + uniqueFileName, file);
 
-            // 7. 保存文件
-            Files.copy(
-                    file.getInputStream(),
-                    filePath,
-                    StandardCopyOption.REPLACE_EXISTING
-            );
-
-            // 8. 返回相对路径
+            // 7. 返回相对路径（对外不变）
             String relativePath = "chat-images/" + uniqueFileName;
 
             Map<String, Object> response = new HashMap<>();

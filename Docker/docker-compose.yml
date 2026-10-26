@@ -2,20 +2,29 @@
 # EIM 即时通讯平台 · Docker Compose 一键部署
 #
 # 组件:
-#   基础设施   MySQL 8 / Redis 7 / Nacos 2.4 / RocketMQ 5.3
+#   基础设施   MySQL 8 / Redis 7 / Nacos 2.4 / RocketMQ 5.3 / SeaweedFS(S3)
 #   后端微服务 im-auth :8081 / im-business :8080 / im-gateway :8443(HTTPS)
 #   流媒体     sfu-server(mediasoup) WS:3350 + RTC UDP:40000-49999
 #   前端       im-frontend(Vue3 构建产物 + Nginx)
 #
+# 文件存储:
+#   默认 STORAGE_TYPE=s3，上传文件写入 SeaweedFS 的 eim-uploads 桶；
+#   对外 URL 仍是 /uploads/**（由 im-business 回源）。
+#   如需回退本地盘，把 .env 中 STORAGE_TYPE 改为 local 即可。
+#
 # 启动前:
-#   1. cp .env.example .env,填写 JWT_SECRET / INTERNAL_SECRET / RSA_PRIVATE_KEY
+#   1. cp .env.example .env,填写 JWT_SECRET / INTERNAL_SECRET / RSA_PRIVATE_KEY,
+#      并替换 S3_SECRET_KEY / S3_ADMIN_PASSWORD
 #      (另可生成: openssl rand -base64 64 / openssl rand -hex 32)
 #   2. docker compose up -d --build
 #
 # 访问:
-#   前端页面     http://宿主机IP/
-#   应用网关     https://宿主机IP:8443  (自签证书,浏览器需手动信任)
-#   Nacos 控制台 http://宿主机IP:8848/nacos (无鉴权,仅内网/本机使用)
+#   前端页面       http://宿主机IP/
+#   应用网关       https://宿主机IP:8443  (自签证书,浏览器需手动信任)
+#   Nacos 控制台   http://宿主机IP:8848/nacos (无鉴权,仅内网/本机使用)
+#   SeaweedFS S3   http://宿主机IP:8333 (桶 eim-uploads)
+#   SeaweedFS Admin http://127.0.0.1:12535 (用户名 admin,仅本机)
+#   SeaweedFS Filer http://127.0.0.1:8888/buckets/eim-uploads/ (仅本机,未鉴权)
 #
 # 注意:
 #   a) 前端的 WebSocket 与资源地址硬编码为 主机名:8443,因此 8443 端口固定暴露
@@ -37,7 +46,9 @@ volumes:
   rocketmq-namesrv-logs:
   rocketmq-broker-logs:
   rocketmq-broker-store:
+  seaweedfs-data:
   im-uploads:
+  im-logs:
 
 services:
   # ---------------- 基础设施 ----------------
@@ -81,6 +92,40 @@ services:
       interval: 10s
       timeout: 3s
       retries: 6
+    restart: unless-stopped
+    networks: [eim-net]
+
+  # S3 兼容对象存储：头像 / 聊天图片 / 朋友圈 / 备忘录音 / ZIP
+  # 默认命令为 weed mini -dir=/data，S3 :8333 / Filer :8888 / Admin :12535
+  seaweedfs:
+    # 生产建议固定版本；若该 tag 拉取失败，可临时改为 latest
+    image: chrislusf/seaweedfs:4.51
+    container_name: eim-seaweedfs
+    environment:
+      TZ: Asia/Shanghai
+      # 同时作为 SeaweedFS 初始 S3 凭据与 im-business 的 storage.s3 凭据
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-eimadmin}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-eim-secret-change-me}
+      S3_BUCKET: ${S3_BUCKET:-eim-uploads}
+    # Admin UI 默认只监听容器内 127.0.0.1，需 allowInsecureBind 才能映射到宿主机；
+    # 同时设置密码，避免无鉴权控制台暴露。
+    command:
+      - mini
+      - -dir=/data
+      - -admin.allowInsecureBind
+      - -admin.password=${S3_ADMIN_PASSWORD:-eim-admin}
+    ports:
+      - "8333:8333"                 # S3 API（容器内地址 http://seaweedfs:8333）
+      - "127.0.0.1:8888:8888"       # Filer UI（仅本机，未鉴权，勿暴露公网）
+      - "127.0.0.1:12535:12535"     # Admin UI（仅本机，用户名 admin）
+    volumes:
+      - seaweedfs-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9333/dir/status >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
     restart: unless-stopped
     networks: [eim-net]
 
@@ -186,13 +231,25 @@ services:
       MAIL_PASSWORD: ${MAIL_PASSWORD}
       AI_API_KEY: ${AI_API_KEY}
       BAIDU_AK: ${BAIDU_AK}
+      # 对象存储：默认使用 SeaweedFS；STORAGE_TYPE=local 可回退本地 uploads/
+      STORAGE_TYPE: ${STORAGE_TYPE:-s3}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://seaweedfs:8333}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-eimadmin}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-eim-secret-change-me}
+      S3_BUCKET: ${S3_BUCKET:-eim-uploads}
+      S3_REGION: ${S3_REGION:-us-east-1}
     volumes:
+      # 本地回退/历史文件目录；S3 模式下新文件不会写这里
       - im-uploads:/app/uploads
+      # 日志仍只写本地 los/，挂卷便于宿主机直接查看且容器重建不丢
+      - im-logs:/app/los
     depends_on:
       mysql:
         condition: service_healthy
       rocketmq-namesrv:
         condition: service_started
+      seaweedfs:
+        condition: service_healthy
       nacos-init:
         condition: service_completed_successfully
     restart: unless-stopped

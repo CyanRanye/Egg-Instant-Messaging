@@ -9,15 +9,14 @@ import com.im.pivot.repository.MomentsPostRepository;
 import com.im.pivot.entity.User;
 import com.im.pivot.repository.UserContactRepository;
 import com.im.pivot.repository.UserRepository;
+import com.im.pivot.storage.ObjectStorageService;
+import com.im.pivot.storage.StorageKeys;
 import lombok.RequiredArgsConstructor;
 import org.owasp.encoder.Encode;
 import com.im.common.result.R;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -32,8 +31,10 @@ public class MomentsController {
     private final MomentsPostRepository momentsPostRepository;
     private final UserContactRepository userContactRepository;
     private final ObjectMapper objectMapper;
+    private final ObjectStorageService storage;
 
-    private static final String MOMENTS_UPLOAD_DIR = "uploads/pyq/";
+    // 朋友圈图片在对象存储中的 key 前缀（对外仍是 /uploads/pyq/...）
+    private static final String MOMENTS_KEY_PREFIX = "pyq/";
 
     // 安全内容标记
     private static final String SAFE_CONTENT_MARKER = "safe:";
@@ -168,13 +169,8 @@ public class MomentsController {
             List<String> imagePaths = new ArrayList<>();
 
             try {
-                Path uploadPath = Paths.get(MOMENTS_UPLOAD_DIR);
-                if (!Files.exists(uploadPath)) {
-                    Files.createDirectories(uploadPath);
-                }
-
                 for (MultipartFile image : images) {
-                    if (!image.getContentType().startsWith("image/")) {
+                    if (image.getContentType() == null || !image.getContentType().startsWith("image/")) {
                         continue; // 跳过非图片文件
                     }
 
@@ -183,9 +179,9 @@ public class MomentsController {
                         continue;
                     }
 
-                    String fileName = UUID.randomUUID().toString() + "_" + image.getOriginalFilename();
-                    Path filePath = uploadPath.resolve(fileName);
-                    Files.copy(image.getInputStream(), filePath);
+                    String fileName = UUID.randomUUID().toString()
+                            + "_" + StorageKeys.safeName(image.getOriginalFilename());
+                    storage.put(MOMENTS_KEY_PREFIX + fileName, image);
                     imagePaths.add(fileName);
                 }
 
@@ -295,8 +291,7 @@ public class MomentsController {
             if (post.getImages() != null && !post.getImages().isEmpty()) {
                 String[] images = post.getImages().split(",");
                 for (String image : images) {
-                    Path imagePath = Paths.get(MOMENTS_UPLOAD_DIR + image);
-                    Files.deleteIfExists(imagePath);
+                    storage.delete(MOMENTS_KEY_PREFIX + image);
                 }
             }
 

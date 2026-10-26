@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.common.crypto.EncryptedApi;
 import com.im.pivot.repository.UserRepository;
 import com.im.pivot.entity.User;
+import com.im.pivot.storage.ObjectStorageService;
+import com.im.pivot.storage.StorageKeys;
 import com.im.pivot.util.Gender;
 import com.im.pivot.util.UserTitle;
 import com.im.pivot.service.IpRegionService;
@@ -13,9 +15,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -28,8 +27,8 @@ import java.util.*;
 public class UserProfileController {
     private final UserRepository userRepository;
     private final IpRegionService ipRegionService;
+    private final ObjectStorageService storage;
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private static final String UPLOAD_DIR = "uploads/";
 
     /**
      * 根据用户名获取用户个人信息
@@ -197,14 +196,9 @@ public class UserProfileController {
         }
 
         try {
-            Path uploadPath = Paths.get(UPLOAD_DIR);
-            if (!Files.exists(uploadPath)) {
-                Files.createDirectories(uploadPath);
-            }
-
-            String fileName = UUID.randomUUID().toString() + "_" + file.getOriginalFilename();
-            Path filePath = uploadPath.resolve(fileName);
-            Files.copy(file.getInputStream(), filePath);
+            String fileName = UUID.randomUUID().toString()
+                    + "_" + StorageKeys.safeName(file.getOriginalFilename());
+            storage.put(fileName, file);
 
             User user = userOpt.get();
             user.setAvatar(fileName);
@@ -236,14 +230,9 @@ public class UserProfileController {
         }
 
         try {
-            Path uploadPath = Paths.get(UPLOAD_DIR);
-            if (!Files.exists(uploadPath)) {
-                Files.createDirectories(uploadPath);
-            }
-
-            String fileName = "work_" + UUID.randomUUID().toString() + "_" + file.getOriginalFilename();
-            Path filePath = uploadPath.resolve(fileName);
-            Files.copy(file.getInputStream(), filePath);
+            String fileName = "work_" + UUID.randomUUID().toString()
+                    + "_" + StorageKeys.safeName(file.getOriginalFilename());
+            storage.put(fileName, file);
 
             User user = userOpt.get();
             List<Map<String, String>> works = user.getWorks() != null ?
@@ -303,11 +292,10 @@ public class UserProfileController {
             }
 
             String fileName = workToDelete.get().get("path");
-            Path filePath = Paths.get(UPLOAD_DIR).resolve(fileName);
             try {
-                Files.deleteIfExists(filePath);
+                storage.delete(StorageKeys.toKey(fileName));
             } catch (IOException e) {
-                System.err.println("删除文件失败: " + filePath + ", 错误: " + e.getMessage());
+                System.err.println("删除文件失败: " + fileName + ", 错误: " + e.getMessage());
             }
 
             works.removeIf(work -> workId.equals(work.get("id")));

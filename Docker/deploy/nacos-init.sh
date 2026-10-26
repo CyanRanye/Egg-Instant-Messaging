@@ -29,10 +29,10 @@ curl -s -X POST "$BASE/nacos/v1/console/namespaces" \
 
 echo "[nacos-init] 发布 Nacos 配置..."
 for f in /config/*.yml /config/*.json; do
-  dataId=$(basename "$f")
   case "$f" in
-    *.yml)  type="yaml" ;;
-    *.json) type="json" ;;
+    # Spring Cloud Alibaba 的 spring.config.import: nacos:im 使用不带后缀的 dataId
+    *.yml)  dataId=$(basename "$f" .yml); type="yaml" ;;
+    *.json) dataId=$(basename "$f"); type="json" ;;
   esac
   echo "[nacos-init]   发布 $dataId"
   curl -s -X POST "$BASE/nacos/v1/cs/configs" \

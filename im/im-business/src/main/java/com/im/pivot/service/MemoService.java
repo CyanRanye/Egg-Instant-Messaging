@@ -2,18 +2,12 @@ package com.im.pivot.service;
 
 import com.im.pivot.repository.MemoRepository;
 import com.im.pivot.entity.Memo;
-import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
+import com.im.pivot.storage.ObjectStorageService;
+import com.im.pivot.storage.StorageKeys;
 import org.springframework.core.io.Resource;
-import org.springframework.core.io.UrlResource;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
-import java.net.MalformedURLException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -25,14 +19,14 @@ import java.util.UUID;
  */
 @Service
 public class MemoService {
-    private final MemoRepository memoRepository;
-    private final Path fileStorageLocation;
+    private static final String AUDIO_KEY_PREFIX = "bwl/";
 
-    public MemoService(MemoRepository memoRepository,
-                          @Value("${file.upload-dir}") String uploadDir) {
+    private final MemoRepository memoRepository;
+    private final ObjectStorageService storage;
+
+    public MemoService(MemoRepository memoRepository, ObjectStorageService storage) {
         this.memoRepository = memoRepository;
-        // 不在启动时创建目录，有音频文件保存时才创建（见 storeFile）
-        this.fileStorageLocation = Paths.get(uploadDir + "/bwl").toAbsolutePath().normalize();
+        this.storage = storage;
     }
 
     public Memo createMemo(String username, String content, MultipartFile audioFile) throws IOException {
@@ -58,8 +52,7 @@ public class MemoService {
         return memoRepository.findTodayMemosByUser(username, start, start.plusDays(1));
     }
     private void deleteAudioFile(String fileName) throws IOException {
-        Path filePath = this.fileStorageLocation.resolve(fileName).normalize();
-        Files.deleteIfExists(filePath);
+        storage.delete(AUDIO_KEY_PREFIX + fileName);
     }
 
     public boolean updateMemo(Long id, String username, String content, MultipartFile audioFile) throws IOException {
@@ -97,23 +90,17 @@ public class MemoService {
         return deleted > 0;
     }
 
-    public Resource loadAudioFile(String fileName) throws MalformedURLException {
-        Path filePath = this.fileStorageLocation.resolve(fileName).normalize();
-        Resource resource = new UrlResource(filePath.toUri());
-
-        if (!resource.exists()) {
+    public Resource loadAudioFile(String fileName) throws IOException {
+        String key = AUDIO_KEY_PREFIX + fileName;
+        if (!storage.exists(key)) {
             throw new RuntimeException("文件未找到: " + fileName);
         }
-
-        return resource;
+        return storage.get(key).toResource();
     }
 
     private String storeFile(MultipartFile file) throws IOException {
-        // 有文件保存时才创建目录（避免启动时产生空目录）
-        Files.createDirectories(this.fileStorageLocation);
-
         // 生成唯一文件名
-        String originalFileName = file.getOriginalFilename();
+        String originalFileName = StorageKeys.safeName(file.getOriginalFilename());
         String fileExtension = "";
         if (originalFileName != null && originalFileName.contains(".")) {
             fileExtension = originalFileName.substring(originalFileName.lastIndexOf("."));
@@ -126,8 +113,7 @@ public class MemoService {
         }
 
         // 保存文件
-        Path targetLocation = this.fileStorageLocation.resolve(fileName);
-        Files.copy(file.getInputStream(), targetLocation);
+        storage.put(AUDIO_KEY_PREFIX + fileName, file);
 
         return fileName;
     }
