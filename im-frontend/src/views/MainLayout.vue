@@ -117,8 +117,6 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, provide, watch } from 'vue'
 import { getDeviceId, clearDeviceId } from '@/js/common/device-id.js'
-import { onForeground, onBackground } from '@/js/common/lifecycle.js'
-import { isAndroidApp } from '@/js/common/env.js'
 import { useRouter } from 'vue-router'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken, refreshAccessToken, ensureAccessToken, clearTokens } from '@/js/common/token-manager.js'
@@ -178,8 +176,6 @@ let timeInterval = null
 let onlineCountInterval = null
 let deviceCheckInterval = null
 let heartbeatInterval = null
-/** 前后台监听的解绑函数（APP 端专用） */
-let unregisterLifecycle = null
 
 const themeOptions = [
   { key: 'deepsea', label: '深海幻境', gradient: 'linear-gradient(135deg,#0f4c81 0%,#4b6cb7 50%,#9b59b6 100%)' },
@@ -523,7 +519,7 @@ async function checkDeviceValidation() {
 
   // deviceId 缺失时不能静默返回。
   // 原先的 `if (!token || !dId) return` 会让顶号检测彻底失效：
-  // WebView 清缓存后 localStorage 丢了，校验被无声跳过，
+  // 浏览器清缓存后 localStorage 丢了，校验被无声跳过，
   // 用户既收不到顶号提示，也说不清为什么状态不对。
   // 正确做法是用权威值补齐（登录响应里的那个），补不上则只记日志。
   if (!dId) {
@@ -597,10 +593,6 @@ onMounted(async () => {
 
   document.addEventListener('click', handleClickOutside)
 
-  // APP 端：监听前后台切换，恢复时立即补心跳并重启轮询
-  // 离开本页时自动解绑
-  unregisterLifecycle = registerLifecycleHandlers()
-
   const pendingUser = popupStore.pendingChatUser
   if (pendingUser) {
     popupStore.clearPendingChatUser()
@@ -621,39 +613,6 @@ function startIntervals() {
   heartbeatInterval = setInterval(sendHeartbeat, 30000)
 }
 
-/**
- * 前后台切换处理
- *
- * WebView 切后台后定时器被系统冻结，心跳停发。
- * 服务端在线键 TTL 只有 150 秒，回来时若不补心跳，
- * 紧接着的设备校验就会误报「账号在其他设备登录」。
- *
- * @returns {Function} 解绑函数
- */
-function registerLifecycleHandlers() {
-  // 只有 APP 端需要特殊处理；Web/Electron 的定时器不会冻结
-  if (!isAndroidApp()) return () => {}
-
-  const offForeground = onForeground(async () => {
-    console.log('[MainLayout] 回到前台，补发心跳并重启轮询')
-    // 先补心跳，把 Redis 在线键续上，再启动轮询
-    await sendHeartbeat()
-    startIntervals()
-    // 恢复被冻结的消息弹窗长连接
-    popupStore.resumePopupWebSocket()
-  })
-
-  const offBackground = onBackground(() => {
-    console.log('[MainLayout] 进入后台，暂停轮询')
-    clearIntervals()
-  })
-
-  return () => {
-    offForeground()
-    offBackground()
-  }
-}
-
 /** 清理全部定时器（防止重复堆叠） */
 function clearIntervals() {
   if (timeInterval) clearInterval(timeInterval)
@@ -671,12 +630,6 @@ onUnmounted(() => {
   document.body.style.background = ''
 
   clearIntervals()
-
-  // 解绑前后台监听，避免离开主界面后仍然响应
-  if (unregisterLifecycle) {
-    unregisterLifecycle()
-    unregisterLifecycle = null
-  }
 
   document.removeEventListener('click', handleClickOutside)
 

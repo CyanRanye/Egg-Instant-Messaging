@@ -29,6 +29,8 @@ spring:
             data-id: im-gateway-flow-rules.json
             data-type: json
             rule-type: gw-flow
+            # 网关规则必须是 Set<GatewayFlowRule>,默认转换器产出 List 会抛 ClassCastException
+            converter-class: com.im.gateway.config.GatewayFlowRuleConverter
         # 熔断降级规则 → DegradeRuleManager
         degrade:
           nacos:

@@ -9,11 +9,6 @@
 //  - 页面刷新 / 新开标签页后内存 accessToken 为空，通过
 //    ensureAccessToken() 用 HttpOnly Cookie 静默换取新 accessToken。
 //  - 登出时调用 clearTokens()：清内存 + 后端清 HttpOnly Cookie。
-//
-// 【APP 端特别说明】
-//  Android WebView 冷启动时，JS 内存全清，但 Cookie 一般会保留。
-//  因此 APP 端入口必须先调 bootstrapAuth() 做一次静默续期，
-//  否则后续所有请求都会因为内存里没有 accessToken 而 401。
 // ============================================================
 
 import { refreshTokenUrl, isSecureContextAllowed } from './env.js';
@@ -88,7 +83,7 @@ export async function refreshAccessTokenDetailed() {
             console.warn('[Token刷新] 服务异常，状态码:', response.status);
             return { token: null, cause: 'server_error' };
         } catch (error) {
-            // fetch 抛异常 = 网络不可达 / 证书未通过 / 被 WebView 拦截
+            // fetch 抛异常 = 网络不可达 / 证书未通过 / 被浏览器拦截
             console.error('[Token刷新] 请求失败:', error);
             return { token: null, cause: 'network_error' };
         }
@@ -124,11 +119,11 @@ export async function ensureAccessToken() {
 }
 
 /**
- * 应用启动引导（APP 端/Web 端统一入口）
+ * 应用启动引导
  *
  * 与 ensureAccessToken 的区别：返回结构化结果而非裸 token，
  * 让调用方能区分「确实没登录」和「暂时连不上服务器」。
- * 这个区分很重要——APP 冷启动时若把网络异常当成登录失效，
+ * 这个区分很重要——页面冷启动时若把网络异常当成登录失效，
  * 用户会被毫无理由地踢回登录页。
  *
  * @returns {Promise<{result: string, token: string|null, cause: string}>}
@@ -159,20 +154,6 @@ export async function bootstrapAuth() {
         : BootstrapResult.FAILED;
 
     return { result, token: null, cause };
-}
-
-/**
- * 探测当前 Cookie 中是否存在 refreshToken 的「痕迹」
- *
- * 注意：refreshToken 是 HttpOnly，JS 读不到值，这里只能判断
- * Cookie 里有没有这个键名（浏览器会给 HttpOnly Cookie 保留空值占位）。
- * 仅用于日志诊断，不能作为安全判断依据。
- *
- * @returns {boolean}
- */
-export function hasRefreshCookieHint() {
-    if (typeof document === 'undefined') return false;
-    return document.cookie.split(';').some((c) => c.trim().startsWith('refreshToken='));
 }
 
 /**

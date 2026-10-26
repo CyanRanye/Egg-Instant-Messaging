@@ -6,9 +6,9 @@ server:
   address: 0.0.0.0
 
 # refreshToken HttpOnly Cookie 的 Secure 属性策略
-# 背景: Secure Cookie 只在 HTTPS 响应中才会被浏览器/WebView 写入。
+# 背景: Secure Cookie 只在 HTTPS 响应中才会被浏览器写入。
 #   若前端页面走 http(如 Nginx 80 端口、Vite 用 http 起的开发服务器),
-#   带 Secure 的 Set-Cookie 会被静默丢弃,表现为"登录成功但冷启动掉登录态"。
+#   带 Secure 的 Set-Cookie 会被静默丢弃,表现为"登录成功但刷新后掉登录态"。
 # 取值:
 #   auto  (默认) 跟随请求协议;反代场景读 X-Forwarded-Proto,HTTPS 才加 Secure
 #   true  始终加 Secure(生产走 HTTPS 时最安全,推荐)

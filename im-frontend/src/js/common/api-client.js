@@ -12,7 +12,7 @@ const API_BASE_URL = '/api';
  * 刷新令牌被服务端明确拒绝（401/403）时会派发此事件，
  * 由全局统一处理跳转登录页，避免每个页面各自判断、行为分叉。
  * 注意：只有「服务端明确拒绝」才派发，网络异常不会——
- * 否则 APP 端一断网就会被踢回登录页。
+ * 否则一断网就会被踢回登录页。
  */
 export const AUTH_EXPIRED_EVENT = 'eim:auth-expired';
 
@@ -127,7 +127,7 @@ export async function apiRequest(url, options = {}, isRetry = false) {
         }
 
         // 只有服务端明确拒绝才算会话失效；网络/5xx 异常不算，
-        // 否则 APP 端短暂断网就会把用户踢回登录页。
+        // 否则短暂断网就会把用户踢回登录页。
         if (cause === 'unauthorized') {
             emitAuthExpired(cause);
         } else {

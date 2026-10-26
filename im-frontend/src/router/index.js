@@ -86,38 +86,9 @@ const routes = [
   },
 ]
 
-/* ============================================================
- * APP 端专属路由
- * ============================================================ */
-const appRoutes = [
-  {
-    path: '/app',
-    redirect: '/app/login',
-  },
-  {
-    path: '/app/login',
-    name: 'app-login',
-    component: () => import('@/views/APP/AppLogin.vue'),
-    meta: { title: '登录 - ' + DEFAULT_TITLE, platform: 'app' },
-  },
-  {
-    path: '/app/loading',
-    name: 'app-loading',
-    component: () => import('@/views/APP/AppLoging.vue'),
-    meta: { title: DEFAULT_TITLE, platform: 'app' },
-  },
-  {
-    path: '/app/main',
-    name: 'app-main',
-    component: () => import('@/views/APP/AppMain.vue'),
-    meta: { title: DEFAULT_TITLE, platform: 'app' },
-  },
-]
-
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
-  // Web 端路由在前，APP 端路由在后，两者互不影响
-  routes: [...routes, ...appRoutes],
+  routes,
 })
 
 router.afterEach((to) => {

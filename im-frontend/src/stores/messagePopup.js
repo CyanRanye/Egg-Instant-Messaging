@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { api } from '@/js/common/api-client.js'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken, ensureAccessToken } from '@/js/common/token-manager.js'
-import { wsBaseUrl, avatarUrl as buildAvatarUrl } from '@/js/common/app-asset.js'
+import { wsBaseUrl, avatarUrl as buildAvatarUrl } from '@/js/common/asset-url.js'
 
 export const useMessagePopupStore = defineStore('messagePopup', () => {
   const popupData = reactive({
@@ -248,7 +248,7 @@ export const useMessagePopupStore = defineStore('messagePopup', () => {
     }
 
     // 内存无 token 时先尝试静默续期，而不是直接 return 放弃。
-    // APP 端冷启动必然处于「内存无 token」状态，原先的直接返回
+    // 页面冷启动必然处于「内存无 token」状态，原先的直接返回
     // 会导致消息弹窗在冷启动后永远连不上，且没有任何报错。
     let token = getAccessToken()
     if (!token) {

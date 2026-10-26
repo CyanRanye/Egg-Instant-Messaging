@@ -32,20 +32,28 @@ spring:
       database: 0                  # 数据库索引，须与 im-business 一致
       timeout: 5000ms              # 命令执行超时
   # Sentinel 限流/降级规则 → Nacos 动态下发(规则内容见下方两个 DataId)
+  # 注意: Sentinel 数据源是独立的 Nacos 客户端,不会继承 spring.cloud.nacos 的凭据;
+  #       Nacos 开启鉴权时必须显式提供 username/password,否则报 403 user not found!
   cloud:
     sentinel:
       datasource:
         gw-flow:                   # 网关路由维度限流规则(im-gateway-flow-rules.json)
           nacos:
             server-addr: 127.0.0.1:8848
+            username: nacos
+            password: xxxxxxxx
             namespace: cyanranye
             group-id: DEFAULT_GROUP
             data-id: im-gateway-flow-rules.json
             data-type: json
             rule-type: gw-flow
+            # 网关规则必须是 Set<GatewayFlowRule>,默认转换器产出 List 会抛 ClassCastException
+            converter-class: com.im.gateway.config.GatewayFlowRuleConverter
         degrade:                   # 熔断降级规则(im-gateway-degrade-rules.json)
           nacos:
             server-addr: 127.0.0.1:8848
+            username: nacos
+            password: xxxxxxxx
             namespace: cyanranye
             group-id: DEFAULT_GROUP
             data-id: im-gateway-degrade-rules.json

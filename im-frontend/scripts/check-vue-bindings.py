@@ -9,7 +9,7 @@ Vue 模板编译期不会报未定义变量，只在运行时抛：
     [Vue warn]: Property "xxx" was accessed during render but is
     not defined on instance.
 紧接着 **整棵子树的渲染会中断** —— 表现为「页面空白 / 列表不显示」，
-而不是一条清晰的报错。加上 APP 端 WebView 里没有 DevTools，
+而不是一条清晰的报错。加上生产环境没有本地 DevTools，
 这类 bug 极难定位。
 
 典型触发场景：从 composable 取成员时漏写了名字
@@ -18,9 +18,9 @@ Vue 模板编译期不会报未定义变量，只在运行时抛：
 
 用法
 ------------------------------------------------------------
-    python scripts/check-vue-bindings.py                # 默认扫 src/views/APP
+    python scripts/check-vue-bindings.py                # 默认扫 src/views
     python scripts/check-vue-bindings.py src/views      # 指定目录
-    python scripts/check-vue-bindings.py src/views/APP/AppMain.vue   # 指定文件
+    python scripts/check-vue-bindings.py src/views/MainLayout.vue   # 指定文件
 
 退出码：发现缺失返回 1（可用于 CI / 提交前检查）
 """
@@ -129,7 +129,7 @@ def script_defined(script):
     return names
 
 
-DEFAULT_TARGET = "src/views/APP"
+DEFAULT_TARGET = "src/views"
 
 
 def collect_files(targets):

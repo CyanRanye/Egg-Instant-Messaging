@@ -1,11 +1,10 @@
 # EIM 即时通讯平台
 
-> 一个基于 **Spring Cloud Alibaba 微服务 + Vue 3 + Electron + Android** 的即时通讯(IM)平台,支持文字/图片/语音消息、群聊、语音通话、直播、屏幕录制、远程控制、AI 对话等多种社交与协作能力,并提供 Windows 桌面端安装包与 Android 手机端 App
+> 一个基于 **Spring Cloud Alibaba 微服务 + Vue 3 + Electron** 的即时通讯(IM)平台,支持文字/图片/语音消息、群聊、语音通话、直播、屏幕录制、远程控制、AI 对话等多种社交与协作能力,并提供 Windows 桌面端安装包
 
 - **后端**:Java 25 / Spring Boot 4.0.6 / Spring Cloud 2025.1.2 / Spring Cloud Alibaba 2025.1.0.0
 - **前端**:Vue 3.5 / Vite 8 / Pinia
 - **桌面端**:Electron 34 / electron-builder(NSIS 安装包)
-- **移动端**:Android(Kotlin + Compose `Material3`)
 - **数据库**:MySQL 8.0
 - **Docker**:内置 Docker Compose 编排,一条命令拉起基础设施 + 全部微服务
 - **消息可靠性**:私聊异步持久化(Snowflake ID + `client_id` 幂等 + 批量 `INSERT IGNORE`)、Redis 未读计数、撤回补偿、多连接投递
@@ -123,18 +122,6 @@
 | 网络 | multicast-dns / bonjour-service |
 | 存储 | electron-store |
 
-### 移动端(Android App)
-
-| 分类 | 技术 |
-| --- | --- |
-| 运行环境 | Android 原生应用,minSdk 28 / targetSdk 36(包名 `com.im.eimapp`) |
-| 界面 | 原生启动壳(Kotlin + Compose `Material3`)+ WebView 承载前端页面 |
-| 加载模式 | WebView 加载远端 Vue3 页面,业务逻辑全部由前端承载 |
-| 生命周期桥 | 前后台切换(`notifyForeground/Background`)补心跳、物理返回键拦截、Cookie 落盘 |
-| 权限管理 | `prompt` 桥(`EIM_PERM:q:/r:`)查询 / 申请**真实安卓运行时权限**(麦克风/摄像头/存储/位置/通知) |
-| 通讯 | 自签证书信任(开发)、自动探测本机 IPv4、加载失败自动重试 |
-| 构建 | 原生 Android Gradle + Kotlin DSL,`build.gradle.kts` 管理编译 |
-
 ---
 
 ## 三、系统架构
@@ -144,7 +131,6 @@ flowchart TB
     subgraph Client["客户端层"]
         Web["Web 前端<br/>Vue 3 + Vite + Pinia<br/>(HTTPS :5173)"]
         Desk["Electron 桌面端<br/>主进程 + preload + 渲染层"]
-        App["Android App<br/>Kotlin + WebView 套壳"]
     end
 
     subgraph Access["接入层"]
@@ -166,10 +152,8 @@ flowchart TB
 
     Web -->|"HTTPS / WSS"| GW
     Desk -->|"HTTPS / WSS"| GW
-    App -->|"HTTPS / WSS"| GW
     Web -->|"WebRTC 媒体流 (DTLS/SRTP UDP)"| SFU
     Desk -->|"WebRTC 媒体流 (DTLS/SRTP UDP)"| SFU
-    App -->|"WebRTC 媒体流 (DTLS/SRTP UDP)"| SFU
     GW -->|"/api/**  /wss/** (+ X-Username)"| BIZ
     BIZ -->|"签发 / 刷新令牌(X-Internal-Secret)"| AUTH
     BIZ -->|"内部 WebSocket 信令"| SFU
@@ -734,15 +718,6 @@ EIM即时通讯平台/
 │   ├── main.js                #   主进程(窗口、托盘、IPC、屏幕/音频捕获)
 │   ├── preload.js             #   预加载脚本(安全暴露 IPC)
 │   └── input-simulator.js     #   键鼠输入模拟
-├── app/                       # Android 手机端 App(Kotlin + WebView 套壳)
-│   ├── app/src/main/java/com/im/eimapp/
-│   │   ├── MainActivity.kt    #   入口 Activity(WebView 容器、权限申请、返回键)
-│   │   ├── config/AppConfig.kt#   加载地址(开发/生产域名、超时、重试)
-│   │   ├── web/               #   LifecycleBridge 生命周期桥、EimChromeClient prompt 桥、
-│   │   │                      #   EimWebViewClient、PermissionRegistry、WebViewFactory
-│   │   ├── net/ util/         #   自签证书信任、网络探测等工具
-│   │   └── res/ AndroidManifest.xml  #   UI 资源 / 原生权限声明
-│   └── build.gradle.kts       #   gradle 编译配置(minSdk 28 / targetSdk 36)
 ├── sfu-server/                #   SFU服务器(:3350，含 Dockerfile)
 ├── 数据库表文件/
 │   ├── im.sql                 #   MySQL 建表脚本
@@ -923,23 +898,6 @@ npm install
 npm run start          # 开发运行
 npm run dist           # 打包 Windows 安装包(输出到 dist/)
 ```
-
-### 9.6 启动 Android App(移动端)
-
-Android 端原生命中 `app/` 目录构建出 APK 即可,无需单独跑前端。支持 *Android Studio* 直接打开 `app/` 工程或命令行构建:
-
-```bash
-cd app
-# 构建 Debug APK(输出至 app/build/outputs/apk/ 下)
-./gradlew assembleDebug
-```
-
-运行前配置加载地址([`AppConfig.kt`](app/app/src/main/java/com/im/eimapp/config/AppConfig.kt)):
-
-- **开发调试**:`USE_PRODUCTION = false`,把 `DEV_SERVER_HOST` 指向运行 Vite 开发服务的**电脑局域网 IP**(先 `npm run dev` 启动前端),端口默认 `5173`,入口 `/app/login`。`ENABLE_WEBVIEW_DEBUG` 开启后可经 Chrome `chrome://inspect` 远程调试。
-- **生产上线**:`USE_PRODUCTION = true`,页面由 Nginx 托管在 `PROD_HOST` 固定域名(生产默认走 HTTPS 与默认端口)。
-
-> 启动时原生层会:加载超时(30s)/自动重试 → 失败展示错误页可手动重试;Android 11+ 已配置 `<queries>` 声明语音服务等系统能力;侧边栏「权限管理」页会经 `prompt` 桥申请**真实安卓运行时权限**(麦克风/摄像头/存储/位置/通知),并随生命周期桥同步授权状态;根层按物理返回键 = 退到后台保留进程。
 
 ---
 

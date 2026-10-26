@@ -11,25 +11,11 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# --- Java / Gradle 构建产物（im / app）---
+# --- Java / Maven 构建产物（im）---
 target/
 **/target/
 build/
 out/
-.gradle/
-.kotlin/
-!**/src/main/**/build/
-!**/src/test/**/build/
-
-# --- Android（app）本机配置与产物 ---
-app/.gradle/
-app/.kotlin/
-app/build/
-local.properties
-*.apk
-*.aab
-*.keystore
-*.jks
 
 # --- IDE 目录 ---
 .idea/

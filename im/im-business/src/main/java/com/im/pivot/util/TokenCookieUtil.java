@@ -18,11 +18,11 @@ import org.springframework.stereotype.Component;
  *
  * 【为何改为 Spring Bean】
  *   原先这是纯静态工具类，Secure 属性写死。
- *   但 APP 端 WebView 存在两类会丢 Cookie 的场景：
+ *   但前端页面存在两类会丢 Cookie 的场景：
  *     1. 开发阶段页面走 Vite（可能是 http://局域网IP:5173）
  *     2. 生产部署走 Nginx http://（80 端口）
- *   只要响应不是 HTTPS，浏览器/WebView 就会丢弃带 Secure 的 Set-Cookie，
- *   表现为「登录明明成功，冷启动却掉登录态」——且前端完全无感知。
+ *   只要响应不是 HTTPS，浏览器就会丢弃带 Secure 的 Set-Cookie，
+ *   表现为「登录明明成功，刷新后却掉登录态」——且前端完全无感知。
  *
  *   因此 Secure 改为可配置（cookie.secure 开关 + 按请求协议自适应），
  *   默认策略：请求是 HTTPS 才加 Secure；两者不一致时可强制覆盖。

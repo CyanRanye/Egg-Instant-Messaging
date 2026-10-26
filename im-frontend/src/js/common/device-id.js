@@ -8,7 +8,7 @@
  *      但前端拿到后直接写进了 localStorage，而登录请求里用的却是
  *      自己随机生成的另一套 ID。两者一旦不一致，validateDevice 必然失败。
  *
- *   2. WebView 清缓存、换壳、隐私模式都会让 localStorage 消失。
+ *   2. 浏览器清缓存、隐私模式都会让 localStorage 消失。
  *      丢了之后 checkDeviceValidation 里的 `if (!dId) return` 会静默跳过
  *      校验 —— 表面看没报错，实际顶号检测已经失效。
  *
@@ -18,7 +18,7 @@
  *   - 本地生成时使用更可靠的随机源，降低碰撞概率
  */
 
-/** 存储键名：与 Web 端保持同名，保证两端行为一致 */
+/** 存储键名 */
 export const DEVICE_ID_KEY = 'deviceId'
 
 /**
@@ -52,7 +52,7 @@ export function setDeviceId(id) {
 /**
  * 生成新的设备标识
  *
- * 优先使用 crypto.randomUUID（Android WebView 68+ 支持），
+ * 优先使用 crypto.randomUUID（现代浏览器支持），
  * 不可用时退回随机串 + 时间戳组合。
  *
  * @returns {string}
