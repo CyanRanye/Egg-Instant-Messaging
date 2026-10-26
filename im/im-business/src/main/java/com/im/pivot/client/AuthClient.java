@@ -19,7 +19,4 @@ public interface AuthClient {
 
     @PostMapping("/api/auth/refreshToken")
     R<Map<String, String>> refresh(@RequestHeader("Authorization") String refreshToken);
-
-    @PostMapping("/api/auth/validate")
-    R<Map<String, Object>> validate(@RequestHeader("Authorization") String authHeader);
 }

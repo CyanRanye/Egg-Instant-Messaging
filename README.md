@@ -99,7 +99,7 @@
 | 本地缓存 | Caffeine(私聊好友关系) |
 | 数据访问 | Spring Data JPA(Hibernate)、MySQL 8、P6Spy(SQL 日志) |
 | 实时通信 | Spring WebSocket(9 个信令端点)+ 自研多频道扇出引擎 |
-| 安全 | JWT(双 Token)、RSA + AES 接口加密、BCrypt 密码散列、网关 IP 黑名单(Redis) |
+| 安全 | JWT(双 Token)、网关与业务本地验签(HS512)、RSA + AES 接口加密、BCrypt 密码散列、网关 IP 黑名单(Redis) |
 | 外部服务 | 火山方舟 Ark(LLM)、百度地图、163 SMTP(邮件验证码) |
 
 ### 前端(Web)
@@ -148,12 +148,12 @@ flowchart TB
     end
 
     subgraph Access["接入层"]
-        GW["im-gateway (HTTPS :8443)<br/>Spring Cloud Gateway · WebFlux<br/>JWT 校验 · Sentinel 限流 · 真实 IP<br/>IP 黑名单(Redis)"]
+        GW["im-gateway (HTTPS :8443)<br/>Spring Cloud Gateway · WebFlux<br/>JWT 本地验签(HTTP + WS, HS512)<br/>Sentinel 限流 · 真实 IP<br/>IP 黑名单(Redis)"]
     end
 
     subgraph Service["微服务层"]
-        AUTH["im-auth (:8081)<br/>JWT 签发 / 校验 · 邮箱验证码"]
-        BIZ["im-business (:8080) × N<br/>REST API + 9 个 WS 端点<br/>多频道扇出引擎<br/>私聊异步持久化消费者"]
+        AUTH["im-auth (:8081)<br/>JWT 签发 / 刷新 · 密钥托管<br/>邮箱验证码"]
+        BIZ["im-business (:8080) × N<br/>REST API + 9 个 WS 端点<br/>本地二次验签<br/>多频道扇出引擎<br/>私聊异步持久化消费者"]
         SFU["sfu-server (:3350)<br/>Node.js + mediasoup<br/>simulcast · 观众选层"]
     end
 
@@ -170,8 +170,8 @@ flowchart TB
     Web -->|"WebRTC 媒体流 (DTLS/SRTP UDP)"| SFU
     Desk -->|"WebRTC 媒体流 (DTLS/SRTP UDP)"| SFU
     App -->|"WebRTC 媒体流 (DTLS/SRTP UDP)"| SFU
-    GW -->|"/api/auth/**"| AUTH
-    GW -->|"/api/**  /wss/**"| BIZ
+    GW -->|"/api/**  /wss/** (+ X-Username)"| BIZ
+    BIZ -->|"签发 / 刷新令牌(X-Internal-Secret)"| AUTH
     BIZ -->|"内部 WebSocket 信令"| SFU
     AUTH --> NACOS
     BIZ --> NACOS
@@ -182,6 +182,8 @@ flowchart TB
     BIZ --> REDIS
     BIZ --> MQ
 ```
+
+> `im-gateway` 与 `im-business` 各自持有同一份 HS512 密钥(`jwt.secret-key`),在本地完成 JWT 验签;`im-auth` 只负责签发 / 刷新令牌与托管密钥,不参与业务请求的校验。
 
 ### 消息链路(核心亮点)
 
@@ -206,11 +208,11 @@ flowchart TB
 | `/wss/live-stream` | 视频直播信令 |
 | `/wss/remote-control` | 远程控屏信令 |
 
-所有端点统一经 `?token=` 参数认证,握手时由 `AuthHandshakeInterceptor` 调用 `im-auth` 的 `/api/auth/validate` 自验 JWT,并注入 `username`、`deviceId`、`ip`;若网关透传了 `X-Username`,必须与自验结果一致。业务层不信任外部伪造的 `X-Username`。
+所有端点统一经 `?token=` 参数认证,握手时由 `AuthHandshakeInterceptor` 使用共享 HS512 密钥**本地验签**(不调用 `im-auth`),并注入 `username`、`deviceId`、`ip`;若网关透传了 `X-Username`,必须与自验结果一致。业务层不信任外部伪造的 `X-Username`。
 
 ### WebSocket 连接治理
 
-- **双认证、fail-closed**:网关 `AuthGlobalFilter` 先校验一次,业务 `AuthHandshakeInterceptor` 再自验一次;无 token、token 无效、认证服务异常一律拒绝握手。
+- **双认证、fail-closed**:网关 `AuthGlobalFilter` 先本地验签一次,业务 `AuthHandshakeInterceptor` 再用同一密钥本地自验一次;无 token、token 无效、token 过期一律拒绝握手,全程无网络调用。
 - **真实连接统计**:`SessionRegistry` 在各端点 `afterConnectionEstablished` / `afterConnectionClosed` 按 `sessionId` 登记 / 注销,不受账号去重影响;直播通道额外维护 `host` / `audience` 角色。
 - **私聊多连接**:同一用户允许多条私聊连接(页面 + 消息弹窗 / 多标签页),投递时发给该用户所有在线 session;只有最后一条连接关闭时才摘除 `user → node` 路由。
 - **WS buffer 可配置**:`ws.max-text-buffer-size` / `ws.max-binary-buffer-size`,默认 1MB。buffer 按 session 预分配,1MB 会显著增加每连接内存;高连接场景建议 64KB / 128KB。
@@ -235,13 +237,13 @@ flowchart TB
 
 | 模块 | 端口 | 职责 |
 | --- | --- | --- |
-| `im-common` | - | 公共库:统一响应体 `R`、分页结果 `PageResult`、统一异常、自定义日志滚动策略 |
-| `im-gateway` | 8443(HTTPS) | 统一入口:JWT 认证全局过滤器、IP 黑名单过滤(Redis)、Sentinel 限流、HSTS、客户端真实 IP 解析与透传、剥离伪造内部密钥头 |
-| `im-auth` | 8081 | 认证:登录 / 注册 / 邮箱验证码、JWT 签发与校验、内部服务密钥校验 |
+| `im-common` | - | 公共库:统一响应体 `R`、分页结果 `PageResult`、JWT 本地验签 `JwtVerifier`、统一异常、自定义日志滚动策略 |
+| `im-gateway` | 8443(HTTPS) | 统一入口:JWT 本地验签全局过滤器(HTTP + WS)、IP 黑名单过滤(Redis)、Sentinel 限流、HSTS、客户端真实 IP 解析与透传、剥离伪造内部密钥头 |
+| `im-auth` | 8081 | 令牌签发与密钥托管:登录 / 注册 / 邮箱验证码、JWT 签发与刷新、内部服务密钥校验 |
 | `im-business` | 8080 | 业务核心:用户 / 好友 / 群组 / 消息 / 朋友圈 / 日程 / 文件 / AI / IP 黑名单管理 / 服务监控 / 后台管理等 REST API;9 个 WebSocket 端点;`WorldFanoutEngine` 多频道扇出;私聊异步持久化 consumer;Redis 未读计数与 `user → node` 路由 |
 | `sfu-server` | 3350 | 流媒体服务(Node.js + mediasoup):WebRTC SFU 媒体中转、多人房间管理、simulcast 多层转发与观众选层(`set_preferred_layers`)、媒体面 UDP |
 
-> 模块间通过 Nacos 服务发现通信;`im-business` 调用 `im-auth` 签发 Token 时携带 `X-Internal-Secret` 内部密钥,**且网关会主动剥离外部请求伪造的该请求头**,防止越权调用。`sfu-server` 作为独立媒体服务,负责**直播**的媒体流中转(语音通话走 P2P 直连、不经 SFU),信令由 `im-business` 的 WebSocket 端点协调。
+> 模块间通过 Nacos 服务发现通信;`im-business` 调用 `im-auth` 签发 Token 时携带 `X-Internal-Secret` 内部密钥,**且网关会主动剥离外部请求伪造的该请求头**,防止越权调用。`im-gateway`、`im-business` 与 `im-auth` 共用同一份 HS512 密钥,前两者在本地完成验签,`im-auth` 不参与业务请求校验。`sfu-server` 作为独立媒体服务,负责**直播**的媒体流中转(语音通话走 P2P 直连、不经 SFU),信令由 `im-business` 的 WebSocket 端点协调。
 
 ---
 
@@ -253,24 +255,37 @@ flowchart TB
 sequenceDiagram
     participant C as 客户端
     participant GW as 网关 :8443
-    participant A as im-auth :8081
     participant B as im-business :8080
+    participant A as im-auth :8081
 
-    C->>A: 登录 / 注册
-    A-->>C: accessToken(30min) + refreshToken(7d)
-    C->>GW: 业务请求 Authorization: Bearer accessToken
-    GW->>A: 转发 /api/auth/validate 校验
-    A-->>GW: 校验通过(携带 username)
-    GW->>B: 转发请求 + X-Username + X-Real-IP
-    Note over B: WS 端点由 AuthHandshakeInterceptor 再自验 JWT
-    Note over C: 剩余有效期 < 10min 时前端主动调用刷新接口
-    C->>A: refreshToken 换取新 accessToken
+    Note over C,A: 登录(令牌由 im-auth 签发)
+    C->>GW: POST /api/users/login
+    GW->>B: 转发(白名单路径)
+    B->>B: 校验密码 / 验证码
+    B->>A: /api/auth/login + X-Internal-Secret
+    A-->>B: accessToken(30min) + refreshToken(7d)
+    B-->>C: 返回 Token
+
+    Note over C,A: 业务请求(验签在网关本地完成)
+    C->>GW: Authorization: Bearer accessToken
+    GW->>GW: 本地验签(HS512 共享密钥)
+    GW->>B: 转发 + X-Username + X-Real-IP
+    Note over B: WS 端点由 AuthHandshakeInterceptor 本地再验签
+
+    Note over C,A: 令牌刷新
+    C->>GW: POST /api/auth/refreshToken(Cookie)
+    GW->>B: 转发(白名单路径)
+    B->>A: 轮换 Token + X-Internal-Secret
+    A-->>B: 新 accessToken / refreshToken
+    B-->>C: 新 accessToken + 重写 HttpOnly Cookie
 ```
 
 链路要点:
 
 - **双 Token 体系**:accessToken 有效期 30min,refreshToken 有效期 7 天,前端仅在访问令牌剩余有效期不足 10min 时主动调用刷新接口,避免业务请求途中返回 401。
-- **HTTP 与 WS 鉴权分层**:HTTP 请求由网关统一回调 `im-auth` 的 `/api/auth/validate` 校验,通过后向业务注入 `X-Username` 与 `X-Real-IP`;WebSocket 在网关校验之外,业务的 `AuthHandshakeInterceptor` 再自验一次,并校验 `X-Username` 与自验结果一致,防止内网直连或伪造头绕过网关。
+- **HTTP 与 WS 统一验签**:`AuthGlobalFilter` 在网关入口用共享 HS512 密钥一次性完成 HTTP 与 WebSocket 的 JWT 验签,通过后向业务注入 `X-Username` 与 `X-Real-IP`;验签为纯 CPU 计算,不产生网络调用与额外连接。
+- **业务二次自验**:WebSocket 握手由 `AuthHandshakeInterceptor`、文件与 AI 接口由 `JwtAuthInterceptor` / `AIController` 用同一密钥本地再验一次,并校验 `X-Username` 与自验结果一致,防止内网直连或伪造头绕过网关;任一步失败都拒绝(fail-closed)。
+- **im-auth 职责**:只负责签发 / 刷新令牌与托管 HS512 密钥,登录与刷新时由 `im-business` 携带 `X-Internal-Secret` 调用,不参与业务请求的校验。
 - **内部服务认证**:`im-business` 调用 `im-auth` 内部接口时携带 `X-Internal-Secret` 密钥,网关会主动剥离外部请求伪造的该请求头,防止越权调用。
 - **刷新生效**:前端用 refreshToken 换取新 accessToken 后,后续请求自动携带新令牌;refreshToken 过期则需重新登录。
 
@@ -396,7 +411,7 @@ flowchart TB
     end
 
     subgraph SIG["信令面(WebSocket)"]
-        GW["im-gateway :8443<br/>?token= 认证 · X-Username 注入"]
+        GW["im-gateway :8443<br/>?token= 本地验签 · X-Username 注入"]
         LSH["im-business :8080<br/>LiveStreamHandler<br/>房间管理 · 聊天 · 心跳续期"]
         SFU["sfu-server :3350<br/>内部通道 SfuInternalClient<br/>(指数退避自动重连)"]
     end
@@ -704,7 +719,7 @@ EIM即时通讯平台/
 │   │   └── rocketmq/          #   RocketMQ broker.conf 容器化配置
 ├── im/                        # Java 后端(Spring Cloud Alibaba 微服务)
 │   ├── im-common/             #   公共模块(统一响应、日志)
-│   ├── im-auth/               #   认证服务(:8081,Dockerfile 多阶段构建)
+│   ├── im-auth/               #   令牌签发服务(:8081,签发/刷新/密钥托管,Dockerfile 多阶段构建)
 │   ├── im-business/           #   业务核心(:8080, REST + WebSocket,扇出引擎,私聊异步持久化)
 │   ├── im-gateway/            #   网关(:8443, Spring Cloud Gateway,Dockerfile 多阶段构建)
 ├── im-frontend/               # Web 前端(Vue 3 + Vite,含 Dockerfile + nginx.conf)
@@ -803,7 +818,7 @@ docker compose logs -f
 
 | 变量 | 建议生成方式 |
 | --- | --- |
-| `JWT_SECRET` | `openssl rand -base64 64` |
+| `JWT_SECRET` | `openssl rand -base64 64`;`im-auth` / `im-business` / `im-gateway` 共用同一值 |
 | `INTERNAL_SECRET` | `openssl rand -hex 32` |
 | `RSA_PRIVATE_KEY` | 生成 RSA 2048 后转单行 PKCS#8 Base64(见 `.env.example` 注释) |
 
@@ -858,8 +873,10 @@ docker compose logs -f
    | dataId | 服务 |
    | --- | --- |
    | `im-gateway.yml` | 网关(8443) |
-   | `im-auth.yml` | 认证服务(8081) |
+   | `im-auth.yml` | 令牌签发(8081) |
    | `im.yml` | 业务核心(8080) |
+
+   > `im-gateway.yml` 与 `im.yml` 需配置 `jwt.secret-key`,且与 `im-auth.yml` 的值完全一致(对应环境变量 `JWT_SECRET`)。
 
 ### 9.3 启动后端
 
@@ -932,7 +949,7 @@ cd app
 
 | 配置项 | 说明 |
 | --- | --- |
-| `jwt.secret-key` | JWT 签名密钥(HS 系列,建议 64 字节随机串) |
+| `jwt.secret-key` | JWT 签名与本地验签密钥(HS512,建议 64 字节 Base64 随机串);`im-auth`、`im-gateway`、`im-business` 三处必须完全一致 |
 | `jwt.access-token-expiration` | accessToken 有效期,默认 1800000ms(30min) |
 | `jwt.refresh-token-expiration` | refreshToken 有效期,默认 604800000ms(7d) |
 | `auth.internal-secret` | 服务间内部密钥,用于 `im-business` 调用 `im-auth` 签发 Token |
@@ -947,7 +964,7 @@ cd app
 | `ws.world.*` | 扇出参数:`outbound-queue-capacity=64`、`max-drops-before-close=500`、`fanout-workers=128`、`fanout-shards=16` |
 | `contact.cache.*` | 私聊好友关系 Caffeine 缓存:`max-size=200000`、`ttl-seconds=60` |
 | `ws.max-text-buffer-size` / `ws.max-binary-buffer-size` | WS session buffer,默认 1MB;高连接场景建议 64KB / 128KB |
-| `auth.service.url` | `im-auth` 地址,默认 `http://localhost:8081` |
+| `auth.service.url` | `im-auth` 地址,默认 `http://localhost:8081`;仅登录 / 刷新令牌时调用 |
 | `im.sfu.url` | `sfu-server` 内部 WebSocket 地址,默认 `ws://127.0.0.1:3350` |
 
 > **开源提示**:提交公开仓库前,请把 `nacos配置.md`、`.env`、Nacos 实际配置中的真实密钥(数据库密码、JWT / RSA / 内部密钥、邮箱 / AI / 地图 Key)全部替换为占位符;本 README 只保留占位示例,不要提交真实凭据。
@@ -959,7 +976,7 @@ cd app
 1. **JWT 双 Token**:短效 accessToken(30min)+ 长效 refreshToken(7d),前端在剩余有效期不足 10min 时主动预刷新。
 2. **接口负载加密**:请求体使用随机 AES 密钥加密,密钥再用 RSA 公钥加密传输,响应体同样 AES 加密返回,防止明文抓包。
 3. **内部密钥防伪造**:网关在转发请求时主动剥离 `X-Internal-Secret` 头,仅允许 `im-auth` 与 `im-business` 服务间直连携带。
-4. **网关 + 业务双重鉴权**:网关对 HTTP / WebSocket 请求调用 `im-auth` 校验 Token;业务的 `AuthHandshakeInterceptor` 再自验一次,并校验网关透传的 `X-Username` 与自验结果一致,任何一步失败都拒绝握手(fail-closed)。
+4. **网关本地验签 + 业务二次自验**:网关 `AuthGlobalFilter` 用共享 HS512 密钥在入口完成 HTTP / WebSocket 验签,通过后注入 `X-Username`;业务 `AuthHandshakeInterceptor`、文件与 AI 接口用同一密钥再本地自验一次,并核对 `X-Username`,任一步失败即 401 / 拒绝握手(fail-closed)。校验不产生网络调用,`im-auth` 只负责签发与密钥托管。
 5. **敏感词过滤(后端全链路)**:基于 **Aho-Corasick 多模式匹配算法**构建敏感词过滤器,在**私聊、群聊、世界大厅、匿名匹配、临时聊天室**全部文本消息通道后端统一打码,保证前端可被绕过时仍具备兜底合规能力;前端保留反调试保护,IP 属地展示仅到省区粒度。
 6. **密码安全**:密码使用 BCrypt 散列存储。
 7. **网关 IP 黑名单(Redis 驱动)**:黑名单由管理端在 `im-business` 维护,MySQL 持久化 + Redis 缓存(`ip:blacklist:{ip}`,键无 TTL);`im-gateway` 全局过滤器在认证之前对每个请求解析真实 IP,命中缓存键即返回 403。业务启动时按批(200 条)将库中 IP 灌入 Redis(已有键跳过),增删走接口即时写/删缓存、无需重启;网关兜底 fail-open,Redis 异常时放行保证可用性。
@@ -971,7 +988,7 @@ cd app
 
 | 问题 | 排查建议 |
 | --- | --- |
-| 前端 401 | 确认 `im-auth` 已启动且 JWT 密钥与业务服务一致;检查 Token 是否过期 |
+| 前端 401 | 确认 `im-gateway`、`im-business` 已配置 `jwt.secret-key` 且与 `im-auth` 的 `JWT_SECRET` 完全一致;检查 Token 是否过期 |
 | WebSocket 连不上 | 确认 `im-business` 已启动、网关 `wss` 路由与 `vite.config.js` 中 `VITE_WSS_TARGET` 一致 |
 | 消息无法跨端送达 | 确认 RocketMQ NameServer 可达,且 `PRIVATE_CHAT_PERSIST` / `GROUP_CHAT` / `GROUP_FANOUT` 的消费者组正常 |
 | 启动即退出 | 检查 Nacos 配置是否齐全、MySQL / Redis / RocketMQ 是否就绪(`RocketMQStartupChecker` 会做启动检查) |

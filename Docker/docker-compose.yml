@@ -179,6 +179,7 @@ services:
       JAVA_OPTS: "-Xms512m -Xmx768m"
       MYSQL_USER: ${MYSQL_USER:-eim}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-eim123456}
+      JWT_SECRET: ${JWT_SECRET}
       INTERNAL_SECRET: ${INTERNAL_SECRET}
       RSA_PRIVATE_KEY: ${RSA_PRIVATE_KEY}
       MAIL_USERNAME: ${MAIL_USERNAME}
@@ -205,6 +206,8 @@ services:
     environment:
       TZ: Asia/Shanghai
       JAVA_OPTS: "-Xms256m -Xmx256m"
+      # JWT 本地验签:与 im-auth 共用同一 HS512 密钥
+      JWT_SECRET: ${JWT_SECRET}
       # keystore.p12 已打入 jar(classpath:cert/),此处为其密码与别名
       KEYSTORE_PASSWORD: ${KEYSTORE_PASSWORD:-123456}
       KEYSTORE_ALIAS: ${KEYSTORE_ALIAS:-mydomain}

@@ -19,6 +19,9 @@ server:
     key-store: classpath:cert/keystore.p12
     key-store-password: xxxxxxxx
     key-alias: xxxxxxx
+# JWT 本地验签密钥(必须与 im-auth 的 jwt.secret-key 完全一致,HS512)
+jwt:
+  secret-key: ${JWT_SECRET}
 # Redis配置（IP黑名单缓存）
 spring:
   data:
@@ -254,6 +257,9 @@ auth:
     url: http://localhost:8081
   # 内部服务共享密钥：调用 im-auth 签发 Token 时携带X-Internal-Secret 头
   internal-secret: xxxxxxxxxxxxx
+# JWT 本地验签密钥(必须与 im-auth 的 jwt.secret-key 完全一致,HS512)
+jwt:
+  secret-key: ${JWT_SECRET}
 # RocketMQ 配置
 rocketmq:
   name-server: 127.0.0.1:9876

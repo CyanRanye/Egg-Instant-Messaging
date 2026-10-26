@@ -110,6 +110,10 @@ auth:
     url: http://im-auth:8081
   internal-secret: ${INTERNAL_SECRET}
 
+# JWT 本地验签密钥(HS512,必须与 im-auth 的 jwt.secret-key 完全一致)
+jwt:
+  secret-key: ${JWT_SECRET}
+
 # RocketMQ(容器内通过服务名)
 rocketmq:
   name-server: rocketmq-namesrv:9876

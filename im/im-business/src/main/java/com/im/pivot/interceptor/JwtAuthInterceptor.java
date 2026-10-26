@@ -1,30 +1,27 @@
 package com.im.pivot.interceptor;
 
-import com.im.common.result.R;
-import com.im.pivot.client.AuthClient;
+import com.im.common.jwt.JwtVerifier;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
-import java.util.Map;
 
 /**
  * 文件类接口业务层 JWT 自验拦截器
  * 文件上传/下载类接口直接信任 {@code X-Username} 头（网关校验 Token 后注入），
  * 攻击者直连业务端口（绕过网关）可伪造任意 {@code X-Username} 上传/下载文件。
- * 本拦截器在业务层自验 JWT：必须携带 {@code Authorization: Bearer <token>}，
- * 通过 Feign 调 im-auth /api/auth/validate 验证，不信任网关透传的 X-Username；
- * 若透传的 X-Username 存在，要求与自验结果一致（双保险）。
- * token 缺失/无效/im-auth 调用异常一律拒绝（fail-closed），
+ * 本拦截器在业务层自验 JWT：使用共享密钥本地验签（不再调用 im-auth），
+ * 不信任网关透传的 X-Username；若透传的 X-Username 存在，要求与自验结果一致（双保险）。
+ * token 缺失/无效一律拒绝（fail-closed），
  * 与 WebSocket 自验（AuthHandshakeInterceptor）、AI 接口（AIController.authenticate）同模式。
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class JwtAuthInterceptor implements HandlerInterceptor {
-    private final AuthClient authClient;
+    private final JwtVerifier jwtVerifier;
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
@@ -34,15 +31,7 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
             return reject(response, "缺少 Authorization 头");
         }
 
-        String username;
-        try {
-            R<Map<String, Object>> validateResult = authClient.validate(authHeader);
-            Map<String, Object> result = validateResult != null ? validateResult.getData() : null;
-            username = result != null ? (String) result.get("username") : null;
-        } catch (Exception e) {
-            log.warn("[文件接口拒绝] token 验证异常: {}", e.getMessage());
-            return reject(response, "token 验证异常");
-        }
+        String username = jwtVerifier.verify(authHeader.substring(7).trim());
         if (username == null || username.isEmpty()) {
             log.warn("[文件接口拒绝] token 无效");
             return reject(response, "token 无效");

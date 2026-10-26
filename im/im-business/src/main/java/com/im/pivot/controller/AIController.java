@@ -1,7 +1,6 @@
 package com.im.pivot.controller;
 
-import com.im.common.result.R;
-import com.im.pivot.client.AuthClient;
+import com.im.common.jwt.JwtVerifier;
 import com.im.pivot.dto.ChatStreamDTO;
 import com.im.pivot.service.AIChatService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -11,7 +10,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 import java.io.IOException;
 import java.io.PrintWriter;
-import java.util.Map;
 
 /**
  * AI对话控制器
@@ -22,7 +20,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class AIController {
     private final AIChatService aiChatService;
-    private final AuthClient authClient;
+    private final JwtVerifier jwtVerifier;
 
     /**
      * 处理AI对话请求（流式输出 - SSE）
@@ -60,7 +58,7 @@ public class AIController {
 
     /**
      * 业务层自验 JWT（fail-closed）
-     * 读 Authorization: Bearer 头，Feign 调 im-auth /api/auth/validate 验证；
+     * 读 Authorization: Bearer 头，使用共享密钥本地验签（不再调用 im-auth）；
      * 若网关透传了 X-Username，要求与自验结果一致，不一致拒绝。
      * @return 验证通过返回用户名，否则返回 null
      */
@@ -70,15 +68,7 @@ public class AIController {
             log.warn("[AI接口拒绝] 缺少 Authorization 头");
             return null;
         }
-        String username;
-        try {
-            R<Map<String, Object>> validateResult = authClient.validate(authHeader);
-            Map<String, Object> result = validateResult != null ? validateResult.getData() : null;
-            username = result != null ? (String) result.get("username") : null;
-        } catch (Exception e) {
-            log.warn("[AI接口拒绝] token 验证异常: {}", e.getMessage());
-            return null;
-        }
+        String username = jwtVerifier.verify(authHeader.substring(7).trim());
         if (username == null || username.isEmpty()) {
             log.warn("[AI接口拒绝] token 无效");
             return null;

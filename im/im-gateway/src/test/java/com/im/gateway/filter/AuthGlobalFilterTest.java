@@ -1,50 +1,58 @@
 package com.im.gateway.filter;
 
+import com.im.common.jwt.JwtVerifier;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.SignatureAlgorithm;
+import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.cloud.client.loadbalancer.reactive.ReactorLoadBalancerExchangeFilterFunction;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
-import org.springframework.test.util.ReflectionTestUtils;
-import org.springframework.web.reactive.function.client.ClientResponse;
-import org.springframework.web.reactive.function.client.ExchangeFunction;
-import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 import java.net.InetSocketAddress;
+import java.security.Key;
+import java.util.Base64;
+import java.util.Date;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 /**
  * AuthGlobalFilter 单元测试：
  * 覆盖白名单放行、X-Real-IP 注入、X-Internal-Secret 剥离、HTTP/WebSocket 未授权 401、
- * im-auth 校验成功注入 X-Username、校验失败及异常 default 401 等分支。
- * 通过注入自定义 webClient 并 Mock ExchangeFunction 拦截 /api/auth/validate 响应，避免真实网络请求。
+ * 本地验签成功注入 X-Username、非法/过期 token 返回 401、WebSocket query token 鉴权等分支。
+ * 使用与 im-auth 相同的 HS512 密钥在测试内签发 token，验证网关本地验签，无需网络调用。
  */
 class AuthGlobalFilterTest {
 
-    private ExchangeFunction exchangeFunction;
+    // 64 字节 Base64 密钥（HS512 要求密钥长度不小于 64 字节）
+    private static final String SECRET_KEY =
+            Base64.getEncoder().encodeToString(new byte[64]);
+    private static final Key SIGNING_KEY =
+            Keys.hmacShaKeyFor(Base64.getDecoder().decode(SECRET_KEY));
+
     private AuthGlobalFilter filter;
 
     @BeforeEach
     void setUp() {
-        exchangeFunction = mock(ExchangeFunction.class);
-        AuthGlobalFilter built = new AuthGlobalFilter(mock(ReactorLoadBalancerExchangeFilterFunction.class));
-        ReflectionTestUtils.setField(built, "webClient",
-                WebClient.builder().exchangeFunction(exchangeFunction).build());
-        filter = built;
+        filter = new AuthGlobalFilter(new JwtVerifier(SECRET_KEY));
+    }
+
+    private String token(String subject, long ttlMillis) {
+        return Jwts.builder()
+                .setSubject(subject)
+                .setIssuedAt(new Date())
+                .setExpiration(new Date(System.currentTimeMillis() + ttlMillis))
+                .signWith(SIGNING_KEY, SignatureAlgorithm.HS512)
+                .compact();
     }
 
     private MockServerWebExchange exchange(String path) {
@@ -57,13 +65,6 @@ class AuthGlobalFilterTest {
             captured.set(e);
             return Mono.empty();
         };
-    }
-
-    private void stubAuthResponse(HttpStatus status, String body) {
-        when(exchangeFunction.exchange(any())).thenReturn(Mono.just(ClientResponse.create(status)
-                .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
-                .body(body)
-                .build()));
     }
 
     @Test
@@ -129,10 +130,9 @@ class AuthGlobalFilterTest {
 
     @Test
     void shouldInjectUsernameAndForwardOnSuccessfulValidation() {
-        stubAuthResponse(HttpStatus.OK, "{\"code\":200,\"message\":\"ok\",\"data\":{\"username\":\"alice\"}}");
         AtomicReference<ServerWebExchange> captured = new AtomicReference<>();
         MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/message/list")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"));
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token("alice", 60_000)));
 
         StepVerifier.create(filter.filter(exchange, chain(captured))).verifyComplete();
 
@@ -144,8 +144,7 @@ class AuthGlobalFilterTest {
     }
 
     @Test
-    void shouldReturn401WhenValidationResponseHasNoUsername() {
-        stubAuthResponse(HttpStatus.OK, "{\"code\":200,\"message\":\"ok\",\"data\":{}}");
+    void shouldReturn401WhenTokenIsMalformed() {
         MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/message/list")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer stale-token"));
 
@@ -154,10 +153,9 @@ class AuthGlobalFilterTest {
     }
 
     @Test
-    void shouldReturn401WhenAuthServiceCallFails() {
-        when(exchangeFunction.exchange(any())).thenReturn(Mono.error(new RuntimeException("im-auth 不可用")));
+    void shouldReturn401WhenTokenIsExpired() {
         MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/message/list")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"));
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token("alice", -1_000)));
 
         StepVerifier.create(filter.filter(exchange, e -> Mono.empty())).verifyComplete();
         assertEquals(HttpStatus.UNAUTHORIZED, exchange.getResponse().getStatusCode());
@@ -165,10 +163,9 @@ class AuthGlobalFilterTest {
 
     @Test
     void shouldAuthenticateWebSocketWithTokenFromQuery() {
-        stubAuthResponse(HttpStatus.OK, "{\"code\":200,\"message\":\"ok\",\"data\":{\"username\":\"bob\"}}");
         AtomicReference<ServerWebExchange> captured = new AtomicReference<>();
         MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/ws/chat")
-                .queryParam("token", "ws-token"));
+                .queryParam("token", token("bob", 60_000)));
 
         StepVerifier.create(filter.filter(exchange, chain(captured))).verifyComplete();
 

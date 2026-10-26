@@ -58,3 +58,7 @@ release/
 Thumbs.db
 *.swp
 *.swo
+
+# --- 本地压测私有文档---
+压测优化建议.md
+压测nacos配置.md

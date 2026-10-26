@@ -1,5 +1,6 @@
 package com.im.pivot.controller;
 
+import com.im.common.jwt.JwtVerifier;
 import com.im.pivot.client.AuthClient;
 import com.im.pivot.service.EimTokenService;
 import com.im.pivot.util.TokenCookieUtil;
@@ -23,6 +24,7 @@ public class AuthRefreshController {
     private final AuthClient authClient;
     private final EimTokenService eimTokenService;
     private final TokenCookieUtil tokenCookieUtil;
+    private final JwtVerifier jwtVerifier;
 
     @PostMapping("/refreshToken")
     public R<Map<String, Object>> refreshToken(
@@ -67,15 +69,10 @@ public class AuthRefreshController {
             HttpServletRequest request,
             HttpServletResponse response) {
         if (refreshToken != null && !refreshToken.isEmpty()) {
-            try {
-                R<Map<String, Object>> validateResult = authClient.validate("Bearer " + refreshToken);
-                Map<String, Object> validation = validateResult != null ? validateResult.getData() : null;
-                String username = validation != null ? (String) validation.get("username") : null;
-                if (username != null) {
-                    eimTokenService.invalidate(username);
-                }
-            } catch (Exception e) {
-                // 解析失败不影响清除 Cookie
+            // 本地验签解析用户名（refreshToken 与 accessToken 同一密钥签发）
+            String username = jwtVerifier.verify(refreshToken);
+            if (username != null && !username.isEmpty()) {
+                eimTokenService.invalidate(username);
             }
         }
         tokenCookieUtil.clearRefreshTokenCookie(response, request);

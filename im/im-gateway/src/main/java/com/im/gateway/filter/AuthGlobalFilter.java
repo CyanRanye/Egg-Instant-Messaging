@@ -1,30 +1,27 @@
 package com.im.gateway.filter;
 
+import com.im.common.jwt.JwtVerifier;
 import com.im.gateway.util.ClientIpUtil;
-import org.springframework.cloud.client.loadbalancer.reactive.ReactorLoadBalancerExchangeFilterFunction;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
-import java.util.Map;
 import java.util.Set;
 
 /**
  * 认证全局过滤器
+ * HTTP 与 WebSocket 在网关入口一次性完成鉴权：本地 HS512 验签，不再调用 im-auth。
+ * 校验通过后向下游注入 X-Username；im-auth 只负责令牌签发与密钥托管。
  */
 @Component
 public class AuthGlobalFilter implements GlobalFilter, Ordered {
-    private final WebClient webClient;
+    private final JwtVerifier jwtVerifier;
 
-    public AuthGlobalFilter(ReactorLoadBalancerExchangeFilterFunction lbFunction) {
-        this.webClient = WebClient.builder()
-                .baseUrl("http://im-auth")
-                .filter(lbFunction)
-                .build();
+    public AuthGlobalFilter(JwtVerifier jwtVerifier) {
+        this.jwtVerifier = jwtVerifier;
     }
     // 白名单路径（前缀匹配）
     private static final Set<String> EXCLUDE_PATHS = Set.of(
@@ -103,7 +100,7 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
     private Mono<Void> handleWebSocketAuth(ServerWebExchange exchange, GatewayFilterChain chain) {
         String token = exchange.getRequest().getQueryParams().getFirst("token");
         if (token != null) {
-            return validateAndForward(exchange, chain, "Bearer " + token);
+            return validateAndForward(exchange, chain, token);
         }
         return unauthorized(exchange);
     }
@@ -116,33 +113,24 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
         if (authHeader == null || !authHeader.startsWith("Bearer ")) {
             return unauthorized(exchange);
         }
-        return validateAndForward(exchange, chain, authHeader);
+        return validateAndForward(exchange, chain, authHeader.substring(7).trim());
     }
 
     /**
-     * 验证并转发请求
+     * 本地验签并转发请求
+     * HS512 验签为纯 CPU 计算（微秒级），不产生网络调用与额外连接。
      */
     private Mono<Void> validateAndForward(ServerWebExchange exchange,
                                            GatewayFilterChain chain,
-                                           String authHeader) {
-        return webClient.post()
-                .uri("/api/auth/validate")
-                .header("Authorization", authHeader)
-                .retrieve()
-                .bodyToMono(Map.class)
-                .flatMap(response -> {
-                    // im-auth 返回 R 结构 {code, message, data, timestamp}，username 在 data 中
-                    Object data = response.get("data");
-                    Object username = data instanceof Map ? ((Map<?, ?>) data).get("username") : null;
-                    if (username != null) {
-                        ServerWebExchange mutated = exchange.mutate()
-                                .request(r -> r.header("X-Username", username.toString()))
-                                .build();
-                        return chain.filter(mutated);
-                    }
-                    return unauthorized(exchange);
-                })
-                .onErrorResume(e -> unauthorized(exchange));
+                                           String token) {
+        String username = jwtVerifier.verify(token);
+        if (username == null || username.isEmpty()) {
+            return unauthorized(exchange);
+        }
+        ServerWebExchange mutated = exchange.mutate()
+                .request(r -> r.header("X-Username", username))
+                .build();
+        return chain.filter(mutated);
     }
 
     /**

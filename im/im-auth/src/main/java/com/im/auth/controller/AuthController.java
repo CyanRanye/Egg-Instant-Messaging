@@ -5,7 +5,6 @@ import com.im.common.result.R;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 import jakarta.servlet.http.HttpServletResponse;
-import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -25,23 +24,6 @@ public class AuthController {
         response.addHeader("Set-Cookie",
                 "refreshToken=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0");
         return R.ok();
-    }
-
-    /**
-     * 验证JWT令牌
-     */
-    @PostMapping("/validate")
-    public R<Map<String, Object>> validate(
-            @RequestHeader("Authorization") String authHeader) {
-        String token = authHeader.replace("Bearer ", "");
-        String username = authService.validateToken(token);
-        if (username != null) {
-            Map<String, Object> result = new HashMap<>();
-            result.put("username", username);
-            result.put("valid", true);
-            return R.ok(result);
-        }
-        return R.fail(R.UNAUTHORIZED, "Token无效或已过期", Map.of("valid", false));
     }
 
     /**

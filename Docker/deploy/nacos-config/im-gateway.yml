@@ -10,6 +10,10 @@ server:
   # 原配置还声明了 TLS1.2/1.3 协议与密码套件、以及证书(cert/keystore.p12)
   # 已随 jar 打包,容器内无需再次挂载;如需自定义可在此补充 ciphers 项
 
+# JWT 本地验签密钥(HS512,必须与 im-auth 的 jwt.secret-key 完全一致)
+jwt:
+  secret-key: ${JWT_SECRET}
+
 spring:
   cloud:
     sentinel:

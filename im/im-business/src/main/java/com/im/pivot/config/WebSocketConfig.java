@@ -85,11 +85,13 @@ public class WebSocketConfig implements WebSocketConfigurer {
     /**
      * WS 容器参数。
      * text/binary buffer 是“每个 session 预分配”的，1MB 时 5k 连接就会吃掉约 5GB 堆，
-     * 因此改为可配置；纯文本聊天 64KB 足够，需要传大帧的端点可单独调大。
+     * 纯文本聊天 64KB 足够，需要传大帧的端点可单独调大。
      */
     @Bean
     public ServletServerContainerFactoryBean createWebSocketContainer(
-            @Value("${ws.max-text-buffer-size:1048576}") int maxTextBufferSize,
+            // 文本消息最大缓冲区大小，默认 500KB
+            @Value("${ws.max-text-buffer-size:524288}") int maxTextBufferSize,
+            // 二进制消息最大缓冲区大小
             @Value("${ws.max-binary-buffer-size:1048576}") int maxBinaryBufferSize) {
         ServletServerContainerFactoryBean container = new ServletServerContainerFactoryBean();
         container.setMaxTextMessageBufferSize(maxTextBufferSize);

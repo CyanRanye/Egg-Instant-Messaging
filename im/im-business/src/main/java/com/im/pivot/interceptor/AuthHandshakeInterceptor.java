@@ -1,7 +1,6 @@
 package com.im.pivot.interceptor;
 
-import com.im.common.result.R;
-import com.im.pivot.client.AuthClient;
+import com.im.common.jwt.JwtVerifier;
 import com.im.pivot.util.IpUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -15,15 +14,15 @@ import java.util.Map;
 /**
  * 认证握手拦截器
  * 业务层自验 JWT：不信任网关透传的 X-Username 请求头
- * 从握手 URL 的 token 参数取出 JWT，通过 Feign 调用 im-auth /api/auth/validate 验证
- * 验证失败（无 token / token 无效 / im-auth 调用异常）一律拒绝握手（fail-closed）
+ * 从握手 URL 的 token 参数取出 JWT，使用共享密钥在本地验签（不再调用 im-auth）
+ * 验证失败（无 token / token 无效）一律拒绝握手（fail-closed）
  * 若同时存在网关透传的 X-Username，要求与自验结果一致，不一致拒绝
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class AuthHandshakeInterceptor implements HandshakeInterceptor {
-    private final AuthClient authClient;
+    private final JwtVerifier jwtVerifier;
 
     /**
      * 握手前拦截 —— 业务层自验 JWT，不信任 X-Username 头
@@ -39,18 +38,10 @@ public class AuthHandshakeInterceptor implements HandshakeInterceptor {
             return false;
         }
 
-        // 自验 JWT（Feign 调 im-auth；token 无效或调用异常时抛异常 → fail-closed）
-        String username;
-        try {
-            R<Map<String, Object>> validateResult = authClient.validate("Bearer " + token);
-            Map<String, Object> result = validateResult != null ? validateResult.getData() : null;
-            username = result != null ? (String) result.get("username") : null;
-        } catch (Exception e) {
-            log.warn("[WS握手拒绝] token 验证失败: {}", e.getMessage());
-            return false;
-        }
+        // 本地验签（签名/过期任一不通过即拒绝）
+        String username = jwtVerifier.verify(token);
         if (username == null || username.isEmpty()) {
-            log.warn("[WS握手拒绝] token 验证通过但未返回 username");
+            log.warn("[WS握手拒绝] token 无效或已过期");
             return false;
         }
 
