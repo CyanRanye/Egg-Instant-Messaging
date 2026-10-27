@@ -62,6 +62,10 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
                     // 服务间直连（Feign 不经网关）携带的 X-Internal-Secret，
                     // 网关必须阻止外部请求透传该头，防止伪造调用方。
                     headers.remove("X-Internal-Secret");
+                    // 剥离外部伪造的用户身份头：X-Username 只能由本过滤器验签成功后注入。
+                    // 若不剥离，白名单路径或 Sentinel 参数规则可能信任客户端自带的值，
+                    // 造成身份伪造 / 按用户限流被绕过。
+                    headers.remove("X-Username");
                 }))
                 .build();
 

@@ -19,6 +19,11 @@ public class AuthService {
     private final JwtTokenUtil jwtTokenUtil;
     private static final DateTimeFormatter DTF = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
+    /**
+     * 验证JWT令牌
+     * @param token JWT令牌
+     * @return 如果令牌有效则返回用户名，否则返回null
+     */
     public String validateToken(String token) {
         if (jwtTokenUtil.validateToken(token)) {
             return jwtTokenUtil.getUsernameFromToken(token);
@@ -26,6 +31,11 @@ public class AuthService {
         return null;
     }
 
+    /**
+     * 生成JWT令牌对
+     * @param username 用户名
+     * @return 包含accessToken和refreshToken的Map
+     */
     public Map<String, String> generateTokens(String username) {
         String accessToken = jwtTokenUtil.generateAccessToken(username);
         String refreshToken = jwtTokenUtil.generateRefreshToken(username);
@@ -35,6 +45,11 @@ public class AuthService {
         return tokens;
     }
 
+    /**
+     * 刷新换JWT令牌
+     * @param refreshToken 刷新令牌
+     * @return 包含新accessToken和新refreshToken的Map
+     */
     public Map<String, String> refreshToken(String refreshToken) {
         if (jwtTokenUtil.validateToken(refreshToken)) {
             String username = jwtTokenUtil.getUsernameFromToken(refreshToken);

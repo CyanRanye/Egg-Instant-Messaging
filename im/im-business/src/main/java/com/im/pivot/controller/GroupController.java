@@ -5,14 +5,20 @@ import com.im.pivot.entity.GroupJoinRequest;
 import com.im.pivot.repository.GroupJoinRequestRepository;
 import com.im.pivot.repository.GroupRepository;
 import com.im.pivot.entity.Group;
+import com.im.pivot.storage.ObjectStorageService;
+import com.im.pivot.storage.StorageKeys;
 import com.im.common.result.PageResult;
 import com.im.common.result.R;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+import java.io.IOException;
 import java.util.*;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -25,12 +31,40 @@ import java.util.stream.Collectors;
 public class GroupController {
     private final GroupRepository groupRepository;
     private final GroupJoinRequestRepository joinRequestRepository;
+    private final ObjectStorageService storage;
 
     // 最大群聊成员数
     private static final int MAX_GROUP_MEMBERS = 50;
 
     // 搜索最大每页条数
     private static final int MAX_PAGE_SIZE = 50;
+
+    // 群头像在对象存储中的 key 前缀（对外访问地址仍是 /uploads/group-avatars/xxx.png）
+    private static final String GROUP_AVATAR_PREFIX = "group-avatars/";
+
+    // 群头像大小上限
+    private static final long MAX_AVATAR_SIZE = 5 * 1024 * 1024;
+
+    private static final Pattern AVATAR_EXT_PATTERN =
+            Pattern.compile("^\\.(jpg|jpeg|png|gif|webp|bmp)$", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * 群信息统一映射：附带头像与群介绍（介绍取新字段，兼容旧 description）。
+     */
+    private static Map<String, Object> toGroupInfo(Group group, boolean withOwnerFlag, String username) {
+        Map<String, Object> groupInfo = new HashMap<>();
+        groupInfo.put("id", group.getId());
+        groupInfo.put("name", group.getName());
+        groupInfo.put("owner", group.getOwner());
+        groupInfo.put("totalMembers", group.getTotalMembers());
+        groupInfo.put("avatar", group.getAvatar());
+        groupInfo.put("description", group.getDescription());
+        groupInfo.put("createdAt", group.getCreatedAt());
+        if (withOwnerFlag) {
+            groupInfo.put("isOwner", group.getOwner().equals(username));
+        }
+        return groupInfo;
+    }
 
     // 获取用户加入的所有群聊
     @GetMapping("/my-groups")
@@ -39,17 +73,9 @@ public class GroupController {
             @RequestHeader("X-Username") String username) {
         List<Group> groups = groupRepository.findByMembersContaining(username);
 
-        List<Map<String, Object>> response = groups.stream().map(group -> {
-            Map<String, Object> groupInfo = new HashMap<>();
-            groupInfo.put("id", group.getId());
-            groupInfo.put("name", group.getName());
-            groupInfo.put("owner", group.getOwner());
-            groupInfo.put("totalMembers", group.getTotalMembers());
-            groupInfo.put("description", group.getDescription());
-            groupInfo.put("createdAt", group.getCreatedAt());
-            groupInfo.put("isOwner", group.getOwner().equals(username));
-            return groupInfo;
-        }).collect(Collectors.toList());
+        List<Map<String, Object>> response = groups.stream()
+                .map(group -> toGroupInfo(group, true, username))
+                .collect(Collectors.toList());
 
         return R.ok(response);
     }
@@ -61,16 +87,9 @@ public class GroupController {
             @RequestHeader("X-Username") String username) {
         List<Group> groups = groupRepository.findByOwner(username);
 
-        List<Map<String, Object>> response = groups.stream().map(group -> {
-            Map<String, Object> groupInfo = new HashMap<>();
-            groupInfo.put("id", group.getId());
-            groupInfo.put("name", group.getName());
-            groupInfo.put("owner", group.getOwner());
-            groupInfo.put("totalMembers", group.getTotalMembers());
-            groupInfo.put("description", group.getDescription());
-            groupInfo.put("createdAt", group.getCreatedAt());
-            return groupInfo;
-        }).collect(Collectors.toList());
+        List<Map<String, Object>> response = groups.stream()
+                .map(group -> toGroupInfo(group, true, username))
+                .collect(Collectors.toList());
 
         return R.ok(response);
     }
@@ -80,30 +99,157 @@ public class GroupController {
     @EncryptedApi
     public R<Map<String, Object>> createGroup(
             @RequestHeader("X-Username") String username,
-            @RequestBody Map<String, String> request) {
-        String groupName = request.get("name");
-        String description = request.get("description");
+            @RequestBody Map<String, Object> request) {
+        String groupName = request.get("name") == null ? null : String.valueOf(request.get("name")).trim();
+        String description = request.get("description") == null ? null : String.valueOf(request.get("description")).trim();
+
+        if (groupName == null || groupName.isEmpty()) {
+            return R.badRequest("群聊名称不能为空");
+        }
 
         if (groupRepository.findByName(groupName).isPresent()) {
             return R.conflict("群聊名称已存在");
         }
 
+        // 可选：创建时直接把好友拉进群（群主本人始终在成员列表首位）
+        Set<String> memberSet = new LinkedHashSet<>();
+        memberSet.add(username);
+        Object membersObj = request.get("members");
+        if (membersObj instanceof Collection<?> rawMembers) {
+            for (Object item : rawMembers) {
+                if (item == null) continue;
+                String member = String.valueOf(item).trim();
+                if (member.isEmpty() || member.equals(username)) continue;
+                memberSet.add(member);
+                if (memberSet.size() >= MAX_GROUP_MEMBERS) break;
+            }
+        }
+
         Group group = new Group();
         group.setName(groupName);
         group.setOwner(username);
-        group.setTotalMembers(1);
-        group.setMembers(username);
+        group.setTotalMembers(memberSet.size());
+        group.setMembers(String.join(",", memberSet));
         group.setDescription(description);
 
         Group savedGroup = groupRepository.save(group);
 
         Map<String, Object> response = new HashMap<>();
         response.put("message", "群聊创建成功");
-        response.put("group", savedGroup);
+        response.put("group", toGroupInfo(savedGroup, true, username));
         return R.created(response);
     }
 
-    // 搜索群聊（真分页，返回分页信息）
+    /**
+     * 群头像上传：仅群主可操作。
+     * 落库的是对象存储相对 key（group-avatars/xxx.png），对外访问统一走 /uploads/group-avatars/xxx.png。
+     */
+    @PostMapping(value = "/{groupId}/avatar", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public R<Map<String, Object>> uploadGroupAvatar(
+            @RequestHeader("X-Username") String username,
+            @PathVariable Long groupId,
+            @RequestParam("file") MultipartFile file) {
+
+        Optional<Group> groupOpt = groupRepository.findById(groupId);
+        if (!groupOpt.isPresent()) {
+            return R.notFound("群聊不存在");
+        }
+
+        Group group = groupOpt.get();
+        if (!group.getOwner().equals(username)) {
+            return R.forbidden("只有群主可以上传群头像");
+        }
+
+        String contentType = file.getContentType();
+        if (file.isEmpty()) {
+            return R.badRequest("文件为空");
+        }
+        if (contentType == null
+                || !(contentType.startsWith("image/") || contentType.equals("application/octet-stream"))) {
+            return R.badRequest("仅支持图片文件上传");
+        }
+        if (file.getSize() > MAX_AVATAR_SIZE) {
+            return R.badRequest("群头像大小不能超过5MB");
+        }
+
+        String originalFilename = StorageKeys.safeName(file.getOriginalFilename());
+        int lastDotIndex = originalFilename.lastIndexOf(".");
+        if (lastDotIndex <= 0) {
+            return R.badRequest("文件缺少扩展名");
+        }
+        String fileExtension = originalFilename.substring(lastDotIndex);
+        if (!AVATAR_EXT_PATTERN.matcher(fileExtension).matches()) {
+            return R.badRequest("不支持的文件类型");
+        }
+
+        String objectKey = GROUP_AVATAR_PREFIX + "g" + groupId + "_" + UUID.randomUUID()
+                + fileExtension.toLowerCase();
+
+        try {
+            // 先落存储，成功后再改库，避免库里有地址但对象不存在
+            storage.put(objectKey, file);
+        } catch (IOException e) {
+            return R.error("群头像上传失败: " + e.getMessage());
+        }
+
+        String oldKey = group.getAvatar();
+        group.setAvatar(objectKey);
+        groupRepository.save(group);
+
+        // 旧头像允许删除失败：脏数据不该影响本次上传结果
+        if (oldKey != null && !oldKey.isBlank() && !oldKey.equals(objectKey)) {
+            try {
+                storage.delete(StorageKeys.toKey(oldKey));
+            } catch (IOException e) {
+                System.err.println("删除旧群头像失败: " + oldKey + ", 错误: " + e.getMessage());
+            }
+        }
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("message", "群头像上传成功");
+        response.put("avatar", objectKey);
+        response.put("groupId", groupId);
+        return R.ok(response);
+    }
+
+    /**
+     * 更新群信息（目前开放群聊介绍，即 ql 表原有的 description 字段，仅群主可改）。
+     */
+    @PostMapping("/{groupId}/info")
+    @EncryptedApi
+    public R<Map<String, Object>> updateGroupInfo(
+            @RequestHeader("X-Username") String username,
+            @PathVariable Long groupId,
+            @RequestBody Map<String, Object> request) {
+
+        Optional<Group> groupOpt = groupRepository.findById(groupId);
+        if (!groupOpt.isPresent()) {
+            return R.notFound("群聊不存在");
+        }
+
+        Group group = groupOpt.get();
+        if (!group.getOwner().equals(username)) {
+            return R.forbidden("只有群主可以修改群信息");
+        }
+
+        if (request.containsKey("description")) {
+            Object raw = request.get("description");
+            String text = raw == null ? "" : String.valueOf(raw).trim();
+            if (text.length() > 500) {
+                text = text.substring(0, 500);
+            }
+            group.setDescription(text);
+        }
+
+        groupRepository.save(group);
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("message", "群信息已更新");
+        response.put("group", toGroupInfo(group, true, username));
+        return R.ok(response);
+    }
+
+    // 搜索群聊
     @GetMapping("/search")
     @EncryptedApi
     public R<PageResult<Map<String, Object>>> searchGroups(
@@ -117,12 +263,7 @@ public class GroupController {
                 query, PageRequest.of(page - 1, size, Sort.by(Sort.Direction.ASC, "name")));
 
         List<Map<String, Object>> response = groupPage.getContent().stream().map(group -> {
-            Map<String, Object> groupInfo = new HashMap<>();
-            groupInfo.put("id", group.getId());
-            groupInfo.put("name", group.getName());
-            groupInfo.put("owner", group.getOwner());
-            groupInfo.put("totalMembers", group.getTotalMembers());
-            groupInfo.put("description", group.getDescription());
+            Map<String, Object> groupInfo = toGroupInfo(group, false, null);
             groupInfo.put("isFull", group.getTotalMembers() >= MAX_GROUP_MEMBERS);
             return groupInfo;
         }).collect(Collectors.toList());
@@ -185,6 +326,9 @@ public class GroupController {
                     requestInfo.put("groupId", req.getGroupId());
                     requestInfo.put("groupName", req.getGroupName());
                     requestInfo.put("groupOwner", req.getGroupOwner());
+                    // 带上群头像，列表中可直接展示真实头像
+                    requestInfo.put("groupAvatar", groupRepository.findById(req.getGroupId())
+                            .map(Group::getAvatar).orElse(null));
                     requestInfo.put("createdAt", req.getCreatedAt());
                     return requestInfo;
                 }).collect(Collectors.toList());
@@ -257,6 +401,8 @@ public class GroupController {
         return R.ok(Collections.singletonMap("message",
                 accept ? "已接受加入申请" : "已拒绝加入申请"));
     }
+
+    // 取消加入申请
     @PostMapping("/cancel-request")
     @EncryptedApi
     public R<Map<String, Object>> cancelJoinRequest(

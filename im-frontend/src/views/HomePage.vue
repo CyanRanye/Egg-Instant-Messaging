@@ -1,6 +1,5 @@
 <template>
   <div class="home">
-    <!-- 背景装饰：网格 + 光雾（纯 CSS，非图片） -->
     <div class="fx-grid" aria-hidden="true"></div>
     <div class="fx-aura fx-aura--one" aria-hidden="true"></div>
     <div class="fx-aura fx-aura--two" aria-hidden="true"></div>
@@ -39,7 +38,7 @@
                 进入 Web 端体验 <i class="fas fa-arrow-right"></i>
               </router-link>
               <button class="eim-btn eim-btn--ghost" @click="scrollToSection('download')">
-                <i class="fas fa-download"></i> 下载客户端
+                <i class="fas fa-download"></i> 下载桌面端
               </button>
             </div>
           </div>
@@ -62,7 +61,7 @@
           <div class="download-panel reveal">
             <div class="download-head">
               <span class="tag">DESKTOP CLIENT</span>
-              <h2>选择你的平台</h2>
+              <h2>EIM即时通讯平台桌面端</h2>
               <p>桌面端与 Web 端消息实时同步，功能更丰富</p>
               <div class="download-points">
                 <li><i class="fas fa-shield-alt"></i>端到端加密</li>

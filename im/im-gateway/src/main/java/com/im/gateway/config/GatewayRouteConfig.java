@@ -37,39 +37,32 @@ public class GatewayRouteConfig {
         return builder.routes()
 
                 // =========================================================
-                // 路由 1：im-business（通用业务接口，覆盖面最广）
-                // 注意：该路由必须定义在其他具体路由之前，
-                // 因为 Spring Cloud Gateway 按路由注册顺序匹配，
-                // 一旦匹配成功就不再继续匹配后续路由。
-                // Sentinel 资源名: "im-business"
+                // 路由顺序
+                // Spring Cloud Gateway 按 order 升序匹配，命中即停止
+                // 具体接口路由(order 1~7)必须全部排在兜底的 /api/** 路由
+                // (order 100)之前，否则会被 /api/** 抢先匹配，导致
+                // login_route / auth_route / file_* / ai_route 这些独立路由
+                // 及其在 Sentinel 中按路由 ID 配置的限流规则全部失效
+                // 这里显式声明 order，确保路由顺序。
                 // =========================================================
-                .route("im-business", r -> r
-                        // 断言：匹配所有 /api/** 和 /news/** 开头的请求
-                        .path("/api/**", "/news/**")
-                        .filters(f -> f
-                                // stripPrefix(0)：不剥离路径前缀，原样透传
-                                .stripPrefix(0)
-                                // retry(6)：请求失败时自动重试最多 6 次
-                                .retry(6))
-                        // lb:// 表示从 Nacos 服务发现中按负载均衡策略调用 "im" 服务
-                        .uri("lb://im"))
 
                 // =========================================================
-                // 路由 2：login_route（登录接口专用）
+                // 路由 1：login_route（登录接口专用）
                 // 从 im-business 中拆分，用于独立限流登录接口防刷
-                // 必须定义在 im-business 之前，否则会被 /api/** 抢先匹配
                 // Sentinel 资源名: "login_route"
                 // =========================================================
                 .route("login_route", r -> r
+                        .order(1)
                         .path("/api/users/login")
                         .filters(f -> f.stripPrefix(0))
                         .uri("lb://im"))
 
                 // =========================================================
-                // 路由 3：auth_route（认证授权接口）
+                // 路由 2：auth_route（认证授权接口）
                 // Sentinel 资源名: "auth_route"
                 // =========================================================
                 .route("auth_route", r -> r
+                        .order(2)
                         .path("/api/auth/**", "/api/auth/email/**")
                         .filters(f -> f.stripPrefix(0))
                         .uri("lb://im"))
@@ -80,6 +73,7 @@ public class GatewayRouteConfig {
                 // Sentinel 资源名: "file_upload_route"
                 // =========================================================
                 .route("file_upload_route", r -> r
+                        .order(3)
                         .path("/api/v1/files/upload/**")
                         .filters(f -> f
                                 .stripPrefix(0)
@@ -92,38 +86,60 @@ public class GatewayRouteConfig {
                 // Sentinel 资源名: "file_download_route"
                 // =========================================================
                 .route("file_download_route", r -> r
+                        .order(4)
                         .path("/api/v1/files/download/**")
                         .filters(f -> f.stripPrefix(0))
                         .uri("lb://im"))
 
                 // =========================================================
-                // 路由 5：websocket_route（WebSocket 长连接）
+                // 路由 5：ai_route（AI 对话接口）
+                // 独立路由以便精确控制 AI 接口的限流阈值
+                // Sentinel 资源名: "ai_route"
+                // =========================================================
+                .route("ai_route", r -> r
+                        .order(5)
+                        .path("/api/ai/**")
+                        .filters(f -> f.stripPrefix(0))
+                        .uri("lb://im"))
+
+                // =========================================================
+                // 路由 6：websocket_route（WebSocket 长连接）
                 // 使用 lb:wss:// 协议前缀，表示 WebSocket 协议的负载均衡策略
                 // Sentinel 资源名: "websocket_route"
                 // =========================================================
                 .route("websocket_route", r -> r
+                        .order(6)
                         .path("/wss/**")
                         .filters(f -> f.stripPrefix(0))
                         .uri("lb:wss://im"))
 
                 // =========================================================
-                // 路由 6：uploads_route（上传资源访问）
+                // 路由 7：uploads_route（上传资源访问）
                 // 头像、文件等静态资源，不经过鉴权过滤器
                 // Sentinel 资源名: "uploads_route"
                 // =========================================================
                 .route("uploads_route", r -> r
+                        .order(7)
                         .path("/uploads/**")
                         .filters(f -> f.stripPrefix(0))
                         .uri("lb://im"))
 
                 // =========================================================
-                // 路由 7：ai_route（AI 对话接口）
-                // 独立路由以便精确控制 AI 接口的限流阈值
-                // Sentinel 资源名: "ai_route"
+                // 路由 8：im-business（通用业务接口，兜底路由）
+                // 必须放在最后（order 最大），只接收未被上面具体路由匹配的
+                // /api/** 与 /news/** 请求；一旦提前，会吞掉所有具体路由。
+                // Sentinel 资源名: "im-business"
                 // =========================================================
-                .route("ai_route", r -> r
-                        .path("/api/ai/**")
-                        .filters(f -> f.stripPrefix(0))
+                .route("im-business", r -> r
+                        .order(100)
+                        // 断言：匹配所有 /api/** 和 /news/** 开头的请求
+                        .path("/api/**", "/news/**")
+                        .filters(f -> f
+                                // stripPrefix(0)：不剥离路径前缀，原样透传
+                                .stripPrefix(0)
+                                // retry(6)：请求失败时自动重试最多 6 次
+                                .retry(6))
+                        // lb:// 表示从 Nacos 服务发现中按负载均衡策略调用 "im" 服务
                         .uri("lb://im"))
 
                 .build();

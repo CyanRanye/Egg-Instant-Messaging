@@ -88,11 +88,12 @@ class AuthGlobalFilterTest {
     }
 
     @Test
-    void shouldInjectRealIpAndStripInternalSecret() {
-        // 带伪造内部密钥头的请求，白名单放行时也应剥离该头并注入 X-Real-IP
+    void shouldInjectRealIpAndStripForgedInternalHeaders() {
+        // 带伪造内部密钥头/身份头的请求，白名单放行时也应剥离这些头并注入 X-Real-IP
         MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/users/login")
                 .remoteAddress(new InetSocketAddress("1.2.3.4", 1234))
-                .header("X-Internal-Secret", "forged"));
+                .header("X-Internal-Secret", "forged")
+                .header("X-Username", "forged-user"));
         AtomicReference<ServerWebExchange> captured = new AtomicReference<>();
 
         StepVerifier.create(filter.filter(exchange, chain(captured))).verifyComplete();
@@ -101,6 +102,8 @@ class AuthGlobalFilterTest {
         assertEquals("1.2.3.4", received.getRequest().getHeaders().getFirst("X-Real-IP"));
         assertNull(received.getRequest().getHeaders().getFirst("X-Internal-Secret"),
                 "外部透传的 X-Internal-Secret 应被剥离");
+        assertNull(received.getRequest().getHeaders().getFirst("X-Username"),
+                "外部透传的 X-Username 应被剥离");
     }
 
     @Test
@@ -132,6 +135,8 @@ class AuthGlobalFilterTest {
     void shouldInjectUsernameAndForwardOnSuccessfulValidation() {
         AtomicReference<ServerWebExchange> captured = new AtomicReference<>();
         MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/message/list")
+                // 伪造的 X-Username 必须被验签后的真实身份覆盖
+                .header("X-Username", "forged-user")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token("alice", 60_000)));
 
         StepVerifier.create(filter.filter(exchange, chain(captured))).verifyComplete();

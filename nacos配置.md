@@ -114,12 +114,19 @@ logging:
   }
 ]
 ```
+> 规则按资源名（路由 ID）匹配，**JSON 数组顺序不影响生效结果**。
+> 需注意：`im-business` 是兜底路由，只覆盖未被具体路由匹配的 `/api/**`、`/news/**`；
+> `login_route`、`auth_route`、`file_*`、`ai_route` 已在网关路由中提升优先级（order 1~7），
+> 这些路由的限流/降级规则会独立生效。
+> 按用户维度的规则依赖 `X-Username`：网关 Sentinel 过滤器 order=-1，晚于鉴权过滤器(-100)，
+> 才能读到验签后注入的用户名；外部伪造的 `X-Username` 会被鉴权过滤器剥离。
+
 # im-gateway 降级规则（DataId: im-gateway-degrade-rules.json / 命名空间 cyanranye / group DEFAULT_GROUP / type=json）
 ```json
 [
   {
     "resource": "im-business",
-    "grade": 3,
+    "grade": 0,
     "count": 2000,
     "slowRatioThreshold": 0.5,
     "timeWindow": 10,
@@ -141,6 +148,9 @@ logging:
   }
 ]
 ```
+> `grade` 取值：`0`=慢调用比例（RT + slowRatioThreshold）、`1`=异常比例、`2`=异常数。
+> Sentinel 1.8.9 仅支持 0/1/2
+
 # im-auth（认证配置）
 ```yaml
 server:

@@ -61,6 +61,10 @@ public class GroupChatController {
             groupInfo.put("groupId", group.getId());
             groupInfo.put("groupName", group.getName());
             groupInfo.put("totalMembers", group.getTotalMembers());
+            // 群头像（对象存储相对路径，前端拼 /uploads/）；未设置时前端回退为群名首字
+            groupInfo.put("avatar", group.getAvatar());
+            // 群介绍（ql 表原有的 description 字段）
+            groupInfo.put("description", group.getDescription());
 
             ChatGroupMessage latest = groupLatestMap.get(group.getId());
             if (latest != null) {

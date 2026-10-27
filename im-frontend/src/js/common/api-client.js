@@ -232,6 +232,8 @@ async function unwrapR(response) {
 }
 
 // 便捷方法
+// 注意：后端接口约定只开放 GET / POST（网关与控制器均按此约定），
+// 下面的 put/delete 仅为通用客户端保留，业务代码请勿使用，避免出现 403/405。
 export const api = {
     get: (url, options) => apiRequest(url, { method: 'GET', ...options }),
     post: (url, body, options) => apiRequest(url, { method: 'POST', body, ...options }),

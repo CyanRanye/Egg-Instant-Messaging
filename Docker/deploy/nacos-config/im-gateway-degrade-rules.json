@@ -1,7 +1,7 @@
 [
   {
     "resource": "im-business",
-    "grade": 3,
+    "grade": 0,
     "count": 2000,
     "slowRatioThreshold": 0.5,
     "timeWindow": 10,

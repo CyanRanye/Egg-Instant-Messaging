@@ -225,8 +225,8 @@
             <div v-else class="cag-group-grid">
               <div v-for="group in myGroups" :key="group.id" class="cag-group-card">
                 <div class="cag-group-card-top">
-                  <div class="cag-avatar lg" :style="getGroupAvatarStyle(group.name)">
-                    {{ getGroupAvatarLetter(group.name) }}
+                  <div class="cag-avatar lg" :style="getGroupAvatarStyle(group)">
+                    <template v-if="!hasGroupAvatar(group)">{{ getGroupAvatarLetter(group) }}</template>
                   </div>
                   <div class="cag-group-card-info">
                     <div class="cag-group-card-name">
@@ -267,8 +267,8 @@
             <div v-else class="cag-group-grid">
               <div v-for="group in managedGroups" :key="group.id" class="cag-group-card">
                 <div class="cag-group-card-top">
-                  <div class="cag-avatar lg" :style="getGroupAvatarStyle(group.name)">
-                    {{ getGroupAvatarLetter(group.name) }}
+                  <div class="cag-avatar lg" :style="getGroupAvatarStyle(group)">
+                    <template v-if="!hasGroupAvatar(group)">{{ getGroupAvatarLetter(group) }}</template>
                   </div>
                   <div class="cag-group-card-info">
                     <div class="cag-group-card-name">
@@ -285,6 +285,9 @@
                 <div class="cag-group-card-actions">
                   <button class="cag-btn primary" @click="openGroupChat(group.id)">
                     <i class="fas fa-comment"></i> 聊天
+                  </button>
+                  <button class="cag-btn ghost" @click="openGroupSettings(group)">
+                    <i class="fas fa-sliders-h"></i> 群设置
                   </button>
                   <button class="cag-btn ghost" @click="openManageMembers(group.id)">
                     <i class="fas fa-user-cog"></i> 管理
@@ -310,8 +313,8 @@
             <div v-else class="cag-list">
               <div v-for="request in myRequests" :key="request.id" class="cag-request-row">
                 <div class="cag-avatar-wrap">
-                  <div class="cag-avatar" :style="getGroupAvatarStyle(request.groupName)">
-                    {{ getGroupAvatarLetter(request.groupName) }}
+                  <div class="cag-avatar" :style="getGroupAvatarStyle(request)">
+                    <template v-if="!hasGroupAvatar(request)">{{ getGroupAvatarLetter(request) }}</template>
                   </div>
                 </div>
                 <div class="cag-request-info">
@@ -367,10 +370,10 @@
         </template>
       </div>
 
-      <!-- ==================== 弹窗（蒙层限制在内容区内） ==================== -->
+      <!-- ==================== 弹窗（遮罩覆盖整个通讯录页面，仍在 MainLayout 框架内） ==================== -->
       <!-- 添加好友弹窗 -->
-      <div v-if="showAddFriendModal" class="cag-modal" @click="onModalOverlayClick($event, 'addFriend')">
-        <div class="cag-modal-content lg">
+      <div v-if="showAddFriendModal" class="cag-modal fullscreen" @click="onModalOverlayClick($event, 'addFriend')">
+        <div class="cag-modal-content fullscreen">
           <div class="cag-modal-header">
             <h2><i class="fas fa-user-plus"></i> 添加好友</h2>
             <button class="cag-modal-close" @click="closeAddFriendModal">
@@ -411,35 +414,47 @@
               <template v-else>
                 <div class="cag-results-header">
                   <span><i class="fas fa-wand-magic-sparkles"></i> 为你推荐</span>
-                  <button class="cag-text-btn" @click="fetchRecommendedUsers" :disabled="isLoadingRecommend">
+                  <button class="cag-text-btn" @click="fetchRecommendedUsers(1, true)" :disabled="isLoadingRecommend">
                     <i class="fas fa-refresh" :class="{ 'fa-spin': isLoadingRecommend }"></i> 换一批
                   </button>
                 </div>
-                <div class="cag-result-list">
-                  <div v-for="user in recommendedUsers" :key="user.username" class="cag-result-item">
-                    <div class="cag-result-main" @click="viewUserProfile(user.username)">
+                <div class="cag-card-grid">
+                  <div v-for="user in recommendedUsers" :key="user.username" class="cag-entity-card">
+                    <div class="cag-entity-card-top" @click="viewUserProfile(user.username)">
                       <div class="cag-avatar-wrap">
-                        <div class="cag-avatar" :style="getAvatarStyle(user.username)">
+                        <div class="cag-avatar xl" :style="getAvatarStyle(user.username)">
                           <template v-if="!avatarCache[user.username]">
                             {{ getAvatarLetter(user.username) }}
                           </template>
                         </div>
                         <span class="cag-status-dot" :class="user.online ? 'online' : 'offline'"></span>
                       </div>
-                      <div class="cag-result-info">
-                        <span class="cag-result-name">{{ user.username }}</span>
-                        <span class="cag-result-desc">{{ user.bio || (user.online ? '在线' : '离线') }}</span>
+                      <div class="cag-entity-card-info">
+                        <div class="cag-entity-card-name">{{ user.username }}</div>
+                        <div class="cag-entity-card-desc">{{ user.bio || (user.online ? '在线' : '离线') }}</div>
+                        <div class="cag-entity-card-meta">
+                          <span v-if="user.region"><i class="fas fa-map-marker-alt"></i> {{ user.region }}</span>
+                          <span v-if="user.titleName" class="cag-tag level">{{ user.titleName }}</span>
+                        </div>
                       </div>
                     </div>
-                    <button v-if="user.isCurrentUser" class="cag-btn ghost" disabled>当前用户</button>
-                    <button v-else-if="user.isFriend" class="cag-btn ghost" disabled>
-                      <i class="fas fa-check"></i> 已是好友
-                    </button>
-                    <button v-else class="cag-btn primary sm" @click="sendFriendRequest(user.username)">
-                      <i class="fas fa-user-plus"></i> 添加
-                    </button>
+                    <div class="cag-entity-card-actions">
+                      <button v-if="user.isCurrentUser" class="cag-btn ghost sm" disabled>当前用户</button>
+                      <button v-else-if="user.isFriend" class="cag-btn ghost sm" disabled>
+                        <i class="fas fa-check"></i> 已是好友
+                      </button>
+                      <button v-else class="cag-btn primary sm" @click="sendFriendRequest(user.username)">
+                        <i class="fas fa-user-plus"></i> 添加
+                      </button>
+                    </div>
                   </div>
                 </div>
+                <CagPager
+                    :page="recommendPage"
+                    :has-next="recommendHasMore"
+                    :loading="isLoadingRecommend"
+                    @change="fetchRecommendedUsers($event)"
+                />
               </template>
             </template>
 
@@ -457,48 +472,39 @@
                 <div class="cag-results-header">
                   <span>共找到 <strong>{{ userSearchTotal }}</strong> 个用户</span>
                 </div>
-                <div class="cag-result-list">
-                  <div v-for="user in searchResults" :key="user.username" class="cag-result-item">
-                    <div class="cag-result-main" @click="viewUserProfile(user.username)">
+                <div class="cag-card-grid">
+                  <div v-for="user in searchResults" :key="user.username" class="cag-entity-card">
+                    <div class="cag-entity-card-top" @click="viewUserProfile(user.username)">
                       <div class="cag-avatar-wrap">
-                        <div class="cag-avatar" :style="getAvatarStyle(user.username)">
+                        <div class="cag-avatar xl" :style="getAvatarStyle(user.username)">
                           <template v-if="!avatarCache[user.username]">
                             {{ getAvatarLetter(user.username) }}
                           </template>
                         </div>
                         <span class="cag-status-dot" :class="user.online ? 'online' : 'offline'"></span>
                       </div>
-                      <div class="cag-result-info">
-                        <span class="cag-result-name">{{ user.username }}</span>
-                        <span class="cag-result-desc">{{ user.online ? '在线' : '离线' }}</span>
+                      <div class="cag-entity-card-info">
+                        <div class="cag-entity-card-name">{{ user.username }}</div>
+                        <div class="cag-entity-card-desc">{{ user.online ? '在线' : '离线' }}</div>
                       </div>
                     </div>
-                    <button v-if="user.isCurrentUser" class="cag-btn ghost" disabled>当前用户</button>
-                    <button v-else-if="user.isFriend" class="cag-btn ghost" disabled>
-                      <i class="fas fa-check"></i> 已是好友
-                    </button>
-                    <button v-else class="cag-btn primary sm" @click="sendFriendRequest(user.username)">
-                      <i class="fas fa-user-plus"></i> 添加
-                    </button>
+                    <div class="cag-entity-card-actions">
+                      <button v-if="user.isCurrentUser" class="cag-btn ghost sm" disabled>当前用户</button>
+                      <button v-else-if="user.isFriend" class="cag-btn ghost sm" disabled>
+                        <i class="fas fa-check"></i> 已是好友
+                      </button>
+                      <button v-else class="cag-btn primary sm" @click="sendFriendRequest(user.username)">
+                        <i class="fas fa-user-plus"></i> 添加
+                      </button>
+                    </div>
                   </div>
                 </div>
-                <div v-if="userSearchTotalPages > 1" class="cag-pagination">
-                  <button
-                      class="cag-pager-btn"
-                      :disabled="userSearchPage <= 1 || isSearchingUsers"
-                      @click="searchUsers(userSearchPage - 1)"
-                  >
-                    <i class="fas fa-chevron-left"></i>
-                  </button>
-                  <span class="cag-pager-info">{{ userSearchPage }} / {{ userSearchTotalPages }}</span>
-                  <button
-                      class="cag-pager-btn"
-                      :disabled="userSearchPage >= userSearchTotalPages || isSearchingUsers"
-                      @click="searchUsers(userSearchPage + 1)"
-                  >
-                    <i class="fas fa-chevron-right"></i>
-                  </button>
-                </div>
+                <CagPager
+                    :page="userSearchPage"
+                    :total-pages="userSearchTotalPages"
+                    :loading="isSearchingUsers"
+                    @change="searchUsers($event)"
+                />
               </template>
             </template>
           </div>
@@ -506,8 +512,8 @@
       </div>
 
       <!-- 加入群聊弹窗 -->
-      <div v-if="showJoinGroupModal" class="cag-modal" @click="onModalOverlayClick($event, 'joinGroup')">
-        <div class="cag-modal-content lg">
+      <div v-if="showJoinGroupModal" class="cag-modal fullscreen" @click="onModalOverlayClick($event, 'joinGroup')">
+        <div class="cag-modal-content fullscreen">
           <div class="cag-modal-header">
             <h2><i class="fas fa-users"></i> 加入群聊</h2>
             <button class="cag-modal-close" @click="closeJoinGroupModal">
@@ -550,76 +556,220 @@
               <div class="cag-results-header">
                 <span>共找到 <strong>{{ groupSearchTotal }}</strong> 个群聊</span>
               </div>
-              <div class="cag-result-list">
-                <div v-for="group in groupSearchResults" :key="group.id" class="cag-result-item">
-                  <div class="cag-result-main">
-                    <div class="cag-avatar-wrap">
-                      <div class="cag-avatar" :style="getGroupAvatarStyle(group.name)">
-                        {{ getGroupAvatarLetter(group.name) }}
-                      </div>
+              <div class="cag-card-grid">
+                <div v-for="group in groupSearchResults" :key="group.id" class="cag-group-card">
+                  <div class="cag-group-card-top">
+                    <div class="cag-avatar lg" :style="getGroupAvatarStyle(group)">
+                      <template v-if="!hasGroupAvatar(group)">{{ getGroupAvatarLetter(group) }}</template>
                     </div>
-                    <div class="cag-result-info">
-                      <span class="cag-result-name">
+                    <div class="cag-group-card-info">
+                      <div class="cag-group-card-name">
                         {{ group.name }}
                         <span v-if="group.isFull" class="cag-tag full">已满</span>
-                      </span>
-                      <span class="cag-result-desc">
-                        <i class="fas fa-users"></i> {{ group.totalMembers }} 人 · 群主：{{ group.owner }}
-                      </span>
+                      </div>
+                      <div class="cag-group-meta">
+                        <span><i class="fas fa-users"></i> {{ group.totalMembers }} 人</span>
+                        <span><i class="fas fa-user"></i> {{ group.owner }}</span>
+                      </div>
                     </div>
                   </div>
-                  <button v-if="group.isFull" class="cag-btn ghost" disabled>
-                    <i class="fas fa-ban"></i> 已满
-                  </button>
-                  <button v-else class="cag-btn primary sm" @click="requestJoinGroup(group.id)">
-                    <i class="fas fa-paper-plane"></i> 申请加入
-                  </button>
+                  <div v-if="group.description" class="cag-group-desc">{{ group.description }}</div>
+                  <div class="cag-group-card-actions">
+                    <button v-if="group.isFull" class="cag-btn ghost" disabled>
+                      <i class="fas fa-ban"></i> 已满
+                    </button>
+                    <button v-else class="cag-btn primary" @click="requestJoinGroup(group.id)">
+                      <i class="fas fa-paper-plane"></i> 申请加入
+                    </button>
+                  </div>
                 </div>
               </div>
-              <div v-if="groupSearchTotalPages > 1" class="cag-pagination">
-                <button
-                    class="cag-pager-btn"
-                    :disabled="groupSearchPage <= 1 || isSearchingGroups"
-                    @click="searchGroups(groupSearchPage - 1)"
-                >
-                  <i class="fas fa-chevron-left"></i>
-                </button>
-                <span class="cag-pager-info">{{ groupSearchPage }} / {{ groupSearchTotalPages }}</span>
-                <button
-                    class="cag-pager-btn"
-                    :disabled="groupSearchPage >= groupSearchTotalPages || isSearchingGroups"
-                    @click="searchGroups(groupSearchPage + 1)"
-                >
-                  <i class="fas fa-chevron-right"></i>
-                </button>
-              </div>
+              <CagPager
+                  :page="groupSearchPage"
+                  :total-pages="groupSearchTotalPages"
+                  :loading="isSearchingGroups"
+                  @change="searchGroups($event)"
+              />
             </template>
           </div>
         </div>
       </div>
 
       <!-- 创建群聊弹窗 -->
-      <div v-if="showCreateModal" class="cag-modal" @click="onModalOverlayClick($event, 'create')">
-        <div class="cag-modal-content">
+      <div v-if="showCreateModal" class="cag-modal fullscreen" @click="onModalOverlayClick($event, 'create')">
+        <div class="cag-modal-content fullscreen">
           <div class="cag-modal-header">
             <h2><i class="fas fa-plus-circle"></i> 创建新群聊</h2>
-            <button class="cag-modal-close" @click="showCreateModal = false">
+            <button class="cag-modal-close" @click="closeCreateModal">
               <i class="fas fa-times"></i>
             </button>
           </div>
           <div class="cag-modal-body">
-            <div class="cag-form-group">
-              <label>群聊名称</label>
-              <input type="text" v-model="createGroupName" placeholder="输入群聊名称" class="cag-form-input">
-            </div>
-            <div class="cag-form-group">
-              <label>群聊描述（可选）</label>
-              <textarea v-model="createGroupDesc" rows="3" placeholder="输入群聊描述" class="cag-form-input"></textarea>
+            <div class="cag-create-grid">
+              <!-- 群头像 -->
+              <section class="cag-create-card">
+                <h3 class="cag-create-card-title">群头像</h3>
+                <div class="cag-avatar-uploader" @click="triggerCreateAvatar">
+                  <div class="cag-avatar xl" :style="getCreateAvatarStyle()">
+                    <template v-if="!createGroupAvatarPreview">
+                      {{ getGroupAvatarLetter(createGroupName || '群') }}
+                    </template>
+                  </div>
+                  <div class="cag-avatar-uploader-mask">
+                    <i class="fas fa-camera"></i>
+                  </div>
+                </div>
+                <input
+                    ref="createAvatarInputRef"
+                    type="file"
+                    accept="image/*"
+                    class="cag-hidden-file"
+                    @change="onCreateAvatarChange"
+                >
+                <p class="cag-form-hint">点击上传，支持 JPG / PNG / WEBP；创建后可在「群设置」里更换</p>
+              </section>
+
+              <!-- 群资料 -->
+              <section class="cag-create-card">
+                <h3 class="cag-create-card-title">群资料</h3>
+                <div class="cag-form-group">
+                  <label>群聊名称</label>
+                  <input type="text" v-model="createGroupName" placeholder="输入群聊名称" class="cag-form-input">
+                </div>
+                <div class="cag-form-group">
+                  <label>群聊介绍（可选）</label>
+                  <textarea
+                      v-model="createGroupDesc"
+                      rows="4"
+                      maxlength="500"
+                      placeholder="介绍一下这个群是做什么的"
+                      class="cag-form-input"
+                  ></textarea>
+                </div>
+              </section>
+
+              <!-- 邀请好友（卡片 + 分页） -->
+              <section class="cag-create-card span-all">
+                <div class="cag-results-header">
+                  <span>邀请好友入群（已选 <strong>{{ createGroupMembers.length }}</strong> 人）</span>
+                  <input class="cag-inline-input" v-model="inviteSearch" placeholder="搜索好友">
+                </div>
+                <div v-if="isLoading" class="cag-empty sm">
+                  <i class="fas fa-spinner fa-spin cag-spinner"></i>
+                  <p>加载好友列表...</p>
+                </div>
+                <div v-else-if="allContacts.length === 0" class="cag-empty sm">
+                  <i class="fas fa-user-friends"></i>
+                  <p>还没有好友可以邀请</p>
+                </div>
+                <div v-else-if="pagedInviteCandidates.length === 0" class="cag-empty sm">
+                  <i class="fas fa-search-minus"></i>
+                  <p>没有匹配的好友</p>
+                </div>
+                <template v-else>
+                  <div class="cag-card-grid sm">
+                    <div
+                        v-for="contact in pagedInviteCandidates"
+                        :key="contact.username"
+                        class="cag-entity-card selectable"
+                        :class="{ selected: isInvitee(contact.username) }"
+                        @click="toggleInvitee(contact.username)"
+                    >
+                      <div class="cag-entity-card-top">
+                        <div class="cag-avatar-wrap">
+                          <div class="cag-avatar xl" :style="getAvatarStyle(contact.username)">
+                            <template v-if="!avatarCache[contact.username]">
+                              {{ getAvatarLetter(contact.username) }}
+                            </template>
+                          </div>
+                          <span class="cag-status-dot" :class="contact.online ? 'online' : 'offline'"></span>
+                        </div>
+                        <div class="cag-entity-card-info">
+                          <div class="cag-entity-card-name">{{ contact.username }}</div>
+                          <div class="cag-entity-card-desc">{{ contact.online ? '在线' : '离线' }}</div>
+                        </div>
+                      </div>
+                      <div class="cag-entity-card-actions">
+                        <span class="cag-pick-flag">
+                          <i :class="isInvitee(contact.username) ? 'fas fa-check-square' : 'far fa-square'"></i>
+                          {{ isInvitee(contact.username) ? '已选择' : '点击选择' }}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <CagPager
+                      :page="safeInvitePage"
+                      :total-pages="inviteTotalPages"
+                      @change="invitePage = $event"
+                  />
+                </template>
+              </section>
             </div>
           </div>
           <div class="cag-modal-footer">
-            <button class="cag-btn ghost" @click="showCreateModal = false">取消</button>
-            <button class="cag-btn primary" @click="createGroup">创建</button>
+            <button class="cag-btn ghost" @click="closeCreateModal">取消</button>
+            <button class="cag-btn primary" :disabled="isCreatingGroup" @click="createGroup">
+              <i v-if="isCreatingGroup" class="fas fa-spinner fa-spin"></i>
+              <i v-else class="fas fa-check"></i> 创建群聊
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 群设置弹窗（仅群主：头像 + 群介绍） -->
+      <div v-if="showGroupSettingsModal" class="cag-modal fullscreen" @click="onModalOverlayClick($event, 'settings')">
+        <div class="cag-modal-content fullscreen">
+          <div class="cag-modal-header">
+            <h2><i class="fas fa-sliders-h"></i> 群设置 · {{ settingsGroupName }}</h2>
+            <button class="cag-modal-close" @click="closeGroupSettings">
+              <i class="fas fa-times"></i>
+            </button>
+          </div>
+          <div class="cag-modal-body">
+            <div class="cag-create-grid">
+              <section class="cag-create-card">
+                <h3 class="cag-create-card-title">群头像</h3>
+                <div class="cag-avatar-uploader" @click="triggerSettingsAvatar">
+                  <div class="cag-avatar xl" :style="getSettingsAvatarStyle()">
+                    <template v-if="!settingsAvatarPreview">
+                      {{ getGroupAvatarLetter(settingsGroupName) }}
+                    </template>
+                  </div>
+                  <div class="cag-avatar-uploader-mask">
+                    <i class="fas fa-camera"></i>
+                  </div>
+                </div>
+                <input
+                    ref="settingsAvatarInputRef"
+                    type="file"
+                    accept="image/*"
+                    class="cag-hidden-file"
+                    @change="onSettingsAvatarChange"
+                >
+                <p class="cag-form-hint">仅群主可上传，支持 JPG / PNG / WEBP</p>
+              </section>
+
+              <section class="cag-create-card">
+                <h3 class="cag-create-card-title">群聊介绍</h3>
+                <div class="cag-form-group">
+                  <textarea
+                      v-model="settingsDesc"
+                      rows="6"
+                      maxlength="500"
+                      placeholder="介绍一下这个群是做什么的"
+                      class="cag-form-input"
+                  ></textarea>
+                </div>
+                <p class="cag-form-hint">群介绍会展示在群聊资料与加入群聊的搜索结果中</p>
+              </section>
+            </div>
+          </div>
+          <div class="cag-modal-footer">
+            <button class="cag-btn ghost" @click="closeGroupSettings">取消</button>
+            <button class="cag-btn primary" :disabled="isSavingGroupInfo" @click="saveGroupSettings">
+              <i v-if="isSavingGroupInfo" class="fas fa-spinner fa-spin"></i>
+              <i v-else class="fas fa-save"></i> 保存
+            </button>
           </div>
         </div>
       </div>
@@ -737,8 +887,9 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, inject } from 'vue'
+import { ref, reactive, computed, onMounted, watch, inject } from 'vue'
 import { api } from '@/js/common/api-client.js'
+import CagPager from '@/components/CagPager.vue'
 
 const navigateTo = inject('navigateTo')
 const mainTab = ref('contacts')
@@ -870,6 +1021,9 @@ const USER_SEARCH_SIZE = 20
 const recommendedUsers = ref([])
 const isLoadingRecommend = ref(false)
 const recommendSeed = ref(null)
+const recommendPage = ref(1)
+const recommendHasMore = ref(false)
+const RECOMMEND_SIZE = 20
 const showDeleteModal = ref(false)
 const showBlockModal = ref(false)
 const showUnblockModal = ref(false)
@@ -908,6 +1062,26 @@ const currentManageGroupId = ref(null)
 const leaveTargetId = ref(null)
 const leaveTargetName = ref('')
 const leaveTargetIsOwner = ref(false)
+
+// ---- 创建群聊：头像 / 邀请好友 ----
+const createAvatarInputRef = ref(null)
+const createGroupAvatarFile = ref(null)
+const createGroupAvatarPreview = ref('')
+const createGroupMembers = ref([])
+const inviteSearch = ref('')
+const invitePage = ref(1)
+const INVITE_PAGE_SIZE = 12
+const isCreatingGroup = ref(false)
+
+// ---- 群设置（仅群主）----
+const showGroupSettingsModal = ref(false)
+const settingsAvatarInputRef = ref(null)
+const settingsGroupId = ref(null)
+const settingsGroupName = ref('')
+const settingsDesc = ref('')
+const settingsAvatarFile = ref(null)
+const settingsAvatarPreview = ref('')
+const isSavingGroupInfo = ref(false)
 
 // ==================== 通用 ====================
 const globalMessage = ref('')
@@ -968,18 +1142,52 @@ function getAvatarStyle(username) {
   return {}
 }
 
-function getGroupAvatarLetter(name) {
-  return (name || '?').charAt(0).toUpperCase()
+/** 存储相对路径 → 可访问地址（群头像、用户头像统一以 /uploads/ 为前缀） */
+function resolveUploadUrl(path) {
+  if (!path) return null
+  const clean = String(path).replace(/^\/+/, '')
+  if (!clean) return null
+  return clean.startsWith('http') ? clean : '/uploads/' + clean
 }
 
-function getGroupAvatarStyle(name) {
-  const colors = [
-    '#1a73e8', '#12b5cb', '#7b5ea7', '#e8710a', '#0b9d58',
-    '#c5221f', '#a142f4', '#188038', '#1967d2', '#f9ab00',
-  ]
+/** 群头像入参兼容：既能传群对象（{name, avatar}），也能直接传群名字符串 */
+function normalizeGroup(item) {
+  if (!item) return { name: '', avatar: null }
+  if (typeof item === 'string') return { name: item, avatar: null }
+  return {
+    name: item.name || item.groupName || '',
+    avatar: item.avatar || item.groupAvatar || null
+  }
+}
+
+function hasGroupAvatar(item) {
+  return Boolean(normalizeGroup(item).avatar)
+}
+
+function getGroupAvatarLetter(item) {
+  return (normalizeGroup(item).name || '?').charAt(0).toUpperCase()
+}
+
+const GROUP_AVATAR_COLORS = [
+  '#1a73e8', '#12b5cb', '#7b5ea7', '#e8710a', '#0b9d58',
+  '#c5221f', '#a142f4', '#188038', '#1967d2', '#f9ab00',
+]
+
+/**
+ * 群头像样式：有群主上传的头像就显示图片，否则按群名稳定取一个渐变色做底（配合首字）。
+ */
+function getGroupAvatarStyle(item) {
+  const { name, avatar } = normalizeGroup(item)
+  const url = resolveUploadUrl(avatar)
+  if (url) {
+    return {
+      backgroundImage: `url(${url})`,
+      backgroundSize: 'cover',
+      backgroundPosition: 'center',
+    }
+  }
   const hash = (name || '').split('').reduce((acc, c) => acc + c.charCodeAt(0), 0)
-  const color = colors[hash % colors.length]
-  return { background: color }
+  return { background: GROUP_AVATAR_COLORS[hash % GROUP_AVATAR_COLORS.length] }
 }
 
 async function fetchAvatar(username) {
@@ -1048,22 +1256,30 @@ async function loadBlacklist() {
   }
 }
 
-async function fetchRecommendedUsers() {
+/**
+ * 推荐用户（分页）。
+ * 后端按 seed 做确定性 shuffle：同一 seed 下翻页不重复；传 newSeed=true 表示「换一批」。
+ */
+async function fetchRecommendedUsers(page = 1, newSeed = false) {
   const currentUsername = localStorage.getItem('username') || ''
+  const pageNum = Number.isInteger(page) && page >= 1 ? page : 1
+  recommendPage.value = pageNum
   isLoadingRecommend.value = true
   recommendedUsers.value = []
   try {
     const response = await api.post('/users/recommend', {
-      page: 1,
+      page: pageNum,
       currentUsername: currentUsername,
-      seed: null
+      seed: newSeed ? null : recommendSeed.value
     })
     if (!response.ok) {
       const error = await response.text().catch(() => '获取推荐用户失败')
       throw new Error(error)
     }
     const data = await response.json()
-    recommendSeed.value = data.seed || null
+    if (newSeed || recommendSeed.value == null) {
+      recommendSeed.value = data.seed || null
+    }
     const users = (data.users || []).filter(u =>
         u.username !== currentUsername
     ).map(u => ({
@@ -1073,6 +1289,8 @@ async function fetchRecommendedUsers() {
       isFriend: false
     }))
     recommendedUsers.value = users
+    // 后端不返回总数，只有「本页是否满页」可用：满页才允许继续往后翻
+    recommendHasMore.value = users.length >= RECOMMEND_SIZE
     users.forEach(u => { if (u.username) fetchAvatar(u.username) })
   } catch (error) {
     console.error('获取推荐用户失败:', error)
@@ -1138,8 +1356,10 @@ function openAddFriendModal() {
   userSearchTotal.value = 0
   recommendedUsers.value = []
   recommendSeed.value = null
+  recommendPage.value = 1
+  recommendHasMore.value = false
   showAddFriendModal.value = true
-  fetchRecommendedUsers()
+  fetchRecommendedUsers(1, true)
 }
 
 function closeAddFriendModal() {
@@ -1352,10 +1572,166 @@ async function confirmLeaveGroup() {
   }
 }
 
-function openCreateGroupModal() {
+// ==================== 图片压缩 / 群头像上传 ====================
+const VALID_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
+
+/**
+ * 头像类图片统一压到 512px 以内的 JPEG。
+ * 后端 multipart 默认上限 1MB，压完基本都在 200KB 以下，既省带宽也不会被拒。
+ */
+function compressAvatarFile(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) {
+      reject(new Error('未选择文件'))
+      return
+    }
+    if (file.type && !VALID_IMAGE_TYPES.includes(file.type.toLowerCase())) {
+      reject(new Error('仅支持 JPG / PNG / GIF / WEBP 图片'))
+      return
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      reject(new Error('图片大小不能超过20MB'))
+      return
+    }
+    const img = new Image()
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error('读取图片失败'))
+    reader.onload = (e) => {
+      img.onload = () => {
+        const maxDimension = 512
+        let width = img.width
+        let height = img.height
+        if (width > height && width > maxDimension) {
+          height = Math.round(height * maxDimension / width)
+          width = maxDimension
+        } else if (height > maxDimension) {
+          width = Math.round(width * maxDimension / height)
+          height = maxDimension
+        }
+        const canvas = document.createElement('canvas')
+        canvas.width = width
+        canvas.height = height
+        const ctx = canvas.getContext('2d')
+        ctx.drawImage(img, 0, 0, width, height)
+        canvas.toBlob((blob) => {
+          if (!blob) {
+            reject(new Error('图片处理失败'))
+            return
+          }
+          resolve(new File([blob], 'group-avatar.jpg', { type: 'image/jpeg', lastModified: Date.now() }))
+        }, 'image/jpeg', 0.85)
+      }
+      img.onerror = () => reject(new Error('图片解析失败'))
+      img.src = e.target.result
+    }
+    reader.readAsDataURL(file)
+  })
+}
+
+/** 上传群头像：POST /groups/{id}/avatar（后端限制仅群主） */
+async function uploadGroupAvatar(groupId, file) {
+  const formData = new FormData()
+  formData.append('file', file)
+  const response = await api.post('/groups/' + groupId + '/avatar', formData)
+  if (!response.ok) {
+    const err = await response.json().catch(() => null)
+    throw new Error((err && err.message) || '群头像上传失败')
+  }
+  const data = await response.json().catch(() => null)
+  return data && data.avatar
+}
+
+function releasePreview(url) {
+  if (url && url.startsWith('blob:')) {
+    URL.revokeObjectURL(url)
+  }
+}
+
+// ==================== 创建群聊 ====================
+function triggerCreateAvatar() {
+  createAvatarInputRef.value?.click()
+}
+
+function getCreateAvatarStyle() {
+  if (createGroupAvatarPreview.value) {
+    return {
+      backgroundImage: `url(${createGroupAvatarPreview.value})`,
+      backgroundSize: 'cover',
+      backgroundPosition: 'center',
+    }
+  }
+  return getGroupAvatarStyle(createGroupName.value || '群')
+}
+
+async function onCreateAvatarChange(e) {
+  const file = e.target.files && e.target.files[0]
+  e.target.value = ''
+  if (!file) return
+  try {
+    const processed = await compressAvatarFile(file)
+    releasePreview(createGroupAvatarPreview.value)
+    createGroupAvatarFile.value = processed
+    createGroupAvatarPreview.value = URL.createObjectURL(processed)
+  } catch (error) {
+    showMessage('<i class="fas fa-exclamation-circle"></i> ' + error.message, false)
+  }
+}
+
+function isInvitee(username) {
+  return createGroupMembers.value.includes(username)
+}
+
+function toggleInvitee(username) {
+  const idx = createGroupMembers.value.indexOf(username)
+  if (idx > -1) {
+    createGroupMembers.value.splice(idx, 1)
+  } else {
+    createGroupMembers.value.push(username)
+  }
+}
+
+const filteredInviteCandidates = computed(() => {
+  const term = inviteSearch.value.trim().toLowerCase()
+  return allContacts.value
+      .filter(c => c.username)
+      .filter(c => !term || c.username.toLowerCase().includes(term))
+      .slice()
+      .sort((a, b) => a.username.localeCompare(b.username))
+})
+
+const inviteTotalPages = computed(() =>
+    Math.max(1, Math.ceil(filteredInviteCandidates.value.length / INVITE_PAGE_SIZE))
+)
+
+// 搜索后结果变少时，页码要跟着收敛，否则会停在一张空页上
+const safeInvitePage = computed(() => Math.min(Math.max(invitePage.value, 1), inviteTotalPages.value))
+
+const pagedInviteCandidates = computed(() => {
+  const start = (safeInvitePage.value - 1) * INVITE_PAGE_SIZE
+  return filteredInviteCandidates.value.slice(start, start + INVITE_PAGE_SIZE)
+})
+
+watch(inviteSearch, () => { invitePage.value = 1 })
+
+function resetCreateForm() {
   createGroupName.value = ''
   createGroupDesc.value = ''
+  createGroupMembers.value = []
+  inviteSearch.value = ''
+  invitePage.value = 1
+  releasePreview(createGroupAvatarPreview.value)
+  createGroupAvatarPreview.value = ''
+  createGroupAvatarFile.value = null
+}
+
+function openCreateGroupModal() {
+  resetCreateForm()
   showCreateModal.value = true
+}
+
+function closeCreateModal() {
+  showCreateModal.value = false
+  resetCreateForm()
 }
 
 async function createGroup() {
@@ -1364,15 +1740,112 @@ async function createGroup() {
     showMessage('<i class="fas fa-exclamation-circle"></i> 请输入群聊名称', false)
     return
   }
+  isCreatingGroup.value = true
   try {
-    const response = await api.post('/groups', { name, description: createGroupDesc.value.trim() })
-    if (!response.ok) throw new Error('该群名已存在')
+    const response = await api.post('/groups', {
+      name,
+      description: createGroupDesc.value.trim(),
+      members: createGroupMembers.value
+    })
+    if (!response.ok) {
+      const err = await response.json().catch(() => null)
+      throw new Error((err && err.message) || '创建群聊失败，可能是群名已存在')
+    }
+    const data = await response.json().catch(() => null)
+    const newGroupId = data && data.group && data.group.id
+
+    // 头像在拿到群 ID 之后再传，避免新建的群没有可挂载的对象
+    if (newGroupId && createGroupAvatarFile.value) {
+      try {
+        await uploadGroupAvatar(newGroupId, createGroupAvatarFile.value)
+      } catch (e) {
+        showMessage('<i class="fas fa-exclamation-circle"></i> 群聊已创建，但头像上传失败：' + e.message, false)
+      }
+    }
+
     showMessage('<i class="fas fa-check-circle"></i> 群聊创建成功', true)
-    showCreateModal.value = false
+    closeCreateModal()
     loadManagedGroups()
     loadMyGroups()
   } catch (error) {
     showMessage('<i class="fas fa-exclamation-circle"></i> 创建群聊失败: ' + error.message, false)
+  } finally {
+    isCreatingGroup.value = false
+  }
+}
+
+// ==================== 群设置（群主） ====================
+function triggerSettingsAvatar() {
+  settingsAvatarInputRef.value?.click()
+}
+
+function getSettingsAvatarStyle() {
+  if (settingsAvatarPreview.value) {
+    return {
+      backgroundImage: `url(${settingsAvatarPreview.value})`,
+      backgroundSize: 'cover',
+      backgroundPosition: 'center',
+    }
+  }
+  const current = [...managedGroups.value, ...myGroups.value]
+      .find(g => g.id === settingsGroupId.value)
+  return getGroupAvatarStyle(current || settingsGroupName.value)
+}
+
+async function onSettingsAvatarChange(e) {
+  const file = e.target.files && e.target.files[0]
+  e.target.value = ''
+  if (!file) return
+  try {
+    const processed = await compressAvatarFile(file)
+    releasePreview(settingsAvatarPreview.value)
+    settingsAvatarFile.value = processed
+    settingsAvatarPreview.value = URL.createObjectURL(processed)
+  } catch (error) {
+    showMessage('<i class="fas fa-exclamation-circle"></i> ' + error.message, false)
+  }
+}
+
+function openGroupSettings(group) {
+  settingsGroupId.value = group.id
+  settingsGroupName.value = group.name
+  settingsDesc.value = group.description || ''
+  releasePreview(settingsAvatarPreview.value)
+  settingsAvatarPreview.value = ''
+  settingsAvatarFile.value = null
+  showGroupSettingsModal.value = true
+}
+
+function closeGroupSettings() {
+  showGroupSettingsModal.value = false
+  settingsGroupId.value = null
+  releasePreview(settingsAvatarPreview.value)
+  settingsAvatarPreview.value = ''
+  settingsAvatarFile.value = null
+}
+
+async function saveGroupSettings() {
+  if (!settingsGroupId.value) return
+  isSavingGroupInfo.value = true
+  try {
+    if (settingsAvatarFile.value) {
+      await uploadGroupAvatar(settingsGroupId.value, settingsAvatarFile.value)
+    }
+    const response = await api.post('/groups/' + settingsGroupId.value + '/info', {
+      description: settingsDesc.value.trim()
+    })
+    if (!response.ok) {
+      const err = await response.json().catch(() => null)
+      throw new Error((err && err.message) || '保存失败')
+    }
+    showMessage('<i class="fas fa-check-circle"></i> 群信息已更新', true)
+    closeGroupSettings()
+    loadManagedGroups()
+    loadMyGroups()
+  } catch (error) {
+    showMessage('<i class="fas fa-exclamation-circle"></i> 保存失败: ' + error.message, false)
+  } finally {
+    isSavingGroupInfo.value = false
   }
 }
 
@@ -1494,8 +1967,9 @@ function onModalOverlayClick(e, modal) {
   if (e.target === e.currentTarget) {
     if (modal === 'addFriend') showAddFriendModal.value = false
     if (modal === 'joinGroup') showJoinGroupModal.value = false
-    if (modal === 'create') showCreateModal.value = false
+    if (modal === 'create') closeCreateModal()
     if (modal === 'members') showMembersModal.value = false
+    if (modal === 'settings') closeGroupSettings()
   }
 }
 
@@ -1725,7 +2199,8 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  position: relative;
+  /* 注意：这里刻意不设 position: relative —— 弹窗要覆盖整个通讯录页面（含左侧导航），
+     所以让绝对定位的遮罩向上找到 .cag-layout 作为包含块，而不是只盖住右侧内容区。 */
 }
 
 .cag-main-header {
@@ -2323,14 +2798,18 @@ onMounted(() => {
 
 .cag-group-card-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 14px;
   padding-top: 14px;
   border-top: 1px solid var(--cag-border-soft);
 }
 
+/* 卡片宽度有限（最小 320px），4 个按钮必须允许换行且能收缩，否则会撑破卡片 */
 .cag-group-card-actions .cag-btn {
-  flex: 1;
+  flex: 1 1 calc(50% - 4px);
+  min-width: 0;
+  padding: 9px 8px;
 }
 
 /* 标签 */
@@ -2639,51 +3118,261 @@ onMounted(() => {
   margin-right: 3px;
 }
 
-/* 分页 */
-.cag-pagination {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding-top: 14px;
-  margin-top: 6px;
-  border-top: 1px solid var(--cag-border-soft);
+/* ==================== 全屏弹窗 ==================== */
+/* 遮罩仍挂在组件根节点上：覆盖整个通讯录页面，但不会盖住 MainLayout 的全局侧边栏 */
+.cag-modal.fullscreen {
+  padding: 0;
+  background: rgba(240, 242, 245, 0.94);
+  backdrop-filter: blur(2px);
 }
 
-.cag-pager-btn {
-  width: 30px;
-  height: 30px;
-  border: 1px solid var(--cag-border);
-  border-radius: 6px;
-  background: var(--cag-panel);
-  color: var(--cag-text-2);
-  cursor: pointer;
-  font-size: 11px;
+.cag-modal-content.fullscreen {
+  max-width: none;
+  width: 100%;
+  height: 100%;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.cag-modal-content.fullscreen .cag-modal-header {
+  padding: 16px 28px;
+}
+
+.cag-modal-content.fullscreen .cag-modal-body {
+  padding: 20px 28px 28px;
+  background: var(--cag-bg);
+}
+
+.cag-modal-content.fullscreen .cag-modal-footer {
+  padding: 14px 28px;
+}
+
+.cag-modal-content.fullscreen .cag-search-bar {
+  width: 90%;
+  max-width: none;
+  margin: 0 auto 16px;
+}
+
+/* 全屏弹窗里的表单：输入框统一占 90% 并居中 */
+.cag-modal-content.fullscreen .cag-create-card .cag-form-group {
+  width: 90%;
+  margin: 0 auto 16px;
+}
+
+/* ==================== 卡片网格（用户 / 好友） ==================== */
+.cag-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.cag-card-grid.sm {
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+}
+
+.cag-entity-card {
   display: flex;
-  align-items: center;
-  justify-content: center;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: var(--cag-panel);
+  border: 1px solid var(--cag-border);
+  border-radius: var(--cag-radius);
   transition: var(--cag-transition);
 }
 
-.cag-pager-btn:hover:not(:disabled) {
+.cag-entity-card:hover {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  border-color: #dadce0;
+}
+
+.cag-entity-card.selectable {
+  cursor: pointer;
+}
+
+.cag-entity-card.selected {
   border-color: var(--cag-accent);
-  color: var(--cag-accent);
-  background: var(--cag-accent-soft);
+  background: #f8faff;
+  box-shadow: 0 0 0 2px var(--cag-accent-soft);
 }
 
-.cag-pager-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
+.cag-entity-card-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  cursor: pointer;
 }
 
-.cag-pager-info {
-  font-size: 13px;
+.cag-entity-card-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.cag-entity-card-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--cag-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cag-entity-card-desc {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--cag-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cag-entity-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 6px;
+  font-size: 12px;
   color: var(--cag-text-2);
-  min-width: 56px;
-  text-align: center;
 }
 
-/* 表单 */
+.cag-entity-card-meta i {
+  color: var(--cag-text-3);
+  margin-right: 3px;
+}
+
+.cag-entity-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-top: 10px;
+  border-top: 1px solid var(--cag-border-soft);
+}
+
+.cag-entity-card-actions .cag-btn {
+  width: 100%;
+}
+
+.cag-pick-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--cag-text-2);
+}
+
+.cag-entity-card.selected .cag-pick-flag {
+  color: var(--cag-accent);
+}
+
+.cag-tag.level {
+  background: var(--cag-accent-soft);
+  color: var(--cag-accent);
+}
+
+.cag-avatar.xl {
+  width: 52px;
+  height: 52px;
+  font-size: 19px;
+}
+
+/* ==================== 创建群聊 / 群设置 ==================== */
+/* 单列铺满，保证里面的表单能按 90% 居中排布 */
+.cag-create-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+.cag-create-card {
+  padding: 16px;
+  background: var(--cag-panel);
+  border: 1px solid var(--cag-border);
+  border-radius: var(--cag-radius);
+}
+
+.cag-create-card.span-all {
+  grid-column: 1 / -1;
+}
+
+.cag-create-card-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--cag-text);
+}
+
+.cag-avatar-uploader {
+  position: relative;
+  width: 108px;
+  margin: 0 auto;
+  cursor: pointer;
+}
+
+.cag-avatar-uploader .cag-avatar {
+  width: 108px;
+  height: 108px;
+  border-radius: 16px;
+  font-size: 34px;
+}
+
+.cag-avatar-uploader-mask {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--cag-accent);
+  color: #fff;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--cag-panel);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+  transition: var(--cag-transition);
+}
+
+.cag-avatar-uploader:hover .cag-avatar-uploader-mask {
+  background: var(--cag-accent-hover);
+}
+
+.cag-hidden-file {
+  display: none;
+}
+
+.cag-form-hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--cag-text-3);
+}
+
+.cag-inline-input {
+  min-width: 160px;
+  padding: 6px 12px;
+  border: 1px solid var(--cag-border);
+  border-radius: 14px;
+  background: var(--cag-panel);
+  font-size: 12px;
+  font-family: inherit;
+  color: var(--cag-text);
+  outline: none;
+  transition: var(--cag-transition);
+}
+
+.cag-inline-input:focus {
+  border-color: var(--cag-accent);
+  box-shadow: 0 0 0 3px var(--cag-accent-soft);
+}
+
+/* ==================== 滚动条 ==================== */
 .cag-form-group {
   margin-bottom: 16px;
 }

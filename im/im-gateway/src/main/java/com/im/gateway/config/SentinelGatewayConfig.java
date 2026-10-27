@@ -49,9 +49,13 @@ public class SentinelGatewayConfig {
     }
 
     @Bean
-    @Order(-1)
     public GlobalFilter sentinelGatewayFilter() {
-        return new SentinelGatewayFilter();
+        // 顺序要求：IP黑名单(-200) → AuthGlobalFilter(-100) → Sentinel(-1)。
+        // SentinelGatewayFilter 默认构造的 order 是 Integer.MIN_VALUE，会早于鉴权过滤器执行，
+        // 此时 X-Username 尚未注入，按用户维度的 paramItem 规则会因参数为空而被跳过。
+        // 注意：该 Filter 实现了 Ordered，Spring 排序时以 getOrder() 为准，
+        //       在此方法上加 @Order 无效，必须通过构造参数指定 order。
+        return new SentinelGatewayFilter(-1);
     }
 
     // SCA 不会为网关流控(gw-flow)规则类型自动注册 JSON 转换器，这里补齐对应 Bean

@@ -29,8 +29,8 @@
           :class="{ active: currentGroupId === group.groupId }"
           @click="selectGroup(group)"
         >
-          <div class="gc-group-avatar">
-            {{ getAvatarLetter(group.groupName) }}
+          <div class="gc-group-avatar" :style="groupAvatarStyle(group)">
+            <template v-if="!group.avatar">{{ groupAvatarLetter(group.groupName) }}</template>
           </div>
           <div class="gc-group-body">
             <div class="gc-group-row">
@@ -94,8 +94,8 @@
       <div v-else class="gc-chat-window">
         <div class="gc-chat-header">
           <div class="gc-chat-header-left">
-            <div class="gc-group-avatar gc-avatar-sm">
-              {{ getAvatarLetter(currentGroup) }}
+            <div class="gc-group-avatar gc-avatar-sm" :style="groupAvatarStyle(currentGroupInfo || { groupName: currentGroup })">
+              <template v-if="!currentGroupInfo?.avatar">{{ groupAvatarLetter(currentGroup) }}</template>
             </div>
             <div class="gc-chat-header-info">
               <div class="gc-chat-header-name">{{ currentGroup }}</div>
@@ -252,6 +252,7 @@ const API_BASE_URL = window.location.origin.replace(/^http:/, 'https:')
 const groups = ref([])
 const searchKeyword = ref('')
 const currentGroup = ref(null)
+const currentGroupInfo = ref(null)
 const currentGroupId = ref(null)
 const currentUserId = ref(null)
 const currentGroupMemberCount = ref(0)
@@ -442,6 +443,14 @@ function sanitize(str) {
   return window.DOMPurify.sanitize(String(str))
 }
 
+/** 群头像地址：存储相对路径 → /uploads/ 前缀；已是绝对地址的统一升 https */
+function sanitizeAvatarUrl(path) {
+  if (!path || typeof path !== 'string') return ''
+  const clean = sanitize(path).replace(/^\/+/, '')
+  if (!clean) return ''
+  return clean.startsWith('http') ? clean.replace(/^http:/, 'https:') : `${API_BASE_URL}/uploads/${clean}`
+}
+
 function joinGroup(groupId) {
   if (socket && socket.readyState === WebSocket.OPEN) {
     sendSocketMessage({ type: 'join', groupId: groupId })
@@ -532,6 +541,32 @@ async function fetchUserAvatar(username) {
 
 function getAvatarLetter(username) {
   return username ? username.charAt(0).toUpperCase() : ''
+}
+
+/**
+ * 群头像显示：优先用群主上传的头像（/uploads/ 前缀），
+ * 没有头像时按群名稳定取一个渐变色做底 + 群名首字。
+ */
+const GROUP_AVATAR_COLORS = [
+  '#1a73e8', '#12b5cb', '#7b5ea7', '#e8710a', '#0b9d58',
+  '#c5221f', '#a142f4', '#188038', '#1967d2', '#f9ab00'
+]
+
+function groupAvatarLetter(groupName) {
+  return (groupName || '?').charAt(0).toUpperCase()
+}
+
+function groupAvatarStyle(group) {
+  if (group && group.avatar) {
+    return {
+      backgroundImage: `url(${group.avatar})`,
+      backgroundSize: 'cover',
+      backgroundPosition: 'center'
+    }
+  }
+  const name = (group && group.groupName) || ''
+  const hash = name.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0)
+  return { background: GROUP_AVATAR_COLORS[hash % GROUP_AVATAR_COLORS.length] }
 }
 
 const filteredGroups = computed(() => {
@@ -931,6 +966,8 @@ async function loadGroups() {
       groupId: g.groupId,
       groupName: sanitize(g.groupName),
       memberCount: g.totalMembers || 0,
+      // 群头像：后端返回的是对象存储相对路径，对外统一 /uploads/ 前缀
+      avatar: sanitizeAvatarUrl(g.avatar),
       description: sanitize(g.description || '')
     }))
   } catch (error) {
@@ -941,6 +978,7 @@ async function loadGroups() {
 
 async function selectGroup(group) {
   currentGroup.value = group.groupName
+  currentGroupInfo.value = group
   currentGroupId.value = group.groupId
   currentGroupMemberCount.value = group.memberCount || 0
   unreadBadges[group.groupId] = 0
