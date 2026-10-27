@@ -15,7 +15,24 @@
           <label>直播描述</label>
           <textarea v-model="streamDescInput" placeholder="输入直播描述"></textarea>
         </div>
-        <div class="bitrate-settings">
+        <!-- TRTC 模式：只选分辨率与帧率，码率由系统按画质推导，不向用户暴露 -->
+        <div class="bitrate-settings" v-if="rtcMode === 'trtc'">
+          <label>画质设置</label>
+          <div class="bitrate-control-row">
+            <select v-model="preResolution" class="rtc-select">
+              <option v-for="r in RESOLUTION_OPTIONS" :key="r.value" :value="r.value">{{ r.label }}</option>
+            </select>
+            <select v-model.number="preFrameRate" class="rtc-select">
+              <option v-for="f in FRAME_RATE_OPTIONS" :key="f" :value="f">{{ f }} fps</option>
+            </select>
+          </div>
+          <div class="bitrate-tip">
+            <i class="fas fa-info-circle"></i>
+            <span>分辨率与帧率在开播前设定，开播后不再调整；推流码率由系统按画质自动匹配。</span>
+          </div>
+        </div>
+        <!-- native 模式：沿用原有的码率滑杆 -->
+        <div class="bitrate-settings" v-else>
           <label>推流码率</label>
           <div class="bitrate-control-row">
             <input type="range" class="bitrate-slider" v-model.number="preBitrate" min="500" max="10000" step="100">
@@ -140,6 +157,8 @@ import { startHeartbeat as startHttpHeartbeat, stopHeartbeat as stopHttpHeartbea
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken as _getAccessToken, ensureAccessToken } from '@/js/common/token-manager.js'
 import { createSfuRequester, createMediasoupDevice, createSendTransport, produceTrack, closeProducer } from '@/composables/useSfuSession.js'
+import { RtcMode, RtcScene } from '@/rtc/contract.js'
+import { loadRtcConfig } from '@/rtc/config.js'
 
 const props = defineProps({
   roomId: String
@@ -249,6 +268,60 @@ async function fetchAvatar(username) {
 let socket = null
 let connectionState = 0
 let localStream = null
+// 采集侧资源必须提到组件级：原先它们是 startStream() 的局部变量，
+// endStream() 根本拿不到，导致停止直播后屏幕采集、麦克风、AudioContext 残留。
+let captureStream = null      // 屏幕采集流（Electron 下同时承载系统声轨）
+let micCaptureStream = null   // 麦克风原始流
+let mixAudioContext = null    // 混音用的 AudioContext
+
+// ---- TRTC 推流（rtcMode === 'trtc' 时接管媒体面）----
+// 房间、聊天、心跳仍走原有 WSS；这里只换"把画面推出去"这一层。
+const rtcMode = ref(RtcMode.NATIVE)
+let hostRtc = null
+let hostRtcLoading = null
+let hostRtcModule = null
+
+/**
+ * 开播前可选的分辨率与帧率。
+ * TRTC 模式下不再暴露码率调节：码率由 liveHostRtc 按内部表推导。
+ */
+const RESOLUTION_OPTIONS = [
+  { value: '1280x720', label: '720P', width: 1280, height: 720 },
+  { value: '1600x900', label: '900P', width: 1600, height: 900 },
+  { value: '1920x1080', label: '1080P', width: 1920, height: 1080 }
+]
+const FRAME_RATE_OPTIONS = [30, 60]
+const preResolution = ref('1920x1080')
+const preFrameRate = ref(30)
+
+/** 解析当前 RTC 模式（失败时沿用上一次的值，避免网络抖动把 trtc 误判成 native） */
+async function resolveRtcMode() {
+  try {
+    const cfg = await loadRtcConfig({ scene: RtcScene.LIVE })
+    rtcMode.value = cfg.mode === RtcMode.TRTC ? RtcMode.TRTC : RtcMode.NATIVE
+  } catch (e) {
+    console.warn('[live] 解析 RTC 模式失败，沿用当前模式：' + rtcMode.value, e)
+  }
+  return rtcMode.value
+}
+
+/** 懒加载 TRTC 推流模块（TRTC SDK 因此不进首屏包） */
+function ensureHostRtc() {
+  if (hostRtc) return Promise.resolve(hostRtc)
+  if (!hostRtcLoading) {
+    hostRtcLoading = import('@/rtc-trtc/liveHostRtc.js')
+      .then((mod) => {
+        hostRtcModule = mod
+        hostRtc = mod.createLiveHostRtc()
+        return hostRtc
+      })
+      .catch((e) => {
+        hostRtcLoading = null
+        throw e
+      })
+  }
+  return hostRtcLoading
+}
 let streamStartTime = null
 let timerInterval = null
 let reconnectAttempts = 0
@@ -340,6 +413,15 @@ async function checkMicrophone() {
 
 async function startStream() {
   try {
+    // 先把模式和采集参数定下来：
+    // TRTC 模式按用户选择锁定宽高与帧率；native 模式保持原有的自动范围（1600~1920 / 30~60）
+    await resolveRtcMode()
+    const isTrtc = rtcMode.value === RtcMode.TRTC
+    const pickedResolution = RESOLUTION_OPTIONS.find(r => r.value === preResolution.value) || RESOLUTION_OPTIONS[2]
+    const targetWidth = isTrtc ? pickedResolution.width : 1920
+    const targetHeight = isTrtc ? pickedResolution.height : 1080
+    const targetFps = isTrtc ? preFrameRate.value : 60
+
     const title = streamTitleInput.value || `${currentUsername.value}的直播`
     const description = streamDescInput.value || '欢迎来到我的直播间'
 
@@ -370,12 +452,12 @@ async function startStream() {
           mandatory: {
             chromeMediaSource: 'desktop',
             chromeMediaSourceId: sources[0].id,
-            minWidth: 1600,
-            maxWidth: 1920,
-            minHeight: 900,
-            maxHeight: 1080,
-            minFrameRate: 30,
-            maxFrameRate: 60
+            minWidth: isTrtc ? pickedResolution.width : 1600,
+            maxWidth: targetWidth,
+            minHeight: isTrtc ? pickedResolution.height : 900,
+            maxHeight: targetHeight,
+            minFrameRate: isTrtc ? preFrameRate.value : 30,
+            maxFrameRate: targetFps
           }
         }
       }
@@ -384,9 +466,9 @@ async function startStream() {
     } else {
       const displayMediaOptions = {
         video: {
-          width: { ideal: 1920 },
-          height: { ideal: 1080 },
-          frameRate: { ideal: 60 },
+          width: { ideal: targetWidth },
+          height: { ideal: targetHeight },
+          frameRate: { ideal: targetFps },
           displaySurface: 'monitor'
         },
         audio: {
@@ -398,11 +480,15 @@ async function startStream() {
       }
       videoStream = await navigator.mediaDevices.getDisplayMedia(displayMediaOptions)
       systemAudioStream = videoStream
-      videoStream.getVideoTracks()[0].addEventListener('ended', () => {
-        showError('屏幕共享已停止')
-        endStream()
-      })
     }
+
+    // 屏幕采集流提升到组件级，并统一挂"共享被外部停止"的监听
+    // （浏览器点"停止共享"、Electron 被共享窗口关闭，都会触发 ended）
+    captureStream = videoStream
+    videoStream.getVideoTracks()[0]?.addEventListener('ended', () => {
+      showError('屏幕共享已停止')
+      endStream()
+    })
 
     microphoneAudioStream = await navigator.mediaDevices.getUserMedia({
       audio: {
@@ -411,8 +497,10 @@ async function startStream() {
         autoGainControl: true
       }
     })
+    micCaptureStream = microphoneAudioStream
 
     const audioContext = new AudioContext()
+    mixAudioContext = audioContext
     const destination = audioContext.createMediaStreamDestination()
     // Chrome 自动播放策略会使 AudioContext 处于 suspended，不恢复则混音轨无数据（推流音频 0 字节）
     audioContext.resume().catch(() => {})
@@ -432,9 +520,15 @@ async function startStream() {
 
     const videoTrack = localStream.getVideoTracks()[0]
     await videoTrack.applyConstraints({
-      width: { ideal: 1920, min: 1600, max: 1920 },
-      height: { ideal: 1080, min: 900, max: 1080 },
-      frameRate: { ideal: 60, min: 30, max: 60 },
+      width: isTrtc
+        ? { ideal: targetWidth, min: targetWidth, max: targetWidth }
+        : { ideal: 1920, min: 1600, max: 1920 },
+      height: isTrtc
+        ? { ideal: targetHeight, min: targetHeight, max: targetHeight }
+        : { ideal: 1080, min: 900, max: 1080 },
+      frameRate: isTrtc
+        ? { ideal: preFrameRate.value, min: preFrameRate.value, max: preFrameRate.value }
+        : { ideal: 60, min: 30, max: 60 },
       resizeMode: 'crop-and-scale'
     })
 
@@ -454,6 +548,11 @@ async function startStream() {
       localVideoRef.value.srcObject = localStream
     }
   } catch (error) {
+    // 采集到一半失败（例如麦克风被拒）时，已经拿到的屏幕采集必须立刻释放，
+    // 否则会留下一个"共享中"的采集会话，用户只能刷新页面才能关掉
+    releaseLocalMedia()
+    closeSfuResources()
+    isStreaming.value = false
     showError(getUserFriendlyError(error))
   }
 }
@@ -665,8 +764,66 @@ function handleRoomCreated(message) {
   roomTitle.value = message.title || streamTitle.value
   streamTitle.value = message.title || streamTitle.value
   streamDesc.value = message.description || streamDesc.value
-  // 建房成功后初始化单路推流（producer）
-  initSfuPublishing()
+  // 建房成功后按当前模式初始化推流：trtc 走 SDK，native 走 mediasoup producer
+  if (rtcMode.value === RtcMode.TRTC) {
+    initTrtcPublishing()
+  } else {
+    initSfuPublishing()
+  }
+}
+
+// ==================== TRTC 推流 ====================
+
+/** 断线恢复：TRTC 连接彻底断开后，重新进房（重新进房会拿到新签发的 userSig） */
+const TRTC_MAX_RECOVER_ATTEMPTS = 3
+let trtcRecoverTimer = null
+let trtcRecoverAttempts = 0
+
+function scheduleTrtcRecover(reason) {
+  if (!isStreaming.value) return
+  if (trtcRecoverAttempts >= TRTC_MAX_RECOVER_ATTEMPTS) {
+    showError('推流已断开，请重新开播')
+    return
+  }
+  trtcRecoverAttempts++
+  clearTimeout(trtcRecoverTimer)
+  const delay = 3000 * trtcRecoverAttempts
+  console.warn(`[live] TRTC ${reason}，${delay}ms 后第 ${trtcRecoverAttempts} 次尝试恢复推流`)
+  trtcRecoverTimer = setTimeout(() => {
+    trtcRecoverTimer = null
+    if (!isStreaming.value) return
+    initTrtcPublishing()
+  }, delay)
+}
+
+async function initTrtcPublishing() {
+  if (!localStream) return
+  const videoTrack = localStream.getVideoTracks()[0]
+  const audioTrack = localStream.getAudioTracks()[0]
+  const picked = RESOLUTION_OPTIONS.find(r => r.value === preResolution.value) || RESOLUTION_OPTIONS[2]
+
+  try {
+    const rtc = await ensureHostRtc()
+    await rtc.start({
+      roomKey: props.roomId,
+      videoTrack,
+      audioTrack,
+      resolution: { width: picked.width, height: picked.height, frameRate: preFrameRate.value },
+      onStateChange: (state) => {
+        console.log('[trtc] 推流连接状态', state)
+        if (state === 'CONNECTED') trtcRecoverAttempts = 0
+      },
+      onDisconnected: () => scheduleTrtcRecover('连接已断开'),
+      onError: (err) => showError('推流异常：' + (err?.message || '未知错误'))
+    })
+    // TRTC 内部按码率表推导，这里只把结果回显到统计面板，不提供调整入口
+    const profile = hostRtcModule?.resolveLiveProfile(picked.width, picked.height, preFrameRate.value)
+    if (profile) updateBitrateDisplay(profile.main.bitrate * 1024)
+  } catch (e) {
+    console.error('[live] TRTC 推流初始化失败', e)
+    showError('开播失败：' + (e?.message || '未知错误'))
+    isStreaming.value = false
+  }
 }
 
 // ==================== SFU 推流（mediasoup producer）====================
@@ -903,26 +1060,119 @@ function manualClose() {
   reconnectTimer = null
 }
 
+function stopStreamQuietly(stream) {
+  if (!stream) return
+  stream.getTracks().forEach((track) => {
+    try {
+      track.stop()
+    } catch (e) {
+      /* 已经停止，忽略 */
+    }
+  })
+}
+
+/**
+ * 释放所有本地采集资源（幂等）
+ *
+ * 顺序有讲究：先停 localStream（推给 SFU 的合成流），再停原始采集流，
+ * 最后关 AudioContext —— 反过来的话 WebAudio 图还在跑，可能继续从已停止的源拉数据。
+ */
+function releaseLocalMedia() {
+  stopStreamQuietly(localStream)
+  localStream = null
+
+  stopStreamQuietly(captureStream)
+  captureStream = null
+
+  stopStreamQuietly(micCaptureStream)
+  micCaptureStream = null
+
+  if (mixAudioContext) {
+    try {
+      mixAudioContext.close()
+    } catch (e) {
+      /* ignore */
+    }
+    mixAudioContext = null
+  }
+
+  // 清掉预览，避免停止后画面定格在最后一帧，看起来像还在直播
+  if (localVideoRef.value) {
+    localVideoRef.value.srcObject = null
+  }
+}
+
+/**
+ * 强制切断信令连接
+ *
+ * 先把回调摘掉再 close：否则 onclose 里的 handleReconnect 会排一个重连定时器，
+ * 出现"已下播但 WSS 还在后台反复重连"的情况。
+ */
+function closeSocketForcefully(reason = 'stream ended') {
+  if (!socket) return
+  const closing = socket
+  socket = null
+
+  closing.onopen = null
+  closing.onmessage = null
+  closing.onerror = null
+  closing.onclose = null
+
+  try {
+    closing.close(1000, reason)
+  } catch (e) {
+    try {
+      closing.close()
+    } catch (e2) {
+      /* ignore */
+    }
+  }
+  connectionState = 0
+}
+
 function endStream() {
+  // 幂等防护：浏览器"停止共享"事件与用户点"结束直播"可能先后到达
+  if (!isStreaming.value && !socket && !localStream && !captureStream) return
+
   showEndConfirm.value = false
+
+  // 1. 先发下播通知 —— WSS 关闭后就再也发不出去了，必须放在最前面
   if (socket && socket.readyState === WebSocket.OPEN) {
-    const duration = Math.floor((Date.now() - performanceStats.startTime) / 1000)
-    socket.send(JSON.stringify({ type: 'end_stream', roomId: props.roomId, duration: duration, stats: getPerformanceStats() }))
+    try {
+      const duration = Math.floor((Date.now() - performanceStats.startTime) / 1000)
+      socket.send(JSON.stringify({
+        type: 'end_stream',
+        roomId: props.roomId,
+        duration: duration,
+        stats: getPerformanceStats()
+      }))
+    } catch (e) {
+      console.warn('[live] 下播通知发送失败', e)
+    }
   }
+
+  // 2. 立刻标记主动关闭，阻断任何排队中的重连
+  manualClose()
+
+  // 3. 先关媒体链路（closeProducer 还要借 socket 发信令），再停采集
   closeSfuResources()
-  if (localStream) {
-    localStream.getTracks().forEach(track => track.stop())
-    localStream = null
+  if (hostRtc) {
+    hostRtc.stop().catch((e) => console.warn('[live] 退出 TRTC 房间失败', e))
   }
+  releaseLocalMedia()
+
+  // 4. 停所有定时器
   clearInterval(timerInterval)
+  timerInterval = null
+  clearTimeout(trtcRecoverTimer)
+  trtcRecoverTimer = null
+  trtcRecoverAttempts = 0
   stopHeartbeat()
   stopBandwidthMonitoring()
-  connectionState = 0
-  manualClose()
-  if (socket) {
-    socket.close()
-    socket = null
-  }
+
+  // 5. 强制切断 WSS
+  closeSocketForcefully('stream ended')
+
   isStreaming.value = false
   emit('back')
 }
@@ -969,6 +1219,8 @@ onMounted(async () => {
   startHttpHeartbeat()
   currentUsername.value = getCurrentUsername()
   checkMicrophone()
+  // 先解析模式，让开播设置面板按当前模式渲染（trtc 显示分辨率/帧率，native 显示码率）
+  await resolveRtcMode()
 
   beforeUnloadHandler = (e) => {
     if (isStreaming.value) {
@@ -988,14 +1240,16 @@ onUnmounted(() => {
   }
   manualClose()
   closeSfuResources()
-  if (socket) socket.close()
+  // 组件销毁是最后一道兜底：用户点返回、路由跳走时不会走 endStream
+  if (hostRtc) {
+    hostRtc.stop().catch((e) => console.warn('[live] 卸载时退出 TRTC 失败', e))
+  }
+  releaseLocalMedia()
+  closeSocketForcefully('component unmounted')
   clearInterval(timerInterval)
   clearInterval(heartbeatInterval)
   clearTimeout(heartbeatTimeout)
   stopBandwidthMonitoring()
-  if (localStream) {
-    localStream.getTracks().forEach(track => track.stop())
-  }
 })
 </script>
 
@@ -1197,6 +1451,25 @@ onUnmounted(() => {
   align-items: center;
   gap: 12px;
   margin-bottom: 12px;
+}
+
+/* TRTC 模式下的分辨率 / 帧率选择器 */
+.rtc-select {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 0.9rem;
+  color: #1a1a1a;
+  outline: none;
+  cursor: pointer;
+  transition: border-color 0.2s;
+}
+
+.rtc-select:focus {
+  border-color: #4a90d9;
 }
 
 .bitrate-slider {

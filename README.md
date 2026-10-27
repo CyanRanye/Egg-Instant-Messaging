@@ -56,9 +56,9 @@
 
 | 功能 | 说明 |
 | --- | --- |
-| 语音通话 | WebRTC P2P 直连;信令经 WebSocket 转发。信令连接为**账号级常驻**(登录后即建立,任意页面都能收到来电),通话期间前端全屏锁定;一对一通话**先拨先占**,后拨一律 `user_busy`,不会出现多人同时振铃 |
-| 语音聊天室 | 多人语音房间 |
-| 视频直播 | 主播推流 / 观众观看(SFU 架构,主播 simulcast 三层推流,观众可选 自动/1080P/720P/480P 清晰度挡位) |
+| 语音通话 | 信令经 WebSocket 转发,信令连接为**账号级常驻**(登录后即建立,任意页面都能收到来电),通话期间前端全屏锁定;一对一通话**先拨先占**,后拨一律 `user_busy`,不会出现多人同时振铃。媒体面有两种形态:内网 WebRTC P2P 直连,或经腾讯云 TRTC 中转,由 `im.rtc.mode` 决定 |
+| 语音聊天室 | 多人语音房间;媒体面同样有内网与腾讯云 TRTC 两种形态 |
+| 视频直播 | 主播推流 / 观众观看。内网为 SFU 架构(主播 simulcast 三层推流,观众可选 自动/1080P/720P/480P 清晰度挡位);TRTC 形态下主播推一路主流 + 小流,观众可选 自动/高清/流畅 |
 | 位置共享 | 实时位置共享(接入百度地图) |
 | 远程控制 | 远程控屏信令转发 |
 | 屏幕录制 | 浏览器 / Electron 端屏幕 + 系统音频录制 |
@@ -77,7 +77,7 @@
 | 用户体系 | 用户名 / 邮箱验证码注册登录、个人资料、等级头衔 |
 | 举报 / 反馈 | 用户举报审核、用户反馈采纳 |
 | 管理后台 | 用户管理、封禁、公告发布、举报审核、反馈处理、数据看板(Chart.js) |
-| 公告系统 | 版本化更新公告(FEATURE / BUGFIX / IMPROVEMENT) |
+| 公告系统 | 版本化变更公告(FEATURE / BUGFIX / IMPROVEMENT) |
 | IP黑名单 | 动态封禁客户端IP |
 | 服务监控 | 服务器 CPU / 内存 / 磁盘 / JVM 堆 + 各 WebSocket 通道实时连接数 |
 
@@ -109,7 +109,7 @@
 | 框架 | Vue 3.5、Vue Router 4、Pinia |
 | 构建 | Vite 8(HTTPS 开发环境) |
 | 通信 | Fetch(统一加密请求客户端)、原生 WebSocket / STOMP |
-| 实时能力 | WebRTC、屏幕捕获、系统音频捕获 |
+| 实时能力 | WebRTC、屏幕捕获、系统音频捕获、腾讯云 TRTC Web SDK(`trtc-sdk-v5`,按需加载) |
 | 可视化 | Chart.js |
 | 安全 | 前端 AES 生成 + RSA 加密负载、Token 主动预刷新、反调试、敏感词过滤 |
 
@@ -348,7 +348,7 @@ sequenceDiagram
 - **多连接投递**:同一用户允许多条私聊 WS 连接(页面 + 弹窗 / 多标签页),投递时发给该用户所有在线 session;最后一条连接关闭才摘除节点路由。
 - **撤回补偿**:撤回先按 `id + senderId` 删除;消息还在 MQ 未落库时写入 pending recall,消费者插入后立即删除并跳过投递;撤回事件的 `messageId` 必须字符串化,避免 Snowflake 在 JS 中丢精度。
 - **时间字段**:`sent_time` 以 `yyyy-MM-dd HH:mm:ss` 字符串绑定,避免 JDBC `serverTimezone=UTC` 与 JPA 读取之间的 8 小时偏移;群聊走 JPA save 无此问题。
-- **一键已读**:`POST /api/v1/private-messages/mark-all-read` 批量更新全部未读,并清空 Redis 总未读/会话未读缓存。
+- **一键已读**:`POST /api/v1/private-messages/mark-all-read` 批量置为已读,并清空 Redis 总未读/会话未读缓存。
 - **已知边界**:私聊主要瓶颈在 MySQL 批量落库 / consumer,不是 WebSocket 发送;具体容量数据见压测报告。
 
 ### 5.4 群聊消息链路(异步持久化 + 广播扩散)
@@ -438,6 +438,48 @@ flowchart TB
 - **媒体中继**:主播经 `Producer` 推流到房间 Router,每个观众各自建立 `Consumer` 拉流并独立选层,SFU 只做转发不做混流,支持低延迟多人互动。
 - **生命周期**:房间元数据以 Redis 为权威(主播心跳续期,断线 5s 后可重连);主播结束直播调用 `close_room` 销毁该房间全部媒体链路并删除 Redis 元数据,观众离开调用 `leave_room` 清理其 `transport / producer / consumer`。
 
+**TRTC 形态**
+
+`im.rtc.mode = trtc` 时媒体面由腾讯云 TRTC 承担,`sfu-server` 不参与该链路(服务启动时即不建立内部通道连接);房间管理、聊天、心跳仍由 `LiveStreamHandler` 经 WebSocket 处理,前端在开播/进房前向 `/api/rtc/config` 取一次进房参数。
+
+```mermaid
+flowchart TB
+    subgraph C["客户端层"]
+        H["主播(浏览器 / Electron)"]
+        V["观众 1..N(浏览器 / Electron)"]
+    end
+
+    subgraph SIG["信令面(WebSocket)"]
+        GW["im-gateway :8443<br/>?token= 本地验签 · X-Username 注入"]
+        LSH["im-business :8080<br/>LiveStreamHandler<br/>房间管理 · 聊天 · 心跳续期"]
+        RC["RtcController<br/>/api/rtc/config<br/>按 userId 签发 userSig"]
+    end
+
+    subgraph CLOUD["腾讯云 TRTC"]
+        ROOM["TRTC 房间<br/>roomId 由业务房间号映射而来"]
+    end
+
+    RDS[("Redis<br/>live:room:* 房间元数据<br/>rtc:room:id:* 房间号映射")]
+
+    H -->|"create_room / chat_message"| GW
+    V -->|"join_room / chat_message"| GW
+    GW --> LSH
+    H -->|"scene=live / role=anchor"| RC
+    V -->|"scene=live / role=audience"| RC
+    RC <-->|"签发 userSig · 分配数字房间号"| RDS
+    H ==>|"① enterRoom(主播)<br/>屏幕画面 + 混音音频"| ROOM
+    ROOM ==>|"② 大流 / 小流下行"| V
+    LSH <-->|"房间元数据读写 · 心跳续期 · 房间列表"| RDS
+```
+
+TRTC 形态要点:
+
+- **进房参数由后端签发**:`secret-key` 只存在于 Nacos 服务端,前端只拿到与 `userId` 绑定、带有效期的 `userSig`;业务房间号经 Redis 映射为数字房间号(`rtc:room:id:*`),同名房间每次进入同一房间,三类场景号段互不重叠。
+- **采集链路不变**:Electron 端仍走 `desktopCapturer` + `chromeMediaSource` 取屏幕与系统声,浏览器端走 `getDisplayMedia`;麦克风与系统声在 WebAudio 中混成一条轨后整体推给 SDK,观众听到的是同一路混音结果。
+- **画质由开播前选择决定**:主播端提供 `720P / 900P / 1080P` 与 `30 / 60fps` 两组选项,码率按内置表推导(1080p30 约 3000kbps、1080p60 约 4500kbps),开播后不提供码率调节入口,由 SDK 自行做带宽自适应。
+- **观众挡位**:TRTC 房间内只有大流与小流两档,观众端菜单为 `自动 / 高清 / 流畅`,`720P` 一项置灰(内网 SFU 形态下该档可用)。
+- **断线恢复**:连接彻底断开时复位在房状态,并按 3s / 6s / 9s 退避重新进房;每次进房都会重新签发 `userSig`,因此长时间直播遇到网络切换后能自行恢复。
+
 ### 5.7 语音通话链路
 
 语音通话采用 **P2P 架构**:WebSocket 仅负责 SDP / ICE 信令转发,一旦协商完成,媒体流在通话双方之间点对点直连,**服务器不中转任何音视频数据**。
@@ -487,6 +529,49 @@ sequenceDiagram
 - **媒体直连**:协商完成后双方建立 UDP 点对点媒体流(DTLS/SRTP 加密),不占用服务器带宽。
 - **兜底**:被叫离线 / 忙线 / 40 秒未接听分别返回 `user_offline` / `user_busy` / `no_response`;任一方连接断开时服务端自动向对端推送 `end_call` 并清理状态。
 
+**TRTC 形态**
+
+`im.rtc.mode = trtc` 时呼叫信令仍走原有 `/wss/voice-chat`,媒体改由 TRTC 承载:双方以主播角色进入同一个 TRTC 房间(房间标识取本次通话的 `callId`),音频经云端中转。被叫回的 `answer` 不再携带 SDP,只作为"媒体已就绪"的标记,后端据此把通话置为 `ESTABLISHED`。
+
+```mermaid
+sequenceDiagram
+    participant A as 主叫 A
+    participant S as im-business<br/>VoiceChatHandler
+    participant R as Redis<br/>im:voice:*
+    participant B as 被叫 B
+    participant T as 腾讯云 TRTC 房间
+
+    Note over A,B: 信令仍为 /wss/voice-chat(账号级常驻)<br/>媒体改由 TRTC 中转
+    A->>S: call_request { callId, target, offer: { media: "trtc" } }
+    S->>R: Lua 原子占位(双向索引 · TTL 5min)
+    alt 被叫已被占用
+        S-->>A: user_busy { reason: calling / ringing / busy }
+    else 占位成功
+        S->>B: call_request { callId, from, offer }
+        S-->>A: call_ringing
+        B->>T: enterRoom(主播) + startLocalAudio
+        B->>S: call_response { callId, accepted: true, answer: { media: "trtc" } }
+        S->>R: state = ESTABLISHED
+        S->>A: call_response { from, answer }
+        A->>T: enterRoom(主播) + startLocalAudio
+        Note over A,B: 音频经 TRTC 中转,静音即停止上行
+        A->>S: end_call { callId }
+        S->>R: CAS 删除索引与通话对象
+        S->>B: end_call
+        A->>T: exitRoom
+        B->>T: exitRoom
+    end
+```
+
+TRTC 形态要点:
+
+- **信令与状态机保留**:先拨先占、忙线三态、40s 未接、断线自动 `end_call` 等逻辑全部沿用,变化只在媒体面。
+- **媒体就绪的判定**:`call_response` 的 `answer` 不再承载 SDP,而是模式标记;后端仍按"`answer` 非空"把通话置为 `ESTABLISHED`,通话状态机与 Redis 结构无需调整。
+- **静音语义更彻底**:内网 P2P 是本地轨道 `enabled=false`,TRTC 形态走 `updateLocalAudio({ mute: true })`,即停止上行,对端确实收不到。
+- **电平表来源变化**:内网用 `AnalyserNode` 读取本地流,TRTC 形态改用 `AUDIO_VOLUME` 事件(150ms 一次)驱动同一组柱状图。
+- **进房失败重签重试**:进房失败会销毁实例、重新签发 `userSig` 后再试一次;进房途中被挂断会立刻退房释放,不留占位会话。
+- **语音聊天室同构**:匿名语音房采用同一套接入方式(以主播角色进房、开麦才真正上行),角色与数字房间号同样由后端下发。
+
 ### 5.8 敏感词过滤(Aho-Corasick 多模式匹配)
 
 内容合规采用 **Aho-Corasick 多模式匹配算法(AC 自动机)**,词表以 MySQL 为唯一事实来源,在**后端各文本消息通道统一过滤**
@@ -533,7 +618,7 @@ flowchart LR
 链路要点:
 
 - **词表来源**:MySQL `sensitive_words` 表,只加载 `enabled = 1` 的词条;启动时加载并构建自动机,加载失败或库中无启用词时**沿用当前词表**(首次启动回落到内置词表),避免过滤静默失效。
-- **热更新**:管理端 `/api/pw/sensitiveWords`(分页查看 / 新增 / 启停 / 删除,需超级管理员)写库成功后,本节点立即重建并 `PUBLISH im:sensitive:word:refresh`;其它节点订阅该频道后从库重建。另有默认 5 分钟的周期对齐,兜底 Redis 丢消息、节点重启错过通知、广播失败等场景。**全程无需重启**。
+- **热生效**:管理端 `/api/pw/sensitiveWords`(分页查看 / 新增 / 启停 / 删除,需超级管理员)写库成功后,本节点立即重建并 `PUBLISH im:sensitive:word:refresh`;其它节点订阅该频道后从库重建。另有默认 5 分钟的周期对齐,兜底 Redis 丢消息、节点重启错过通知、广播失败等场景。**全程无需重启**。
 - **重建方式**:每次用**全新的 `AhoCorasickFilter` 实例**构建后原子替换引用(`build` 是增量追加,原地重建会残留已删除的词,并发匹配也可能读到构建到一半的结构);热路径只读本地内存,不查库、不查 Redis。
 - **工作原理**:先把全部敏感词构建成一棵 Trie(前缀树),再通过 BFS 为每个节点补上 fail 指针;匹配时单次从左到右扫描文本,当前字符匹配失败就沿 fail 链回退,无需回退已扫描的字符,即可命中全部敏感词。
 - **复杂度**:建表 O(词库总字符数);每次匹配 **O(n + m)**(n=文本长度,m=命中词总数),远优于对每个敏感词逐一子串匹配的 O(n · k)(k=词数)。词库规模越大收益越明显。
@@ -614,6 +699,27 @@ sequenceDiagram
 - **日志不落对象存储**:文件日志由 `im-common` 的 `LogConfig.LOG_FILE_ENABLED` 控制(默认 `false`,只输出控制台);开启后写本地 `los/`,Docker 部署挂 `im-logs:/app/los`,容器重建不丢日志。
 
 
+
+### 5.10 RTC 双模式与开关
+
+三个实时场景(视频直播、语音通话、匿名语音聊天室)共用同一个媒体面开关 `im.rtc.mode`。
+
+```mermaid
+flowchart LR
+    N["Nacos<br/>im.rtc.mode"] --> B["im-business 启动"]
+    B -->|"mode = native"| N1["连接 sfu-server<br/>P2P / mediasoup"]
+    B -->|"mode = trtc"| N2["不建立 SFU 内部通道<br/>仅签发进房参数"]
+    B --> API["/api/rtc/config<br/>返回当前生效模式"]
+    API --> F["前端按 mode 选择媒体实现"]
+    F -->|native| I1["mediasoup-client / RTCPeerConnection"]
+    F -->|trtc| I2["trtc-sdk-v5(按需加载)"]
+```
+
+- **启动时决定**:`im.rtc.mode` 在服务启动时读取,运行期不切换;开关只影响下一次进房,进行中的会话保持原形态。
+- **服务端行为**:`mode=trtc` 时 `SfuInternalClient` 不建连、不重连,`sfu-server` 可以不启动;`mode=native` 时与仅用自建媒体面的行为一致。
+- **前端实现选择**:媒体实现按场景拆成独立模块(`liveHostRtc.js`、`liveViewerRtc.js`、`callRtc.js`、`voiceRoomRtc.js`),由 `mode` 分支决定加载哪一个;TRTC SDK 体积较大,采用动态 `import()` 按需加载,不进首屏包。
+- **凭证与房间号**:`userSig` 全部由后端按 `userId` 实时签发,`secret-key` 不出服务端;业务房间号经 Redis 映射为 TRTC 数字房间号,三类场景号段独立。
+- **计费口径**:TRTC 按"用户在房间内的时长"计费,与是否开麦、是否推流无关。进房即开始计时,正常退房立即停止;异常掉线时服务端 90 秒后才清理,这段时间仍计入在房时长。
 
 ---
 
@@ -942,7 +1048,7 @@ docker compose logs -f
 - **SeaweedFS 控制台安全**:Filer UI(8888)未鉴权,默认只映射到 `127.0.0.1`;Admin UI(12535)默认也只映射到本机,并设置了密码。不要直接把 8888/12535 暴露到公网。
 - **日志**:文件日志默认关闭;开启 `LogConfig.LOG_FILE_ENABLED` 后写本地 `los/`,Compose 已挂 `im-logs:/app/los`,不进入 SeaweedFS;`docker compose down -v` 会同时删除 `seaweedfs-data` 与 `im-logs` 卷。
 - **修改配置**:业务配置全部托管在 Nacos(命名空间 `cyanranye`),由 `nacos-init` 自动发布;需改配置时直接修改 `Docker/deploy/nacos-config/*.yml`,再重建 `nacos-init` 容器生效。
-- **RocketMQ 换镜像版本**:`docker-compose.yml` 中 broker.conf 的挂载路径带版本号(`rocketmq-5.3.1/conf/`),升级镜像 tag 时需同步修改挂载路径。
+- **RocketMQ 换镜像版本**:`docker-compose.yml` 中 broker.conf 的挂载路径带版本号(`rocketmq-5.3.1/conf/`),更换镜像 tag 时需同步修改挂载路径。
 - **停止 / 清理**:
 
   ```bash
@@ -1126,6 +1232,11 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 | `logging` / `logback-spring.xml` / `LogConfig.LOG_FILE_ENABLED` | 日志级别与 8 小时窗口滚动;文件日志默认关闭,开启后只写本地 `los/`,与 `storage` 配置无关 |
 | `ws.world.*` | 扇出参数:`outbound-queue-capacity=64`、`max-drops-before-close=500`、`fanout-workers=128`、`fanout-shards=16` |
 | `contact.cache.*` | 私聊好友关系 Caffeine 缓存:`max-size=200000`、`ttl-seconds=60` |
+| `im.rtc.mode` | 媒体面模式:`native`(自建 WebRTC)或 `trtc`(腾讯云 TRTC);服务启动时读取,运行期不切换 |
+| `im.rtc.sdk-app-id` / `secret-key` | TRTC 应用凭证,仅服务端使用;`secret-key` 不下发前端,前端只拿按 `userId` 签发的 `userSig` |
+| `im.rtc.sig-expire-seconds` | `userSig` 有效期,默认 7200s;每次进房均按需重新签发 |
+| `im.rtc.room-id-base.*` | 各场景数字房间号基址(`live` / `call` / `voiceroom`),三者必须互不重叠 |
+| `im.sfu.url` / `im.sfu.token` | 自建 SFU 内部通道地址与共享密钥;`mode=trtc` 时不建立该连接 |
 | `ws.max-text-buffer-size` / `ws.max-binary-buffer-size` | WS session buffer,默认 1MB;高连接场景建议 64KB / 128KB |
 | `auth.service.url` | `im-auth` 地址,默认 `http://localhost:8081`;仅登录 / 刷新令牌时调用 |
 | `im.sfu.url` | `sfu-server` 内部 WebSocket 地址,默认 `ws://127.0.0.1:3350` |
@@ -1157,7 +1268,4 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 | 头像/图片上传报 `Content input stream does not support mark/reset` | 旧实现使用了 `RequestBody.fromInputStream`;当前已改为 `fromContentProvider`,请重新编译并**重启** im-business |
 | 私聊时间整体偏移 8 小时 | 检查 JDBC URL 的 `serverTimezone`;`sent_time` 已按字符串绑定,若仍偏移,确认是否走了旧的 `Timestamp` 写入路径 |
 | 高连接数下 OOM | 把 `ws.max-text-buffer-size` / `ws.max-binary-buffer-size` 从 1MB 降到 64KB / 128KB,并确认堆大小 |
-| 世界频道消息延迟高/丢失 | 检查 `ws.world.fanout-workers` / `fanout-shards` / 队列丢弃日志;大频道需要拆房间或多节点 |
-| 语音来电弹窗收不到 | 确认登录后 `/wss/voice-chat` 已建立(语音页右上角显示"服务已连接");多窗口时后开窗口会顶替旧连接(旧窗口显示"已在其他窗口连接"),切回该窗口自动重连;`Redis` 不可用时会降级为单节点(忙线判定/跨节点/超时清理失效) |
-| 通话中第三方打不进来 | 预期行为:一对一通话互斥、先拨先占。忙线时服务端**不创建通话**,只给主叫回 `user_busy`,通话双方无任何提示;如需"通话期间 XX 曾来电"的补偿提示,需要额外记录未接来电 |
 ---

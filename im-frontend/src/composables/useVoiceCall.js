@@ -18,6 +18,8 @@
 import { ref, reactive, computed } from 'vue'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken, getValidAccessToken } from '@/js/common/token-manager.js'
+import { RtcMode, RtcScene } from '@/rtc/contract.js'
+import { loadRtcConfig } from '@/rtc/config.js'
 
 const WS_HOST_PORT = ':8443'
 const WS_PATH = '/wss/voice-chat'
@@ -92,6 +94,49 @@ let pendingOffer = null
 let pendingIce = []
 let lastLocalIceAt = 0
 
+// ---- TRTC 媒体面（rtcMode === 'trtc' 时接管；native 时下面原有的 P2P 逻辑照旧）----
+// 通话状态机、信令、计时、铃声全部保留，只把 RTCPeerConnection 这一层换掉。
+let rtcMode = RtcMode.NATIVE
+let callRtc = null
+let callRtcLoading = null
+
+/**
+ * 解析当前 RTC 模式
+ *
+ * 刻意不做永久缓存：loadRtcConfig 内部已有 60s 缓存，够省请求；
+ * 而服务重启切换 mode 后，页面里的旧值不会自己失效——WS 自动重连并不会刷新页面，
+ * 若永久缓存，重连成功的用户会一直用旧模式。
+ *
+ * 解析失败时保留上一次成功的值，不退回 native：
+ * 网络抖动把 trtc 误判成 native 会导致双方媒体面不一致（信令通、但没声音）。
+ */
+async function resolveRtcMode() {
+  try {
+    const cfg = await loadRtcConfig({ scene: RtcScene.CALL })
+    rtcMode = cfg.mode === RtcMode.TRTC ? RtcMode.TRTC : RtcMode.NATIVE
+  } catch (e) {
+    console.warn('[voice] 解析 RTC 模式失败，沿用上次结果：' + rtcMode, e)
+  }
+  return rtcMode
+}
+
+/** 懒加载 TRTC 通话模块，TRTC SDK 因此不进首屏包 */
+function ensureCallRtc() {
+  if (callRtc) return Promise.resolve(callRtc)
+  if (!callRtcLoading) {
+    callRtcLoading = import('@/rtc-trtc/callRtc.js')
+      .then(({ createCallRtc }) => {
+        callRtc = createCallRtc({ state: { audioLevels } })
+        return callRtc
+      })
+      .catch((e) => {
+        callRtcLoading = null
+        throw e
+      })
+  }
+  return callRtcLoading
+}
+
 let meterCtx = null
 let meterAnalyser = null
 let meterData = null
@@ -159,8 +204,27 @@ export async function fetchAvatar(username) {
 // ============================================================
 // 信令通道（epoch 守卫 + 发送队列）
 // ============================================================
+let unloadGuardBound = false
+
+/**
+ * 页面卸载兜底：通话中关标签页/关窗口时，TRTC 侧会退化成"异常掉线"，
+ * 服务端 90 秒后才清理该用户，而这 90 秒照样计费。
+ */
+function bindUnloadGuard() {
+  if (unloadGuardBound || typeof window === 'undefined') return
+  unloadGuardBound = true
+  window.addEventListener('pagehide', () => {
+    if (callRtc && phase.value !== CallPhase.IDLE) {
+      callRtc.leaveOnUnload()
+    }
+  })
+}
+
 export function connectVoiceSocket() {
   bindFocusRebind()
+  bindUnloadGuard()
+  // 模式由 Nacos 决定，每次建连后重新解析一次（不阻塞建连）
+  resolveRtcMode()
   if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
     return
   }
@@ -592,6 +656,8 @@ function validateSdp(sdp) {
 }
 
 function handleRemoteIce(from, candidate) {
+  // trtc 模式没有 ICE 交换，收到也直接丢弃（理论上不会收到）
+  if (rtcMode === RtcMode.TRTC) return
   if (!candidate || phase.value === CallPhase.IDLE) return
   if (from && peerUser.value && from !== peerUser.value) return
   if (!pc || !pc.remoteDescription) {
@@ -773,6 +839,8 @@ export async function makeCall(username) {
     return
   }
 
+  await resolveRtcMode()
+
   currentCallId = generateCallId()
   peerUser.value = username
   incomingCaller.value = ''
@@ -788,6 +856,19 @@ export async function makeCall(username) {
   })
 
   try {
+    if (rtcMode === RtcMode.TRTC) {
+      // 媒体面交给 TRTC：不发 SDP，只带一个模式标记（后端只做转发，不解析 offer 内容）
+      if (!hasMicAccess.value) {
+        const ok = await tryAcquireMic()
+        if (!ok) {
+          finishCall('麦克风不可用，无法发起通话', END_LINGER)
+          return
+        }
+      }
+      sendSignal({ type: 'call_request', target: username, offer: { media: 'trtc' } })
+      return
+    }
+
     await ensureMedia()
     if (phase.value !== CallPhase.OUTGOING) return
     await createPeerConnection()
@@ -803,6 +884,8 @@ export async function makeCall(username) {
 
 async function handleIncomingCall(caller, offer, callId) {
   if (!caller) return
+  // 必须在判断前拿到模式：trtc 模式下 offer 只是标记、没有 SDP
+  await resolveRtcMode()
   if (phase.value !== CallPhase.IDLE && phase.value !== CallPhase.ENDING) {
     // 拒接第三方来电：callId 必须用对方的，不能用自己当前通话的
     sendSignal(
@@ -811,7 +894,7 @@ async function handleIncomingCall(caller, offer, callId) {
     )
     return
   }
-  if (!offer || !offer.sdp) return
+  if (rtcMode !== RtcMode.TRTC && (!offer || !offer.sdp)) return
 
   if (!hasMicAccess.value) {
     const ok = await tryAcquireMic()
@@ -850,6 +933,27 @@ export async function acceptIncomingCall() {
   setStatus('正在接通...')
 
   try {
+    if (rtcMode === RtcMode.TRTC) {
+      const rtc = await ensureCallRtc()
+      await rtc.join({
+        roomKey: currentCallId,
+        onConnected: markActive,
+        onStateChange: (text) => { if (text) setStatus(text, 'warn') },
+        onError: () => finishCall('语音连接失败', END_LINGER),
+      })
+      isMicMuted.value = false
+      // 后端只在 answer 非空时 markEstablished，这里保留契约但不再携带 SDP
+      sendSignal({
+        type: 'call_response',
+        target: peerUser.value,
+        accepted: true,
+        answer: { media: 'trtc' },
+      })
+      startClock()
+      armConnectTimeout()
+      return
+    }
+
     await ensureMedia()
     await createPeerConnection()
     if (!validateSdp(pendingOffer.sdp)) throw new Error('对方语音参数无效')
@@ -886,6 +990,35 @@ export function rejectIncomingCall() {
 async function handleCallAnswered(from, answer) {
   if (phase.value !== CallPhase.OUTGOING) return
   if (from && peerUser.value && from !== peerUser.value) return
+
+  if (rtcMode === RtcMode.TRTC) {
+    if (!answer) {
+      finishCall('对方返回的语音参数无效', END_LINGER)
+      return
+    }
+    stopRing()
+    clearDeadline()
+    phase.value = CallPhase.CONNECTING
+    setStatus('正在接通...')
+
+    try {
+      const rtc = await ensureCallRtc()
+      await rtc.join({
+        roomKey: currentCallId,
+        onConnected: markActive,
+        onStateChange: (text) => { if (text) setStatus(text, 'warn') },
+        onError: () => finishCall('语音连接失败', END_LINGER),
+      })
+      isMicMuted.value = false
+      startClock()
+      armConnectTimeout()
+    } catch (error) {
+      console.error('[voice] TRTC 接通失败', error)
+      finishCall('建立通话失败', END_LINGER)
+    }
+    return
+  }
+
   if (!answer || !answer.sdp) {
     finishCall('对方返回的语音参数无效', END_LINGER)
     return
@@ -953,6 +1086,16 @@ export function hangUp() {
 }
 
 export function toggleMicrophone() {
+  // trtc 模式：静音走 SDK（停止上行），对端是真的听不到
+  if (rtcMode === RtcMode.TRTC) {
+    isMicMuted.value = !isMicMuted.value
+    const muted = isMicMuted.value
+    if (callRtc) {
+      callRtc.setMuted(muted).catch((e) => console.warn('[voice] 静音切换失败', e))
+    }
+    return
+  }
+
   if (!localStream) return
   isMicMuted.value = !isMicMuted.value
   localStream.getAudioTracks().forEach((track) => {
@@ -973,6 +1116,10 @@ function finishCall(reason = '', linger = 0) {
   stopMeter()
   releasePeer()
   releaseMedia()
+  // trtc 模式：必须退房释放连接，否则用户在 TRTC 房间里的时长会继续计费
+  if (callRtc) {
+    callRtc.leave().catch((e) => console.warn('[voice] 退出 TRTC 通话失败', e))
+  }
   clearSignalQueue()
   pendingOffer = null
   remoteDescSet = false

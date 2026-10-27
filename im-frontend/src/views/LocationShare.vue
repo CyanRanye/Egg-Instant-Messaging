@@ -109,6 +109,7 @@
 import { ref, computed, onMounted, onUnmounted, reactive, nextTick } from 'vue'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
+import { ensureBaiduMap } from '@/js/baidu-map-loader.js'
 
 const SHARE_UPDATE_INTERVAL = 300000
 
@@ -529,30 +530,15 @@ function initMap() {
   }, { enableHighAccuracy: true })
 }
 
-function waitForBMapGL() {
-  return new Promise((resolve) => {
-    if (window.BMapGL) {
-      resolve()
-      return
-    }
-    let attempts = 0
-    const maxAttempts = 100
-    const timer = setInterval(() => {
-      attempts++
-      if (window.BMapGL) {
-        clearInterval(timer)
-        resolve()
-      } else if (attempts >= maxAttempts) {
-        clearInterval(timer)
-        updateStatus('百度地图加载失败，请刷新页面重试', 'error')
-        resolve()
-      }
-    }, 100)
-  })
-}
-
 async function initBaiduMap() {
-  await waitForBMapGL()
+  // 地图脚本不再写在 index.html：进入本页才按需加载，失败会明确报错并可重试
+  try {
+    await ensureBaiduMap()
+  } catch (e) {
+    console.error('[map] 百度地图加载失败', e)
+    updateStatus('地图加载失败，请检查网络后重试', 'error')
+    return
+  }
   if (!window.BMapGL) return
   await nextTick()
   initMap()

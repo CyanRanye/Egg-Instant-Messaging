@@ -150,6 +150,18 @@ rsa-key:
 
 # SFU 媒体服务(容器内通过服务名)
 im:
+  # RTC 媒体面模式: native(自建 WebRTC) | trtc(腾讯云,本轮未接入)
+  # 可用环境变量 RTC_MODE 覆盖,缺省 native
+  rtc:
+    mode: ${RTC_MODE:native}
+    # TRTC 凭证走环境变量注入，不要把密钥写进配置文件
+    sdk-app-id: ${TRTC_SDK_APP_ID:}
+    secret-key: ${TRTC_SECRET_KEY:}
+    sig-expire-seconds: 7200
+    room-id-base:
+      live: 100000000
+      call: 200000000
+      voiceroom: 300000000
   sfu:
     url: ws://sfu-server:3350
     # 内部信令通道密钥,直接写值。

@@ -49,7 +49,8 @@
               v-for="(opt, i) in qualityOptions"
               :key="opt.key"
               class="quality-item"
-              :class="{ active: i === qualityIndex }"
+              :class="{ active: i === qualityIndex, disabled: opt.disabled }"
+              :title="opt.disabled ? 'TRTC 模式不支持该档位' : ''"
               @click.stop="selectQuality(i)"
             >
               <span class="quality-item-label">{{ opt.label }}</span>
@@ -157,6 +158,8 @@ import { startHeartbeat, stopHeartbeat } from '@/js/common/online.js'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken as _getAccessToken, ensureAccessToken } from '@/js/common/token-manager.js'
 import { createSfuRequester, createMediasoupDevice, createRecvTransport, setPreferredLayers } from '@/composables/useSfuSession.js'
+import { RtcMode, RtcScene } from '@/rtc/contract.js'
+import { loadRtcConfig } from '@/rtc/config.js'
 
 const props = defineProps({
   roomId: String
@@ -194,6 +197,49 @@ const QUALITY_LEVELS = [
   { key: '720', label: '720P', spatialLayer: 1 },
   { key: '480', label: '480P', spatialLayer: 0 }
 ]
+
+/**
+ * TRTC 模式的挡位：只有大流 / 小流两档。
+ * 中间那档（720P）保留在菜单里但置灰，让用户清楚"不是没做，是当前模式不支持"。
+ */
+const TRTC_QUALITY_LEVELS = [
+  { key: 'auto', label: '自动', small: false },
+  { key: 'hd', label: '高清', small: false },
+  { key: '720', label: '720P', disabled: true },
+  { key: 'sd', label: '流畅', small: true }
+]
+
+// ---- TRTC 拉流（rtcMode === 'trtc' 时接管媒体面）----
+const rtcMode = ref(RtcMode.NATIVE)
+let viewerRtc = null
+let viewerRtcLoading = null
+
+async function resolveRtcMode() {
+  try {
+    const cfg = await loadRtcConfig({ scene: RtcScene.LIVE })
+    rtcMode.value = cfg.mode === RtcMode.TRTC ? RtcMode.TRTC : RtcMode.NATIVE
+  } catch (e) {
+    console.warn('[live] 解析 RTC 模式失败，沿用当前模式：' + rtcMode.value, e)
+  }
+  return rtcMode.value
+}
+
+/** 懒加载 TRTC 拉流模块（TRTC SDK 因此不进首屏包） */
+function ensureViewerRtc() {
+  if (viewerRtc) return Promise.resolve(viewerRtc)
+  if (!viewerRtcLoading) {
+    viewerRtcLoading = import('@/rtc-trtc/liveViewerRtc.js')
+      .then(({ createLiveViewerRtc }) => {
+        viewerRtc = createLiveViewerRtc()
+        return viewerRtc
+      })
+      .catch((e) => {
+        viewerRtcLoading = null
+        throw e
+      })
+  }
+  return viewerRtcLoading
+}
 
 const remoteVideoRef = ref(null)
 const mainContentRef = ref(null)
@@ -303,14 +349,22 @@ const volumeIcon = computed(() => {
 
 // ==================== 清晰度挡位（观众端）====================
 
-/** 主播未启用 simulcast（只有 1 层）时不展示挡位选择器 */
-const showQualitySelector = computed(() => videoLayerCount.value > 1)
+/**
+ * 挡位选择器的显示条件
+ * native：主播没开 simulcast（只有 1 层）时不展示
+ * trtc  ：固定有大流/小流两档，与 simulcast 层数无关，必须始终展示
+ */
+const showQualitySelector = computed(
+  () => rtcMode.value === RtcMode.TRTC || videoLayerCount.value > 1
+)
 
 /**
  * 可选的挡位列表：按主播实际推流层数裁剪，并用主播上报的 tiers 补上真实分辨率标签。
  * 「自动」在这里解析为最高层索引。
  */
 const qualityOptions = computed(() => {
+  // trtc 模式只有大流/小流，挡位由实现能力决定，不按主播 simulcast 层数推导
+  if (rtcMode.value === RtcMode.TRTC) return TRTC_QUALITY_LEVELS
   const maxLayer = Math.max(0, videoLayerCount.value - 1)
   const tiers = videoTiers.value.length ? videoTiers.value : []
   return QUALITY_LEVELS
@@ -342,9 +396,31 @@ function applyPreferredLayers(consumerId, spatialLayer) {
 
 async function selectQuality(index) {
   const opt = qualityOptions.value[index]
-  if (!opt) return
+  if (!opt || opt.disabled) return
   qualityIndex.value = index
   qualityMenuOpen.value = false
+
+  // trtc 模式：大流/小流切换，走 SDK
+  if (rtcMode.value === RtcMode.TRTC) {
+    if (!viewerRtc) {
+      showNotice(`清晰度将在开播后生效：${opt.label}`)
+      return
+    }
+    try {
+      await viewerRtc.setSmall(!!opt.small)
+      showNotice(`清晰度已切换：${opt.label}`)
+      // 诊断：切流后实际画面尺寸应随之变化，用来确认大/小流真的切过去了
+      setTimeout(() => {
+        const el = remoteVideoRef.value
+        if (el) console.log(`[trtc] 切档后画面尺寸 ${el.videoWidth}x${el.videoHeight}`)
+      }, 600)
+    } catch (e) {
+      console.warn('[trtc] 切换清晰度失败', e)
+      showError('清晰度切换失败')
+    }
+    return
+  }
+
   const videoConsumers = [...sfuConsumers.values()].filter(c => c.kind === 'video')
   if (!videoConsumers.length) {
     showNotice(`清晰度将在开播后生效：${opt.label}`)
@@ -451,6 +527,12 @@ function cleanupConnections() {
     socket = null
   }
   closeSfuResources()
+  if (viewerRtc) {
+    viewerRtc.leave().catch((e) => console.warn('[live] 退出 TRTC 直播房间失败', e))
+  }
+  clearTimeout(trtcRecoverTimer)
+  trtcRecoverTimer = null
+  trtcRecoverAttempts = 0
   if (bandwidthMonitorInterval) {
     clearInterval(bandwidthMonitorInterval)
     bandwidthMonitorInterval = null
@@ -612,8 +694,74 @@ function handleJoinedRoom(message) {
     showLoading.value = false
     isStreamPaused.value = false
   }
-  // 入房后初始化接收 transport 并订阅现有 Producer（晚进房也能看到已开播画面）
-  initSfuViewer()
+  // 入房后按模式初始化拉流：trtc 走 SDK，native 走 mediasoup consumer
+  if (rtcMode.value === RtcMode.TRTC) {
+    initTrtcViewing()
+  } else {
+    initSfuViewer()
+  }
+}
+
+// ==================== TRTC 拉流 ====================
+
+/** 断线恢复：TRTC 连接彻底断开后重新进房（重新进房会拿到新签发的 userSig） */
+const TRTC_MAX_RECOVER_ATTEMPTS = 3
+let trtcRecoverTimer = null
+let trtcRecoverAttempts = 0
+
+function scheduleTrtcRecover(reason) {
+  if (streamEnded.value) return
+  if (trtcRecoverAttempts >= TRTC_MAX_RECOVER_ATTEMPTS) {
+    showError('直播连接已断开，请刷新重试')
+    return
+  }
+  trtcRecoverAttempts++
+  clearTimeout(trtcRecoverTimer)
+  const delay = 3000 * trtcRecoverAttempts
+  console.warn(`[live] TRTC ${reason}，${delay}ms 后第 ${trtcRecoverAttempts} 次尝试恢复拉流`)
+  trtcRecoverTimer = setTimeout(() => {
+    trtcRecoverTimer = null
+    if (streamEnded.value) return
+    initTrtcViewing()
+  }, delay)
+}
+
+async function initTrtcViewing() {
+  try {
+    const rtc = await ensureViewerRtc()
+    await rtc.join({
+      roomKey: props.roomId,
+      // 自行渲染：把 SDK 交出的轨道塞进组件已有的 <video>，
+      // 这样全屏、暂停、末帧快照等既有逻辑全部保留
+      onVideoTrack: (track) => {
+        const el = remoteVideoRef.value
+        if (!el) return
+        el.srcObject = new MediaStream([track])
+        el.play().catch(() => {})
+        showLoading.value = false
+        showReconnectBtn.value = false
+        retryCount = 0
+        trtcRecoverAttempts = 0
+      },
+      onVideoGone: () => {
+        if (!streamEnded.value) showNotice('主播已关闭画面')
+      },
+      onStateChange: (state) => {
+        console.log('[trtc] 观众连接状态', state)
+        if (state === 'CONNECTED') trtcRecoverAttempts = 0
+      },
+      onDisconnected: () => scheduleTrtcRecover('连接已断开'),
+      onError: (err) => showError('拉流异常：' + (err?.message || '未知错误'))
+    })
+    // 进房时若用户已选了小流，保持选择
+    const opt = qualityOptions.value[qualityIndex.value]
+    if (opt && typeof opt.small === 'boolean') {
+      await rtc.setSmall(opt.small)
+    }
+  } catch (e) {
+    console.error('[live] TRTC 拉流初始化失败', e)
+    showError('连接直播失败：' + (e?.message || '未知错误'))
+  }
 }
 
 // ==================== SFU 拉流（mediasoup consumer）====================
@@ -1045,6 +1193,8 @@ onMounted(async () => {
   startHeartbeat()
   currentUsername.value = getCurrentUsername()
   showLoading.value = true
+  // 先解析模式：handleJoinedRoom 会据此决定走 TRTC 还是 mediasoup
+  await resolveRtcMode()
   initWebSocket()
 
   document.addEventListener('fullscreenchange', updateFullscreenButton)
@@ -1345,6 +1495,17 @@ onUnmounted(() => {
 .quality-item.active {
   background: var(--primary-light);
   color: var(--primary-color);
+}
+
+/* TRTC 模式下不支持的档位：置灰且不可点 */
+.quality-item.disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.quality-item.disabled:hover {
+  background: transparent;
+  color: inherit;
 }
 
 .quality-item-label {

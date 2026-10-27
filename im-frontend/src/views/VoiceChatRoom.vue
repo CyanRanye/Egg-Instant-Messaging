@@ -273,8 +273,10 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
+import { RtcMode, RtcScene } from '@/rtc/contract.js'
+import { loadRtcConfig } from '@/rtc/config.js'
 
 const purify = window.DOMPurify()
 purify.setConfig({
@@ -297,6 +299,8 @@ const SECURITY_WARNINGS = [
 
 const MAX_RECONNECT_ATTEMPTS = 5
 const RECONNECT_DELAY = 3000
+// 这四类信令只服务于内网 mesh，trtc 模式下必须整段跳过
+const VOICE_SIGNAL_TYPES = new Set(['VOICE_READY', 'VOICE_OFFER', 'VOICE_ANSWER', 'VOICE_ICE_CANDIDATE'])
 let reconnectAttempts = 0
 let socket = null
 let currentUsername = null
@@ -309,6 +313,42 @@ let peerConnections = {}
 const isAudioEnabled = ref(false)
 let dataChannel = null
 let voiceSocket = null
+
+// ---- TRTC 语音 ----
+// rtcMode 由后端 /api/rtc/config 下发：native 走下面原有的 mesh 逻辑，trtc 由该模块接管媒体面。
+// 文字消息、成员列表、房间列表等与语音无关的能力，两种模式走的是同一套 WS，不受影响。
+//
+// TRTC SDK 体积大（约 1.1MB），必须懒加载：模块用动态 import 按需拉取，
+// 因此状态 ref 由组件持有，模块加载后写入同一批 ref，组件侧无需二次同步。
+const rtcMode = ref(RtcMode.NATIVE)
+const trtcRemoteUsers = ref([])
+const trtcSpeakingUsers = ref([])
+const trtcVoiceStatus = ref('未连接')
+let trtcRtc = null
+let trtcLoading = null
+
+/** 懒加载 TRTC 语音模块（失败后可重试，不会缓存 rejected 的 promise） */
+function ensureTrtcModule() {
+  if (trtcRtc) return Promise.resolve(trtcRtc)
+  if (!trtcLoading) {
+    trtcLoading = import('@/rtc-trtc/voiceRoomRtc.js')
+      .then(({ createVoiceRoomRtc }) => {
+        trtcRtc = createVoiceRoomRtc({
+          state: {
+            remoteUsers: trtcRemoteUsers,
+            speakingUsers: trtcSpeakingUsers,
+            voiceStatus: trtcVoiceStatus,
+          },
+        })
+        return trtcRtc
+      })
+      .catch((e) => {
+        trtcLoading = null
+        throw e
+      })
+  }
+  return trtcLoading
+}
 
 const ICE_CANDIDATE_INTERVAL = 100
 const ICE_SERVERS = [
@@ -347,6 +387,22 @@ const connectionStatusClass = ref('connecting')
 const connectionStatusText = ref('连接中...')
 const showUserPanel = ref(false)
 const errorToast = ref('')
+
+// TRTC 侧的重连/异常状态由 SDK 事件推上来，这里同步到面板上的语音状态文案
+watch(trtcVoiceStatus, (v) => {
+  if (rtcMode.value === RtcMode.TRTC) voiceStatus.value = v
+})
+
+// 远端用户/说话状态变化时刷新面板（函数声明会提升，此处引用安全）
+watch([trtcRemoteUsers, trtcSpeakingUsers], () => {
+  if (rtcMode.value === RtcMode.TRTC) updatePeerConnectionsDisplay()
+})
+
+// 面板展开时补一次渲染：两种模式下 peerConnectionsRef 都是 v-if 内才存在
+watch(showUserPanel, (open) => {
+  if (!open) return
+  nextTick(() => updatePeerConnectionsDisplay())
+})
 
 const showCreateRoomModal = ref(false)
 const showJoinModal = ref(false)
@@ -638,6 +694,13 @@ function openLeaveModal() {
 }
 
 function confirmLeaveRoom() {
+  // trtc 模式：先退出 TRTC 房间释放麦克风与连接
+  if (rtcMode.value === RtcMode.TRTC) {
+    if (trtcRtc) trtcRtc.leave().catch((e) => console.warn('[voice] 退出 TRTC 房间失败', e))
+    isMicEnabled.value = false
+    isAudioEnabled.value = false
+  }
+
   if (isMicEnabled.value) {
     disableMicrophone()
     isMicEnabled.value = false
@@ -661,6 +724,11 @@ function handleMessage(message) {
 
   if (!message || typeof message !== 'object' || !message.type) {
     console.error('无效的消息格式:', message)
+    return
+  }
+
+  // trtc 模式下语音面由 SDK 负责，mesh 信令直接丢弃（服务端仍可能广播给所有人）
+  if (rtcMode.value === RtcMode.TRTC && VOICE_SIGNAL_TYPES.has(message.type)) {
     return
   }
 
@@ -755,7 +823,7 @@ function handleUserJoin(message) {
   users.value = message.users
   userCount.value = message.users.length
 
-  if (message.username !== currentUsername && isMicEnabled.value) {
+  if (message.username !== currentUsername && isMicEnabled.value && rtcMode.value !== RtcMode.TRTC) {
     socket.send(JSON.stringify({
       type: "VOICE_READY",
       ready: isMicEnabled.value
@@ -779,7 +847,10 @@ function handleUserLeave(message) {
   users.value = message.users
   userCount.value = message.users.length
 
-  closePeerConnection(message.username)
+  // trtc 模式没有 per-peer 连接，远端离开由 TRTC 的 REMOTE_USER_EXIT 处理
+  if (rtcMode.value !== RtcMode.TRTC) {
+    closePeerConnection(message.username)
+  }
 
   const leaveMessage = {
     username: '系统',
@@ -870,12 +941,57 @@ function closeAllModals() {
   showLeaveModal.value = false
 }
 
-function initVoiceConnection() {
+async function initVoiceConnection() {
   voiceStatus.value = '准备连接...'
   voiceSocket = socket
+
+  // 先解析模式：只有 trtc 模式才让 TRTC 接管媒体面，其余一切照旧
+  let config
+  try {
+    config = await loadRtcConfig({ scene: RtcScene.VOICE_ROOM, roomKey: currentRoom.value })
+  } catch (e) {
+    console.error('[voice] 解析 RTC 模式失败，按 native 处理', e)
+    rtcMode.value = RtcMode.NATIVE
+    voiceStatus.value = '使用内网语音'
+    return
+  }
+
+  rtcMode.value = config.mode === RtcMode.TRTC ? RtcMode.TRTC : RtcMode.NATIVE
+
+  if (rtcMode.value !== RtcMode.TRTC) {
+    voiceStatus.value = '使用内网语音'
+    return
+  }
+
+  try {
+    const rtc = await ensureTrtcModule()
+    await rtc.join({ roomKey: currentRoom.value, preset: config })
+    // TRTC 进房即自动接收音频（autoReceiveAudio），UI 状态必须跟上，否则显示"接收已关闭"却听得见
+    isAudioEnabled.value = true
+    voiceStatus.value = '已加入语音'
+  } catch (e) {
+    console.error('[voice] 加入 TRTC 语音失败', e)
+    voiceStatus.value = '语音加入失败：' + (e?.message || '未知错误')
+  }
 }
 
 function toggleMicrophone() {
+  // trtc 模式：媒体面交给 SDK，不再走 getUserMedia + 逐个 PeerConnection 重新协商那一套
+  if (rtcMode.value === RtcMode.TRTC) {
+    const next = !isMicEnabled.value
+    ;(async () => {
+      try {
+        const rtc = await ensureTrtcModule()
+        await rtc.setMic(next)
+        isMicEnabled.value = next
+      } catch (err) {
+        console.error('麦克风切换失败:', err)
+        voiceStatus.value = '麦克风操作失败: ' + (err?.message || '未知错误')
+      }
+    })()
+    return
+  }
+
   if (!isMicEnabled.value) {
     enableMicrophone().then(() => {
       isMicEnabled.value = true
@@ -963,6 +1079,19 @@ function disableMicrophone() {
 function toggleAudio() {
   isAudioEnabled.value = !isAudioEnabled.value
 
+  // trtc 模式：只拦播放，不重新进房
+  if (rtcMode.value === RtcMode.TRTC) {
+    voiceStatus.value = isAudioEnabled.value ? '已开启接收语音' : '已关闭接收语音'
+    // 模块尚未加载时（还没进房）只需记住开关状态，进房后会自动接收
+    if (trtcRtc) {
+      trtcRtc.setReceive(isAudioEnabled.value).catch((err) => {
+        console.error('切换接收语音失败:', err)
+        voiceStatus.value = '切换接收语音失败: ' + (err?.message || '未知错误')
+      })
+    }
+    return
+  }
+
   if (isAudioEnabled.value) {
     voiceStatus.value = '已开启接收语音'
 
@@ -1021,6 +1150,16 @@ function updatePeerConnectionsDisplay() {
 
   const container = peerConnectionsRef.value
   container.innerHTML = ''
+
+  // trtc 模式没有 per-peer 连接。这里只展示汇总状态：
+  // TRTC 的 userId 由账号派生（防冒名顶替），直接展示会在"匿名"房间里暴露真实账号名
+  if (rtcMode.value === RtcMode.TRTC) {
+    const line = document.createElement('div')
+    line.style.cssText = 'font-size:0.78rem;color:#5f6368;line-height:1.6;'
+    line.textContent = `语音已连接 · ${trtcRemoteUsers.value.length} 人在房 · ${trtcSpeakingUsers.value.length} 人正在说话`
+    container.appendChild(line)
+    return
+  }
 
   Object.entries(peerConnections).forEach(([userId, pc]) => {
     const div = document.createElement('div')
@@ -1234,13 +1373,40 @@ async function initiateVoiceConnection(remoteUserId) {
   }
 }
 
+/**
+ * 关标签页 / 关窗口兜底
+ *
+ * 这两种情况下 onUnmounted 常常来不及执行，TRTC 侧会退化成"异常掉线"：
+ * 服务端要等 90 秒才清理该用户，而这 90 秒照样计入在房时长（照样计费）。
+ * 这里做尽力而为的主动退房。
+ *
+ * 刻意不设置 event.returnValue —— 否则浏览器会弹"确认离开此网站"对话框。
+ */
+let pageUnloadHandled = false
+function handlePageUnload() {
+  if (pageUnloadHandled) return
+  pageUnloadHandled = true
+  if (trtcRtc?.inRoom?.value) {
+    trtcRtc.leaveOnUnload()
+  }
+}
+
 onMounted(() => {
   initWebSocket()
+  // pagehide 在移动端与 bfcache 场景比 beforeunload 可靠，两个都挂，靠 pageUnloadHandled 去重
+  window.addEventListener('beforeunload', handlePageUnload)
+  window.addEventListener('pagehide', handlePageUnload)
 })
 
 onUnmounted(() => {
+  window.removeEventListener('beforeunload', handlePageUnload)
+  window.removeEventListener('pagehide', handlePageUnload)
   stopHeartbeat()
-  if (isMicEnabled.value) {
+
+  // trtc 模式：组件卸载必须销毁 TRTC 实例，否则麦克风指示灯会一直亮
+  if (rtcMode.value === RtcMode.TRTC) {
+    if (trtcRtc) trtcRtc.leave().catch((e) => console.warn('[voice] 卸载时退出 TRTC 失败', e))
+  } else if (isMicEnabled.value) {
     disableMicrophone()
   }
 

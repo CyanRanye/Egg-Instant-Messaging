@@ -2,8 +2,10 @@ package com.im.pivot.client;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.im.pivot.config.RtcProperties;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -24,15 +26,21 @@ import java.util.concurrent.atomic.AtomicLong;
  *  - 将客户端的媒体信令以请求-响应方式转发给 sfu-server，并按内部 requestId 匹配应答
  *  - 将 sfu-server 主动推送的事件（new_producer / stream_ended 等）回调给业务层
  * 客户端 session 与房间的归属关系完全由 LiveStreamHandler 维护。
+ *
+ * <p><b>TRTC 模式下本客户端完全不启动</b>：不建连、不重连、不转发。
+ * 判断依据是 im.rtc.mode（与前端媒体面开关同源），因此在 TRTC 部署里
+ * sfu-server 可以不启动，也不会在启动日志里看到反复重连的告警。
  */
 @Slf4j
 @Component
+@RequiredArgsConstructor
 public class SfuInternalClient extends AbstractWebSocketHandler {
 
     private static final long RECONNECT_BASE_MS = 1000;
     private static final long RECONNECT_MAX_MS = 30_000;
     private static final long REQUEST_TIMEOUT_SECONDS = 10;
 
+    private final RtcProperties rtcProperties;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final AtomicLong seq = new AtomicLong();
     private final ConcurrentHashMap<String, CompletableFuture<JsonNode>> pending = new ConcurrentHashMap<>();
@@ -55,6 +63,10 @@ public class SfuInternalClient extends AbstractWebSocketHandler {
 
     @PostConstruct
     public void start() {
+        if (rtcProperties.isTrtc()) {
+            log.info("当前 RTC 模式为 trtc，跳过 SFU 内部通道：不建连、不重连");
+            return;
+        }
         Thread thread = new Thread(this::connectLoop, "sfu-internal-client");
         thread.setDaemon(true);
         thread.start();
@@ -89,6 +101,9 @@ public class SfuInternalClient extends AbstractWebSocketHandler {
     private volatile java.util.function.Consumer<Boolean> connectionListener;
 
     private void connectLoop() {
+        // 双保险：即使将来有别处直接调用 connectLoop，也不会在 trtc 模式下发起连接
+        if (rtcProperties.isTrtc()) return;
+
         long backoff = RECONNECT_BASE_MS;
         if (sfuToken == null || sfuToken.isEmpty()) {
             log.error("未配置 im.sfu.token，sfu-server 将拒绝内部通道连接，请检查 Nacos 的 im 配置");
@@ -197,6 +212,10 @@ public class SfuInternalClient extends AbstractWebSocketHandler {
      * 转发浏览器媒体信令到 sfu-server，返回其 data 内容
      */
     public CompletableFuture<JsonNode> request(String roomId, String username, String type, Object payload) {
+        if (rtcProperties.isTrtc()) {
+            return CompletableFuture.failedFuture(
+                    new IllegalStateException("当前为 TRTC 模式，SFU 内部通道未启用"));
+        }
         WebSocketSession current = session;
         if (current == null || !current.isOpen()) {
             return CompletableFuture.failedFuture(new IllegalStateException("SFU 内部通道未连接"));
@@ -227,6 +246,7 @@ public class SfuInternalClient extends AbstractWebSocketHandler {
      * 通知 sfu-server 关闭整个房间的媒体链路（直播结束时调用，fire-and-forget）
      */
     public void closeRoom(String roomId) {
+        if (rtcProperties.isTrtc()) return;
         WebSocketSession current = session;
         if (current == null || !current.isOpen()) return;
         String requestId = "srv-" + seq.incrementAndGet();
@@ -248,6 +268,7 @@ public class SfuInternalClient extends AbstractWebSocketHandler {
      * 通知 sfu-server 该用户离开房间并清理其媒体资源（fire-and-forget）
      */
     public void leaveRoom(String roomId, String username) {
+        if (rtcProperties.isTrtc()) return;
         request(roomId, username, "leave_room", null)
                 .exceptionally(ex -> {
                     log.debug("通知 sfu-server 用户 {} 离开房间 {} 失败: {}", username, roomId, ex.getMessage());
