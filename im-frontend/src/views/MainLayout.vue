@@ -144,7 +144,6 @@ import AIChat from '@/views/AIChat.vue'
 import ReportCenter from '@/views/ReportCenter.vue'
 import FeedbackCenter from '@/views/FeedbackCenter.vue'
 import AdoptedFeedbacks from '@/views/AdoptedFeedbacks.vue'
-import TokenAuth from '@/views/TokenAuth.vue'
 import ElectronSettings from '@/views/ElectronSettings.vue'
 import DownloadManager from '@/views/DownloadManager.vue'
 
@@ -229,7 +228,6 @@ const serviceList = [
   { key: 'ai-chat', type: 'vue', component: AIChat, icon: 'fas fa-robot', label: '智能对话助手' },
   { key: 'report-center', type: 'vue', component: ReportCenter, icon: 'fas fa-exclamation-triangle', label: '不良行为举报' },
   { key: 'feedback-center', type: 'vue', component: FeedbackCenter, icon: 'fas fa-comment-alt', label: '意见反馈' },
-  { key: 'token-auth', type: 'vue', component: TokenAuth, icon: 'fas fa-key', label: '令牌授权' },
   { key: 'adopted-feedbacks', type: 'vue', component: AdoptedFeedbacks, icon: 'fas fa-trophy', label: '官方采纳榜', hidden: true },
   { key: 'profile', type: 'vue', component: Profile, icon: 'fas fa-address-card', label: '个人中心' },
   { key: 'download-manager', type: 'vue', component: DownloadManager, icon: 'fas fa-download', label: '下载管理', hidden: !window.electronAPI },

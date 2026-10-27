@@ -181,7 +181,7 @@ export async function clearTokens() {
  *  - 内存中有且未过期 → 直接返回
  *  - 内存为空或已过期 → 尝试用 HttpOnly Cookie 静默换取新 token
  *  - 仍失败（未登录 EIM / cookie 已失效）→ 返回 null
- * 用于 EIM 站内需要携带 EIM 登录态的请求（令牌授权已改为 Redis 短码，不再透传 EIM token）。
+ * 用于 EIM 站内需要携带 EIM 登录态的请求。
  */
 export async function getValidAccessToken() {
     const current = accessToken;

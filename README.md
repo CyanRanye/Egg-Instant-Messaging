@@ -76,8 +76,7 @@
 | --- | --- |
 | 用户体系 | 用户名 / 邮箱验证码注册登录、个人资料、等级头衔 |
 | 举报 / 反馈 | 用户举报审核、用户反馈采纳 |
-| 管理后台 | 用户管理、封禁、公告发布、举报审核、反馈处理、数据看板(Chart.js) |
-| 公告系统 | 版本化变更公告(FEATURE / BUGFIX / IMPROVEMENT) |
+| 管理后台 | 用户管理、封禁、举报审核、反馈处理、数据看板(Chart.js) |
 | IP黑名单 | 动态封禁客户端IP |
 | 服务监控 | 服务器 CPU / 内存 / 磁盘 / JVM 堆 + 各 WebSocket 通道实时连接数 |
 
@@ -688,7 +687,6 @@ sequenceDiagram
 | 头像 | `<uuid>_<原文件名>`(桶根目录) |
 | 作品 | `work_<uuid>_<原文件名>` |
 | ZIP 文件 | `wj/<uuid>.zip` |
-| 帖子附件 | `tz/<uuid>_<原文件名>` |
 
 **要点**:
 
@@ -727,6 +725,8 @@ flowchart LR
 
 数据库为 MySQL 8.0,库名 `im`,建表脚本见 [`数据库表文件/im.sql`](数据库表文件/im.sql)。
 
+> 已下线的 EC 项目专用表(`ec_users` / `ec_update_announcements` / `post_comments` / `sq_videos` / `tz`)已从建表脚本中移除;存量库可执行 [`数据库表文件/drop_ec_tables.sql`](数据库表文件/drop_ec_tables.sql) 清理,`users` / `friend_requests` / `user_contacts` 等 EIM 仍在使用的共享表会保留。
+
 > 说明:所有表统一使用 **InnoDB** 引擎与 **utf8mb4_0900_ai_ci** 字符集,**禁止任何物理外键**,核心表之间采用逻辑外键 + 应用层校验,方便 IM 高频写入场景;索引覆盖了高频查询路径的复合索引,尽量避免全表扫描
 >
 
@@ -752,13 +752,9 @@ erDiagram
     users ||--o{ sq : "入群申请(applicant)"
     ql ||--o{ sq : "入群申请(group_id)"
     users ||--o{ pyq_posts : "发帖(user_id)"
-    pyq_posts ||--o{ post_comments : "帖子评论(post_id)"
     users ||--o{ hy_file_transfer : "收发文件(sender/receiver)"
     users ||--o{ user_feedback : "反馈(username)"
     users ||--o{ user_report : "举报(reporter/reported)"
-    users ||--o{ sq_videos : "上传视频(uploader)"
-    users ||--o{ tz : "发帖(username)"
-    users o|--o| ec_users : "EC社区绑定(eim_user_id)"
 
     users {
         bigint id PK
@@ -834,14 +830,6 @@ erDiagram
         int likes
         text comments
     }
-    post_comments {
-        bigint id PK
-        bigint post_id
-        varchar username
-        varchar avatar
-        text content
-        datetime create_time
-    }
     hy_file_transfer {
         bigint id PK
         varchar sender_username
@@ -865,33 +853,6 @@ erDiagram
         varchar approval_status
         varchar approver
         varchar punishment
-    }
-    sq_videos {
-        bigint id PK
-        varchar uploader_username
-        varchar uploader_avatar
-        varchar title
-        varchar description
-        varchar file_path
-        varchar file_type
-        int view_count
-        int like_count
-    }
-    tz {
-        bigint id PK
-        varchar username
-        varchar title
-        text content
-        enum category "BOOK / DESIGN / GAME / LIFE / TECH"
-        int likes
-    }
-    ec_users {
-        bigint id PK
-        bigint eim_user_id
-        varchar username UK
-        varchar password
-        varchar avatar
-        varchar bio
     }
     ip_blacklist {
         bigint id PK
@@ -927,7 +888,7 @@ EIM即时通讯平台/
 │   └── im-gateway/                 #   网关(:8443, Spring Cloud Gateway)
 ├── im-frontend/                    # Web 前端(Vue 3 + Vite,含 Dockerfile + nginx.conf)
 │   └── src/
-│       ├── views/                  #   页面(35+)
+│       ├── views/                  #   页面(33+)
 │       ├── components/             #   公共组件(含 VoiceCallOverlay 全局来电/通话锁屏层)
 │       ├── composables/            #   组合式逻辑(useVoiceCall 全局语音信令、useSfuSession)
 │       ├── stores/                 #   Pinia 状态
@@ -940,7 +901,8 @@ EIM即时通讯平台/
 │   └── input-simulator.js          #   键鼠输入模拟
 ├── sfu-server/                     #   SFU 媒体服务(:3350, Node.js + mediasoup)
 ├── 数据库表文件/
-│   └── im.sql                      #   MySQL 建表脚本
+│   ├── im.sql                      #   MySQL 建表脚本
+│   └── drop_ec_tables.sql          #   存量库清理已下线 EC 专用表
 ├── 压测报告.md                      #   压测报告
 └── nacos配置.md                    #   各服务 Nacos 配置参考
 ```

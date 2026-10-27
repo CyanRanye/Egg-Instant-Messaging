@@ -1092,7 +1092,7 @@ function registerIPCHandlers() {
         }
     });
 
-    // 从 URL 下载文件（无需认证，用于 ResourceDetail 等组件）
+    // 从 URL 下载文件（无需认证）
     ipcMain.handle('download-file-from-url', async (event, { url, filename }) => {
         const window = BrowserWindow.fromWebContents(event.sender);
         if (!window) return { success: false, message: '无法找到窗口' };

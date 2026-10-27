@@ -20,41 +20,6 @@ CREATE TABLE `chatql`  (
 ) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '群聊消息表' ROW_FORMAT = Dynamic;
 
 -- ----------------------------
--- Table structure for ec_update_announcements
--- ----------------------------
-DROP TABLE IF EXISTS `ec_update_announcements`;
-CREATE TABLE `ec_update_announcements`  (
-  `id` bigint(20) NOT NULL AUTO_INCREMENT COMMENT '公告ID',
-  `title` varchar(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '公告标题',
-  `content` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci COMMENT '公告内容',
-  `category` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT 'FEATURE' COMMENT '类别: FEATURE/BUGFIX/IMPROVEMENT',
-  `version` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '关联版本号',
-  `created_at` datetime(0) DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-  `updated_at` datetime(0) DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP(0) COMMENT '更新时间',
-  PRIMARY KEY (`id`) USING BTREE,
-  INDEX `idx_created_at`(`created_at`) USING BTREE
-) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = 'EC社区更新公告表' ROW_FORMAT = Dynamic;
-
--- ----------------------------
--- Table structure for ec_users
--- ----------------------------
-DROP TABLE IF EXISTS `ec_users`;
-CREATE TABLE `ec_users`  (
-  `id` bigint(20) NOT NULL AUTO_INCREMENT COMMENT 'EC用户ID',
-  `eim_user_id` bigint(20) DEFAULT NULL COMMENT '关联EIM用户表ID，可为空（独立注册的EC用户）',
-  `username` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT 'EC用户名',
-  `password` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT 'BCrypt加密密码',
-  `avatar` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '头像URL',
-  `bio` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '个人简介',
-  `ip_region` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '当前IP属地（登录时异步更新，中文）',
-  `created_at` datetime(0) NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-  `updated_at` datetime(0) NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP(0) COMMENT '更新时间',
-  PRIMARY KEY (`id`) USING BTREE,
-  UNIQUE INDEX `uk_username`(`username`) USING BTREE,
-  UNIQUE INDEX `uk_eim_user_id`(`eim_user_id`) USING BTREE
-) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = 'EC社区用户表' ROW_FORMAT = Dynamic;
-
--- ----------------------------
 -- Table structure for friend_requests
 -- ----------------------------
 DROP TABLE IF EXISTS `friend_requests`;
@@ -85,22 +50,6 @@ CREATE TABLE `hy_file_transfer`  (
   INDEX `idx_sender_username`(`sender_username`) USING BTREE,
   INDEX `idx_receiver_username`(`receiver_username`) USING BTREE
 ) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
-
--- ----------------------------
--- Table structure for post_comments
--- ----------------------------
-DROP TABLE IF EXISTS `post_comments`;
-CREATE TABLE `post_comments`  (
-  `id` bigint(20) NOT NULL AUTO_INCREMENT COMMENT '评论ID',
-  `post_id` bigint(20) NOT NULL COMMENT '帖子ID',
-  `username` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '评论用户',
-  `avatar` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '用户头像',
-  `content` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '评论内容',
-  `create_time` datetime(0) NOT NULL COMMENT '评论时间',
-  `ip_region` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '评论时IP属地（中文）',
-  PRIMARY KEY (`id`) USING BTREE,
-  INDEX `idx_post_id`(`post_id`) USING BTREE
-) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '帖子评论表' ROW_FORMAT = Dynamic;
 
 -- ----------------------------
 -- Table structure for private_messages
@@ -177,50 +126,6 @@ CREATE TABLE `sq`  (
   INDEX `idx_group_status`(`group_id`, `status`) USING BTREE,
   INDEX `idx_group_applicant`(`group_id`, `applicant`) USING BTREE,
   INDEX `idx_created_at`(`created_at`) USING BTREE
-) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
-
--- ----------------------------
--- Table structure for sq_videos
--- ----------------------------
-DROP TABLE IF EXISTS `sq_videos`;
-CREATE TABLE `sq_videos`  (
-  `id` bigint(20) NOT NULL AUTO_INCREMENT,
-  `comments` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci,
-  `description` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci,
-  `file_path` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
-  `like_count` int(11) NOT NULL,
-  `title` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
-  `upload_time` datetime(6) NOT NULL,
-  `uploader_avatar` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL,
-  `uploader_username` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
-  `view_count` int(11) NOT NULL,
-  `file_type` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
-  `ip_region` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '上传时IP属地（中文）',
-  PRIMARY KEY (`id`) USING BTREE,
-  INDEX `idx_uploader_username`(`uploader_username`) USING BTREE,
-  INDEX `idx_upload_time`(`upload_time`) USING BTREE
-) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
-
--- ----------------------------
--- Table structure for tz
--- ----------------------------
-DROP TABLE IF EXISTS `tz`;
-CREATE TABLE `tz`  (
-  `id` bigint(20) NOT NULL AUTO_INCREMENT,
-  `avatar` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
-  `category` enum('BOOK','DESIGN','GAME','LIFE','TECH') CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
-  `create_time` datetime(6) NOT NULL,
-  `likes` int(11) NOT NULL,
-  `title` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
-  `username` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
-  `comments` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci,
-  `content` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
-  `image_path` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL,
-  `ip_region` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '发布时IP属地（中文）',
-  PRIMARY KEY (`id`) USING BTREE,
-  INDEX `idx_username`(`username`) USING BTREE,
-  INDEX `idx_create_time`(`create_time`) USING BTREE,
-  INDEX `idx_category`(`category`) USING BTREE
 ) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
 
 -- ----------------------------

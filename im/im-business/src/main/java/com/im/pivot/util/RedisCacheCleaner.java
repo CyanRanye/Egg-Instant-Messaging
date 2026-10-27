@@ -25,7 +25,7 @@ public class RedisCacheCleaner {
     // 邮箱验证码相关 Key
     private static final String EMAIL_VERIFY_PREFIX = "email:verify:";
     private static final String EMAIL_DAILY_PREFIX = "email:daily:";
-    // Token 记录 Key（EIM 启动时全部清除，使存量会话失效；EC 已独立，不再清理 EC 的 ec:token:*）
+    // Token 记录 Key（EIM 启动时全部清除，使存量会话失效）
     private static final String EIM_TOKEN_PREFIX = "eim:token:";
     private static final String EIM_REFRESH_PREFIX = "eim:refresh:";
     // 登录失败计数 Key（重启后清除，重置账号锁定状态）
@@ -57,7 +57,7 @@ public class RedisCacheCleaner {
             cleanOnlineUsersSet();
             // 清理邮箱验证码缓存
             cleanEmailVerifyCache();
-            // 清理 EIM/EC Token 缓存
+            // 清理 EIM Token 缓存
             cleanTokenCaches();
             // 清理登录失败计数缓存
             cleanByPrefix(LOGIN_FAIL_PREFIX, "登录失败计数");
@@ -141,7 +141,7 @@ public class RedisCacheCleaner {
     }
 
     /**
-     * 清理 EIM/EC Token 记录缓存（eim:token:* / eim:refresh:* / ec:token:* / ec:refresh:*）
+     * 清理 EIM Token 记录缓存（eim:token:* / eim:refresh:*）
      */
     private void cleanTokenCaches() {
         cleanByPrefix(EIM_TOKEN_PREFIX, "EIM accessToken");
