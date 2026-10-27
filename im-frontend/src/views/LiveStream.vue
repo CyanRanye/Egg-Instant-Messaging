@@ -62,15 +62,12 @@
             v-for="(room, index) in filteredRooms"
             :key="room.id"
             class="live-item"
-            :class="{ official: room.host === 'cyanranye', popular: (room.viewers || 0) >= 100 }"
+            :class="{ popular: (room.viewers || 0) >= 100 }"
             :style="{ animationDelay: `${index * 0.1}s` }"
           >
             <div class="live-header">
               <div class="live-title">
                 {{ escapeHtml(room.title || '未命名直播') }}
-                <span v-if="room.host === 'cyanranye'" class="official-badge">
-                  <i class="fas fa-crown"></i>官方直播
-                </span>
               </div>
               <div class="live-status">直播中</div>
             </div>
@@ -207,8 +204,7 @@ let heartbeatInterval = null
 const filterTabs = [
   { key: 'all', label: '全部' },
   { key: 'new', label: '最新' },
-  { key: 'popular', label: '热门' },
-  { key: 'official', label: '官方' }
+  { key: 'popular', label: '热门' }
 ]
 
 const liveStats = computed(() => {
@@ -243,9 +239,6 @@ const filteredRooms = computed(() => {
     case 'popular':
       rooms = rooms.filter(room => (room.viewers || 0) >= 50)
       rooms.sort((a, b) => (b.viewers || 0) - (a.viewers || 0))
-      break
-    case 'official':
-      rooms = rooms.filter(room => room.host === 'cyanranye')
       break
     default:
       rooms.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
@@ -433,7 +426,6 @@ onUnmounted(() => {
   --ls-live: #d93025;
   --ls-live-soft: #fce8e6;
   --ls-warn: #f9ab00;
-  --ls-warn-soft: #fef7e0;
   --ls-hover: #f5f6f8;
   --ls-radius: 10px;
 
@@ -722,22 +714,6 @@ onUnmounted(() => {
   border-radius: 50%;
   display: inline-block;
   animation: blink 1.5s infinite;
-}
-
-.official-badge {
-  background: var(--ls-warn-soft);
-  color: #b06000;
-  border: 1px solid #fde8c8;
-  padding: 2px 10px;
-  border-radius: 12px;
-  font-size: 11px;
-  font-weight: 600;
-  margin-left: 6px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-  flex-shrink: 0;
 }
 
 .live-body {

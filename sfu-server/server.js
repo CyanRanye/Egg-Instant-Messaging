@@ -52,12 +52,14 @@ const worker = await mediasoup.createWorker({
 });
 console.log(`[sfu] mediasoup worker pid=${worker.pid}`);
 
-/** mediaCodecs 用官方推荐全量，前端用标准 H264/VP8/VP9 + Opus */
+/**
+ * VP8/VP9 保留在后面，仅在浏览器不支持 H264 时兜底
+ */
 const mediaCodecs = [
   { kind: 'audio', mimeType: 'audio/opus', clockRate: 48000, channels: 2 },
-  { kind: 'video', mimeType: 'video/VP8', clockRate: 90000, parameters: { 'x-google-start-bitrate': 1000 } },
-  { kind: 'video', mimeType: 'video/VP9', clockRate: 90000, parameters: { 'profile-id': 2, 'x-google-start-bitrate': 1000 } },
-  { kind: 'video', mimeType: 'video/H264', clockRate: 90000, parameters: { 'packetization-mode': 1, 'profile-level-id': '4d0032', 'level-asymmetry-allowed': 1, 'x-google-start-bitrate': 1000 } },
+  { kind: 'video', mimeType: 'video/H264', clockRate: 90000, parameters: { 'packetization-mode': 1, 'profile-level-id': '4d0032', 'level-asymmetry-allowed': 1, 'x-google-start-bitrate': 2500 } },
+  { kind: 'video', mimeType: 'video/VP8', clockRate: 90000, parameters: { 'x-google-start-bitrate': 2500 } },
+  { kind: 'video', mimeType: 'video/VP9', clockRate: 90000, parameters: { 'profile-id': 2, 'x-google-start-bitrate': 2500 } },
 ];
 
 /** roomId -> { router, transports: Map, producers: Map, consumers: Map, sessions: Map<username, socket> } */
@@ -114,15 +116,16 @@ async function handleGetRouterRtpCapabilities(room, payload) {
 }
 
 async function handleCreateWebRtcTransport(room, payload, username) {
-  // 观众 transport 要承载高清挡位（1080P ≈ 3Mbps），初始出站码率给高一点，避免起播时等 BWE 爬坡
   const role = payload?.role === 'consumer' ? 'consumer' : 'producer'
+  // initialAvailableOutgoingBitrate 是带宽估计的**起点**，不是上限：
+  const initialBitrate = role === 'consumer' ? 6000000 : 8000000
   const transport = await room.router.createWebRtcTransport({
     // listenIps: [{ ip: '127.0.0.1' }],
     listenIps: ANNOUNCED_IP ? [{ ip: LISTEN_IP, announcedIp: ANNOUNCED_IP }] : [{ ip: LISTEN_IP }],
     enableUdp: true,
     enableTcp: true,
     preferUdp: true,
-    initialAvailableOutgoingBitrate: role === 'consumer' ? 2000000 : 1000000,// 初始可用出站码率，单位：bps
+    initialAvailableOutgoingBitrate: initialBitrate,// 初始可用出站码率，单位：bps
     maxSctpMessageSize: 262144,// 最大 SCTP 消息大小，单位：字节
     // 开启分数统计，用于观测 RTP 收发
     score: true,

@@ -173,24 +173,30 @@ const WS_BASE_URL = computed(() => `wss://${window.location.hostname}:8443/wss/l
 // 推流固定走 SFU（mediasoup）：观众经 SFU 订阅，不再为每位观众建立 P2P 连接
 
 /**
- * 推流 simulcast 各层配置（观众端「自动/1080P/720P/480P」挡位切换依赖它）
+ * 推流 simulcast 各层配置（观众端清晰度挡位依赖它）
  *  - 数组必须「由低到高」排列：index 即 mediasoup 的 spatialLayer（0 = 最低层）
- *  - scaleResolutionDownBy 以采集源为基准，源 1080p 时正好得到 480p / 720p / 1080p
+ *  - scaleResolutionDownBy 以采集源为基准，源 1080p 时得到 720p / 1080p
  *  - ratio：该层码率相对「顶层（1080P）」的比例
- *  - maxBitrate：该层的绝对码率天花板，避免低分辨率层白吃上行
+ *  - minBitrate/maxBitrate：单位 bps。minBitrate 不可省，否则低层可能被压到接近 0，
+ *    观众端会出现频繁切层甚至短暂黑屏。
+ *
+ * 只保留两层：内网带宽是千兆级的，480P 那一路几乎无人订阅，但 Chrome 的 simulcast
+ * 每一路都是**独立的编码器实例**，多开一路就多一份编码开销。内网场景瓶颈是主播端
+ * CPU，砍掉没人看的低层等于直接把编码负载降下来。
  */
 const SIMULCAST_TIERS = [
-  { rid: 'r0', scaleResolutionDownBy: 2.25, ratio: 0.2, maxBitrate: 1000 * 1024, maxFramerate: 30, label: '480P' },
-  { rid: 'r1', scaleResolutionDownBy: 1.5, ratio: 0.5, maxBitrate: 3000 * 1024, maxFramerate: 30, label: '720P' },
-  { rid: 'r2', scaleResolutionDownBy: 1, ratio: 1, maxBitrate: 10000 * 1024, maxFramerate: 60, label: '1080P' }
+  { rid: 'r0', scaleResolutionDownBy: 1.5, ratio: 0.45, minBitrate: 400 * 1024, maxBitrate: 3000 * 1024, maxFramerate: 30, label: '720P' },
+  { rid: 'r1', scaleResolutionDownBy: 1, ratio: 1, minBitrate: 1000 * 1024, maxBitrate: 10000 * 1024, maxFramerate: 60, label: '1080P' }
 ]
 
 /**
- * 由开播前设定的「推流码率」推导三层各自的上限。
- * 该码率视为顶层（1080P）层码率（与原单路推流语义一致），仅在开播时计算一次。
+ * 由开播前设定的「推流码率」推导各层的码率上限。
+ * 该码率视为顶层（1080P）层码率，仅在开播时计算一次。
+ * 派生值不会低于该层的 minBitrate，避免 max < min 导致编码参数自相矛盾。
  */
 function resolveTierBitrates(topBitrateBps) {
-  return SIMULCAST_TIERS.map(tier => Math.round(Math.min(topBitrateBps * tier.ratio, tier.maxBitrate)))
+  return SIMULCAST_TIERS.map(tier =>
+    Math.max(Math.round(Math.min(topBitrateBps * tier.ratio, tier.maxBitrate)), tier.minBitrate))
 }
 
 const STATS_INTERVAL = 2000
@@ -207,7 +213,12 @@ const errorMessage = ref('')
 
 const streamTitleInput = ref('我的直播')
 const streamDescInput = ref('欢迎来到我的直播间')
-const preBitrate = ref(1500)
+/**
+ * 内网推流的默认码率。原默认 1500kbps 是「单路 720p30 时代」的取值，
+ * 加了 simulcast 后顶层变成 1080p60，需求翻了几倍，1500 下高动态必然糊成马赛克。
+ * 内网带宽无压力，默认直接给到「超清」档。
+ */
+const preBitrate = ref(4000)
 const bitratePresets = [
   { value: 1000, label: '流畅' },
   { value: 1500, label: '标清' },
@@ -344,6 +355,9 @@ let audioProducer = null
 let sfuInitialized = false
 let lastSfuBytes = null
 let lastSfuBytesTs = null
+/** 上一次采样的发包数/丢包数，用于算区间丢包率（累计比值无法反映当前状况） */
+let lastSfuPacketsSent = null
+let lastSfuPacketsLost = null
 
 class RollingStats {
   constructor(maxSamples) {
@@ -452,11 +466,11 @@ async function startStream() {
           mandatory: {
             chromeMediaSource: 'desktop',
             chromeMediaSourceId: sources[0].id,
-            minWidth: isTrtc ? pickedResolution.width : 1600,
+            // 只留 max，去掉 minWidth/minHeight/minFrameRate。
+            // mandatory 在 Chromium 里没有任何协商余地，硬锁下限时 desktopCapturer
+            // 在高动态下采不到就只剩丢帧；留 max 是为了挡住 2K/4K 源直接灌进编码器。
             maxWidth: targetWidth,
-            minHeight: isTrtc ? pickedResolution.height : 900,
             maxHeight: targetHeight,
-            minFrameRate: isTrtc ? preFrameRate.value : 30,
             maxFrameRate: targetFps
           }
         }
@@ -499,7 +513,16 @@ async function startStream() {
     })
     micCaptureStream = microphoneAudioStream
 
-    const audioContext = new AudioContext()
+    // 显式指定 48kHz：系统声（WASAPI loopback）与主流声卡原生就是 48k，
+    // 不指定会落到 AudioContext 默认采样率（Windows 上常为 44.1k），白付一份实时重采样开销。
+    // latencyHint 取 playback：直播本就有秒级延迟，宁可多几十毫秒缓冲换不断音。
+    let audioContext
+    try {
+      audioContext = new AudioContext({ sampleRate: 48000, latencyHint: 'playback' })
+    } catch (e) {
+      console.warn('[live] 48kHz AudioContext 不可用，回退默认采样率', e)
+      audioContext = new AudioContext()
+    }
     mixAudioContext = audioContext
     const destination = audioContext.createMediaStreamDestination()
     // Chrome 自动播放策略会使 AudioContext 处于 suspended，不恢复则混音轨无数据（推流音频 0 字节）
@@ -519,18 +542,28 @@ async function startStream() {
     ])
 
     const videoTrack = localStream.getVideoTracks()[0]
-    await videoTrack.applyConstraints({
-      width: isTrtc
-        ? { ideal: targetWidth, min: targetWidth, max: targetWidth }
-        : { ideal: 1920, min: 1600, max: 1920 },
-      height: isTrtc
-        ? { ideal: targetHeight, min: targetHeight, max: targetHeight }
-        : { ideal: 1080, min: 900, max: 1080 },
-      frameRate: isTrtc
-        ? { ideal: preFrameRate.value, min: preFrameRate.value, max: preFrameRate.value }
-        : { ideal: 60, min: 30, max: 60 },
-      resizeMode: 'crop-and-scale'
-    })
+
+    // 采集约束两种模式同一套原则：保留 max 作天花板、去掉 min 硬锁。
+    //  - max 不能省：高 DPI 屏的原生分辨率是 2K/4K，没有天花板时整块原始画面
+    //    会直接灌进编码器，负载翻好几倍，静态场景都会卡。
+    //  - min 必须去掉：高动态时采集端压不住目标帧率是常态，硬锁下限只会逼着
+    //    浏览器丢帧；交给 Chromium 自行降采样/降帧率才能保住流畅。
+    //
+    // 这里刻意不设 contentHint。直播共享的内容是混合的，文字/代码/文档占大头，
+    // 强行设 'motion' 会让编码器在静态场景下也按运动内容分配码率，反而更卡。
+    await videoTrack.applyConstraints(isTrtc
+      ? {
+          width: { ideal: targetWidth, max: targetWidth },
+          height: { ideal: targetHeight, max: targetHeight },
+          frameRate: { ideal: preFrameRate.value, max: preFrameRate.value },
+        }
+      : {
+          // 同样保留 max、去掉 min：内网目标 1080p60，高动态时采集端压不住是常态，
+          // 硬锁 min 只会逼着浏览器丢帧。resizeMode 也一并去掉，省一次强制裁剪缩放。
+          width: { ideal: 1920, max: 1920 },
+          height: { ideal: 1080, max: 1080 },
+          frameRate: { ideal: 60, max: 60 },
+        })
 
     isStreaming.value = true
     streamStartTime = new Date()
@@ -650,8 +683,41 @@ function stopBandwidthMonitoring() {
 }
 
 async function monitorNetworkQuality() {
-  // 数据源：mediasoup Producer 的上行统计（主播码率在开播时已锁定，这里只做观测）
-  monitorSfuNetworkQuality()
+  // 数据源按模式分流：
+  //  - native(SFU)：mediasoup Producer 的上行统计
+  //  - trtc：SDK 的 NETWORK_QUALITY 事件快照（SDK 未暴露 getStats，这是唯一的上行观测入口）
+  if (rtcMode.value === RtcMode.TRTC) monitorTrtcNetworkQuality()
+  else monitorSfuNetworkQuality()
+}
+
+/**
+ * TRTC 模式的上行观测
+ *
+ * 读 SDK 每 2s 推送一次的网络质量快照。uplinkNetworkQuality 取值：
+ * 0 未知 / 1 极好 / 2 好 / 3 一般 / 4 差。
+ * 丢包口径与 SFU 模式保持一致（0~1 的小数）。
+ */
+function monitorTrtcNetworkQuality() {
+  if (!hostRtc) return
+  const q = hostRtc.getNetworkSnapshot?.()
+  if (!q) return
+
+  const uplink = q.uplinkNetworkQuality ?? 0
+  const loss = q.uplinkLoss ?? 0
+  if (loss > 0.1 || uplink >= 4) networkQuality.value = 'poor'
+  else if (loss > 0.05 || uplink === 3) networkQuality.value = 'average'
+  else if (uplink > 0) networkQuality.value = 'good'
+
+  // TRTC 没有逐秒实测码率，用当前生效档位的目标码率回显；发生降档时这里会跟着变
+  const profile = hostRtc.activeProfile
+  if (profile) {
+    currentBitrateDisplay.value = `${profile.bitrate} kbps`
+    performanceStats.bandwidthHistory.push({
+      timestamp: Date.now(),
+      bitrate: profile.bitrate * 1024,
+    })
+    if (performanceStats.bandwidthHistory.length > 300) performanceStats.bandwidthHistory.shift()
+  }
 }
 
 function handleReconnect() {
@@ -814,7 +880,12 @@ async function initTrtcPublishing() {
         if (state === 'CONNECTED') trtcRecoverAttempts = 0
       },
       onDisconnected: () => scheduleTrtcRecover('连接已断开'),
-      onError: (err) => showError('推流异常：' + (err?.message || '未知错误'))
+      onError: (err) => showError('推流异常：' + (err?.message || '未知错误')),
+      // 上行弱网时 SDK 内部会自动降档，这里只负责让面板立刻反映出来
+      onProfileChange: (level, profile) => {
+        console.log(`[trtc] 编码档位自适应到 ${level}：${profile.width}x${profile.height}@${profile.frameRate} ${profile.bitrate}kbps`)
+        currentBitrateDisplay.value = `${profile.bitrate} kbps`
+      },
     })
     // TRTC 内部按码率表推导，这里只把结果回显到统计面板，不提供调整入口
     const profile = hostRtcModule?.resolveLiveProfile(picked.width, picked.height, preFrameRate.value)
@@ -850,7 +921,7 @@ async function initSfuPublishing() {
     sfuSendTransport = await createSendTransport(sfu, sfuDevice)
 
     // 开播时锁定的推流码率作为「1080P 那一路」的上限，低层按比例派生
-    const targetBitrate = (manualBitrate ? manualBitrate : preBitrate.value * 1024) || 1500 * 1024
+    const targetBitrate = (manualBitrate ? manualBitrate : preBitrate.value * 1024) || 4000 * 1024
     const videoTrack = localStream.getVideoTracks()[0]
     const audioTrack = localStream.getAudioTracks()[0]
 
@@ -860,14 +931,16 @@ async function initSfuPublishing() {
       const srcHeight = settings.height || 1080
       const srcFps = Math.min(Math.round(settings.frameRate || 30), 60)
       const tierBitrates = resolveTierBitrates(targetBitrate)
-      // 三层 simulcast：index 即 spatialLayer，数组由低到高
+      // simulcast：index 即 spatialLayer，数组由低到高
       const encodings = SIMULCAST_TIERS.map((tier, i) => ({
         rid: tier.rid,
         scaleResolutionDownBy: tier.scaleResolutionDownBy,
+        // minBitrate 不能省：没有下限时低层会被压到接近 0，观众端反复切层甚至短暂黑屏
+        minBitrate: tier.minBitrate,
         maxBitrate: tierBitrates[i],
         maxFramerate: Math.min(tier.maxFramerate, srcFps)
       }))
-      // 挡位元数据：经服务端 Producer.appData 透传给观众端，用于渲染「自动/1080P/720P/480P」
+      // 挡位元数据：经服务端 Producer.appData 透传给观众端，用于渲染「自动/1080P/720P」
       const tiers = SIMULCAST_TIERS.map((tier, i) => ({
         spatialLayer: i,
         label: tier.label,
@@ -877,10 +950,12 @@ async function initSfuPublishing() {
       videoProducer = await produceTrack(sfu, sfuSendTransport, videoTrack, {
         kind: 'video',
         encodings,
-        codecOptions: { videoGoogleStartBitrate: 1000 },
+        // 单位 bps（不是 kbps）：原来写 1000 等于 1kbps，是把服务端 mediaCodecs 里
+        // 那个 kbps 单位的 x-google-start-bitrate 直接抄过来忘了换算
+        codecOptions: { videoGoogleStartBitrate: 2500000 },
         appData: { tiers, sourceWidth: srcWidth, sourceHeight: srcHeight }
       })
-      console.log(`[sfu] 主播 simulcast 三层已就绪 源=${srcWidth}x${srcHeight}@${srcFps} 各层码率(kbps)=${encodings.map(e => Math.round(e.maxBitrate / 1024)).join('/')} 服务端层数=${videoProducer?.rtpParameters?.encodings?.length ?? '未知'}`)
+      console.log(`[sfu] 主播 simulcast ${SIMULCAST_TIERS.length} 层已就绪 源=${srcWidth}x${srcHeight}@${srcFps} 各层码率(kbps)=${encodings.map(e => Math.round(e.maxBitrate / 1024)).join('/')} 服务端层数=${videoProducer?.rtpParameters?.encodings?.length ?? '未知'}`)
     }
     if (audioTrack) {
       audioProducer = await produceTrack(sfu, sfuSendTransport, audioTrack, { kind: 'audio' })
@@ -897,16 +972,9 @@ async function initSfuPublishing() {
       console.log(`[sfu] HOST 3s 后状态: transport.connectionState=${sfuSendTransport?.connectionState} videoTrack(enabled=${!!vt?.enabled}, muted=${!!vt?.muted}, readyState=${vt?.readyState}) videoProducerPaused=${!!videoProducer?.paused}`)
     }, 3000)
 
-    // 推流上行观测：2 秒一次打印浏览器 RtpSender 实发字节与 track 状态（定位 0 字节问题）
-    const hostStatsTimer = setInterval(async () => {
-      try {
-        const objs = await videoProducer.getStats()
-        const bytesSent = objs.reduce((a, s) => a + (s.bytesSent || 0), 0)
-        const vt = localStream && localStream.getVideoTracks()[0]
-        console.log(`[sfu] HOST 上行统计 videoBytesSent=${bytesSent} track(enabled=${!!vt?.enabled}, muted=${!!vt?.muted}, readyState=${vt?.readyState}) transportState=${sfuSendTransport?.connectionState}`)
-      } catch (e) {}
-    }, 2000)
-    videoProducer.on('close', () => clearInterval(hostStatsTimer))
+    // 上行观测统一走 monitorSfuNetworkQuality（同样 2 秒一次，且会写进统计面板）。
+    // 这里原本另有一个只做 console.log 的 2 秒 getStats 轮询，属于调试残留，
+    // 在 CPU 已经吃紧时属于额外负担，已移除。
   } catch (error) {
     console.error('[sfu] 推流初始化失败:', error)
     showError('SFU 推流初始化失败: ' + error.message)
@@ -931,6 +999,8 @@ function closeSfuResources() {
   sfuInitialized = false
   lastSfuBytes = null
   lastSfuBytesTs = null
+  lastSfuPacketsSent = null
+  lastSfuPacketsLost = null
 }
 
 // 网络质量/码率监测：SFU 模式改用单路 producer 统计（mediasoup Producer.getStats）
@@ -957,7 +1027,18 @@ async function monitorSfuNetworkQuality() {
     lastSfuBytes = totalBytesSent
     lastSfuBytesTs = now
 
-    const lossRate = packetsSent > 0 ? packetsLost / packetsSent : 0
+    // 丢包率必须取区间差值。packetsSent / packetsLost 都是开播以来的累计量，
+    // 用累计比值的话，开播越久分母越大，早期丢的那点包会被一直摊薄却永远消不掉，
+    // 表现就是网络质量一旦掉到 poor 就再也回不到 good。
+    let lossRate = 0
+    if (lastSfuPacketsSent !== null && packetsSent >= lastSfuPacketsSent) {
+      const dSent = packetsSent - lastSfuPacketsSent
+      const dLost = Math.max(0, packetsLost - lastSfuPacketsLost)
+      lossRate = dSent + dLost > 0 ? dLost / (dSent + dLost) : 0
+    }
+    lastSfuPacketsSent = packetsSent
+    lastSfuPacketsLost = packetsLost
+
     networkQuality.value = lossRate > 0.1 ? 'poor' : lossRate > 0.05 ? 'average' : 'good'
     currentBitrateDisplay.value = `${(bitrateBps / 1024).toFixed(0)} kbps`
     // 供结束直播时上报汇总统计使用

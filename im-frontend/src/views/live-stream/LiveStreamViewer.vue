@@ -183,20 +183,10 @@ const VIEWER_BANDWIDTH_CONFIG = {
 const ConnectionState = { DISCONNECTED: 0, CONNECTING: 1, CONNECTED: 2, RECONNECTING: 3 }
 
 /**
- * 观众端清晰度挡位。spatialLayer 与主播 simulcast 层一一对应（0 = 最低层）。
- *
- * 「自动」的实现说明：mediasoup 的 consumer.setPreferredLayers 只接受数字，
- * 没有「取消首选层」的用法；不传 preferredLayers 时 worker 的默认值本来就是最高层
- * （且超出层数会被 clamp 到最高层）。因此「自动」= 设成最高层索引，语义等价，
- * 同时保留弱网时 mediasoup 的自动降层能力。
- * 另注：preferredLayers 是码率「上限」而非硬锁，网络变差时仍会自动掉层。
+ * 清晰度挡位不再硬编码，改由主播上报的 tiers 实时生成（见 qualityOptions）。
+ * 说明：spatialLayer 与主播 simulcast 层一一对应（0 = 最低层）。
+ * preferredLayers 是层的「上限」而非硬锁，网络变差时 mediasoup 仍会自动掉层。
  */
-const QUALITY_LEVELS = [
-  { key: 'auto', label: '自动', spatialLayer: null },
-  { key: '1080', label: '1080P', spatialLayer: 2 },
-  { key: '720', label: '720P', spatialLayer: 1 },
-  { key: '480', label: '480P', spatialLayer: 0 }
-]
 
 /**
  * TRTC 模式的挡位：只有大流 / 小流两档。
@@ -336,6 +326,20 @@ let sfuRemoteStream = null
 let sfuInitialized = false
 let lastSfuBytes = null
 let lastSfuBytesTs = null
+/** 上一次采样的收包数/丢包数，用于算区间丢包率 */
+let lastSfuPacketsReceived = null
+let lastSfuPacketsLost = null
+
+/** 自动选层的冷却间隔 */
+const AUTO_LAYER_COOLDOWN_MS = 15000
+/** 自动选层升档所需的连续「网络良好」次数（MONITOR_INTERVAL 3s，3 次 = 9s） */
+const AUTO_GOOD_STREAK = 3
+/** 「自动」挡位下是否启用自动选层。手动选过清晰度后关闭，不跟用户意图打架 */
+let autoLayerEnabled = true
+/** 当前自动选中的层 */
+let currentAutoLayer = null
+let lastLayerSwitchAt = 0
+let autoGoodStreak = 0
 
 const formattedViewerCount = computed(() => {
   return viewerCount.value > 1000 ? `${(viewerCount.value / 1000).toFixed(1)}k` : viewerCount.value
@@ -365,17 +369,38 @@ const showQualitySelector = computed(
 const qualityOptions = computed(() => {
   // trtc 模式只有大流/小流，挡位由实现能力决定，不按主播 simulcast 层数推导
   if (rtcMode.value === RtcMode.TRTC) return TRTC_QUALITY_LEVELS
-  const maxLayer = Math.max(0, videoLayerCount.value - 1)
+
   const tiers = videoTiers.value.length ? videoTiers.value : []
-  return QUALITY_LEVELS
-    .map(opt => (opt.spatialLayer === null ? { ...opt, spatialLayer: maxLayer } : opt))
-    .filter(opt => opt.spatialLayer <= maxLayer)
-    .map(opt => {
-      // 「自动」不显示分辨率提示，避免被误读成「自动 = 1080P」
-      if (opt.key === 'auto') return { ...opt, height: 0, maxBitrate: 0 }
-      const meta = tiers.find(t => t.spatialLayer === opt.spatialLayer) || {}
-      return { ...opt, height: meta.height || 0, maxBitrate: meta.maxBitrate || 0 }
+  const maxLayer = Math.max(0, (tiers.length || videoLayerCount.value) - 1)
+
+  // 挡位直接由主播上报的 tiers 生成，不再依赖硬编码的层数假设。
+  // 主播 simulcast 层数一变（例如三层改两层），硬编码数组就会标签错位：
+  // 最高层被 filter 掉、次高层挂上并不对应的分辨率标签。
+  let levels
+  if (tiers.length) {
+    levels = tiers
+      .slice()
+      .sort((a, b) => b.spatialLayer - a.spatialLayer)
+      .map(t => ({
+        key: `layer-${t.spatialLayer}`,
+        label: t.label || `${t.height}P`,
+        spatialLayer: t.spatialLayer,
+        height: t.height || 0,
+        maxBitrate: t.maxBitrate || 0,
+      }))
+  } else {
+    // tiers 缺失时的兜底：只按层数生成，不猜分辨率
+    levels = Array.from({ length: maxLayer + 1 }, (_, i) => {
+      const layer = maxLayer - i
+      return { key: `layer-${layer}`, label: i === 0 ? '高清' : `流畅${i || ''}`.trim(), spatialLayer: layer, height: 0, maxBitrate: 0 }
     })
+  }
+
+  // 「自动」排最前，解析为最高层；不显示分辨率提示，避免被误读成「自动 = 1080P」
+  return [
+    { key: 'auto', label: '自动', spatialLayer: maxLayer, height: 0, maxBitrate: 0 },
+    ...levels,
+  ]
 })
 
 const currentQualityLabel = computed(() => qualityOptions.value[qualityIndex.value]?.label || '自动')
@@ -399,6 +424,16 @@ async function selectQuality(index) {
   if (!opt || opt.disabled) return
   qualityIndex.value = index
   qualityMenuOpen.value = false
+
+  // 选「自动」= 把清晰度交回给自适应；选具体档位 = 手动接管，自动选层让位给用户
+  if (rtcMode.value !== RtcMode.TRTC) {
+    autoLayerEnabled = opt.key === 'auto'
+    if (autoLayerEnabled) {
+      currentAutoLayer = null
+      autoGoodStreak = 0
+      lastLayerSwitchAt = 0
+    }
+  }
 
   // trtc 模式：大流/小流切换，走 SDK
   if (rtcMode.value === RtcMode.TRTC) {
@@ -615,11 +650,63 @@ async function monitorSfuNetworkQuality() {
     lastSfuBytes = bytesReceived
     lastSfuBytesTs = now
 
-    const lossRate = packetsReceived + packetsLost > 0 ? packetsLost / (packetsReceived + packetsLost) : 0
+    // 丢包率取区间差值：packetsReceived / packetsLost 都是开播以来的累计量，
+    // 用累计比值的话开播越久分母越大，早期丢的包会被一直摊薄却消不掉，
+    // 表现就是网络质量指示一旦掉到「差」就再也回不来。
+    let lossRate = 0
+    if (lastSfuPacketsReceived !== null && packetsReceived >= lastSfuPacketsReceived) {
+      const dRecv = packetsReceived - lastSfuPacketsReceived
+      const dLost = Math.max(0, packetsLost - lastSfuPacketsLost)
+      lossRate = dRecv + dLost > 0 ? dLost / (dRecv + dLost) : 0
+    }
+    lastSfuPacketsReceived = packetsReceived
+    lastSfuPacketsLost = packetsLost
+
     updateNetworkQualityIndicator(lossRate, 0, currentBitrate)
     updateBitrateDisplay(currentBitrate, lossRate, 0)
+    adaptQualityLayer(lossRate)
   } catch (e) {
     // consumer 可能已关闭，忽略
+  }
+}
+
+/**
+ * 「自动」挡位下的自动选层。
+ *
+ * 原先「自动」只是把层锁死在最高层，没有任何自适应 —— 弱机观众在内网一样会卡。
+ * 这里按丢包率动态选层：降档一步到位（弱网要快），升档要连着几次都好才动，
+ * 且两次切换之间强制冷却，否则丢包率在阈值附近抖动时会来回切层，观感比一直卡着还差。
+ */
+function adaptQualityLayer(lossRate) {
+  if (!autoLayerEnabled || !sfu) return
+  const tiers = videoTiers.value.length ? videoTiers.value : []
+  const maxLayer = Math.max(0, (tiers.length || videoLayerCount.value) - 1)
+  if (maxLayer <= 0) return
+
+  const now = Date.now()
+  if (now - lastLayerSwitchAt < AUTO_LAYER_COOLDOWN_MS) return
+
+  let target = currentAutoLayer ?? maxLayer
+  if (lossRate > VIEWER_BANDWIDTH_CONFIG.LOSS_THRESHOLD_HIGH) {
+    autoGoodStreak = 0
+    target = Math.max(0, target - 1)
+  } else if (lossRate < VIEWER_BANDWIDTH_CONFIG.LOSS_THRESHOLD_MEDIUM) {
+    autoGoodStreak++
+    if (autoGoodStreak < AUTO_GOOD_STREAK) return
+    autoGoodStreak = 0
+    target = Math.min(maxLayer, target + 1)
+  } else {
+    autoGoodStreak = 0
+    return
+  }
+
+  if (target === currentAutoLayer) return
+  currentAutoLayer = target
+  lastLayerSwitchAt = now
+  for (const c of sfuConsumers.values()) {
+    if (c.kind !== 'video') continue
+    // 自动切层失败不该弹错误打扰观众，静默忽略即可
+    setPreferredLayers(sfu, c.id, target).catch(() => {})
   }
 }
 
@@ -896,6 +983,11 @@ function closeSfuResources() {
   sfuInitialized = false
   lastSfuBytes = null
   lastSfuBytesTs = null
+  lastSfuPacketsReceived = null
+  lastSfuPacketsLost = null
+  currentAutoLayer = null
+  lastLayerSwitchAt = 0
+  autoGoodStreak = 0
   // 层信息随 consumer 一起失效；挡位选择保留，重新订阅时按当前挡位拉流
   videoLayerCount.value = 1
   videoTiers.value = []
