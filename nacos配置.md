@@ -331,6 +331,25 @@ im:
   sfu:
     url: ws://127.0.0.1:3350
     token: eim-dev-sfu-token
+  # MQ 发送反压：每个通道独立配额，在途消息达到上限立即快速失败
+  # 许可数经验公式：目标 tps × 发送 p99(秒) × 2
+  mq:
+    backpressure:
+      # 总开关，关闭后全量直通（仍采集指标），用于线上紧急降级
+      enabled: true
+      # 私聊落库：WS 线程 -> PRIVATE_CHAT_PERSIST
+      private-persist:
+        permits: 10000
+        # WS 线程不得阻塞排队，必须为 0（立即拒绝）
+        max-wait-millis: 0
+      # 群聊落库：WS 线程 -> GROUP_CHAT
+      group-persist:
+        permits: 4000
+        max-wait-millis: 0
+      # 群扇出：消费线程 -> GROUP_FANOUT，可短暂等待以吸收瞬时突发
+      group-fanout:
+        permits: 6000
+        max-wait-millis: 500
 # WebSocket 扇出参数(世界频道/群聊/直播/临时聊天室共用)
 ws:
   world:

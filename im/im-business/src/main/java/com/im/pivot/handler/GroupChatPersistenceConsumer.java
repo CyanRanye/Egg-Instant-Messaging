@@ -3,6 +3,9 @@ package com.im.pivot.handler;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.config.RocketMQConfig;
 import com.im.pivot.entity.ChatGroupMessage;
+import com.im.pivot.mq.MqBusyException;
+import com.im.pivot.mq.MqChannel;
+import com.im.pivot.mq.MqSendGate;
 import com.im.pivot.repository.ChatGroupMessageRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -12,7 +15,6 @@ import org.apache.rocketmq.common.message.MessageExt;
 import org.apache.rocketmq.spring.annotation.RocketMQMessageListener;
 import org.apache.rocketmq.spring.annotation.SelectorType;
 import org.apache.rocketmq.spring.core.RocketMQListener;
-import org.apache.rocketmq.spring.core.RocketMQTemplate;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 import java.nio.charset.StandardCharsets;
@@ -39,7 +41,7 @@ import java.util.Optional;
 public class GroupChatPersistenceConsumer implements RocketMQListener<MessageExt> {
 
     private final ChatGroupMessageRepository messageRepository;
-    private final RocketMQTemplate rocketMQTemplate;
+    private final MqSendGate mqSendGate;
     private final ObjectMapper objectMapper;
 
     @Override
@@ -125,12 +127,22 @@ public class GroupChatPersistenceConsumer implements RocketMQListener<MessageExt
         Map<String, Object> mqMsg = new HashMap<>();
         mqMsg.put("targetGroup", saved.getGroupId());
 
+        // 序列化失败属于毒丸消息（重试也必然失败），只记录不重投
+        String body;
         try {
             // 与既有 fanout 消费者契约一致:payload 为 JSON 字符串,消费端解析出该串后直接推送
             mqMsg.put("payload", objectMapper.writeValueAsString(payload));
-            rocketMQTemplate.asyncSend(
+            body = objectMapper.writeValueAsString(mqMsg);
+        } catch (Exception e) {
+            log.error("序列化群聊扩散消息失败, groupId={}, msgId={}", saved.getGroupId(), saved.getId(), e);
+            return;
+        }
+
+        try {
+            mqSendGate.sendAsync(
+                    MqChannel.GROUP_FANOUT,
                     RocketMQConfig.GROUP_FANOUT_TOPIC + ":" + RocketMQConfig.TAG_MSG,
-                    objectMapper.writeValueAsString(mqMsg),
+                    body,
                     new SendCallback() {
                         @Override
                         public void onSuccess(SendResult sendResult) {
@@ -141,8 +153,15 @@ public class GroupChatPersistenceConsumer implements RocketMQListener<MessageExt
                         }
                     }
             );
+        } catch (MqBusyException e) {
+            // 扇出通道打满：消息已落库但还没扩散出去，必须抛出让 MQ 重投（带退避），
+            // 不能像其它通道那样直接丢弃，否则群成员永远收不到这条实时推送
+            log.warn("群聊扇出通道繁忙, 触发MQ重试: groupId={}, msgId={}, inFlight={}/{}",
+                    saved.getGroupId(), saved.getId(), e.getInFlight(), e.getPermits());
+            throw e;
         } catch (Exception e) {
-            log.error("序列化群聊扩散消息失败, groupId={}, msgId={}", saved.getGroupId(), saved.getId(), e);
+            log.error("发布群聊扩散消息失败, 触发MQ重试: groupId={}, msgId={}", saved.getGroupId(), saved.getId(), e);
+            throw new RuntimeException("群聊扩散消息发布失败,触发MQ重试", e);
         }
     }
 

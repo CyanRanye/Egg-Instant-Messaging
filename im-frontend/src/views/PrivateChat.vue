@@ -191,7 +191,16 @@
                   <div class="pc-message-meta">
                     <span class="pc-message-time">{{ msg.time }}</span>
                     <span v-if="msg.type === 'sent'" class="pc-message-status">
-                      <template v-if="msg.isRead">
+                      <template v-if="msg.sendState === 'failed'">
+                        <button
+                          class="pc-retry-btn"
+                          :title="msg.failReason || '发送失败，点击重试'"
+                          @click.stop="retryMessage(msg)"
+                        >
+                          <i class="fas fa-exclamation-circle"></i> 发送失败，重试
+                        </button>
+                      </template>
+                      <template v-else-if="msg.isRead">
                         <i class="fas fa-check-double pc-read"></i>
                       </template>
                       <template v-else>
@@ -677,7 +686,7 @@ function shouldInsertDateDivider(messagesList, msgDate) {
   return !isSameDay(new Date(lastMsg.timestamp), new Date(msgDate))
 }
 
-function addMessageToView(sender, content, time, isRead, messageId, tp, ipRegion, prepend = false) {
+function addMessageToView(sender, content, time, isRead, messageId, tp, ipRegion, prepend = false, rawPayload = null) {
   const msgDate = new Date(time)
   const isCurrentUser = sender === currentUser
 
@@ -693,7 +702,13 @@ function addMessageToView(sender, content, time, isRead, messageId, tp, ipRegion
     isRead: isRead || false,
     recalled: false,
     ipRegion: ipRegion || '',
-    timestamp: msgDate.getTime()
+    timestamp: msgDate.getTime(),
+    // 发送态：ack 回来前是 sent（旧行为保持"已送达"），服务端回 error 则转 failed
+    sendState: isCurrentUser ? 'sent' : null,
+    failReason: '',
+    // 重试要复用原始 payload，保证 id（tempId）不变，
+    // 服务端 (sender_id, client_id) 唯一索引会把重复投递判为幂等
+    rawPayload: isCurrentUser ? rawPayload : null
   }
 
   if (tp && typeof tp === 'string' && tp.trim() !== '') {
@@ -849,9 +864,26 @@ function initWebSocket() {
             ackMsg.tempId = null
             ackMsg.time = formatTime(message.time)
             ackMsg.timestamp = new Date(message.time).getTime()
+            ackMsg.sendState = 'sent'
+            ackMsg.failReason = ''
             if (message.ipRegion) ackMsg.ipRegion = message.ipRegion
           }
           break
+        case 'error': {
+          // 服务端拒绝（反压 SERVER_BUSY / 落库不可用 / 发送失败）：
+          // 把对应的乐观消息标记为失败并给出重试入口，而不是静默丢掉
+          const failed = message.clientId == null ? null : messages.value.find(
+            m => m.type === 'sent' && m.tempId != null && String(m.tempId) === String(message.clientId)
+          )
+          if (failed) {
+            failed.sendState = 'failed'
+            failed.failReason = message.message || '发送失败'
+          }
+          if (message.message) {
+            showError(message.message)
+          }
+          break
+        }
         default:
           console.warn('未知的消息类型:', message.type)
       }
@@ -933,8 +965,7 @@ function sendMessage() {
 
   const messageId = Date.now()
   const timestamp = new Date().toISOString()
-
-  sendSocketMessage({
+  const rawPayload = {
     type: 'message',
     receiver: currentContact.value,
     senderId: currentUserId.value,
@@ -942,9 +973,11 @@ function sendMessage() {
     content: content,
     id: messageId,
     time: timestamp
-  })
+  }
 
-  addMessageToView(currentUser, content, timestamp, false, messageId, undefined, '')
+  sendSocketMessage(rawPayload)
+
+  addMessageToView(currentUser, content, timestamp, false, messageId, undefined, '', false, rawPayload)
   updateContactLastMessage(currentContact.value, content, timestamp)
   messageText.value = ''
   scrollToBottom()
@@ -952,6 +985,23 @@ function sendMessage() {
 
   clearTimeout(typingTimeout)
   sendSocketMessage({ type: 'typing_end', contact: currentContact.value })
+}
+
+/**
+ * 重试发送：复用原始 payload（id/tempId 不变），
+ * 服务端 (sender_id, client_id) 唯一索引保证不会产生重复消息，
+ * 所以这里可以安全地"原样再发一次"。
+ */
+function retryMessage(msg) {
+  if (!msg || !msg.rawPayload) return
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
+    showError('连接已断开，正在尝试重新连接...')
+    initWebSocket()
+    return
+  }
+  msg.sendState = 'sent'
+  msg.failReason = ''
+  sendSocketMessage(msg.rawPayload)
 }
 
 function onInputChange() {
@@ -1005,8 +1055,7 @@ async function handleFileSelect(e) {
     if (response.success) {
       const messageId = Date.now()
       const timestamp = new Date().toISOString()
-
-      sendSocketMessage({
+      const rawPayload = {
         type: 'message',
         receiver: currentContact.value,
         senderId: currentUserId.value,
@@ -1015,9 +1064,11 @@ async function handleFileSelect(e) {
         tp: sanitize(response.path),
         id: messageId,
         time: timestamp
-      })
+      }
 
-      addMessageToView(currentUser, '', timestamp, false, messageId, response.path, '')
+      sendSocketMessage(rawPayload)
+
+      addMessageToView(currentUser, '', timestamp, false, messageId, response.path, '', false, rawPayload)
       scrollToBottom()
     } else {
       showError(response.message || '图片上传失败')
@@ -2096,6 +2147,27 @@ onUnmounted(() => {
 
 .pc-message-status .pc-read {
   color: #a4d1ff;
+}
+
+/* 发送失败：反压/发送异常时出现，点击原样重发（服务端按 clientId 幂等） */
+.pc-retry-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  color: #ff8a80;
+  font-size: 0.68rem;
+  font-family: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0.95;
+}
+
+.pc-retry-btn:hover {
+  color: #ff5252;
+  text-decoration: underline;
 }
 
 .pc-image-container {

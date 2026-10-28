@@ -158,7 +158,12 @@
                   </div>
                 </template>
                 <div v-if="msg.content" class="gc-message-text" v-html="msg.content"></div>
-                <div class="gc-message-time">{{ msg.time }}</div>
+                <div class="gc-message-time">
+                  {{ msg.time }}
+                  <span v-if="msg.sendState === 'failed'" class="gc-send-failed">
+                    {{ msg.failReason || '发送失败' }}
+                  </span>
+                </div>
               </div>
             </div>
           </template>
@@ -609,7 +614,10 @@ function addMessageToView(sender, content, time, messageId, imagePath, ipRegion,
     timestamp: msgDate.getTime(),
     ipRegion: ipRegion || '',
     avatarUrl: null,
-    avatarLetter: getAvatarLetter(sender)
+    avatarLetter: getAvatarLetter(sender),
+    // 服务端回 error（如反压 SERVER_BUSY）时置为 failed，气泡上标"发送失败"
+    sendState: isCurrentUser ? 'sent' : null,
+    failReason: ''
   }
 
   if (imagePath && typeof imagePath === 'string' && imagePath.trim() !== '') {
@@ -685,6 +693,14 @@ function initWebSocket() {
       }
 
       if (message.type === 'error') {
+        // 反压 / 落库失败：把对应的乐观消息标成失败，避免气泡永远停在"已发送"的样子
+        if (message.clientId != null) {
+          const idx = messages.value.findIndex(m => String(m.id) === String(message.clientId))
+          if (idx > -1) {
+            messages.value[idx].sendState = 'failed'
+            messages.value[idx].failReason = message.message || '发送失败'
+          }
+        }
         showError(message.message || '操作失败')
         return
       }
@@ -1787,6 +1803,12 @@ onUnmounted(() => {
   font-size: 0.68rem;
   margin-top: 4px;
   opacity: 0.8;
+}
+
+/* 发送失败标记：反压（服务繁忙）等错误时出现在时间戳后面 */
+.gc-send-failed {
+  margin-left: 6px;
+  color: #ff8a80;
 }
 
 .gc-message-ip-region {

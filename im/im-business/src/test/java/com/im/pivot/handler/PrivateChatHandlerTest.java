@@ -2,6 +2,7 @@ package com.im.pivot.handler;
 
 import com.im.pivot.config.SnowflakeIdGenerator;
 import com.im.pivot.monitor.SessionRegistry;
+import com.im.pivot.mq.MqSendGate;
 import com.im.pivot.repository.PrivateMessageRepository;
 import com.im.pivot.repository.UserRepository;
 import com.im.pivot.service.ContactRelationCache;
@@ -12,7 +13,6 @@ import com.im.pivot.service.PrivateMessageService;
 import com.im.pivot.service.SensitiveWordService;
 import com.im.pivot.service.UnreadCountService;
 import com.im.pivot.service.UserNodeRegistry;
-import org.apache.rocketmq.spring.core.RocketMQTemplate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.socket.CloseStatus;
@@ -56,7 +56,7 @@ class PrivateChatHandlerTest {
                 mock(PrivateChatPersistenceConsumer.class),
                 mock(PrivateChatDeliveryPublisher.class),
                 mock(PendingRecallService.class),
-                mock(RocketMQTemplate.class),
+                mock(MqSendGate.class),
                 mock(IpRegionService.class),
                 mock(SensitiveWordService.class));
     }

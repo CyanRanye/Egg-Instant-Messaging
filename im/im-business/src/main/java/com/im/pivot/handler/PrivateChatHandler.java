@@ -8,6 +8,10 @@ import com.im.pivot.monitor.WsChannelMonitor;
 import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.entity.PrivateMessage;
 import com.im.pivot.model.PrivateChatMqMessage;
+import com.im.pivot.model.WsErrorCode;
+import com.im.pivot.mq.MqBusyException;
+import com.im.pivot.mq.MqChannel;
+import com.im.pivot.mq.MqSendGate;
 import com.im.pivot.repository.PrivateMessageRepository;
 import com.im.pivot.repository.UserRepository;
 import com.im.pivot.service.ContactRelationCache;
@@ -22,7 +26,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.rocketmq.client.producer.SendCallback;
 import org.apache.rocketmq.client.producer.SendResult;
-import org.apache.rocketmq.spring.core.RocketMQTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
@@ -57,11 +60,16 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
     private final PrivateChatPersistenceConsumer persistenceConsumer;
     private final PrivateChatDeliveryPublisher deliveryPublisher;
     private final PendingRecallService pendingRecallService;
-    private final RocketMQTemplate rocketMQTemplate;
+    private final MqSendGate mqSendGate;
     private final IpRegionService ipRegionService;
     private final SensitiveWordService sensitiveWordService;
 
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
+
+    /** 反压拒绝后建议客户端等待的毫秒数，作为 error 帧里的 retryAfterMs 下发 */
+    private static final int BUSY_RETRY_AFTER_MS = 500;
+    /** 消费端未就绪时建议等待更久，避免客户端立刻形成重试风暴 */
+    private static final int UNAVAILABLE_RETRY_AFTER_MS = 2000;
 
     /**
      * 上线补发未读消息的独立线程池：有界队列 + 丢弃策略，
@@ -200,31 +208,31 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
             senderId = toLong(payload.get("senderId"));
         }
         Long receiverId = toLong(payload.get("receiverId"));
+        Object clientIdObj = payload.get("tempId") != null ? payload.get("tempId") : payload.get("id");
+        String clientId = clientIdObj == null ? null : String.valueOf(clientIdObj);
 
         if (receiver == null || senderId == null || receiverId == null) {
-            sendJson(session, Map.of("type", "error", "message", "缺少必要参数"));
+            sendError(session, clientIdObj, WsErrorCode.BAD_REQUEST, "缺少必要参数", null);
             return;
         }
 
         // 验证是否是好友关系
         if (!isValidContact(sender, receiver)) {
-            sendJson(session, Map.of(
-                    "type", "error",
-                    "message", "无法发送消息：不是好友关系或用户不存在"
-            ));
+            sendError(session, clientIdObj, WsErrorCode.BAD_REQUEST,
+                    "无法发送消息：不是好友关系或用户不存在", null);
+            return;
+        }
+
+        // 消费端未就绪：消息进 MQ 也没人落库，直接拒绝
+        if (!persistenceConsumer.isReady()) {
+            sendError(session, clientIdObj, WsErrorCode.SERVICE_UNAVAILABLE,
+                    "消息服务暂不可用，请稍后重试", UNAVAILABLE_RETRY_AFTER_MS);
             return;
         }
 
         String ipRegion = ipRegionService.getByIp((String) session.getAttributes().get("ip"));
         String sentTime = LocalDateTime.now().format(TIME_FORMATTER);
         long messageId = idGenerator.nextId();
-        Object clientIdObj = payload.get("tempId") != null ? payload.get("tempId") : payload.get("id");
-        String clientId = clientIdObj == null ? null : String.valueOf(clientIdObj);
-
-        if (!persistenceConsumer.isReady()) {
-            sendError(session, clientIdObj, "消息服务暂不可用，请稍后重试");
-            return;
-        }
 
         PrivateChatMqMessage mqMessage = new PrivateChatMqMessage(
                 messageId,
@@ -240,29 +248,48 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
                 ipRegion
         );
 
+        // 序列化放在抢许可之前：序列化失败不该白占一个在途名额
+        String mqBody;
         try {
-            String mqBody = objectMapper.writeValueAsString(mqMessage);
-            rocketMQTemplate.asyncSend(RocketMQConfig.PRIVATE_CHAT_PERSIST_TOPIC, mqBody, new SendCallback() {
-                @Override
-                public void onSuccess(SendResult sendResult) {
-                    Map<String, Object> ack = new HashMap<>();
-                    ack.put("type", "message_ack");
-                    ack.put("id", String.valueOf(messageId));
-                    ack.put("clientId", clientIdObj);
-                    ack.put("time", sentTime);
-                    ack.put("ipRegion", ipRegion);
-                    sendJson(session, ack);
-                }
-
-                @Override
-                public void onException(Throwable e) {
-                    log.error("私聊消息发送到持久化MQ失败: id={}, error={}", messageId, e.getMessage());
-                    sendError(session, clientIdObj, "消息发送失败，请重试");
-                }
-            });
+            mqBody = objectMapper.writeValueAsString(mqMessage);
         } catch (Exception e) {
             log.error("私聊消息序列化失败: id={}, error={}", messageId, e.getMessage());
-            sendError(session, clientIdObj, "消息发送失败，请重试");
+            sendError(session, clientIdObj, WsErrorCode.SEND_FAILED, "消息发送失败，请重试", BUSY_RETRY_AFTER_MS);
+            return;
+        }
+
+        try {
+            mqSendGate.sendAsync(MqChannel.PRIVATE_PERSIST, RocketMQConfig.PRIVATE_CHAT_PERSIST_TOPIC, mqBody,
+                    new SendCallback() {
+                        @Override
+                        public void onSuccess(SendResult sendResult) {
+                            Map<String, Object> ack = new HashMap<>();
+                            ack.put("type", "message_ack");
+                            ack.put("id", String.valueOf(messageId));
+                            ack.put("clientId", clientIdObj);
+                            ack.put("time", sentTime);
+                            ack.put("ipRegion", ipRegion);
+                            sendJson(session, ack);
+                        }
+
+                        @Override
+                        public void onException(Throwable e) {
+                            log.error("私聊消息发送到持久化MQ失败: id={}, error={}", messageId, e.getMessage());
+                            sendError(session, clientIdObj, WsErrorCode.SEND_FAILED,
+                                    "消息发送失败，请重试", BUSY_RETRY_AFTER_MS);
+                        }
+                    });
+        } catch (MqBusyException e) {
+            // 有界闸门拒绝：消息没有进入 MQ，立刻回"服务繁忙"让客户端自己重试，
+            // 而不是像以前那样无限排队直到把堆撑到 3.9GB
+            log.warn("私聊消息被反压拒绝: id={}, channel={}, inFlight={}/{}",
+                    messageId, e.getChannel().key(), e.getInFlight(), e.getPermits());
+            sendError(session, clientIdObj, WsErrorCode.SERVER_BUSY,
+                    "服务繁忙，请稍后重试", BUSY_RETRY_AFTER_MS);
+        } catch (Exception e) {
+            log.error("私聊消息发送到持久化MQ失败: id={}, error={}", messageId, e.getMessage());
+            sendError(session, clientIdObj, WsErrorCode.SEND_FAILED,
+                    "消息发送失败，请重试", BUSY_RETRY_AFTER_MS);
         }
     }
 
@@ -280,12 +307,23 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
         }
     }
 
-    private void sendError(WebSocketSession session, Object clientId, String errorMessage) {
+    /**
+     * 错误帧。code 供前端区分可重试与不可重试；retryAfterMs 为 None 表示不建议重试。
+     *
+     * @param code          {@link WsErrorCode}
+     * @param retryAfterMs  建议等待毫秒数，null 表示不需要重试
+     */
+    private void sendError(WebSocketSession session, Object clientId, String code,
+                           String errorMessage, Integer retryAfterMs) {
         Map<String, Object> error = new HashMap<>();
         error.put("type", "error");
+        error.put("code", code);
         error.put("message", errorMessage);
         if (clientId != null) {
             error.put("clientId", clientId);
+        }
+        if (retryAfterMs != null) {
+            error.put("retryAfterMs", retryAfterMs);
         }
         sendJson(session, error);
     }

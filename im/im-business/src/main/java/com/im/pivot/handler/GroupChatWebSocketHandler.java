@@ -3,9 +3,13 @@ package com.im.pivot.handler;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.config.RocketMQConfig;
 import com.im.pivot.fanout.WorldFanoutEngine;
+import com.im.pivot.model.WsErrorCode;
 import com.im.pivot.monitor.WsChannelMonitor;
 import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.entity.Group;
+import com.im.pivot.mq.MqBusyException;
+import com.im.pivot.mq.MqChannel;
+import com.im.pivot.mq.MqSendGate;
 import com.im.pivot.repository.GroupRepository;
 import com.im.pivot.service.IpRegionService;
 import com.im.pivot.service.SensitiveWordService;
@@ -13,7 +17,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.rocketmq.client.producer.SendCallback;
 import org.apache.rocketmq.client.producer.SendResult;
-import org.apache.rocketmq.spring.core.RocketMQTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
@@ -32,10 +35,13 @@ import java.util.concurrent.ConcurrentHashMap;
 public class GroupChatWebSocketHandler extends TextWebSocketHandler implements WsChannelMonitor {
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final GroupRepository groupRepository;
-    private final RocketMQTemplate rocketMQTemplate;
+    private final MqSendGate mqSendGate;
     private final IpRegionService ipRegionService;
     private final SensitiveWordService sensitiveWordService;
     private final WorldFanoutEngine fanoutEngine;
+
+    /** 反压拒绝后建议客户端等待的毫秒数 */
+    private static final int BUSY_RETRY_AFTER_MS = 500;
 
     // 存储用户当前所在的群聊: key是sessionId，value是群ID
     private final Map<String, Long> userCurrentGroup = new ConcurrentHashMap<>();
@@ -159,18 +165,29 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
 
         // 持久化与扩散转交 GROUP_CHAT -> GROUP_FANOUT 异步链路:
         // GroupChatPersistenceConsumer 幂等落库后广播,发送线程不再阻塞写库,实现削峰与解耦
+        Object clientId = payload.get("clientId");
         Map<String, Object> mqMsg = new HashMap<>();
         mqMsg.put("groupId", currentGroupId);
         mqMsg.put("senderId", senderId);
         mqMsg.put("sender", username);
         mqMsg.put("content", content);
         mqMsg.put("imagePath", imagePath);
-        mqMsg.put("clientId", payload.get("clientId"));
+        mqMsg.put("clientId", clientId);
         mqMsg.put("ipRegion", ipRegionService.getByIp((String) session.getAttributes().get("ip")));
 
+        // 序列化放在抢许可之前：序列化失败不该白占一个在途名额
+        String mqBody;
         try {
-            String mqBody = objectMapper.writeValueAsString(mqMsg);
-            rocketMQTemplate.asyncSend(
+            mqBody = objectMapper.writeValueAsString(mqMsg);
+        } catch (Exception e) {
+            log.error("序列化群聊持久化消息失败", e);
+            sendError(session, clientId, WsErrorCode.SEND_FAILED, "消息发送失败，请重试", BUSY_RETRY_AFTER_MS);
+            return;
+        }
+
+        try {
+            mqSendGate.sendAsync(
+                    MqChannel.GROUP_PERSIST,
                     RocketMQConfig.GROUP_CHAT_TOPIC + ":" + RocketMQConfig.TAG_MSG,
                     mqBody,
                     new SendCallback() {
@@ -183,9 +200,31 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
                         }
                     }
             );
+        } catch (MqBusyException e) {
+            // 群聊落库通道打满：回"服务繁忙"，群扇出通道不受影响
+            log.warn("群聊消息被反压拒绝: groupId={}, inFlight={}/{}",
+                    currentGroupId, e.getInFlight(), e.getPermits());
+            sendError(session, clientId, WsErrorCode.SERVER_BUSY, "服务繁忙，请稍后重试", BUSY_RETRY_AFTER_MS);
         } catch (Exception e) {
-            log.error("序列化群聊持久化消息失败", e);
+            log.error("发送群聊持久化消息失败", e);
+            sendError(session, clientId, WsErrorCode.SEND_FAILED, "消息发送失败，请重试", BUSY_RETRY_AFTER_MS);
         }
+    }
+
+    /** 错误帧：code 供前端区分可重试性，clientId 用于定位前端的乐观消息 */
+    private void sendError(WebSocketSession session, Object clientId, String code,
+                           String errorMessage, Integer retryAfterMs) throws IOException {
+        Map<String, Object> error = new HashMap<>();
+        error.put("type", "error");
+        error.put("code", code);
+        error.put("message", errorMessage);
+        if (clientId != null) {
+            error.put("clientId", clientId);
+        }
+        if (retryAfterMs != null) {
+            error.put("retryAfterMs", retryAfterMs);
+        }
+        sendJson(session, error);
     }
 
     private void handleLeaveGroup(WebSocketSession session) throws IOException {
