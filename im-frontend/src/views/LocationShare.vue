@@ -111,6 +111,7 @@ import { api } from '@/js/common/api-client.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
 import { ensureBaiduMap } from '@/js/baidu-map-loader.js'
 import { attachHeartbeat } from '../utils/wsHeartbeat'
+import { buildWsUrl } from '../js/common/ws-url.js'
 
 const SHARE_UPDATE_INTERVAL = 300000
 
@@ -137,6 +138,24 @@ const pendingShareFrom = ref('')
 const avatarCache = reactive({})
 
 const accessToken = computed(() => getAccessToken())
+
+/** 从 JWT payload 中取用户名；按 base64url + UTF-8 解析，避免中文用户名乱码导致自判断失败 */
+function decodeTokenUsername(token) {
+  try {
+    const part = String(token).split('.')[1]
+    if (!part) return ''
+    const base64 = part.replace(/-/g, '+').replace(/_/g, '/')
+    const padded = base64.padEnd(base64.length + (4 - (base64.length % 4)) % 4, '=')
+    const binary = atob(padded)
+    // atob 得到的是 Latin-1 字符串，逐字节还原成 UTF-8 文本
+    const json = decodeURIComponent(
+      Array.from(binary).map(c => '%' + c.charCodeAt(0).toString(16).padStart(2, '0')).join('')
+    )
+    return JSON.parse(json).sub || ''
+  } catch {
+    return ''
+  }
+}
 
 const filteredFriends = computed(() => {
   if (!searchTerm.value.trim()) return friends.value
@@ -177,6 +196,26 @@ function getColorForUsername(username) {
   const colors = ['#4285f4', '#34a853', '#fbbc05', '#ea4335', '#673ab7', '#ff5722', '#009688', '#795548']
   const hash = username.split('').reduce((acc, char) => char.charCodeAt(0) + acc, 0)
   return colors[hash % colors.length]
+}
+
+function isSelfUser(username) {
+  if (!username || !currentUser) return false
+  return String(username).toLowerCase() === String(currentUser).toLowerCase()
+}
+
+/**
+ * 服务端会把自己的定位结果也回推给本人（fromUser === 自己）。
+ * 本页的自身坐标统一由 myLocationMarker 表示，这里清掉可能被当作好友画出来的自身标记，
+ * 避免地图上出现两个“自己”。
+ */
+function removeSelfOverlay() {
+  if (!map) return
+  Object.keys(markers).forEach((key) => {
+    if (isSelfUser(key)) {
+      map.removeOverlay(markers[key])
+      delete markers[key]
+    }
+  })
 }
 
 function createColorMarker(color, username) {
@@ -256,6 +295,8 @@ function updateMyLocation() {
 
 function updateFriendLocation(username, latitude, longitude, address) {
   if (!map) return
+  // 自己的位置只由 myLocationMarker 维护（服务端会把自身定位回推给本人）
+  if (isSelfUser(username)) return
   const point = new BMapGL.Point(longitude, latitude)
 
   if (markers[username]) {
@@ -447,19 +488,13 @@ function handleWebSocketMessage(message) {
 function initWebSocket() {
   if (!accessToken.value) return
 
-  const wsUrl = `wss://${window.location.hostname}:8443/wss/location-share?token=${accessToken.value}`
+  const wsUrl = buildWsUrl(`wss://${window.location.hostname}:8443/wss/location-share`, { token: accessToken.value })
   socket = new WebSocket(wsUrl)
   attachHeartbeat(socket)
 
   socket.onopen = () => {
     updateStatus('请等待定位', 'success')
-    try {
-      const payload = accessToken.value.split('.')[1]
-      const decoded = JSON.parse(atob(payload))
-      currentUser = decoded.sub
-    } catch {
-      currentUser = '匿名用户'
-    }
+    if (!currentUser) currentUser = decodeTokenUsername(accessToken.value)
     if (friends.value.length > 0) {
       const friendUsernames = friends.value.map(f => f.username)
       socket.send(JSON.stringify({
@@ -507,6 +542,9 @@ function initMap() {
       const pt = r.point
       map.centerAndZoom(pt, 15)
       hasLocation = true
+
+      // 若此前已把自身位置当成好友标记画出来，先移除，保证只有一个“自己”
+      removeSelfOverlay()
 
       const myIcon = new BMapGL.Icon(
         createColorMarker('#4285f4', currentUser),
@@ -584,6 +622,9 @@ onMounted(async () => {
 
   document.addEventListener('visibilitychange', handleVisibilityChange)
   window.addEventListener('beforeunload', cleanupLocationServices)
+
+  // 提前解析出当前用户名：服务端会把自身定位回推给本人，需要据此识别并去重
+  currentUser = decodeTokenUsername(accessToken.value)
 
   await loadFriends()
   initWebSocket()

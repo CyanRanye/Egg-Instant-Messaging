@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { startProactiveTokenRefresh, AUTH_EXPIRED_EVENT } from '@/js/common/api-client.js'
 import { bootstrapAuth, BootstrapResult } from '@/js/common/token-manager.js'
 import { useMessagePopupStore } from '@/stores/messagePopup.js'
+import { markSessionEnded } from '@/utils/wsHeartbeat.js'
 import MessagePopup from '@/views/MessagePopup.vue'
 
 const route = useRoute()
@@ -72,6 +73,8 @@ watch(
 function handleAuthExpired(e) {
   console.warn('[App] 会话已失效，跳转登录页。原因:', e?.detail?.reason)
 
+  // 凭证已作废，冻结所有 WS 的重连（否则弹窗 / 语音端点会无限重试并被服务端拒绝）
+  markSessionEnded()
   popupStore.closePopupWebSocket()
   popupStore.hidePopup()
 

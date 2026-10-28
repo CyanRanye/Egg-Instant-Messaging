@@ -158,9 +158,18 @@ export async function bootstrapAuth() {
 
 /**
  * 登出清理：清空内存 accessToken、历史 localStorage 残留，
- * 并调用后端清除 HttpOnly refreshToken Cookie。
+ * 默认并调用后端清除 HttpOnly refreshToken Cookie。
+ *
+ * @param {object} [options]
+ * @param {boolean} [options.server=true] 是否通知后端登出。
+ *   「被顶号 / 会话失效」这类被动终结必须传 { server: false }：
+ *   此时本设备的 refreshToken 已是旧版本，后端登出不仅无意义，
+ *   而且历史实现会按账号维度删除会话记录，把新设备的有效会话一并杀掉
+ *   （表现：新设备 WebSocket 无限「会话已失效」）。
+ *   后端已加「仅最新 refreshToken 可吊销」守卫，这里再省掉一次无谓请求。
  */
-export async function clearTokens() {
+export async function clearTokens(options = {}) {
+    const { server = true } = options;
     accessToken = null;
     // 清理旧架构遗留的 localStorage 键
     try {
@@ -169,6 +178,7 @@ export async function clearTokens() {
     } catch (e) {
         // ignore
     }
+    if (!server) return;
     try {
         await fetch(LOGOUT_URL, { method: 'POST', credentials: 'same-origin' });
     } catch (error) {

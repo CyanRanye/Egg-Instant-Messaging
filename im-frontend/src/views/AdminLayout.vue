@@ -1,31 +1,44 @@
 <template>
-  <div class="admin-container">
-    <div class="admin-toast" :class="{ show: toastVisible, error: toastError }">
+  <div class="admin-shell">
+    <!-- 全局提示 -->
+    <div class="adm-toast" :class="{ show: toastVisible, error: toastError }">
+      <i class="fas fa-circle-info"></i>
       {{ toastMessage }}
     </div>
 
-    <div class="admin-modal-overlay" :class="{ active: showLogoutConfirm }">
-      <div class="admin-modal-content">
-        <div class="admin-modal-title">确认退出</div>
-        <div class="admin-modal-message">您确定要退出控制台面板吗？</div>
-        <div class="admin-modal-buttons">
-          <button class="admin-modal-btn cancel" @click="showLogoutConfirm = false">取消</button>
-          <button class="admin-modal-btn confirm" @click="handleLogout">确定退出</button>
+    <!-- 退出确认弹窗 -->
+    <div class="adm-modal-overlay" :class="{ show: showLogoutConfirm }">
+      <div class="adm-modal sm">
+        <div class="adm-modal-head">
+          <h3>确认退出</h3>
+          <button class="adm-modal-close" @click="showLogoutConfirm = false">&times;</button>
+        </div>
+        <div class="adm-modal-body">
+          <p class="adm-modal-message">您确定要退出控制台面板吗？</p>
+        </div>
+        <div class="adm-modal-foot">
+          <button class="adm-btn" @click="showLogoutConfirm = false">取消</button>
+          <button class="adm-btn adm-btn-danger" @click="handleLogout">确定退出</button>
         </div>
       </div>
     </div>
 
-    <div class="admin-sidebar">
-      <div class="admin-sidebar-header">
-        <h2>EIM控制台面板</h2>
-        <p>高效、简便、审计</p>
+    <aside class="admin-sidebar">
+      <div class="admin-brand">
+        <span class="admin-brand-mark"><i class="fas fa-gauge-high"></i></span>
+        <div class="admin-brand-text">
+          <h2>EIM控制台面板</h2>
+          <p>高效、简便、审计</p>
+        </div>
       </div>
-      <div class="admin-nav-menu">
+
+      <nav class="admin-nav">
         <div
-          v-for="item in navItems"
+          v-for="(item, index) in navItems"
           :key="item.key"
           class="admin-nav-item"
           :class="{ active: currentPage === item.key }"
+          :style="{ '--i': index }"
           @click="switchPage(item)"
         >
           <i :class="item.icon"></i>
@@ -35,38 +48,43 @@
           <i class="fas fa-sign-out-alt"></i>
           <span>退出控制台</span>
         </div>
-      </div>
-    </div>
+      </nav>
+    </aside>
 
-    <div class="admin-main-content">
-      <div class="admin-header">
+    <div class="admin-main">
+      <header class="admin-header">
         <h1 class="admin-page-title">{{ currentPageTitle }}</h1>
-        <div class="admin-time-display">
-          <span class="admin-time-date">{{ dateStr }}</span>
-          <span class="admin-time-clock">{{ timeStr }}</span>
-          <span class="admin-time-weekday">{{ weekdayStr }}</span>
+        <div class="admin-time">
+          <span class="admin-chip">{{ dateStr }}</span>
+          <span class="admin-chip">{{ weekdayStr }}</span>
+          <span class="admin-chip clock">
+            <span class="admin-live-dot"></span>
+            {{ timeStr }}
+          </span>
         </div>
-      </div>
+      </header>
 
       <div class="admin-content-area">
-        <component
-          v-if="currentPageItem?.type === 'vue'"
-          :is="currentPageItem.component"
-          :key="currentPageItem.key"
-        />
-        <div class="admin-iframe-container" v-else>
-          <div class="admin-iframe-loading" v-if="iframeLoading">
-            <div class="admin-loading-spinner"></div>
-            <span>页面加载中...</span>
+        <transition name="adm-view">
+          <component
+            v-if="currentPageItem?.type === 'vue'"
+            :is="currentPageItem.component"
+            :key="currentPageItem.key"
+          />
+          <div class="admin-iframe-container" v-else>
+            <div class="adm-loading" v-if="iframeLoading">
+              <span class="adm-spinner"></span>
+              <span>页面加载中...</span>
+            </div>
+            <iframe
+              ref="contentFrameRef"
+              :src="currentIframeSrc"
+              frameborder="0"
+              @load="onIframeLoad"
+              @error="onIframeError"
+            ></iframe>
           </div>
-          <iframe
-            ref="contentFrameRef"
-            :src="currentIframeSrc"
-            frameborder="0"
-            @load="onIframeLoad"
-            @error="onIframeError"
-          ></iframe>
-        </div>
+        </transition>
       </div>
     </div>
   </div>
@@ -241,84 +259,164 @@ onUnmounted(() => {
 })
 </script>
 
+<style>
+@import '@/css/admin-ui.css';
+</style>
+
 <style scoped>
-.admin-container {
+.admin-shell {
   display: flex;
   height: 100vh;
   overflow: hidden;
+  background: var(--adm-bg);
+  font-family: var(--adm-font);
 }
 
+/* ---------- 侧边栏 ---------- */
 .admin-sidebar {
-  width: 250px;
-  min-width: 250px;
-  background: #2c3e50;
-  color: #fff;
-  padding: 20px 0;
+  width: 232px;
+  flex: 0 0 232px;
+  background: #fff;
+  border-right: 1px solid var(--adm-line);
   display: flex;
   flex-direction: column;
-  box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
   z-index: 10;
+  animation: adm-fade 0.32s ease;
 }
 
-.admin-sidebar-header {
-  padding: 0 20px 20px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+.admin-brand {
+  height: 64px;
+  flex: 0 0 64px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--adm-line-2);
 }
 
-.admin-sidebar-header h2 {
-  font-size: 20px;
-  margin-bottom: 5px;
-  color: #fff;
+.admin-brand-mark {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--adm-accent-soft);
+  color: var(--adm-accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  transition: transform 0.3s cubic-bezier(0.34, 1.4, 0.64, 1);
 }
 
-.admin-sidebar-header p {
-  font-size: 12px;
-  opacity: 0.7;
-  color: rgba(255, 255, 255, 0.7);
+.admin-brand:hover .admin-brand-mark {
+  transform: scale(1.06) rotate(-6deg);
 }
 
-.admin-nav-menu {
-  margin-top: 20px;
+.admin-brand-text h2 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--adm-text);
+  letter-spacing: 0.2px;
+}
+
+.admin-brand-text p {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--adm-text-3);
+}
+
+.admin-nav {
   flex: 1;
+  padding: 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.admin-nav::-webkit-scrollbar {
+  width: 0;
+  display: none;
 }
 
 .admin-nav-item {
-  padding: 12px 20px;
-  cursor: pointer;
-  transition: background 0.3s;
+  position: relative;
   display: flex;
   align-items: center;
-  color: rgba(255, 255, 255, 0.85);
-  font-size: 15px;
-}
-
-.admin-nav-item:hover {
-  background: #34495e;
-}
-
-.admin-nav-item.active {
-  background: #3498db;
-  color: #fff;
+  gap: 11px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  color: var(--adm-text-2);
+  font-size: 13.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  animation: adm-rise 0.4s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: calc(var(--i, 0) * 45ms);
+  transition: background 0.22s ease, color 0.22s ease, transform 0.22s ease;
 }
 
 .admin-nav-item i {
-  margin-right: 10px;
-  font-size: 18px;
-  width: 20px;
+  flex: 0 0 18px;
+  width: 18px;
   text-align: center;
+  font-size: 14px;
+  color: var(--adm-text-3);
+  transition: color 0.22s ease, transform 0.28s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+.admin-nav-item:hover {
+  background: var(--adm-line-2);
+  color: var(--adm-text);
+}
+
+.admin-nav-item:hover i {
+  color: var(--adm-text-2);
+  transform: scale(1.1);
+}
+
+.admin-nav-item.active {
+  background: var(--adm-accent-soft);
+  color: var(--adm-accent);
+  font-weight: 600;
+}
+
+.admin-nav-item.active i {
+  color: var(--adm-accent);
+}
+
+/* 选中项左侧滑动指示条 */
+.admin-nav-item.active::before {
+  content: '';
+  position: absolute;
+  left: -12px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 18px;
+  border-radius: 0 3px 3px 0;
+  background: var(--adm-accent);
+  animation: adm-pop 0.3s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .admin-nav-logout {
   margin-top: auto;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
-  color: rgba(255, 255, 255, 0.7);
+  color: var(--adm-text-3);
 }
 
 .admin-nav-logout:hover {
-  background: rgba(231, 76, 60, 0.3);
+  background: #fff1f1;
+  color: var(--adm-danger);
 }
 
-.admin-main-content {
+.admin-nav-logout:hover i {
+  color: var(--adm-danger);
+}
+
+/* ---------- 主区域 ---------- */
+.admin-main {
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -326,53 +424,81 @@ onUnmounted(() => {
 }
 
 .admin-header {
+  flex: 0 0 60px;
+  height: 60px;
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding: 15px 20px;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 0 24px;
   background: #fff;
-  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+  border-bottom: 1px solid var(--adm-line);
   z-index: 5;
 }
 
 .admin-page-title {
-  font-size: 20px;
   margin: 0;
-  color: #2c3e50;
+  font-size: 17px;
   font-weight: 600;
+  color: var(--adm-text);
+  letter-spacing: 0.2px;
 }
 
-.admin-time-display {
+.admin-time {
   display: flex;
   align-items: center;
-  gap: 15px;
-  font-size: 14px;
-  color: #555;
+  gap: 8px;
 }
 
-.admin-time-date,
-.admin-time-clock,
-.admin-time-weekday {
+.admin-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--adm-line-2);
+  color: var(--adm-text-2);
+  font-size: 12.5px;
   white-space: nowrap;
 }
 
-.admin-time-clock {
-  font-family: 'Courier New', monospace;
+.admin-chip.clock {
+  background: var(--adm-accent-soft);
+  color: var(--adm-accent);
   font-weight: 600;
-  color: #2c3e50;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-live-dot {
+  position: relative;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--adm-accent);
+}
+
+.admin-live-dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--adm-accent);
+  animation: adm-breathe 1.9s ease-out infinite;
 }
 
 .admin-content-area {
   flex: 1;
   position: relative;
   overflow: hidden;
+  background: var(--adm-bg);
 }
 
 .admin-iframe-container {
-  flex: 1;
+  width: 100%;
+  height: 100%;
   position: relative;
   overflow: hidden;
-  background: #f5f5f5;
+  background: var(--adm-bg);
 }
 
 .admin-iframe-container iframe {
@@ -382,144 +508,41 @@ onUnmounted(() => {
   display: block;
 }
 
-.admin-iframe-loading {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  background: #f5f5f5;
-  z-index: 5;
-  gap: 12px;
-  color: #64748b;
-  font-size: 14px;
-}
+/* 页面切换过渡统一在 admin-ui.css 中定义（交叉淡入淡出，无空白帧） */
 
-.admin-loading-spinner {
-  width: 36px;
-  height: 36px;
-  border: 3px solid #e2e8f0;
-  border-top-color: #3498db;
-  border-radius: 50%;
-  animation: admin-spin 0.8s linear infinite;
-}
+@media (max-width: 900px) {
+  .admin-sidebar {
+    width: 68px;
+    flex-basis: 68px;
+  }
 
-@keyframes admin-spin {
-  to {
-    transform: rotate(360deg);
+  .admin-brand-text,
+  .admin-nav-item span {
+    display: none;
+  }
+
+  .admin-brand {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .admin-nav-item {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .admin-header {
+    padding: 0 14px;
   }
 }
 
-.admin-toast {
-  position: fixed;
-  top: 20px;
-  right: 20px;
-  padding: 15px 20px;
-  background: #2ecc71;
-  color: #fff;
-  border-radius: 4px;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity 0.3s, visibility 0.3s;
-  z-index: 1100;
-  font-size: 14px;
-  max-width: 400px;
-}
-
-.admin-toast.show {
-  opacity: 1;
-  visibility: visible;
-}
-
-.admin-toast.error {
-  background: #e74c3c;
-}
-
-.admin-modal-overlay {
-  display: flex;
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background-color: rgba(0, 0, 0, 0.5);
-  z-index: 1000;
-  justify-content: center;
-  align-items: center;
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity 0.3s, visibility 0.3s;
-}
-
-.admin-modal-overlay.active {
-  opacity: 1;
-  visibility: visible;
-}
-
-.admin-modal-content {
-  background-color: #fff;
-  padding: 25px;
-  border-radius: 8px;
-  width: 400px;
-  max-width: 90%;
-  box-shadow: 0 5px 15px rgba(0, 0, 0, 0.2);
-  transform: translateY(-20px);
-  transition: transform 0.3s;
-}
-
-.admin-modal-overlay.active .admin-modal-content {
-  transform: translateY(0);
-}
-
-.admin-modal-title {
-  font-size: 18px;
-  font-weight: 700;
-  margin-bottom: 15px;
-  color: #2c3e50;
-}
-
-.admin-modal-message {
-  margin-bottom: 20px;
-  color: #555;
-  line-height: 1.6;
-}
-
-.admin-modal-buttons {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-}
-
-.admin-modal-btn {
-  padding: 8px 15px;
-  border: none;
-  border-radius: 4px;
-  cursor: pointer;
-  font-weight: 500;
-  font-size: 14px;
-  transition: all 0.3s;
-}
-
-.admin-modal-btn.cancel {
-  background-color: #ecf0f1;
-  color: #333;
-}
-
-.admin-modal-btn.cancel:hover {
-  background-color: #dfe6e9;
-}
-
-.admin-modal-btn.confirm {
-  background-color: #e74c3c;
-  color: #fff;
-}
-
-.admin-modal-btn.confirm:hover {
-  background-color: #c0392b;
+@media (prefers-reduced-motion: reduce) {
+  .admin-sidebar,
+  .admin-nav-item,
+  .admin-nav-item.active::before,
+  .admin-live-dot::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 </style>

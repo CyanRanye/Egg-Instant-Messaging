@@ -134,8 +134,9 @@ export async function apiRequest(url, options = {}, isRetry = false) {
             console.warn('[Auth] 刷新未成功但非会话失效，原因:', cause);
         }
 
-        // 刷新失败，直接返回原始401响应，不再继续执行后续解密逻辑
-        return unwrapR(response);
+        // 刷新失败：不 return，继续走下方的解密流程。
+        // 加密端点（@EncryptedApi）的 401 响应体是 {encryptedBody} 结构，
+        // 跳过解密会把密文原样漏给调用方（登录页「用户名不存在/密码错误」即此症状）。
     }
 
     // 检查响应是否需要解密

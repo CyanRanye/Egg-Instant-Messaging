@@ -3,6 +3,7 @@ package com.im.pivot.config;
 import com.im.pivot.handler.*;
 import com.im.pivot.service.IpRegionService;
 import com.im.pivot.service.OnlineUserService;
+import com.im.pivot.service.UserKickService;
 import com.im.pivot.service.MatchService;
 import com.im.pivot.service.RedisMessagePublisher;
 import com.im.pivot.service.RedisMessageSubscriber;
@@ -110,7 +111,15 @@ public class WebSocketConfig implements WebSocketConfigurer {
                     // 心跳同时续期在线标记，客户端无需再调 HTTP 心跳接口。
                     // 续期失败（Redis 抖动）不能影响心跳应答，否则会被容器判为空闲而断开。
                     try {
-                        onlineUserService.refreshHeartbeat(usernameOf(session));
+                        String username = usernameOf(session);
+                        String deviceId = deviceIdOf(session);
+                        // 持续校验设备归属：被顶掉的旧设备即便漏收了登录时的踢人推送，
+                        // 最迟在下一次心跳（8 分钟）也会被识别并断开，漏踢自愈。
+                        if (onlineUserService.refreshHeartbeat(username, deviceId)
+                                == OnlineUserService.HeartbeatResult.DEVICE_MISMATCH) {
+                            log.info("[顶号兜底] 心跳发现旧设备连接，断开: username={}", username);
+                            kickSession(session);
+                        }
                     } catch (Exception e) {
                         log.warn("心跳续期在线状态失败: {}", e.getMessage());
                     }
@@ -136,12 +145,18 @@ public class WebSocketConfig implements WebSocketConfigurer {
                 }
             }
 
-            /** 连接关闭 = 下线（多连接时按计数递减，归零才真正离线） */
+            /**
+             * 连接关闭 = 下线。
+             *
+             * <p>按<b>设备</b>计数递减：该设备归零才判定它离线，且只有它是当前权威设备时
+             * 才删除 {@code user:online}。这样被顶掉的旧设备连接全部断开，
+             * 也不会误删新设备的在线标记。</p>
+             */
             @Override
             public void afterConnectionClosed(WebSocketSession session, org.springframework.web.socket.CloseStatus status)
                     throws Exception {
                 try {
-                    onlineUserService.markOffline(usernameOf(session));
+                    onlineUserService.markOffline(usernameOf(session), deviceIdOf(session));
                 } catch (Exception e) {
                     log.warn("断开连接时清理在线状态失败: {}", e.getMessage());
                 } finally {
@@ -159,6 +174,25 @@ public class WebSocketConfig implements WebSocketConfigurer {
     private static String deviceIdOf(WebSocketSession session) {
         Object value = session.getAttributes().get("deviceId");
         return value == null ? null : value.toString();
+    }
+
+    /**
+     * 顶号兜底：先发一帧 kick 让前端有机会提示，再正常关闭。
+     * 与 {@code SessionRegistry#kickUser} 的报文保持一致，前端无需区分来源。
+     */
+    private static void kickSession(WebSocketSession session) {
+        try {
+            synchronized (session) {
+                if (session.isOpen()) {
+                    session.sendMessage(new TextMessage(
+                            "{\"type\":\"kick\",\"reason\":\"" + UserKickService.REASON + "\"}"));
+                    session.close(org.springframework.web.socket.CloseStatus.NORMAL
+                            .withReason(UserKickService.REASON));
+                }
+            }
+        } catch (Exception e) {
+            // 连接可能已在关闭中，忽略即可
+        }
     }
 
     /**

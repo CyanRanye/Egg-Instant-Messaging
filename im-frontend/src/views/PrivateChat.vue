@@ -302,6 +302,7 @@ import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
 import { useMessagePopupStore } from '@/stores/messagePopup.js'
 import { attachHeartbeat } from '../utils/wsHeartbeat'
+import { buildWsUrl } from '../js/common/ws-url.js'
 
 const API_BASE_URL = window.location.origin.replace(/^http:/, 'https:')
 
@@ -761,7 +762,7 @@ function initWebSocket() {
 
   const token = getAccessToken()
   const publicIp = getCachedPublicIp()
-  const wsUrl = `wss://${window.location.hostname}:8443/wss/private-chat?token=${token}${publicIp ? '&cip=' + publicIp : ''}`
+  const wsUrl = buildWsUrl(`wss://${window.location.hostname}:8443/wss/private-chat`, { token, cip: publicIp })
   socket = new WebSocket(wsUrl)
   attachHeartbeat(socket)
 

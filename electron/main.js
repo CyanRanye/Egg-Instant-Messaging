@@ -108,6 +108,17 @@ const storagePath = path.join(userDataPath, 'storage.json')
 function initStorage() {
     if (!fs.existsSync(storagePath)) {
         fs.writeFileSync(storagePath, JSON.stringify({}), 'utf-8')
+        return
+    }
+    // 主题功能已移除：清理历史遗留的 theme 字段
+    try {
+        const storage = JSON.parse(fs.readFileSync(storagePath, 'utf-8'))
+        if (Object.prototype.hasOwnProperty.call(storage, 'theme')) {
+            delete storage.theme
+            fs.writeFileSync(storagePath, JSON.stringify(storage), 'utf-8')
+        }
+    } catch (error) {
+        console.error('清理历史主题存储失败:', error)
     }
 }
 
@@ -382,19 +393,6 @@ function registerIPCHandlers() {
     ipcMain.handle('get-agreed-terms', () => {
         const storage = readStorage()
         return storage.agreedToTerms || null
-    })
-
-    // 处理主题存储
-    ipcMain.handle('store-theme', (event, theme) => {
-        const storage = readStorage()
-        storage.theme = theme
-        writeStorage(storage)
-    })
-
-    // 获取存储的主题
-    ipcMain.handle('get-theme', () => {
-        const storage = readStorage()
-        return storage.theme || 'ocean'
     })
 
     // 视频录制相关IPC处理

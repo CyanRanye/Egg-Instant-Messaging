@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.common.crypto.EncryptedApi;
 import com.im.pivot.dto.BanCheckRequest;
+import com.im.pivot.dto.LoginRequest;
 import com.im.pivot.dto.RecommendUsersRequest;
 import com.im.pivot.repository.UserRepository;
 import com.im.pivot.service.UserService;
@@ -169,19 +170,25 @@ public class UserController {
     // 登录接口（设置在线状态）
     @PostMapping("/login")
     @EncryptedApi
-    public R<Map<String, Object>> login(@RequestBody User user, HttpServletRequest request,
+    public R<Map<String, Object>> login(@RequestBody LoginRequest loginRequest, HttpServletRequest request,
                                                      HttpServletResponse response) {
         Map<String, Object> responseBody = new HashMap<>();
-        String deviceId = UUID.randomUUID().toString();
+        // 优先采用客户端上报的设备标识，与 /forceLogin 保持同一套语义。
+        // 旧实现在服务端每次登录都现生成一个 UUID，与 forceLogin 用的客户端 ID 是两套值：
+        // 一次「强制登录」会连着写两次不同的 deviceId，第二次还会触发一次空的踢人广播。
+        String deviceId = loginRequest.getDeviceId();
+        if (deviceId == null || deviceId.isBlank()) {
+            deviceId = UUID.randomUUID().toString();
+        }
 
         Map<String, String> tokens = userService.loginUser(
-                user.getUsername(),
-                user.getPassword(),
+                loginRequest.getUsername(),
+                loginRequest.getPassword(),
                 deviceId
         );
         if (tokens != null) {
             // 记录登录时的 IP 属地（供资料页/管理后台展示）
-            ipRegionService.recordUserRegion(user.getUsername(), IpUtils.getClientIp(request));
+            ipRegionService.recordUserRegion(loginRequest.getUsername(), IpUtils.getClientIp(request));
             // refreshToken 不下发到响应体，改存 HttpOnly Cookie（XSS 不可读）
             tokenCookieUtil.setRefreshTokenCookie(response, request, tokens.get("refreshToken"));
             responseBody.put("message", "登录成功");
@@ -230,12 +237,14 @@ public class UserController {
     }
 
     // 登出接口
+    // deviceId 用 query 传递（请求体不走 @EncryptedRequestBody 时会被前端加密，无法直接解析）
     @PostMapping("/logout")
     public R<Map<String, Object>> logout(@RequestHeader("X-Username") String username,
-                                                      HttpServletRequest request,
-                                                      HttpServletResponse response) {
+                                                  @RequestParam(value = "deviceId", required = false) String deviceId,
+                                                  HttpServletRequest request,
+                                                  HttpServletResponse response) {
         Map<String, Object> responseBody = new HashMap<>();
-        userService.logoutUser(username);
+        userService.logoutUser(username, deviceId);
         // 清除 HttpOnly refreshToken Cookie
         tokenCookieUtil.clearRefreshTokenCookie(response, request);
         responseBody.put("message", "退出登录成功");

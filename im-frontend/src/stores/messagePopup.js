@@ -4,7 +4,8 @@ import { api } from '@/js/common/api-client.js'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken, ensureAccessToken } from '@/js/common/token-manager.js'
 import { wsBaseUrl, avatarUrl as buildAvatarUrl } from '@/js/common/asset-url.js'
-import { attachHeartbeat } from '../utils/wsHeartbeat'
+import { attachHeartbeat, isSessionEnded } from '../utils/wsHeartbeat'
+import { buildWsUrl } from '../js/common/ws-url.js'
 
 export const useMessagePopupStore = defineStore('messagePopup', () => {
   const popupData = reactive({
@@ -285,7 +286,7 @@ export const useMessagePopupStore = defineStore('messagePopup', () => {
     }
 
     const publicIp = getCachedPublicIp()
-    const wsUrl = `${wsBaseUrl()}/wss/private-chat?token=${token}${publicIp ? '&cip=' + publicIp : ''}`
+    const wsUrl = buildWsUrl(`${wsBaseUrl()}/wss/private-chat`, { token, cip: publicIp })
     const ws = new WebSocket(wsUrl)
     attachHeartbeat(ws)
     popupWs = ws
@@ -333,6 +334,9 @@ export const useMessagePopupStore = defineStore('messagePopup', () => {
       if (popupWs !== ws) return
       popupWs = null
       if (popupSuspended.value) return
+      // 会话已终结（被顶号 / 凭证失效）：凭证作废后再连只会被服务端拒绝，
+      // 弹窗 WS 挂在 App.vue 上、不随 MainLayout 卸载，若不拦住会无限重连刷爆日志
+      if (isSessionEnded()) return
       if (event.code !== 1000 && popupWsReconnectAttempts < POPUP_WS_MAX_RECONNECT) {
         const delay = POPUP_WS_RECONNECT_DELAY * Math.pow(2, popupWsReconnectAttempts)
         setTimeout(() => {

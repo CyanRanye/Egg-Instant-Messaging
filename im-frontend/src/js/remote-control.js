@@ -1,4 +1,5 @@
 import { attachHeartbeat } from '../utils/wsHeartbeat'
+import { buildWsUrl } from './common/ws-url.js'
 const RC_ICE_SERVERS = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
@@ -86,7 +87,7 @@ export class RemoteControl {
         if (this.socket && this.socket.readyState === WebSocket.OPEN) return
         this.connectionState = RC_ConnectionState.CONNECTING
         const protocol = location.protocol === 'http:' ? 'ws:' : 'wss:'
-        const wsUrl = `${protocol}//${location.host}/wss/remote-control?token=${token}`
+        const wsUrl = buildWsUrl(`${protocol}//${location.host}/wss/remote-control`, { token })
         this.socket = new WebSocket(wsUrl)
         attachHeartbeat(this.socket)
 

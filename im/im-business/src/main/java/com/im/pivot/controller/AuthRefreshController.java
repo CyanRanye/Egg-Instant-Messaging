@@ -62,6 +62,12 @@ public class AuthRefreshController {
      * 登出：清除 refreshToken HttpOnly Cookie（无鉴权，网关白名单直通）
      * 若 Cookie 中存在 refreshToken，则解析出用户名并删除其 Redis token 记录，
      * 使已签发的 token 立即失效（管理员控制台登出等只调此接口的场景也能吊销）。
+     *
+     * <p><b>守卫</b>：只有当请求携带的 refreshToken 仍是账号记录的「最新一份」时
+     * 才执行 {@code invalidate}。被顶号的旧设备、登录已轮换到新记录的其他标签页，
+     * 它们的 refreshToken 与记录不匹配 —— 若不设守卫，这些设备登出会按账号维度
+     * 删除记录，把「新设备的有效会话」一并杀掉，直接后果是新设备的 WebSocket
+     * 全部被握手校验拒绝（无限「会话已失效」），直到它自己重新登录。</p>
      */
     @PostMapping("/logout")
     public R<Void> logout(
@@ -71,7 +77,8 @@ public class AuthRefreshController {
         if (refreshToken != null && !refreshToken.isEmpty()) {
             // 本地验签解析用户名（refreshToken 与 accessToken 同一密钥签发）
             String username = jwtVerifier.verify(refreshToken);
-            if (username != null && !username.isEmpty()) {
+            if (username != null && !username.isEmpty()
+                    && eimTokenService.isRefreshTokenValid(username, refreshToken)) {
                 eimTokenService.invalidate(username);
             }
         }

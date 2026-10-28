@@ -22,8 +22,6 @@ const electronAPI = {
     getLoginData: () => ipcRenderer.invoke('get-login-data'),
     storeAgreedTerms: (agreed) => ipcRenderer.invoke('store-agreed-terms', agreed),
     getAgreedTerms: () => ipcRenderer.invoke('get-agreed-terms'),
-    storeTheme: (theme) => ipcRenderer.invoke('store-theme', theme),
-    getTheme: () => ipcRenderer.invoke('get-theme'),
     // 窗口控制
     windowControl: (action) => ipcRenderer.send('window-control', action),
     // 打开外部链接

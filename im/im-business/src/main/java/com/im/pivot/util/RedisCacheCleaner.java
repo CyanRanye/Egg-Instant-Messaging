@@ -19,7 +19,16 @@ public class RedisCacheCleaner {
     // 在线用户相关 Key
     private static final String ONLINE_USERS_SET = "online:users";
     private static final String USER_ONLINE_PREFIX = "user:online:";
+    /**
+     * 连接计数前缀（结构与 OnlineUserService#connKey 保持一致：user:conn:{username}:{deviceId}）。
+     * 之前漏清这个前缀，导致重启后残留的计数让 OnlineUserService 再也写不回 online 标记，
+     * 出现「连得上、能发消息，但好友看到离线」的幽灵状态。
+     */
+    private static final String USER_CONN_PREFIX = "user:conn:";
     private static final String USER_KICK_PREFIX = "user:kick:";
+    // 用户 -> 业务节点路由（TTL 仅 120 秒，属于可自愈数据，随重启一并清理避免瞬时错路）
+    private static final String NODE_ROUTE_PRIVATE_PREFIX = "im:private:user-node:";
+    private static final String NODE_ROUTE_VOICE_PREFIX = "im:voice:user-node:";
     // 世界频道消息 Key
     private static final String WORLD_CHAT_KEY = "world:chat:messages";
     // 邮箱验证码相关 Key
@@ -51,8 +60,12 @@ public class RedisCacheCleaner {
             cleanWorldChatMessages();
             // 清理在线用户状态（单个用户key）
             cleanOnlineUserKeys();
+            // 清理按设备维度的连接计数（必须与 online 一起清，否则计数残留）
+            cleanConnectionCounters();
             // 清理用户踢下线标记
             cleanUserKickKeys();
+            // 清理用户 -> 节点路由
+            cleanNodeRoutes();
             // 清理在线用户集合
             cleanOnlineUsersSet();
             // 清理邮箱验证码缓存
@@ -97,6 +110,35 @@ public class RedisCacheCleaner {
         } catch (Exception e) {
             log.error("清理在线用户状态缓存时发生异常: {}", e.getMessage(), e);
         }
+    }
+
+    /**
+     * 清理所有连接计数 Key（user:conn:{username}:{deviceId}）
+     *
+     * <p>必须与 user:online:* 成对清理。只清 online 不清计数的话，
+     * 客户端带有效 token 重连时 INCR 出来的计数大于 1，
+     * 而旧逻辑只在计数为 1 时才回写 online —— 账号会一直卡在离线，直到计数 TTL 自然过期。</p>
+     */
+    private void cleanConnectionCounters() {
+        try {
+            Set<String> keys = redisTemplate.keys(USER_CONN_PREFIX + "*");
+            if (keys != null && !keys.isEmpty()) {
+                Long count = redisTemplate.delete(keys);
+                log.info("已清理 {} 个连接计数缓存 [{}*]", count, USER_CONN_PREFIX);
+            } else {
+                log.info("连接计数缓存 [{}*] 不存在，无需清理", USER_CONN_PREFIX);
+            }
+        } catch (Exception e) {
+            log.error("清理连接计数缓存时发生异常: {}", e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 清理用户 -> 业务节点路由（im:private:user-node:* / im:voice:user-node:*）
+     */
+    private void cleanNodeRoutes() {
+        cleanByPrefix(NODE_ROUTE_PRIVATE_PREFIX, "私聊节点路由");
+        cleanByPrefix(NODE_ROUTE_VOICE_PREFIX, "语音节点路由");
     }
 
     /**

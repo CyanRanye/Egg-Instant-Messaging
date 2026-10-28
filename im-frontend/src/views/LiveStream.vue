@@ -126,6 +126,7 @@ import { getAccessToken as _getAccessToken, ensureAccessToken } from '@/js/commo
 import LiveStreamHost from '@/views/live-stream/LiveStreamHost.vue'
 import LiveStreamViewer from '@/views/live-stream/LiveStreamViewer.vue'
 import { attachHeartbeat } from '../utils/wsHeartbeat'
+import { buildWsUrl } from '../js/common/ws-url.js'
 
 const router = useRouter()
 
@@ -252,7 +253,7 @@ function initWebSocket() {
   const token = getAccessToken()
   if (!token) return
 
-  const wsUrl = `${WS_BASE_URL.value}?token=${token}`
+  const wsUrl = buildWsUrl(WS_BASE_URL.value, { token })
   if (socket) {
     socket.close()
     clearTimeout(reconnectTimer)

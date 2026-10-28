@@ -42,6 +42,7 @@ import { ref, onMounted, onUnmounted, nextTick } from 'vue'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
 import { attachHeartbeat } from '../utils/wsHeartbeat'
+import { buildWsUrl } from '../js/common/ws-url.js'
 
 const messages = ref([])
 const messageText = ref('')
@@ -72,10 +73,6 @@ function getUsername() {
   } catch (e) {
     return '匿名用户'
   }
-}
-
-function getDeviceId() {
-  return localStorage.getItem('deviceId') || ''
 }
 
 function scrollToBottom() {
@@ -182,7 +179,7 @@ function connectWebSocket() {
 
   const token = getAccessToken()
   const publicIp = getCachedPublicIp()
-  socket = new WebSocket(`wss://${window.location.hostname}:8443/wss/chat?token=${token}${publicIp ? '&cip=' + publicIp : ''}&did=${getDeviceId()}`)
+  socket = new WebSocket(buildWsUrl(`wss://${window.location.hostname}:8443/wss/chat`, { token, cip: publicIp }))
   attachHeartbeat(socket)
 
   socket.onopen = () => {

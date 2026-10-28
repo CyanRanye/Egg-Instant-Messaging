@@ -1,6 +1,7 @@
 package com.im.pivot.interceptor;
 
 import com.im.common.jwt.JwtVerifier;
+import com.im.pivot.service.EimTokenService;
 import com.im.pivot.util.IpUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -23,6 +24,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class AuthHandshakeInterceptor implements HandshakeInterceptor {
     private final JwtVerifier jwtVerifier;
+    private final EimTokenService eimTokenService;
 
     /**
      * 握手前拦截 —— 业务层自验 JWT，不信任 X-Username 头
@@ -52,6 +54,14 @@ public class AuthHandshakeInterceptor implements HandshakeInterceptor {
             return false;
         }
         attributes.put("username", username);
+
+        // 会话吊销校验：验签只能证明「签名有效且未过期」，证明不了「令牌还有效」。
+        // 登出、被顶号、服务重启清理 token 后，accessToken 最长还有 30 分钟有效期，
+        // 少了这一步就会出现「令牌已吊销但 WSS 照样连得上」。
+        if (!eimTokenService.hasActiveSession(username)) {
+            log.warn("[WS握手拒绝] 会话已失效（未登录/已登出/被顶号/服务重启）: username={}", username);
+            return false;
+        }
 
         // 记录客户端设备ID（顶号检测用：区分新登录设备与被顶号的旧设备）
         String deviceId = extractQueryParam(query, "did");

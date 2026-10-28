@@ -1,47 +1,63 @@
 <template>
-  <div class="dashboard-container">
-    <div class="dashboard-header">
-      <h2>用户数据看板</h2>
-      <span class="dashboard-refresh-hint">数据每60秒自动刷新</span>
-    </div>
-
-    <div class="dashboard-stats">
-      <div class="dashboard-stat-card">
-        <h3>已注册用户</h3>
-        <div class="dashboard-stat-value">{{ totalUsers }}</div>
+  <div class="adm-page">
+    <div class="adm-page-inner">
+      <div class="adm-page-head">
+        <h2>用户数据看板</h2>
+        <span class="adm-page-hint">数据每 60 秒自动刷新</span>
       </div>
-      <div class="dashboard-stat-card dashboard-stat-card-green">
-        <h3>在线用户</h3>
-        <div class="dashboard-stat-value">{{ onlineUsers }}</div>
-      </div>
-    </div>
 
-    <div class="dashboard-chart-row">
-      <div class="dashboard-chart-box">
-        <h2>年龄分布</h2>
-        <div class="dashboard-chart-wrapper">
-          <canvas ref="ageChartRef"></canvas>
+      <div class="adm-stats">
+        <div class="adm-stat" style="--i: 0">
+          <span class="adm-stat-icon"><i class="fas fa-users"></i></span>
+          <div class="adm-stat-body">
+            <div class="adm-stat-label">已注册用户</div>
+            <div class="adm-stat-value">{{ totalUsers }}</div>
+          </div>
+        </div>
+        <div class="adm-stat ok" style="--i: 1">
+          <span class="adm-stat-icon"><i class="fas fa-tower-broadcast"></i></span>
+          <div class="adm-stat-body">
+            <div class="adm-stat-label">在线用户</div>
+            <div class="adm-stat-value">{{ onlineUsers }}</div>
+          </div>
         </div>
       </div>
-      <div class="dashboard-chart-box">
-        <h2>性别分布</h2>
-        <div class="dashboard-chart-wrapper">
-          <canvas ref="genderChartRef"></canvas>
-        </div>
-      </div>
-    </div>
 
-    <div class="dashboard-chart-row">
-      <div class="dashboard-chart-box">
-        <h2>地区分布</h2>
-        <div class="dashboard-chart-wrapper">
-          <canvas ref="regionChartRef"></canvas>
+      <div class="adm-grid-2">
+        <div class="adm-card fill" style="--i: 2">
+          <div class="adm-card-head">
+            <h3 class="adm-card-title"><i class="fas fa-chart-line"></i> 年龄分布</h3>
+          </div>
+          <div class="adm-chart">
+            <canvas ref="ageChartRef"></canvas>
+          </div>
+        </div>
+        <div class="adm-card fill" style="--i: 3">
+          <div class="adm-card-head">
+            <h3 class="adm-card-title"><i class="fas fa-venus-mars"></i> 性别分布</h3>
+          </div>
+          <div class="adm-chart">
+            <canvas ref="genderChartRef"></canvas>
+          </div>
         </div>
       </div>
-      <div class="dashboard-chart-box">
-        <h2>注册时间分布</h2>
-        <div class="dashboard-chart-wrapper">
-          <canvas ref="joinDateChartRef"></canvas>
+
+      <div class="adm-grid-2">
+        <div class="adm-card fill" style="--i: 4">
+          <div class="adm-card-head">
+            <h3 class="adm-card-title"><i class="fas fa-map-location-dot"></i> 地区分布</h3>
+          </div>
+          <div class="adm-chart">
+            <canvas ref="regionChartRef"></canvas>
+          </div>
+        </div>
+        <div class="adm-card fill" style="--i: 5">
+          <div class="adm-card-head">
+            <h3 class="adm-card-title"><i class="fas fa-calendar-plus"></i> 注册时间分布</h3>
+          </div>
+          <div class="adm-chart">
+            <canvas ref="joinDateChartRef"></canvas>
+          </div>
         </div>
       </div>
     </div>
@@ -131,8 +147,8 @@ function renderAgeChart(ageData) {
       datasets: [{
         label: '用户人数',
         data: values,
-        backgroundColor: 'rgba(52, 152, 219, 0.2)',
-        borderColor: 'rgba(52, 152, 219, 1)',
+        backgroundColor: 'rgba(47, 107, 255, 0.16)',
+        borderColor: '#2f6bff',
         borderWidth: 2,
         tension: 0.4,
         fill: true
@@ -141,6 +157,7 @@ function renderAgeChart(ageData) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
+      animation: { duration: 900, easing: 'easeOutQuart' },
       plugins: {
         legend: {
           position: 'top'
@@ -180,14 +197,14 @@ function renderGenderChart(genderData) {
       datasets: [{
         data: values,
         backgroundColor: [
-          'rgba(52, 152, 219, 0.6)',
-          'rgba(231, 76, 60, 0.6)',
-          'rgba(149, 165, 166, 0.6)'
+          'rgba(47, 107, 255, 0.78)',
+          'rgba(126, 166, 255, 0.72)',
+          'rgba(215, 227, 252, 0.95)'
         ],
         borderColor: [
-          'rgba(52, 152, 219, 1)',
-          'rgba(231, 76, 60, 1)',
-          'rgba(149, 165, 166, 1)'
+          '#2f6bff',
+          '#7ea6ff',
+          '#c7d8fb'
         ],
         borderWidth: 1
       }]
@@ -195,6 +212,7 @@ function renderGenderChart(genderData) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
+      animation: { duration: 900, easing: 'easeOutQuart' },
       plugins: {
         legend: {
           position: 'right'
@@ -224,18 +242,18 @@ function renderRegionChart(regionData) {
   const values = Object.values(regionData)
 
   const bgColors = [
-    'rgba(54, 162, 235, 0.7)',
-    'rgba(255, 99, 132, 0.7)',
-    'rgba(75, 192, 192, 0.7)',
-    'rgba(255, 159, 64, 0.7)',
-    'rgba(153, 102, 255, 0.7)'
+    'rgba(47, 107, 255, 0.78)',
+    'rgba(91, 140, 255, 0.7)',
+    'rgba(126, 166, 255, 0.66)',
+    'rgba(169, 196, 255, 0.62)',
+    'rgba(211, 224, 255, 0.85)'
   ]
   const borderColors = [
-    'rgba(54, 162, 235, 1)',
-    'rgba(255, 99, 132, 1)',
-    'rgba(75, 192, 192, 1)',
-    'rgba(255, 159, 64, 1)',
-    'rgba(153, 102, 255, 1)'
+    '#2f6bff',
+    '#5b8cff',
+    '#7ea6ff',
+    '#a9c4ff',
+    '#c7d8fb'
   ]
 
   regionChart = new Chart(canvas, {
@@ -282,8 +300,8 @@ function renderJoinDateChart(joinDateData) {
       datasets: [{
         label: '注册人数',
         data: values,
-        backgroundColor: 'rgba(46, 204, 113, 0.2)',
-        borderColor: 'rgba(46, 204, 113, 1)',
+        backgroundColor: 'rgba(47, 107, 255, 0.16)',
+        borderColor: '#2f6bff',
         borderWidth: 2,
         tension: 0.4,
         fill: true
@@ -292,6 +310,7 @@ function renderJoinDateChart(joinDateData) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
+      animation: { duration: 900, easing: 'easeOutQuart' },
       plugins: {
         legend: {
           position: 'top'
@@ -343,139 +362,3 @@ onUnmounted(() => {
   destroyChart(joinDateChart)
 })
 </script>
-
-<style scoped>
-.dashboard-container {
-  max-width: 1400px;
-  margin: 0 auto;
-  padding: 20px;
-  height: 100%;
-  overflow-y: auto;
-  box-sizing: border-box;
-}
-
-.dashboard-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 30px;
-}
-
-.dashboard-header h2 {
-  margin: 0;
-  font-size: 1.4rem;
-  color: #2c3e50;
-}
-
-.dashboard-refresh-hint {
-  font-size: 13px;
-  color: #95a5a6;
-}
-
-.dashboard-stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-  gap: 25px;
-  margin-bottom: 40px;
-}
-
-.dashboard-stat-card {
-  background: linear-gradient(135deg, #fff 0%, #f5f7fa 100%);
-  border-radius: 12px;
-  padding: 25px;
-  box-shadow: 0 8px 15px rgba(0, 0, 0, 0.05);
-  text-align: center;
-  transition: all 0.3s ease;
-  border-left: 5px solid #3498db;
-}
-
-.dashboard-stat-card:hover {
-  transform: translateY(-5px);
-  box-shadow: 0 12px 20px rgba(0, 0, 0, 0.1);
-}
-
-.dashboard-stat-card-green {
-  border-left-color: #2ecc71;
-}
-
-.dashboard-stat-card h3 {
-  margin-top: 0;
-  color: #7f8c8d;
-  font-weight: 600;
-  font-size: 1.1rem;
-}
-
-.dashboard-stat-value {
-  font-size: 2.8rem;
-  font-weight: 700;
-  color: #2c3e50;
-  margin: 15px 0;
-  background: linear-gradient(90deg, #3498db, #2ecc71);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
-
-.dashboard-chart-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(500px, 1fr));
-  gap: 30px;
-  margin-bottom: 30px;
-}
-
-.dashboard-chart-box {
-  background: #fff;
-  border-radius: 12px;
-  padding: 25px;
-  box-shadow: 0 8px 15px rgba(0, 0, 0, 0.05);
-  transition: all 0.3s ease;
-  border-top: 3px solid #3498db;
-  display: flex;
-  flex-direction: column;
-}
-
-.dashboard-chart-box:hover {
-  box-shadow: 0 12px 20px rgba(0, 0, 0, 0.1);
-}
-
-.dashboard-chart-box h2 {
-  margin-top: 0;
-  color: #2c3e50;
-  font-size: 1.4rem;
-  padding-bottom: 15px;
-  border-bottom: 1px solid #eee;
-  flex-shrink: 0;
-}
-
-.dashboard-chart-wrapper {
-  flex: 1;
-  position: relative;
-  min-height: 350px;
-}
-
-.dashboard-chart-wrapper canvas {
-  width: 100% !important;
-  height: 100% !important;
-}
-
-@media (max-width: 1200px) {
-  .dashboard-chart-row {
-    grid-template-columns: 1fr;
-  }
-}
-
-@media (max-width: 768px) {
-  .dashboard-stats,
-  .dashboard-chart-row {
-    grid-template-columns: 1fr;
-  }
-
-  .dashboard-stat-card {
-    padding: 20px;
-  }
-
-  .dashboard-stat-value {
-    font-size: 2.2rem;
-  }
-}
-</style>

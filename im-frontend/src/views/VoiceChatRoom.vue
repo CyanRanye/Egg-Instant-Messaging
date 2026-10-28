@@ -279,6 +279,7 @@ import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
 import { RtcMode, RtcScene } from '@/rtc/contract.js'
 import { loadRtcConfig } from '@/rtc/config.js'
 import { attachHeartbeat } from '../utils/wsHeartbeat'
+import { buildWsUrl } from '../js/common/ws-url.js'
 
 const purify = window.DOMPurify()
 purify.setConfig({
@@ -486,7 +487,7 @@ function getAccessToken() {
 
 function initWebSocket() {
   const token = getAccessToken()
-  const wsUrl = `wss://${window.location.hostname}:8443/wss/lts-chat?token=${token}`
+  const wsUrl = buildWsUrl(`wss://${window.location.hostname}:8443/wss/lts-chat`, { token })
 
   connectionStatusClass.value = 'connecting'
   connectionStatusText.value = '连接中...'

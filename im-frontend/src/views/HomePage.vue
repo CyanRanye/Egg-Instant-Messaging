@@ -64,8 +64,9 @@
               <h2>EIM即时通讯平台桌面端</h2>
               <p>桌面端与 Web 端消息实时同步，功能更丰富</p>
               <div class="download-points">
-                <li><i class="fas fa-shield-alt"></i>端到端加密</li>
+                <span><i class="fas fa-shield-alt"></i>端到端加密</span>
                 <span><i class="fas fa-clone"></i> 多窗口独立进程</span>
+                <span><i class="fas fa-sync"></i> 消息同步</span>
               </div>
             </div>
 

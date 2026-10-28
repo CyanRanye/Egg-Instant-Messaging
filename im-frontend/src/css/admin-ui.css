@@ -1,0 +1,916 @@
+/* ==========================================================================
+   EIM 控制台 · 极简白蓝设计系统
+   所有 Admin* 页面与 AdminLayout 共用，命名前缀 adm-
+   ========================================================================== */
+
+:root {
+  --adm-accent: #2f6bff;
+  --adm-accent-dark: #2557d6;
+  --adm-accent-soft: #f0f5ff;
+  --adm-accent-line: #d9e6fd;
+
+  --adm-bg: #f5f7fa;
+  --adm-surface: #fff;
+  --adm-text: #1f2430;
+  --adm-text-2: #6b7280;
+  --adm-text-3: #9aa1af;
+  --adm-line: #edeff3;
+  --adm-line-2: #f4f6f9;
+
+  --adm-ok: #16a34a;
+  --adm-warn: #d97706;
+  --adm-danger: #e5484d;
+
+  --adm-radius: 14px;
+  --adm-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 8px 24px rgba(16, 24, 40, 0.05);
+  --adm-shadow-lg: 0 10px 28px rgba(16, 24, 40, 0.09);
+  --adm-font: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+}
+
+/* ---------- 关键帧 ---------- */
+@keyframes adm-rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes adm-pop {
+  from { opacity: 0; transform: translateY(14px) scale(0.97); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes adm-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* 入场专用：纯淡入，不带位移 —— 位移会让切换页面时产生"抖动感" */
+@keyframes adm-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@keyframes adm-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes adm-pulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.5; }
+}
+
+@keyframes adm-breathe {
+  0%, 100% { transform: scale(1); opacity: 0.9; }
+  50%      { transform: scale(1.35); opacity: 0; }
+}
+
+/* ---------- 页面容器 ---------- */
+.adm-page {
+  height: 100%;
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: 22px 24px 28px;
+  background: var(--adm-bg);
+  color: var(--adm-text);
+  font-family: var(--adm-font);
+  font-size: 13.5px;
+  animation: adm-fade 0.2s ease;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.adm-page::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+.adm-page-inner {
+  max-width: 1400px;
+  margin: 0 auto;
+}
+
+.adm-page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+
+.adm-page-head h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+
+.adm-page-hint {
+  font-size: 12.5px;
+  color: var(--adm-text-3);
+}
+
+/* ---------- 卡片 ---------- */
+.adm-card {
+  background: var(--adm-surface);
+  border: 1px solid var(--adm-line);
+  border-radius: var(--adm-radius);
+  box-shadow: var(--adm-shadow);
+  padding: 18px 20px;
+  animation: adm-in 0.26s ease backwards;
+  animation-delay: calc(var(--i, 0) * 35ms);
+  transition: box-shadow 0.25s ease, transform 0.25s ease;
+}
+
+.adm-card.hoverable:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--adm-shadow-lg);
+}
+
+/* 内容需要撑满卡片高度（如图表卡） */
+.adm-card.fill {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 同一容器内层叠的卡片之间留间距 */
+.adm-page-inner > .adm-card + .adm-card,
+.adm-page-inner > .adm-grid-2 + .adm-card {
+  margin-top: 16px;
+}
+
+.adm-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--adm-line-2);
+}
+
+.adm-card-head.plain {
+  margin-bottom: 14px;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.adm-card-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.adm-card-title i {
+  color: var(--adm-accent);
+  font-size: 14px;
+}
+
+.adm-card-sub {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--adm-text-3);
+}
+
+/* ---------- 工具栏 ---------- */
+.adm-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.adm-toolbar-left,
+.adm-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.adm-toolbar.end {
+  justify-content: flex-end;
+}
+
+/* ---------- 按钮 ---------- */
+.adm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--adm-line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--adm-text-2);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease,
+              box-shadow 0.22s ease, transform 0.18s ease;
+}
+
+.adm-btn:hover:not(:disabled) {
+  color: var(--adm-accent);
+  border-color: var(--adm-accent-line);
+  background: var(--adm-accent-soft);
+}
+
+.adm-btn-primary {
+  background: var(--adm-accent);
+  border-color: var(--adm-accent);
+  color: #fff;
+  box-shadow: 0 4px 12px rgba(47, 107, 255, 0.22);
+}
+
+.adm-btn-primary:hover:not(:disabled) {
+  background: var(--adm-accent-dark);
+  border-color: var(--adm-accent-dark);
+  color: #fff;
+  box-shadow: 0 8px 18px rgba(47, 107, 255, 0.28);
+  transform: translateY(-1px);
+}
+
+.adm-btn-danger {
+  color: var(--adm-danger);
+  border-color: #f6d6d6;
+}
+
+.adm-btn-danger:hover:not(:disabled) {
+  background: #fff1f1;
+  border-color: #f3bfbf;
+  color: var(--adm-danger);
+}
+
+.adm-btn-ghost {
+  border-color: transparent;
+  background: transparent;
+}
+
+.adm-btn-sm {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  border-radius: 8px;
+}
+
+.adm-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.adm-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* 行内图标按钮 */
+.adm-icon-btn {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--adm-line);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--adm-text-3);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.adm-icon-btn:hover {
+  transform: translateY(-1px);
+}
+
+.adm-icon-btn.edit:hover { color: var(--adm-accent); border-color: var(--adm-accent-line); background: var(--adm-accent-soft); }
+.adm-icon-btn.primary:hover { color: var(--adm-accent); border-color: var(--adm-accent-line); background: var(--adm-accent-soft); }
+.adm-icon-btn.danger:hover { color: var(--adm-danger); border-color: #f6d6d6; background: #fff1f1; }
+
+/* ---------- 表单控件 ---------- */
+.adm-input,
+.adm-select,
+.adm-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 12px;
+  border: 1px solid var(--adm-line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--adm-text);
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+}
+
+.adm-input:focus,
+.adm-select:focus,
+.adm-textarea:focus {
+  border-color: var(--adm-accent);
+  box-shadow: 0 0 0 3px rgba(47, 107, 255, 0.12);
+}
+
+.adm-input:read-only,
+.adm-textarea:read-only,
+.adm-input[readonly],
+.adm-textarea[readonly] {
+  background: var(--adm-line-2);
+  color: var(--adm-text-2);
+  cursor: default;
+}
+
+.adm-input:disabled,
+.adm-select:disabled,
+.adm-textarea:disabled {
+  background: var(--adm-line-2);
+  color: var(--adm-text-3);
+  cursor: not-allowed;
+}
+
+.adm-textarea {
+  min-height: 88px;
+  resize: vertical;
+  line-height: 1.6;
+}
+
+.adm-select {
+  cursor: pointer;
+}
+
+/* 搜索框 */
+.adm-search {
+  position: relative;
+  flex: 1 1 260px;
+  max-width: 340px;
+}
+
+.adm-search input {
+  padding-left: 34px;
+  height: 36px;
+}
+
+.adm-search i,
+.adm-search .adm-search-icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--adm-text-3);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+/* ---------- 分段筛选 ---------- */
+.adm-seg {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  background: var(--adm-line-2);
+  border-radius: 11px;
+}
+
+.adm-seg button {
+  border: 0;
+  background: transparent;
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-family: inherit;
+  color: var(--adm-text-2);
+  cursor: pointer;
+  transition: background 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.adm-seg button:hover {
+  color: var(--adm-text);
+}
+
+.adm-seg button.active {
+  background: #fff;
+  color: var(--adm-accent);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.08);
+}
+
+/* ---------- 表格 ---------- */
+.adm-table-wrap {
+  position: relative;
+}
+
+.adm-table-wrap.loading {
+  opacity: 0.55;
+  pointer-events: none;
+  filter: saturate(0.6);
+}
+
+.adm-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.adm-table th {
+  text-align: left;
+  padding: 11px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: var(--adm-text-3);
+  background: #fafbfd;
+  border-bottom: 1px solid var(--adm-line);
+  white-space: nowrap;
+}
+
+.adm-table td {
+  padding: 12px;
+  border-bottom: 1px solid var(--adm-line-2);
+  color: var(--adm-text);
+  vertical-align: middle;
+}
+
+.adm-table tbody tr {
+  animation: adm-in 0.24s ease backwards;
+  transition: background 0.18s ease;
+}
+
+.adm-table tbody tr:hover {
+  background: #f8faff;
+}
+
+.adm-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.adm-table .adm-actions {
+  white-space: nowrap;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.adm-empty {
+  text-align: center;
+  color: var(--adm-text-3);
+  padding: 46px 0;
+  font-size: 13px;
+}
+
+.adm-mono {
+  font-family: 'SFMono-Regular', Consolas, 'Courier New', monospace;
+  font-size: 12.5px;
+}
+
+/* 可排序表头 */
+.adm-sortable {
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.2s ease;
+}
+
+.adm-sortable:hover {
+  color: var(--adm-accent);
+}
+
+.adm-sort-active {
+  color: var(--adm-accent);
+}
+
+.adm-sort-asc::after,
+.adm-sort-desc::after {
+  font-family: 'Font Awesome 6 Free';
+  font-weight: 900;
+  margin-left: 6px;
+  font-size: 11px;
+}
+
+.adm-sort-asc::after {
+  content: '\f0de';
+}
+
+.adm-sort-desc::after {
+  content: '\f0dd';
+}
+
+/* ---------- 标签 / 徽标 ---------- */
+.adm-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.adm-tag-blue   { background: var(--adm-accent-soft); color: var(--adm-accent); }
+.adm-tag-ok     { background: #e9f7ef; color: var(--adm-ok); }
+.adm-tag-warn   { background: #fff6e6; color: var(--adm-warn); }
+.adm-tag-danger { background: #fff1f1; color: var(--adm-danger); }
+.adm-tag-gray   { background: var(--adm-line-2); color: var(--adm-text-3); }
+
+.adm-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+
+.adm-dot.online {
+  background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.15);
+}
+
+.adm-dot.offline {
+  background: #cbd2dc;
+}
+
+/* 等级 / 称号 */
+.adm-level {
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* ---------- 统计卡 ---------- */
+.adm-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.adm-stat {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: #fff;
+  border: 1px solid var(--adm-line);
+  border-radius: var(--adm-radius);
+  padding: 18px 20px;
+  box-shadow: var(--adm-shadow);
+  animation: adm-in 0.26s ease backwards;
+  animation-delay: calc(var(--i, 0) * 35ms);
+  transition: transform 0.25s ease, box-shadow 0.25s ease;
+}
+
+.adm-stat:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--adm-shadow-lg);
+}
+
+.adm-stat-icon {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--adm-accent-soft);
+  color: var(--adm-accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+}
+
+.adm-stat.ok .adm-stat-icon { background: #e9f7ef; color: var(--adm-ok); }
+.adm-stat.warn .adm-stat-icon { background: #fff6e6; color: var(--adm-warn); }
+
+.adm-stat-body {
+  min-width: 0;
+}
+
+.adm-stat-label {
+  font-size: 12.5px;
+  color: var(--adm-text-2);
+}
+
+.adm-stat-value {
+  margin-top: 6px;
+  font-size: 27px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: var(--adm-text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+/* ---------- 栅格 ---------- */
+.adm-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+  gap: 16px;
+}
+
+.adm-grid-2 + .adm-grid-2 {
+  margin-top: 16px;
+}
+
+/* ---------- 图表容器 ---------- */
+.adm-chart {
+  position: relative;
+  flex: 1;
+  min-height: 300px;
+}
+
+.adm-chart canvas {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+/* ---------- 进度条（资源占用） ---------- */
+.adm-metric-stack .adm-metric + .adm-metric {
+  margin-top: 18px;
+}
+
+.adm-metric-label {
+  font-size: 12.5px;
+  color: var(--adm-text-2);
+  margin-bottom: 7px;
+}
+
+.adm-metric-value {
+  font-size: 12.5px;
+  color: var(--adm-text);
+  margin-top: 7px;
+}
+
+.adm-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: #eef1f6;
+  overflow: hidden;
+}
+
+.adm-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--adm-accent);
+  transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1), background 0.3s ease;
+}
+
+.adm-bar-fill.warn {
+  background: #f59e0b;
+}
+
+.adm-bar-fill.danger {
+  background: var(--adm-danger);
+}
+
+/* ---------- 加载 ---------- */
+.adm-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 60px 0;
+  color: var(--adm-text-3);
+  font-size: 13px;
+}
+
+.adm-spinner {
+  width: 20px;
+  height: 20px;
+  border: 2px solid #e6e9f0;
+  border-top-color: var(--adm-accent);
+  border-radius: 50%;
+  animation: adm-spin 0.7s linear infinite;
+}
+
+/* ---------- 分页 ---------- */
+.adm-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 16px;
+}
+
+.adm-pager-info {
+  font-size: 12.5px;
+  color: var(--adm-text-3);
+}
+
+/* ---------- 弹窗 ---------- */
+.adm-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.38);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.24s ease, visibility 0.24s ease;
+}
+
+.adm-modal-overlay.show {
+  opacity: 1;
+  visibility: visible;
+}
+
+.adm-modal {
+  width: 520px;
+  max-width: 92vw;
+  max-height: 86vh;
+  overflow-y: auto;
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.2);
+  transform: translateY(14px) scale(0.97);
+  opacity: 0;
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
+  animation: none;
+}
+
+.adm-modal.sm {
+  width: 400px;
+}
+
+.adm-modal-overlay.show .adm-modal {
+  transform: translateY(0) scale(1);
+  opacity: 1;
+}
+
+.adm-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--adm-line-2);
+}
+
+.adm-modal-head h3 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 600;
+}
+
+.adm-modal-close {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--adm-text-3);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.2s ease, color 0.2s ease;
+}
+
+.adm-modal-close:hover {
+  background: var(--adm-line-2);
+  color: var(--adm-text);
+}
+
+.adm-modal-body {
+  padding: 18px 22px;
+}
+
+.adm-modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 22px 18px;
+  border-top: 1px solid var(--adm-line-2);
+  background: #fcfdff;
+  border-radius: 0 0 16px 16px;
+}
+
+.adm-modal-message {
+  margin: 0;
+  color: var(--adm-text-2);
+  line-height: 1.7;
+  font-size: 13.5px;
+}
+
+/* ---------- 表单组 ---------- */
+.adm-form-group {
+  margin-bottom: 14px;
+}
+
+.adm-form-group label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--adm-text-2);
+}
+
+.adm-required {
+  color: var(--adm-danger);
+}
+
+.adm-form-error {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--adm-danger);
+  animation: adm-fade 0.2s ease;
+}
+
+.adm-form-hint {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--adm-text-3);
+}
+
+/* ---------- Toast ---------- */
+.adm-toast {
+  position: fixed;
+  top: 24px;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 20px;
+  border-radius: 11px;
+  background: #1f2430;
+  color: #fff;
+  font-size: 13px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.22);
+  z-index: 1200;
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, -14px);
+  transition: opacity 0.22s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.22s;
+}
+
+.adm-toast.show {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+}
+
+.adm-toast.error {
+  background: #2a1214;
+}
+
+.adm-toast i {
+  color: #7ea6ff;
+}
+
+.adm-toast.error i {
+  color: #ff8f8f;
+}
+
+/* ---------- 页面切换过渡 ----------
+   交叉淡入淡出：离场页脱离文档流绝对定位在上层淡出，新页立即进场，
+   不会出现"旧页已卸载、新页未挂载"的空白帧闪烁 */
+@keyframes adm-view-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes adm-view-out {
+  to { opacity: 0; }
+}
+
+.adm-view-enter-active {
+  animation: adm-view-in 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.adm-view-leave-active {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  animation: adm-view-out 0.18s ease forwards;
+}
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 900px) {
+  .adm-grid-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .adm-page {
+    padding: 16px 14px 22px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .adm-card,
+  .adm-stat,
+  .adm-table tbody tr,
+  .adm-modal,
+  .adm-toast {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

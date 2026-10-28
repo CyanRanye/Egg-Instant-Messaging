@@ -6,7 +6,7 @@
     <parent>
         <groupId>com.im</groupId>
         <artifactId>im-parent</artifactId>
-        <version>5-EIM</version>
+        <version>6-EIM</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 

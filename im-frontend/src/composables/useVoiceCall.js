@@ -20,7 +20,8 @@ import { api } from '@/js/common/api-client.js'
 import { getAccessToken, getValidAccessToken } from '@/js/common/token-manager.js'
 import { RtcMode, RtcScene } from '@/rtc/contract.js'
 import { loadRtcConfig } from '@/rtc/config.js'
-import { attachHeartbeat } from '../utils/wsHeartbeat'
+import { attachHeartbeat, isSessionEnded } from '../utils/wsHeartbeat'
+import { buildWsUrl } from '../js/common/ws-url.js'
 
 const WS_HOST_PORT = ':8443'
 const WS_PATH = '/wss/voice-chat'
@@ -283,7 +284,7 @@ async function openSocket() {
   }
 
   const url =
-    'wss://' + window.location.hostname + WS_HOST_PORT + WS_PATH + '?token=' + encodeURIComponent(token)
+    buildWsUrl('wss://' + window.location.hostname + WS_HOST_PORT + WS_PATH, { token })
   let ws
   try {
     ws = new WebSocket(url)
@@ -351,6 +352,8 @@ async function openSocket() {
 
 function scheduleReconnect(epoch) {
   if (epoch !== socketEpoch) return
+  // 会话已终结：再连也是被服务端踢/拒，直接停手
+  if (isSessionEnded()) return
   if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
     if (phase.value !== CallPhase.IDLE && phase.value !== CallPhase.ENDING) {
       finishCall('无法连接语音服务', END_LINGER)

@@ -1,102 +1,114 @@
 <template>
   <div class="app-container">
     <!-- 顶号提示弹窗 -->
-    <div class="modal-overlay" :class="{ active: showForceLogout }">
-      <div class="modal-content">
-        <div class="modal-title">异地登录警告</div>
-        <div class="modal-message">
-          ⚠️您的账号已在其他设备登录，您将被强制下线
+    <div class="dialog-mask" :class="{ show: showForceLogout }">
+      <div class="dialog">
+        <div class="dialog-icon warn"><i class="fas fa-exclamation"></i></div>
+        <h3 class="dialog-title">异地登录提醒</h3>
+        <p class="dialog-text">
+          您的账号已在其他设备登录，您将被强制下线。
           <br>
-          如非本人操作，请立即修改密码
-        </div>
-        <div class="modal-buttons">
-          <button class="modal-button confirm" @click="handleForceLogoutConfirm">确定</button>
+          如非本人操作，请立即修改密码。
+        </p>
+        <div class="dialog-actions">
+          <button class="btn primary" @click="handleForceLogoutConfirm">我知道了</button>
         </div>
       </div>
     </div>
 
     <!-- 退出登录确认弹窗 -->
-    <div class="modal-overlay" :class="{ active: showLogoutConfirm }">
-      <div class="modal-content">
-        <div class="modal-title">确认退出登录</div>
-        <div class="modal-message">
-          您确定要退出当前账号吗？
-        </div>
-        <div class="modal-buttons">
-          <button class="modal-button cancel" @click="showLogoutConfirm = false">取消</button>
-          <button class="modal-button confirm" @click="handleLogoutConfirm">确定退出</button>
+    <div class="dialog-mask" :class="{ show: showLogoutConfirm }">
+      <div class="dialog">
+        <div class="dialog-icon"><i class="fas fa-sign-out-alt"></i></div>
+        <h3 class="dialog-title">确认退出登录</h3>
+        <p class="dialog-text">退出后需要重新输入账号密码，确定继续吗？</p>
+        <div class="dialog-actions">
+          <button class="btn ghost" @click="showLogoutConfirm = false">取消</button>
+          <button class="btn primary" @click="handleLogoutConfirm">确定退出</button>
         </div>
       </div>
     </div>
 
-    <div
-      class="sidebar"
-      :class="[
-        'theme-' + currentTheme,
-        { 'sidebar-collapse': sidebarCollapsed }
-      ]"
-      :style="{ backgroundImage: themeGradient }"
-    >
-      <div class="theme-toggle" @click.stop="toggleThemeMenu" title="切换主题">
-        <i class="fas fa-palette"></i>
-      </div>
-      <button
-        class="dnd-toggle"
-        :class="{ active: popupStore.dndEnabled }"
-        @click="popupStore.toggleDnd()"
-        :title="popupStore.dndEnabled ? '关闭勿扰模式' : '开启勿扰模式'"
-      >
-        <i :class="popupStore.dndEnabled ? 'fas fa-moon' : 'far fa-moon'"></i>
-      </button>
-      <div class="theme-menu" :class="{ active: showThemeMenu }">
-        <div
-          v-for="theme in themeOptions"
-          :key="theme.key"
-          class="theme-option"
-          :class="{ active: currentTheme === theme.key }"
-          :data-theme="theme.key"
-          @click="selectTheme(theme.key)"
-        >
-          <div class="theme-preview" :style="{ background: theme.gradient }"></div>
-          <span>{{ theme.label }}</span>
+    <aside class="sidebar" :class="{ 'is-collapsed': sidebarCollapsed }">
+      <!-- 顶部品牌区 -->
+      <header class="sidebar-head">
+        <div class="brand">
+          <span class="brand-text">{{ sidebarCollapsed ? 'EIM' : 'EIM即时通讯平台' }}</span>
         </div>
-      </div>
-      <button class="toggle-sidebar" @click="toggleSidebar" title="折叠/展开侧边栏">
-        <i class="fas fa-bars"></i>
-      </button>
-      <div class="user-info">
-        <img
-          class="user-avatar"
-          :src="avatarSrc"
-          alt="用户头像"
-          @click="navigateToProfile"
-        >
+      </header>
+
+      <!-- 用户卡片 -->
+      <div class="user-card" @click="navigateToProfile" title="进入个人中心">
+        <div class="avatar-wrap">
+          <img class="user-avatar" :src="avatarSrc" alt="用户头像">
+          <span class="status-dot"></span>
+        </div>
         <div class="user-meta">
-          <p><span class="username">{{ username }}</span></p>
-          <div class="time-display">{{ currentTime }}</div>
+          <div class="username">{{ username }}</div>
+          <div class="time-display">
+            <span>{{ dateText }} {{ timeText }}</span>
+          </div>
         </div>
-        <button class="logout-button" @click="showLogoutConfirm = true">
-          <i class="fas fa-sign-out-alt"></i> <span class="menu-text">退出账号</span>
+      </div>
+
+      <!-- 菜单导航 -->
+      <nav class="sidebar-nav" @scroll="hideNavTip">
+        <div class="nav-inner" ref="navInnerRef">
+          <span class="nav-indicator" :class="{ ready: indicatorReady }" :style="indicatorStyle"></span>
+          <div class="nav-group" v-for="group in menuGroups" :key="group.key">
+            <div class="nav-group-title">{{ group.label }}</div>
+            <ul class="nav-list">
+              <li v-for="item in group.items" :key="item.key">
+                <a
+                  href="#"
+                  class="nav-item"
+                  :class="{ active: currentPageKey === item.key }"
+                  :data-tooltip="item.label"
+                  :style="{ '--i': item.animIndex }"
+                  @click.prevent="navigateTo(item.key)"
+                  @mouseenter="showNavTip(item.label, $event)"
+                  @mouseleave="hideNavTip()"
+                >
+                  <i class="nav-icon" :class="item.icon"></i>
+                  <span class="nav-label">{{ item.label }}</span>
+                </a>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </nav>
+
+      <!-- 底部操作区 -->
+      <footer class="sidebar-foot">
+        <button
+          class="foot-btn"
+          :class="{ active: popupStore.dndEnabled }"
+          @click="popupStore.toggleDnd()"
+          :title="popupStore.dndEnabled ? '关闭勿扰模式' : '开启勿扰模式'"
+        >
+          <i :class="popupStore.dndEnabled ? 'fas fa-moon' : 'far fa-moon'"></i>
+          <span class="nav-label">{{ popupStore.dndEnabled ? '勿扰中' : '勿扰模式' }}</span>
+          <span class="foot-switch" :class="{ on: popupStore.dndEnabled }"><i></i></span>
         </button>
-      </div>
-      <div class="service-list-container">
-        <ul class="service-list">
-          <li v-for="item in serviceList" :key="item.key" v-show="!item.hidden">
-            <a
-              href="#"
-              :class="{ active: currentPageKey === item.key }"
-              :data-tooltip="item.label"
-              @click.prevent="navigateTo(item.key)"
-            >
-              <i :class="item.icon"></i> <span class="menu-text">{{ item.label }}</span>
-            </a>
-          </li>
-        </ul>
-      </div>
-      <div class="sidebar-footer">
-        <p>EIM Pivot | 即时通讯平台 | v{{ versionStore.version }}</p>
-      </div>
-    </div>
+        <button class="foot-btn danger" @click="showLogoutConfirm = true" title="退出账号">
+          <i class="fas fa-sign-out-alt"></i>
+          <span class="nav-label">退出账号</span>
+        </button>
+
+        <div class="foot-sep"></div>
+        <button
+          class="foot-btn"
+          @click="toggleSidebar"
+          :title="sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'"
+        >
+          <i class="fas fa-chevron-left collapse-arrow"></i>
+          <span class="nav-label">{{ sidebarCollapsed ? '展开菜单' : '收起菜单' }}</span>
+        </button>
+
+        <div class="sidebar-version">EIM Pivot · V{{ versionStore.version }}</div>
+      </footer>
+    </aside>
+
     <div class="content">
       <component
         v-if="currentPageItem?.type === 'vue'"
@@ -112,15 +124,26 @@
     </div>
     <!-- 全局语音通话层：来电可在任意页面弹出，通话期间锁屏 -->
     <VoiceCallOverlay />
+
+    <!-- 折叠态菜单文字提示（挂载到 body，避免被滚动容器裁剪） -->
+    <Teleport to="body">
+      <div
+        class="nav-tip"
+        :class="{ show: navTip.show }"
+        :style="{ top: navTip.top + 'px', left: navTip.left + 'px' }"
+      >{{ navTip.text }}</div>
+    </Teleport>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, provide, watch } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted, provide, watch } from 'vue'
 import { getDeviceId, clearDeviceId } from '@/js/common/device-id.js'
 import { useRouter } from 'vue-router'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken, refreshAccessToken, ensureAccessToken, clearTokens } from '@/js/common/token-manager.js'
+import { probeSession } from '@/js/common/session-probe.js'
+import { resetWsSession } from '@/utils/wsHeartbeat.js'
 import { useVersionStore } from '@/stores/version.js'
 import { useMessagePopupStore } from '@/stores/messagePopup.js'
 import { useUserStore } from '@/stores/user.js'
@@ -155,12 +178,10 @@ const router = useRouter()
 
 const username = ref('')
 const avatarSrc = ref(userStore.defaultAvatar)
-const currentTime = ref('')
-const sidebarCollapsed = ref(false)
-const showThemeMenu = ref(false)
+const dateText = ref('')
+const timeText = ref('')
 const showForceLogout = ref(false)
 const showLogoutConfirm = ref(false)
-const currentTheme = ref('ocean')
 const iframeContainerRef = ref(null)
 const iframeLoading = ref(false)
 const iframeLoadingText = ref('页面加载中...')
@@ -169,65 +190,82 @@ const chatTargetUser = ref(null)
 const chatTargetGroupName = ref(null)
 const profileTargetUser = ref(null)
 
+/** 侧边栏折叠状态（持久化，刷新后保持） */
+const SIDEBAR_STATE_KEY = 'sidebar-collapsed'
+const sidebarCollapsed = ref(localStorage.getItem(SIDEBAR_STATE_KEY) === '1')
+
+/** 滑动指示条 */
+const navInnerRef = ref(null)
+const indicatorReady = ref(false)
+const indicatorStyle = ref({ top: '0px', height: '0px' })
+let navResizeObserver = null
+
+/** 折叠态悬浮提示 */
+const navTip = ref({ show: false, text: '', top: 0, left: 0 })
+function showNavTip(text, event) {
+  if (!sidebarCollapsed.value) return
+  const rect = event.currentTarget.getBoundingClientRect()
+  navTip.value = {
+    show: true,
+    text,
+    top: rect.top + rect.height / 2,
+    left: rect.right + 12
+  }
+}
+function hideNavTip() {
+  navTip.value = { ...navTip.value, show: false }
+}
+
 const iframeCache = new Map()
 let timeInterval = null
 
-const themeOptions = [
-  { key: 'deepsea', label: '深海幻境', gradient: 'linear-gradient(135deg,#0f4c81 0%,#4b6cb7 50%,#9b59b6 100%)' },
-  { key: 'twilight', label: '暮色幻影', gradient: 'linear-gradient(135deg,#667eea 0%,#764ba2 20%,#f77062 60%,#fe5196 100%)' },
-  { key: 'aurora', label: '极光森林', gradient: 'linear-gradient(135deg,#11998e 0%,#38ef7d 100%)' },
-  { key: 'neon', label: '霓虹梦境', gradient: 'linear-gradient(135deg,#a18cd1 0%,#fbc2eb 100%)' },
-  { key: 'midnight', label: '午夜星空', gradient: 'linear-gradient(135deg,#0c0e1a 0%,#1a1c3a 50%,#2d2b55 100%)' },
-  { key: 'sunset', label: '落日余晖', gradient: 'linear-gradient(135deg,#ff7e5f 0%,#feb47b 100%)' },
-  { key: 'forest', label: '绿野仙踪', gradient: 'linear-gradient(135deg,#1a3a1a 0%,#2d5a2d 50%,#3d7b3d 100%)' },
-  { key: 'ocean', label: '碧海蓝天', gradient: 'linear-gradient(135deg,#1e88e5 0%,#64b5f6 50%,#bbdefb 100%)' },
-  { key: 'rose', label: '玫瑰花园', gradient: 'linear-gradient(135deg,#ff3366 0%,#ff758c 100%)' },
-  { key: 'sakura', label: '樱花飘落', gradient: 'linear-gradient(135deg,#f093fb 0%,#f5576c 50%,#fda085 100%)' },
-  { key: 'galaxy', label: '璀璨银河', gradient: 'linear-gradient(135deg,#0c002e 0%,#1a0a4e 30%,#3d1c8a 60%,#6b3fa0 100%)' },
-  { key: 'emerald', label: '翡翠花园', gradient: 'linear-gradient(135deg,#0d4e3a 0%,#1a8a5a 50%,#2ecc71 100%)' },
-  { key: 'lava', label: '炽热熔岩', gradient: 'linear-gradient(135deg,#1a0000 0%,#5c1010 30%,#d44000 70%,#ff6b35 100%)' },
-  { key: 'lavender', label: '薰衣草田', gradient: 'linear-gradient(135deg,#c3aed6 0%,#9b7bb8 40%,#6c5b7b 100%)' },
-  { key: 'coffee', label: '摩卡时光', gradient: 'linear-gradient(135deg,#3e2723 0%,#5d4037 40%,#8d6e63 100%)' },
-  { key: 'glacier', label: '冰川世界', gradient: 'linear-gradient(135deg,#a8e6cf 0%,#dcedc1 50%,#ffd3b6 100%)' },
-  { key: 'candy', label: '糖果乐园', gradient: 'linear-gradient(135deg,#ff9a9e 0%,#fecfef 30%,#a1c4fd 70%,#c2e9fb 100%)' },
-  { key: 'coral', label: '珊瑚海滩', gradient: 'linear-gradient(135deg,#ff9966 0%,#ff5e62 100%)' },
-  { key: 'mint', label: '薄荷苏打', gradient: 'linear-gradient(135deg,#96deda 0%,#50c9c3 100%)' },
-  { key: 'wine', label: '红酒庄园', gradient: 'linear-gradient(135deg,#2b0f1a 0%,#6b1530 50%,#9c2a4a 100%)' },
-  { key: 'honey', label: '蜂蜜琥珀', gradient: 'linear-gradient(135deg,#d1913c 0%,#ffd194 100%)' }
+// 页面列表
+const serviceList = [
+  { key: 'world-chat', group: 'chat', type: 'vue', component: WorldChat, icon: 'fas fa-globe', label: '世界大厅' },
+  { key: 'private-chat', group: 'chat', type: 'vue', component: PrivateChat, icon: 'fas fa-comment', label: '好友聊天' },
+  { key: 'group-chat', group: 'chat', type: 'vue', component: GroupChat, icon: 'fas fa-comments', label: '多人群聊' },
+  { key: 'contacts', group: 'chat', type: 'vue', component: ContactsAndGroups, icon: 'fas fa-address-book', label: '通讯录与群组' },
+  { key: 'moments', group: 'chat', type: 'vue', component: Moments, icon: 'fas fa-camera', label: '好友动态' },
+  { key: 'nim', group: 'chat', type: 'vue', component: SoulMatch, icon: 'fas fa-random', label: '灵魂匹配' },
+  { key: 'phone', group: 'media', type: 'vue', component: Phone, icon: 'fas fa-phone', label: '语音通话' },
+  { key: 'voice-chat-room', group: 'media', type: 'vue', component: VoiceChatRoom, icon: 'fas fa-microphone', label: '语音聊天室' },
+  { key: 'live-stream', group: 'media', type: 'vue', component: LiveStream, icon: 'fas fa-broadcast-tower', label: '实时直播', redirect: true },
+  { key: 'screen', group: 'media', type: 'vue', icon: 'fas fa-video', label: '视频录制', redirect: true },
+  { key: 'remote-control', group: 'media', type: 'vue', component: RemoteControl, icon: 'fas fa-desktop', label: '远程控制', redirect: true },
+  { key: 'file-transfer', group: 'tools', type: 'vue', component: FileTransfer, icon: 'fas fa-file-export', label: '文件传输' },
+  { key: 'ai-chat', group: 'tools', type: 'vue', component: AIChat, icon: 'fas fa-robot', label: '智能对话助手' },
+  { key: 'location', group: 'tools', type: 'vue', component: LocationShare, icon: 'fas fa-map-marker-alt', label: '位置共享' },
+  { key: 'profile', group: 'mine', type: 'vue', component: Profile, icon: 'fas fa-address-card', label: '个人中心' },
+  { key: 'report-center', group: 'mine', type: 'vue', component: ReportCenter, icon: 'fas fa-exclamation-triangle', label: '不良行为举报' },
+  { key: 'feedback-center', group: 'mine', type: 'vue', component: FeedbackCenter, icon: 'fas fa-comment-alt', label: '意见反馈' },
+  { key: 'adopted-feedbacks', group: 'mine', type: 'vue', component: AdoptedFeedbacks, icon: 'fas fa-trophy', label: '官方采纳榜', hidden: true },
+  { key: 'download-manager', group: 'mine', type: 'vue', component: DownloadManager, icon: 'fas fa-download', label: '下载管理', hidden: !window.electronAPI },
+  { key: 'electron-settings', group: 'mine', type: 'vue', component: ElectronSettings, icon: 'fas fa-cog', label: '系统设置', hidden: !window.electronAPI }
 ]
 
-const themeGradient = computed(() => {
-  const theme = themeOptions.find(t => t.key === currentTheme.value)
-  return theme ? theme.gradient : themeOptions[7].gradient
+const groupOrder = [
+  { key: 'chat', label: '沟通' },
+  { key: 'media', label: '通话与媒体' },
+  { key: 'tools', label: '效率工具' },
+  { key: 'mine', label: '我的' }
+]
+
+/** 按分组输出菜单，并附带动效序号（用于入场错峰动画） */
+const menuGroups = computed(() => {
+  let index = 0
+  return groupOrder
+    .map(group => {
+      const items = serviceList
+        .filter(item => item.group === group.key && !item.hidden)
+        .map(item => ({ ...item, animIndex: index++ }))
+      return { ...group, items }
+    })
+    .filter(group => group.items.length)
 })
 
 const currentPageItem = computed(() => {
   return serviceList.find(item => item.key === currentPageKey.value) || null
 })
-
-// 页面列表
-const serviceList = [
-  { key: 'world-chat', type: 'vue', component: WorldChat, icon: 'fas fa-globe', label: '世界大厅' },
-  { key: 'private-chat', type: 'vue', component: PrivateChat, icon: 'fas fa-comment', label: '好友聊天' },
-  { key: 'group-chat', type: 'vue', component: GroupChat, icon: 'fas fa-comments', label: '多人群聊' },
-  { key: 'contacts', type: 'vue', component: ContactsAndGroups, icon: 'fas fa-address-book', label: '通讯录与群组' },
-  { key: 'file-transfer', type: 'vue', component: FileTransfer, icon: 'fas fa-file-export', label: '文件传输' },
-  { key: 'phone', type: 'vue', component: Phone, icon: 'fas fa-phone', label: '语音通话' },
-  { key: 'live-stream', type: 'vue', component: LiveStream, icon: 'fas fa-broadcast-tower', label: '实时直播', redirect: true },
-  { key: 'remote-control', type: 'vue', component: RemoteControl, icon: 'fas fa-desktop', label: '远程控制', redirect: true },
-  { key: 'screen', type: 'vue', icon: 'fas fa-video', label: '视频录制', redirect: true },
-  { key: 'voice-chat-room', type: 'vue', component: VoiceChatRoom, icon: 'fas fa-microphone', label: '语音聊天室' },
-  { key: 'location', type: 'vue', component: LocationShare, icon: 'fas fa-map-marker-alt', label: '位置共享' },
-  { key: 'moments', type: 'vue', component: Moments, icon: 'fas fa-camera', label: '好友动态' },
-  { key: 'nim', type: 'vue', component: SoulMatch, icon: 'fas fa-random', label: '灵魂匹配' },
-  { key: 'ai-chat', type: 'vue', component: AIChat, icon: 'fas fa-robot', label: '智能对话助手' },
-  { key: 'report-center', type: 'vue', component: ReportCenter, icon: 'fas fa-exclamation-triangle', label: '不良行为举报' },
-  { key: 'feedback-center', type: 'vue', component: FeedbackCenter, icon: 'fas fa-comment-alt', label: '意见反馈' },
-  { key: 'adopted-feedbacks', type: 'vue', component: AdoptedFeedbacks, icon: 'fas fa-trophy', label: '官方采纳榜', hidden: true },
-  { key: 'profile', type: 'vue', component: Profile, icon: 'fas fa-address-card', label: '个人中心' },
-  { key: 'download-manager', type: 'vue', component: DownloadManager, icon: 'fas fa-download', label: '下载管理', hidden: !window.electronAPI },
-  { key: 'electron-settings', type: 'vue', component: ElectronSettings, icon: 'fas fa-cog', label: '系统设置', hidden: !window.electronAPI }
-]
 
 function decodeJWT(token) {
   try {
@@ -250,14 +288,15 @@ async function checkAuth() {
     // 内存无 token（页面刷新/新开标签）：用 HttpOnly Cookie 静默续期，失败则回登录页
     token = await ensureAccessToken()
     if (!token) {
-      await clearTokens()
+      // 被动失效路径：仅本地清理，不通知后端登出
+      await clearTokens({ server: false })
       router.push('/login')
       return false
     }
   }
   const decoded = decodeJWT(token)
   if (!decoded || !decoded.exp) {
-    await clearTokens()
+    await clearTokens({ server: false })
     router.push('/login')
     return false
   }
@@ -267,7 +306,7 @@ async function checkAuth() {
     if (newToken) {
       return true
     }
-    await clearTokens()
+    await clearTokens({ server: false })
     router.push('/login')
     return false
   }
@@ -276,15 +315,12 @@ async function checkAuth() {
 
 function updateTime() {
   const now = new Date()
-  currentTime.value = now.toLocaleDateString('zh-CN', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    year: 'numeric',
-    month: 'short',
+  dateText.value = now.toLocaleDateString('zh-CN', {
+    month: 'long',
     day: 'numeric',
     weekday: 'short'
   })
+  timeText.value = now.toLocaleTimeString('zh-CN', { hour12: false })
 }
 
 async function displayUserInfo() {
@@ -447,35 +483,61 @@ function navigateToProfile() {
 
 function toggleSidebar() {
   sidebarCollapsed.value = !sidebarCollapsed.value
+  localStorage.setItem(SIDEBAR_STATE_KEY, sidebarCollapsed.value ? '1' : '0')
+  hideNavTip()
 }
 
-function toggleThemeMenu() {
-  showThemeMenu.value = !showThemeMenu.value
-}
-
-function selectTheme(theme) {
-  currentTheme.value = theme
-  localStorage.setItem('theme', theme)
-  if (window.electronAPI && window.electronAPI.storeTheme) {
-    window.electronAPI.storeTheme(theme)
+/** 把左侧指示条移动到当前选中项上 */
+function updateIndicator() {
+  const inner = navInnerRef.value
+  if (!inner) return
+  const activeEl = inner.querySelector('.nav-item.active')
+  if (!activeEl) {
+    indicatorReady.value = false
+    return
   }
-  showThemeMenu.value = false
+  const height = Math.max(18, Math.min(24, activeEl.offsetHeight - 14))
+  const top = activeEl.offsetTop + (activeEl.offsetHeight - height) / 2
+  indicatorStyle.value = { top: `${top}px`, height: `${height}px` }
+  indicatorReady.value = true
+}
+
+/** 会话终结：收尾通话 → 断开语音信令 → 清凭证 → 回登录页 */
+async function terminateSession() {
+  hangUpVoiceCall()
+  disconnectVoiceSocket()
+  // 被顶号/会话失效是「被动终结」：本设备的凭证已作废，
+  // 绝不能通知后端登出 —— 否则会按账号维度影响新设备的会话（仅本地清理）
+  await clearTokens({ server: false })
+  clearDeviceId()
+  router.push('/login')
 }
 
 async function handleForceLogoutConfirm() {
   showForceLogout.value = false
-  // 被顶号/强制下线：先收尾通话并断开语音信令，再清凭证
-  hangUpVoiceCall()
-  disconnectVoiceSocket()
-  await clearTokens()
-  clearDeviceId()
-  router.push('/login')
+  await terminateSession()
+}
+
+/**
+ * 握手被拒：服务端在握手阶段就拒绝建连，说明会话已被吊销
+ * （登出 / 被顶号 / 服务重启清理过 token）。
+ *
+ * 先探测一次再决定，避免把「网络抖了一下」误判成「登录失效」把用户踢掉；
+ * 只有服务端明确返回 401/403 才终结会话。
+ * 触发源是 wsHeartbeat 派发的 eim:handshake-rejected，事件驱动、非轮询。
+ */
+async function handleHandshakeRejected() {
+  const { valid, cause } = await probeSession()
+  if (!valid && cause === 'unauthorized') {
+    await terminateSession()
+  }
 }
 
 async function handleLogoutConfirm() {
   showLogoutConfirm.value = false
   try {
-    const response = await api.post('/users/logout')
+    // deviceId 走 query：/users/logout 未启用请求体加密，JSON body 会被前端加密导致后端解析失败
+    const response = await api.post('/users/logout?deviceId=' + encodeURIComponent(getDeviceId() || ''))
     if (response.ok) {
       hangUpVoiceCall()
       disconnectVoiceSocket()
@@ -490,34 +552,11 @@ async function handleLogoutConfirm() {
   }
 }
 
-async function initTheme() {
-  let savedTheme = localStorage.getItem('theme')
-  if (!savedTheme && window.electronAPI && window.electronAPI.getTheme) {
-    try {
-      const electronTheme = await window.electronAPI.getTheme()
-      if (electronTheme) {
-        savedTheme = electronTheme
-      }
-    } catch (e) {
-      console.error('从Electron存储加载主题失败:', e)
-    }
-  }
-  if (!savedTheme) {
-    savedTheme = 'ocean'
-  }
-  if (themeOptions.some(t => t.key === savedTheme)) {
-    currentTheme.value = savedTheme
-  }
-}
-
-function handleClickOutside(e) {
-  if (showThemeMenu.value) {
-    showThemeMenu.value = false
-  }
-}
-
 onMounted(async () => {
   if (!(await checkAuth())) return
+
+  // 新会话开始：解除 WS 重连冻结（上一轮会话可能因被顶号 / 凭证失效而置位）
+  resetWsSession()
 
   // 语音信令连接跟随主界面生命周期建立：任何页面都能收到来电。
   // 勿扰模式下不建立常驻连接（来电会被服务端直接拒绝），进入电话页面时由 Phone 自行建立。
@@ -538,17 +577,16 @@ onMounted(async () => {
     }
   )
 
-  initTheme()
   displayUserInfo()
   updateTime()
 
   document.body.style.overflow = 'hidden'
-  document.body.style.background = 'linear-gradient(135deg, #f5f7fa 0%, #e2e8f0 100%)'
+  document.body.style.background = '#f4f5f7'
 
   startIntervals()
 
-  document.addEventListener('click', handleClickOutside)
   window.addEventListener('eim:kicked', handleKicked)
+  window.addEventListener('eim:handshake-rejected', handleHandshakeRejected)
 
   const pendingUser = popupStore.pendingChatUser
   if (pendingUser) {
@@ -559,6 +597,19 @@ onMounted(async () => {
   } else {
     navigateTo('world-chat')
   }
+
+  await nextTick()
+  updateIndicator()
+  if (typeof ResizeObserver !== 'undefined' && navInnerRef.value) {
+    navResizeObserver = new ResizeObserver(() => updateIndicator())
+    navResizeObserver.observe(navInnerRef.value)
+  }
+})
+
+// 选中项变化 / 折叠状态变化时，指示条跟随滑动
+watch([currentPageKey, sidebarCollapsed], async () => {
+  await nextTick()
+  updateIndicator()
 })
 
 /** 启动/重启全部轮询定时器（前后台切换时会被反复调用，须先清理旧的） */
@@ -589,8 +640,13 @@ onUnmounted(() => {
 
   clearIntervals()
 
-  document.removeEventListener('click', handleClickOutside)
   window.removeEventListener('eim:kicked', handleKicked)
+  window.removeEventListener('eim:handshake-rejected', handleHandshakeRejected)
+
+  if (navResizeObserver) {
+    navResizeObserver.disconnect()
+    navResizeObserver = null
+  }
 
   destroyAllIframes()
   // 退出主界面才释放语音信令连接（账号级资源）
@@ -600,23 +656,24 @@ onUnmounted(() => {
 
 <style scoped>
 @import '@/css/main.css';
-</style>
 
-<style scoped>
+/* ============ 布局骨架 ============ */
 .app-container {
   display: flex;
   width: 100%;
   height: 100%;
   position: relative;
 }
+
 .content {
   flex: 1;
   position: relative;
-  background: #f8fafc;
+  background: #f7f8fa;
   overflow: hidden;
   display: flex;
   flex-direction: column;
 }
+
 .iframe-container {
   position: relative;
   flex: 1;
@@ -626,97 +683,622 @@ onUnmounted(() => {
   margin: 0;
   padding: 0;
 }
-.modal-content {
-  display: block;
-  flex-direction: initial;
-}
-.modal-buttons {
-  display: flex;
-  justify-content: center;
-  gap: 10px;
-}
-.modal-button {
-  border: none;
-}
+
 .iframe-loading {
   position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
+  inset: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: #f8fafc;
+  background: #f7f8fa;
   z-index: 10;
-  gap: 16px;
-  color: #64748b;
-  font-size: 14px;
+  gap: 14px;
+  color: #94a3b8;
+  font-size: 13px;
 }
+
 .loading-spinner {
-  width: 40px;
-  height: 40px;
-  border: 3px solid #e2e8f0;
-  border-top-color: #1e88e5;
+  width: 28px;
+  height: 28px;
+  border: 2px solid #e6e8ee;
+  border-top-color: var(--accent, #2f6bff);
   border-radius: 50%;
-  animation: spin 0.8s linear infinite;
+  animation: ml-spin 0.7s linear infinite;
 }
-@keyframes spin {
+
+@keyframes ml-spin {
   to { transform: rotate(360deg); }
 }
-.theme-menu {
-  max-height: 70vh;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.3) transparent;
+
+/* ============ 侧边栏 ============ */
+.sidebar {
+  --accent: #2f6bff;
+  --accent-soft: #f0f5ff;
+  --text: #1f2430;
+  --text-2: #8a91a0;
+  --hover: #f4f5f8;
+  --line: #edeff3;
+
+  width: 240px;
+  flex: 0 0 240px;
+  background: #fff;
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  z-index: 10;
+  border-right: 1px solid var(--line);
+  box-shadow: 1px 0 0 rgba(15, 23, 42, 0.02);
+  transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1),
+              flex-basis 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  animation: ml-sidebar-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-.theme-menu::-webkit-scrollbar {
-  width: 4px;
+
+@keyframes ml-sidebar-in {
+  from { transform: translateX(-14px); opacity: 0; }
+  to   { transform: translateX(0); opacity: 1; }
 }
-.theme-menu::-webkit-scrollbar-track {
-  background: transparent;
+
+.sidebar.is-collapsed {
+  width: 72px;
+  flex-basis: 72px;
 }
-.theme-menu::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.3);
-  border-radius: 2px;
-}
-.theme-menu::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.5);
-}
-.dnd-toggle {
-  position: absolute;
-  top: 15px;
-  left: 58px;
-  background: rgba(255, 255, 255, 0.2);
-  border: none;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  color: #fff;
-  cursor: pointer;
+
+/* ---- 顶部品牌区 ---- */
+.sidebar-head {
+  height: 60px;
+  flex: 0 0 60px;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.3s;
-  z-index: 1;
+  padding: 0 16px;
+  box-sizing: border-box;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* 品牌名居中；收起态切换为纯文字 EIM */
+.brand-text {
+  width: 100%;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: font-size 0.24s ease, letter-spacing 0.24s ease, color 0.24s ease;
+}
+
+/* ---- 用户卡片 ---- */
+.user-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px 18px;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.avatar-wrap {
+  position: relative;
+  flex: 0 0 42px;
+  width: 42px;
+  height: 42px;
+  transition: transform 0.25s ease;
+}
+
+.user-card:hover .avatar-wrap {
+  transform: scale(1.04);
+}
+
+.user-avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  object-fit: cover;
+  display: block;
+  background: #eef1f6;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+.status-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #22c55e;
+  border: 2px solid #fff;
+}
+
+.user-meta {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  transition: opacity 0.2s ease, transform 0.25s ease;
+}
+
+.username {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.time-display {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--text-2);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.time-display i {
+  font-size: 10px;
+}
+
+/* ---- 菜单导航 ---- */
+.sidebar-nav {
+  flex: 1;
+  /* 仍可滚动，但不显示纵向滚动条（保留滚动能力与触控/滚轮行为） */
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0 10px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.sidebar-nav::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+/* 折叠态下内容更短，也不应出现滚动条 */
+.sidebar-nav::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+
+.nav-inner {
+  position: relative;
+  padding: 4px 0 8px;
+}
+
+.nav-indicator {
+  position: absolute;
+  left: -10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
+  opacity: 0;
+  transition: top 0.34s cubic-bezier(0.34, 1.4, 0.64, 1),
+              height 0.28s ease,
+              opacity 0.2s ease;
+  pointer-events: none;
+}
+
+.nav-indicator.ready {
+  opacity: 1;
+}
+
+.nav-group {
+  margin-bottom: 6px;
+}
+
+.nav-group-title {
+  height: 26px;
+  line-height: 26px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 1px;
+  color: #adb3c0;
+  overflow: hidden;
+  transition: height 0.25s ease, opacity 0.2s ease;
+}
+
+.nav-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  height: 40px;
+  padding: 0 10px;
+  border-radius: 10px;
+  color: #5b6270;
+  font-size: 13.5px;
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: background 0.22s ease, color 0.22s ease, transform 0.22s cubic-bezier(0.34, 1.3, 0.64, 1);
+  /* 用 backwards 而非 both：动画结束后释放 transform，避免覆盖 :active 的缩放 */
+  animation: ml-nav-in 0.42s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: calc(var(--i, 0) * 26ms);
+}
+
+@keyframes ml-nav-in {
+  from { opacity: 0; transform: translateX(-8px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+
+.nav-icon {
+  flex: 0 0 18px;
+  width: 18px;
+  font-size: 15px;
+  text-align: center;
+  color: #9aa1af;
+  transition: color 0.22s ease, transform 0.28s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+.nav-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: opacity 0.2s ease;
+}
+
+.nav-item:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.nav-item:hover .nav-icon {
+  color: #6b7280;
+  transform: scale(1.12);
+}
+
+.nav-item:active {
+  transform: scale(0.985);
+}
+
+.nav-item.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.nav-item.active .nav-icon {
+  color: var(--accent);
+}
+
+/* ---- 折叠态：文字真正让出空间（不是仅透明），保证图标居中 ----
+   统一用 .sidebar.is-collapsed 提升优先级，避免被后面的
+   .foot-btn .nav-label{flex:1} 之类规则反向覆盖导致图标偏左 */
+.sidebar.is-collapsed .user-meta,
+.sidebar.is-collapsed .nav-label,
+.sidebar.is-collapsed .sidebar-version {
+  opacity: 0;
+  flex: 0 0 0;
+  width: 0;
+  padding: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.sidebar.is-collapsed .sidebar-version {
+  height: 0;
+  margin-top: 0;
+}
+
+.sidebar.is-collapsed .nav-group-title {
+  height: 0;
+  opacity: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.sidebar.is-collapsed .sidebar-head {
+  padding: 0;
+  justify-content: center;
+}
+
+/* 收起态：品牌区居中显示纯文字 EIM（无图标底块） */
+.sidebar.is-collapsed .brand-text {
   font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: var(--accent);
 }
-.sidebar-collapse .dnd-toggle {
-  top: auto;
-  bottom: 115px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: rgba(255, 255, 255, 0.3);
+
+.sidebar.is-collapsed .user-card {
+  padding: 8px 0 16px;
+  justify-content: center;
+  gap: 0;
 }
-.dnd-toggle:hover {
-  background: rgba(255, 255, 255, 0.3);
+
+.sidebar.is-collapsed .nav-item,
+.sidebar.is-collapsed .foot-btn {
+  justify-content: center;
+  padding: 0;
+  gap: 0;
 }
-.dnd-toggle.active {
-  background: rgba(255, 255, 255, 0.35);
-  box-shadow: 0 0 12px rgba(255, 255, 255, 0.3);
+
+.sidebar.is-collapsed .foot-switch {
+  display: none;
 }
-.dnd-toggle.active i {
-  color: #ffd700;
+
+.sidebar.is-collapsed .collapse-arrow {
+  transform: rotate(180deg);
+}
+
+/* ---- 底部操作区 ---- */
+.sidebar-foot {
+  flex: 0 0 auto;
+  padding: 8px 10px 12px;
+  border-top: 1px solid var(--line);
+}
+
+.foot-btn {
+  position: relative;
+  width: 100%;
+  height: 40px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: #5b6270;
+  font-size: 13.5px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: background 0.22s ease, color 0.22s ease;
+}
+
+.foot-btn > i:first-child {
+  flex: 0 0 18px;
+  width: 18px;
+  font-size: 15px;
+  text-align: center;
+}
+
+.foot-btn .nav-label {
+  flex: 1;
+  text-align: left;
+}
+
+.collapse-arrow {
+  transition: transform 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.foot-sep {
+  height: 1px;
+  margin: 6px 8px;
+  background: var(--line);
+}
+
+.foot-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.foot-btn.danger:hover {
+  background: #fff1f1;
+  color: #e5484d;
+}
+
+.foot-btn.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.foot-switch {
+  flex: 0 0 30px;
+  width: 30px;
+  height: 18px;
+  border-radius: 9px;
+  background: #e3e6ec;
+  position: relative;
+  transition: background 0.25s ease;
+}
+
+.foot-switch i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.2);
+  transition: transform 0.28s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+.foot-switch.on {
+  background: var(--accent);
+}
+
+.foot-switch.on i {
+  transform: translateX(12px);
+}
+
+.sidebar-version {
+  margin-top: 6px;
+  padding: 0 10px;
+  font-size: 10.5px;
+  color: #b6bcc8;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: opacity 0.2s ease;
+}
+
+/* ============ 弹窗 ============ */
+.dialog-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.32);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.25s ease, visibility 0.25s;
+}
+
+.dialog-mask.show {
+  opacity: 1;
+  visibility: visible;
+}
+
+.dialog {
+  width: 90%;
+  max-width: 340px;
+  background: #fff;
+  border-radius: 16px;
+  padding: 26px 24px 20px;
+  text-align: center;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.18);
+  transform: translateY(12px) scale(0.96);
+  opacity: 0;
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+}
+
+.dialog-mask.show .dialog {
+  transform: translateY(0) scale(1);
+  opacity: 1;
+}
+
+.dialog-icon {
+  width: 44px;
+  height: 44px;
+  margin: 0 auto 14px;
+  border-radius: 50%;
+  background: var(--accent-soft, #f0f5ff);
+  color: #2f6bff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+}
+
+.dialog-icon.warn {
+  background: #fff3f2;
+  color: #e5484d;
+}
+
+.dialog-title {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #1f2430;
+}
+
+.dialog-text {
+  margin: 0 0 20px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #7b8291;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+
+.btn {
+  min-width: 96px;
+  height: 36px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 10px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: transform 0.18s ease, box-shadow 0.22s ease, background 0.22s ease;
+}
+
+.btn.primary {
+  background: #2f6bff;
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(47, 107, 255, 0.28);
+}
+
+.btn.primary:hover {
+  background: #2559e0;
+  box-shadow: 0 6px 18px rgba(47, 107, 255, 0.34);
+}
+
+.btn.ghost {
+  background: #f1f3f7;
+  color: #5b6270;
+}
+
+.btn.ghost:hover {
+  background: #e7eaf0;
+}
+
+.btn:active {
+  transform: scale(0.97);
+}
+
+/* ---- 折叠态悬浮提示（Teleport 到 body） ---- */
+.nav-tip {
+  position: fixed;
+  z-index: 2000;
+  transform: translateY(-50%) translateX(-4px);
+  background: #1f2430;
+  color: #fff;
+  padding: 6px 10px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.22);
+  transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nav-tip.show {
+  opacity: 1;
+  transform: translateY(-50%) translateX(0);
+}
+
+/* 窄屏自适应 */
+@media (max-width: 900px) {
+  .sidebar {
+    width: 208px;
+    flex-basis: 208px;
+  }
+  .sidebar.is-collapsed {
+    width: 68px;
+    flex-basis: 68px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar,
+  .nav-item,
+  .nav-indicator,
+  .dialog,
+  .dialog-mask {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 </style>

@@ -1,63 +1,86 @@
 <template>
-  <div class="ip-blacklist-admin">
-    <div class="iba-toolbar">
-      <button class="iba-btn iba-btn-primary" @click="openCreate">新增黑名单</button>
-    </div>
+  <div class="adm-page">
+    <div class="adm-page-inner">
+      <div class="adm-page-head">
+        <h2>IP 黑名单</h2>
+        <span class="adm-page-hint">列入黑名单的 IP 将被拒绝访问</span>
+      </div>
 
-    <div class="iba-card">
-      <table class="iba-table">
-        <thead>
-          <tr>
-            <th>ID</th>
-            <th>IP 地址</th>
-            <th>备注</th>
-            <th>创建时间</th>
-            <th>操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="item in list" :key="item.id">
-            <td>{{ item.id }}</td>
-            <td class="iba-ip-cell">{{ item.ip }}</td>
-            <td>{{ item.remark || '-' }}</td>
-            <td>{{ formatTime(item.createdAt) }}</td>
-            <td class="iba-actions">
-              <button class="iba-btn iba-btn-sm iba-btn-danger" @click="remove(item)">删除</button>
-            </td>
-          </tr>
-          <tr v-if="!loading && list.length === 0">
-            <td colspan="5" class="iba-empty">暂无黑名单 IP</td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="adm-toolbar end">
+        <button class="adm-btn adm-btn-primary" @click="openCreate">
+          <i class="fas fa-plus"></i> 新增黑名单
+        </button>
+      </div>
 
-      <div class="iba-pagination" v-if="totalPages > 1">
-        <button class="iba-btn iba-btn-sm" :disabled="page <= 0" @click="loadPage(page - 1)">上一页</button>
-        <span class="iba-page-info">第 {{ page + 1 }} / {{ totalPages }} 页</span>
-        <button class="iba-btn iba-btn-sm" :disabled="page >= totalPages - 1" @click="loadPage(page + 1)">下一页</button>
+      <div class="adm-card" style="--i: 0">
+        <div class="adm-table-wrap" :class="{ loading: loading }">
+          <table class="adm-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>IP 地址</th>
+                <th>备注</th>
+                <th>创建时间</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in list" :key="item.id">
+                <td>{{ item.id }}</td>
+                <td class="adm-mono">{{ item.ip }}</td>
+                <td>{{ item.remark || '—' }}</td>
+                <td>{{ formatTime(item.createdAt) }}</td>
+                <td>
+                  <div class="adm-actions">
+                    <button class="adm-btn adm-btn-sm adm-btn-danger" @click="remove(item)">删除</button>
+                  </div>
+                </td>
+              </tr>
+              <tr v-if="!loading && list.length === 0">
+                <td colspan="5" class="adm-empty">暂无黑名单 IP</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="adm-pager" v-if="totalPages > 1">
+          <button class="adm-btn adm-btn-sm" :disabled="page <= 0" @click="loadPage(page - 1)">上一页</button>
+          <span class="adm-pager-info">第 {{ page + 1 }} / {{ totalPages }} 页</span>
+          <button class="adm-btn adm-btn-sm" :disabled="page >= totalPages - 1" @click="loadPage(page + 1)">下一页</button>
+        </div>
       </div>
     </div>
 
     <!-- 新增弹窗 -->
-    <div class="iba-modal-overlay" v-if="showModal" @click.self="showModal = false">
-      <div class="iba-modal-box">
-        <h3 class="iba-modal-title">新增黑名单 IP</h3>
-        <div class="iba-form-item">
-          <label>IP 地址 *</label>
-          <input v-model="form.ip" placeholder="如 1.2.3.4" @keyup.enter="save" />
+    <div class="adm-modal-overlay" :class="{ show: showModal }" @click.self="showModal = false">
+      <div class="adm-modal sm">
+        <div class="adm-modal-head">
+          <h3>新增黑名单 IP</h3>
+          <button class="adm-modal-close" @click="showModal = false">&times;</button>
         </div>
-        <div class="iba-form-item">
-          <label>备注</label>
-          <input v-model="form.remark" placeholder="拉黑原因（可选）" @keyup.enter="save" />
+        <div class="adm-modal-body">
+          <div class="adm-form-group">
+            <label>IP 地址 <span class="adm-required">*</span></label>
+            <input class="adm-input" v-model="form.ip" placeholder="如 1.2.3.4" @keyup.enter="save" />
+          </div>
+          <div class="adm-form-group">
+            <label>备注</label>
+            <input class="adm-input" v-model="form.remark" placeholder="拉黑原因（可选）" @keyup.enter="save" />
+          </div>
         </div>
-        <div class="iba-modal-actions">
-          <button class="iba-btn" @click="showModal = false">取消</button>
-          <button class="iba-btn iba-btn-primary" @click="save" :disabled="saving">{{ saving ? '保存中...' : '保存' }}</button>
+        <div class="adm-modal-foot">
+          <button class="adm-btn" @click="showModal = false">取消</button>
+          <button class="adm-btn adm-btn-primary" @click="save" :disabled="saving">
+            {{ saving ? '保存中...' : '保存' }}
+          </button>
         </div>
       </div>
     </div>
 
-    <div class="iba-toast" v-if="toast">{{ toast }}</div>
+    <div class="adm-toast" :class="{ show: !!toast }">
+      <i class="fas fa-circle-check"></i>
+      {{ toast }}
+    </div>
   </div>
 </template>
 
@@ -161,179 +184,3 @@ function formatTime(t) {
 
 onMounted(() => loadPage(0))
 </script>
-
-<style scoped>
-.ip-blacklist-admin {
-  padding: 20px;
-  color: #333;
-}
-
-.iba-toolbar {
-  margin-bottom: 16px;
-  display: flex;
-  justify-content: flex-end;
-}
-
-.iba-card {
-  background: #fff;
-  border-radius: 10px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
-  padding: 16px;
-}
-
-.iba-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.92rem;
-}
-
-.iba-table th,
-.iba-table td {
-  padding: 12px 10px;
-  text-align: left;
-  border-bottom: 1px solid #f0f0f0;
-}
-
-.iba-table th {
-  background: #fafafa;
-  font-weight: 600;
-  color: #666;
-}
-
-.iba-ip-cell {
-  font-family: 'Courier New', monospace;
-  font-weight: 600;
-}
-
-.iba-empty {
-  text-align: center;
-  color: #999;
-  padding: 40px 0 !important;
-}
-
-.iba-btn {
-  padding: 8px 16px;
-  border: 1px solid #ddd;
-  border-radius: 6px;
-  background: #fff;
-  cursor: pointer;
-  font-size: 0.9rem;
-}
-
-.iba-btn:hover:not(:disabled) {
-  border-color: #4caf50;
-  color: #4caf50;
-}
-
-.iba-btn-primary {
-  background: #4caf50;
-  border-color: #4caf50;
-  color: #fff;
-}
-
-.iba-btn-primary:hover:not(:disabled) {
-  background: #43a047;
-  color: #fff;
-}
-
-.iba-btn-danger {
-  color: #c62828;
-}
-
-.iba-btn-danger:hover:not(:disabled) {
-  border-color: #c62828;
-  color: #c62828;
-}
-
-.iba-btn-sm {
-  padding: 4px 10px;
-  font-size: 0.82rem;
-}
-
-.iba-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.iba-actions {
-  white-space: nowrap;
-}
-
-.iba-pagination {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 16px;
-  margin-top: 16px;
-}
-
-.iba-page-info {
-  font-size: 0.88rem;
-  color: #666;
-}
-
-.iba-modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.45);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-}
-
-.iba-modal-box {
-  background: #fff;
-  border-radius: 12px;
-  padding: 24px;
-  width: 440px;
-  max-width: 92vw;
-}
-
-.iba-modal-title {
-  margin: 0 0 18px 0;
-  font-size: 1.15rem;
-  color: #2c3e50;
-}
-
-.iba-form-item {
-  margin-bottom: 14px;
-}
-
-.iba-form-item label {
-  display: block;
-  margin-bottom: 6px;
-  font-size: 0.88rem;
-  color: #555;
-  font-weight: 600;
-}
-
-.iba-form-item input {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 9px 12px;
-  border: 1px solid #ddd;
-  border-radius: 6px;
-  font-size: 0.92rem;
-}
-
-.iba-modal-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 18px;
-}
-
-.iba-toast {
-  position: fixed;
-  top: 24px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: rgba(0, 0, 0, 0.75);
-  color: #fff;
-  padding: 10px 22px;
-  border-radius: 8px;
-  font-size: 0.9rem;
-  z-index: 1100;
-}
-</style>
