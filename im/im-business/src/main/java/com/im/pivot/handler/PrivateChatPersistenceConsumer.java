@@ -8,7 +8,11 @@ import com.im.pivot.service.ConversationUnreadService;
 import com.im.pivot.service.PendingRecallService;
 import com.im.pivot.service.PrivateChatDeliveryPublisher;
 import com.im.pivot.service.PrivateChatPersistenceService;
+import com.im.pivot.service.RedisMessagePublisher;
+import com.im.pivot.service.RedisMessageSubscriber;
 import com.im.pivot.service.UnreadCountService;
+import com.im.pivot.service.UserNodeRegistry;
+import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -17,6 +21,7 @@ import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyStatus;
 import org.apache.rocketmq.client.consumer.listener.MessageListenerConcurrently;
 import org.apache.rocketmq.common.consumer.ConsumeFromWhere;
 import org.apache.rocketmq.common.message.MessageExt;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
@@ -54,6 +59,14 @@ public class PrivateChatPersistenceConsumer {
     private final PendingRecallService pendingRecallService;
     private final ObjectMapper objectMapper;
     private final NodeIdentity nodeIdentity;
+    private final UserNodeRegistry userNodeRegistry;
+    private final RedisMessagePublisher redisMessagePublisher;
+    private final RedisMessageSubscriber redisMessageSubscriber;
+    /**
+     * 落库回执兜底需要推送到本节点的发送者连接，但 PrivateChatHandler 已依赖本类
+     * （isReady 探测），构造器直接注入会形成循环依赖；用 ObjectProvider 延迟解析。
+     */
+    private final ObjectProvider<PrivateChatHandler> privateChatHandlerProvider;
 
     @Value("${rocketmq.name-server:}")
     private String nameServer;
@@ -206,10 +219,29 @@ public class PrivateChatPersistenceConsumer {
     }
 
     /**
+     * 订阅其他节点广播来的落库回执兜底帧：本节点持有该发送者的连接才推送。
+     * 发布节点已先尝试过本地推送，这里只会收到「发送者连接在别的节点」的帧。
+     */
+    @PostConstruct
+    public void registerAckBroadcastHandler() {
+        redisMessageSubscriber.registerHandler("private_ack", (msg, raw) -> {
+            PrivateChatHandler handler = privateChatHandlerProvider.getIfAvailable();
+            if (handler != null) {
+                handler.pushAckToLocal(msg.getTargetUser(), msg.getMessagePayload());
+            }
+        });
+    }
+
+    /**
      * 按发送者聚合回执，一次 Redis 发布带一整批 ack。
      *
      * <p>尽力而为：投递失败只记日志，不回退 MQ。否则整批重投会把已投递的消息
      * 再推一遍给接收方，制造重复消息。</p>
+     *
+     * <p>三级投递：路由表命中 → 定向到发送者所在节点；路由缺失（注册过期/Redis 抖动）
+     * → 先本节点直推（发送者大概率就消费在本节点），本地没有连接再广播到其余节点。
+     * 此前的实现里路由缺失等同「用户离线」直接静默丢弃——发送者明明在线，
+     * ack 却永远到不了，客户端消息会一直停在「发送中」。</p>
      */
     private void publishAcks(Map<String, List<Map<String, Object>>> acksBySender) {
         for (Map.Entry<String, List<Map<String, Object>>> entry : acksBySender.entrySet()) {
@@ -218,11 +250,31 @@ public class PrivateChatPersistenceConsumer {
             if (acks.isEmpty()) {
                 continue;
             }
+            String frame;
             try {
-                Map<String, Object> frame = new HashMap<>(2);
-                frame.put("type", "message_ack_batch");
-                frame.put("acks", acks);
-                deliveryPublisher.publishBatch(sender, java.util.List.of(objectMapper.writeValueAsString(frame)), null);
+                frame = objectMapper.writeValueAsString(Map.of("type", "message_ack_batch", "acks", acks));
+            } catch (Exception e) {
+                log.warn("落库回执序列化失败: sender={}, count={}", sender, acks.size());
+                continue;
+            }
+
+            String nodeId = userNodeRegistry.lookup(sender);
+            if (nodeId != null && !nodeId.isBlank()) {
+                try {
+                    deliveryPublisher.publishToNode(nodeId, sender, java.util.List.of(frame), null);
+                    continue;
+                } catch (Exception e) {
+                    log.warn("落库回执定向投递失败, 转兜底: sender={}, error={}", sender, e.getMessage());
+                }
+            }
+
+            // 路由缺失兜底：先本节点，再广播（广播订阅端会跳过发布者自己，所以本地必须先推）
+            PrivateChatHandler handler = privateChatHandlerProvider.getIfAvailable();
+            if (handler != null && handler.pushAckToLocal(sender, frame)) {
+                continue;
+            }
+            try {
+                redisMessagePublisher.publishToUser("private_ack", sender, frame);
             } catch (Exception e) {
                 log.warn("落库回执投递失败(不影响落库): sender={}, count={}, error={}",
                         sender, acks.size(), e.getMessage());

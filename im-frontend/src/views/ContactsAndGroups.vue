@@ -34,12 +34,12 @@
 
       <div class="cag-sidebar-footer">
         <div class="cag-stat">
-          <span class="cag-stat-num">{{ allContacts.length }}</span>
+          <span class="cag-stat-num">{{ contactsTotal }}</span>
           <span class="cag-stat-label">好友</span>
         </div>
         <span class="cag-stat-sep"></span>
         <div class="cag-stat">
-          <span class="cag-stat-num">{{ myGroups.length }}</span>
+          <span class="cag-stat-num">{{ myGroupsTotal }}</span>
           <span class="cag-stat-label">群聊</span>
         </div>
       </div>
@@ -87,7 +87,7 @@
         </div>
       </header>
 
-      <div class="cag-main-body">
+      <div class="cag-main-body" @scroll="onMainBodyScroll">
         <!-- ==================== 好友模块 ==================== -->
         <template v-if="mainTab === 'contacts'">
           <!-- 好友列表 -->
@@ -144,6 +144,16 @@
                   </div>
                 </div>
               </div>
+            </div>
+            <div v-if="contactsLoadingMore" class="cag-list-more-hint">
+              <i class="fas fa-spinner fa-spin"></i> 加载更多...
+            </div>
+            <div
+                v-else-if="contactsHasMore && !isLoading"
+                class="cag-list-more-hint clickable"
+                @click="loadMoreContacts"
+            >
+              加载更多
             </div>
           </div>
 
@@ -251,6 +261,16 @@
                 </div>
               </div>
             </div>
+            <div v-if="myGroupsLoadingMore" class="cag-list-more-hint">
+              <i class="fas fa-spinner fa-spin"></i> 加载更多...
+            </div>
+            <div
+                v-else-if="myGroupsHasMore && !isLoadingMyGroups"
+                class="cag-list-more-hint clickable"
+                @click="loadMoreMyGroups"
+            >
+              加载更多
+            </div>
           </div>
 
           <!-- 我管理的群聊 -->
@@ -297,6 +317,16 @@
                   </button>
                 </div>
               </div>
+            </div>
+            <div v-if="managedGroupsLoadingMore" class="cag-list-more-hint">
+              <i class="fas fa-spinner fa-spin"></i> 加载更多...
+            </div>
+            <div
+                v-else-if="managedGroupsHasMore && !isLoadingManagedGroups"
+                class="cag-list-more-hint clickable"
+                @click="loadMoreManagedGroups"
+            >
+              加载更多
             </div>
           </div>
 
@@ -889,6 +919,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted, watch, inject } from 'vue'
 import { api } from '@/js/common/api-client.js'
+import { useScrollPagedList, watchDebounced } from '@/js/common/use-scroll-paged-list.js'
 import CagPager from '@/components/CagPager.vue'
 
 const navigateTo = inject('navigateTo')
@@ -905,7 +936,7 @@ const navSections = [
         sub: 'contacts',
         title: '好友列表',
         icon: 'fas fa-user-friends',
-        desc: () => `${allContacts.value.length} 位好友`,
+        desc: () => `${contactsTotal.value} 位好友`,
       },
       {
         key: 'friend-requests',
@@ -935,7 +966,7 @@ const navSections = [
         sub: 'my-groups',
         title: '我的群聊',
         icon: 'fas fa-users',
-        desc: () => `已加入 ${myGroups.value.length} 个群聊`,
+        desc: () => `已加入 ${myGroupsTotal.value} 个群聊`,
       },
       {
         key: 'managed-groups',
@@ -943,7 +974,7 @@ const navSections = [
         sub: 'managed-groups',
         title: '我管理的群聊',
         icon: 'fas fa-crown',
-        desc: () => `由你创建 ${managedGroups.value.length} 个群聊`,
+        desc: () => `由你创建 ${managedGroupsTotal.value} 个群聊`,
       },
       {
         key: 'my-requests',
@@ -1003,13 +1034,57 @@ const contactSubTab = ref('contacts')
 const addFriendSearchInput = ref('')
 const friendSearch = ref('')
 const currentFilter = ref('all')
-const isLoading = ref(false)
-const allContacts = ref([])
 const friendRequests = ref([])
 const blacklistUsers = ref([])
 const searchResults = ref([])
 const collapsedGroups = ref([])
 const avatarCache = reactive({})
+
+/** 好友列表分页拉取：后端 /v1/contacts/list 支持 page/size/keyword */
+async function fetchContactPage({ page, size }) {
+  const body = { page, size }
+  const keyword = friendSearch.value.trim()
+  if (keyword) body.keyword = keyword
+
+  const response = await api.post('/v1/contacts/list', body)
+  if (!response.ok) throw new Error('加载好友失败')
+  const data = await response.json().catch(() => null)
+  // 兼容老版本直接返回数组的情况
+  const pageData = Array.isArray(data)
+      ? { records: data, page, total: data.length, size, totalPages: 1 }
+      : (data || {})
+
+  return { ...pageData, records: pageData.records || [] }
+}
+
+const {
+  items: allContacts,
+  loading: isLoading,
+  loadingMore: contactsLoadingMore,
+  hasMore: contactsHasMore,
+  total: contactsTotal,
+  reload: reloadContacts,
+  loadMore: loadMoreContacts,
+  loadAllRemaining: loadAllRemainingContacts,
+  onScroll: onContactsScroll
+} = useScrollPagedList({
+  fetchPage: fetchContactPage,
+  keyOf: contact => contact.username,
+  afterLoad: ({ items }) => {
+    items.forEach(c => { if (c.username) fetchAvatar(c.username) })
+  },
+  onError: () => showMessage('<i class="fas fa-exclamation-circle"></i> 加载好友失败', false)
+})
+
+watchDebounced(friendSearch, () => { reloadContacts() }, 300)
+
+/** 右侧内容区滚动：按当前栏目触发对应列表的下一页 */
+function onMainBodyScroll(event) {
+  const key = currentNav.value.key
+  if (key === 'friend-list') onContactsScroll(event)
+  else if (key === 'my-groups') onMyGroupsScroll(event)
+  else if (key === 'managed-groups') onManagedGroupsScroll(event)
+}
 
 const showAddFriendModal = ref(false)
 const isSearchingUsers = ref(false)
@@ -1032,8 +1107,6 @@ const confirmTarget = ref('')
 // ==================== 群组模块 ====================
 const groupSubTab = ref('my-groups')
 const joinGroupSearchInput = ref('')
-const myGroups = ref([])
-const managedGroups = ref([])
 const myRequests = ref([])
 const pendingRequests = ref([])
 const groupSearchResults = ref([])
@@ -1043,8 +1116,58 @@ const groupSearchTotal = ref(0)
 const GROUP_SEARCH_SIZE = 20
 const groupMembers = ref([])
 
-const isLoadingMyGroups = ref(false)
-const isLoadingManagedGroups = ref(false)
+/** 我加入的群聊：分页拉取（后端 /groups/my-groups 支持 page/size/keyword） */
+async function fetchMyGroupsPage({ page, size }) {
+  const response = await api.get(`/groups/my-groups?page=${page}&size=${size}`)
+  if (!response.ok) throw new Error('获取群聊失败')
+  const data = await response.json()
+  const pageData = Array.isArray(data)
+      ? { records: data, page, total: data.length, size, totalPages: 1 }
+      : (data || {})
+  return { ...pageData, records: pageData.records || [] }
+}
+
+/** 我管理的群聊：分页拉取 */
+async function fetchManagedGroupsPage({ page, size }) {
+  const response = await api.get(`/groups/managed-groups?page=${page}&size=${size}`)
+  if (!response.ok) throw new Error('获取管理的群聊失败')
+  const data = await response.json()
+  const pageData = Array.isArray(data)
+      ? { records: data, page, total: data.length, size, totalPages: 1 }
+      : (data || {})
+  return { ...pageData, records: pageData.records || [] }
+}
+
+const {
+  items: myGroups,
+  loading: isLoadingMyGroups,
+  loadingMore: myGroupsLoadingMore,
+  hasMore: myGroupsHasMore,
+  total: myGroupsTotal,
+  reload: reloadMyGroups,
+  loadMore: loadMoreMyGroups,
+  onScroll: onMyGroupsScroll
+} = useScrollPagedList({
+  fetchPage: fetchMyGroupsPage,
+  keyOf: group => group.id,
+  onError: () => showMessage('<i class="fas fa-exclamation-circle"></i> 加载群聊失败', false)
+})
+
+const {
+  items: managedGroups,
+  loading: isLoadingManagedGroups,
+  loadingMore: managedGroupsLoadingMore,
+  hasMore: managedGroupsHasMore,
+  total: managedGroupsTotal,
+  reload: reloadManagedGroups,
+  loadMore: loadMoreManagedGroups,
+  onScroll: onManagedGroupsScroll
+} = useScrollPagedList({
+  fetchPage: fetchManagedGroupsPage,
+  keyOf: group => group.id,
+  onError: () => showMessage('<i class="fas fa-exclamation-circle"></i> 加载管理的群聊失败', false)
+})
+
 const isLoadingMyRequests = ref(false)
 const isLoadingPendingRequests = ref(false)
 const isLoadingMembers = ref(false)
@@ -1220,16 +1343,8 @@ function toggleGroup(key) {
   }
 }
 
-async function loadContacts() {
-  try {
-    const response = await api.post('/v1/contacts/list', {})
-    const data = await response.json().catch(() => [])
-    allContacts.value = data || []
-    allContacts.value.forEach(c => { if (c.username) fetchAvatar(c.username) })
-  } catch (error) {
-    console.error('加载好友失败:', error)
-    showMessage('<i class="fas fa-exclamation-circle"></i> 加载好友失败', false)
-  }
+function loadContacts() {
+  return reloadContacts()
 }
 
 async function loadFriendRequests() {
@@ -1481,32 +1596,12 @@ function formatDate(dateString) {
       date.getMinutes().toString().padStart(2, '0')
 }
 
-async function loadMyGroups() {
-  isLoadingMyGroups.value = true
-  try {
-    const response = await api.get('/groups/my-groups')
-    if (!response.ok) throw new Error('获取群聊失败')
-    const data = await response.json()
-    myGroups.value = data || []
-  } catch (error) {
-    showMessage('<i class="fas fa-exclamation-circle"></i> 加载群聊失败: ' + error.message, false)
-  } finally {
-    isLoadingMyGroups.value = false
-  }
+function loadMyGroups() {
+  return reloadMyGroups()
 }
 
-async function loadManagedGroups() {
-  isLoadingManagedGroups.value = true
-  try {
-    const response = await api.get('/groups/managed-groups')
-    if (!response.ok) throw new Error('获取管理的群聊失败')
-    const data = await response.json()
-    managedGroups.value = data || []
-  } catch (error) {
-    showMessage('<i class="fas fa-exclamation-circle"></i> 加载管理的群聊失败: ' + error.message, false)
-  } finally {
-    isLoadingManagedGroups.value = false
-  }
+function loadManagedGroups() {
+  return reloadManagedGroups()
 }
 
 async function loadMyRequests() {
@@ -1727,6 +1822,8 @@ function resetCreateForm() {
 function openCreateGroupModal() {
   resetCreateForm()
   showCreateModal.value = true
+  // 邀请好友需要完整好友列表：把剩余分页补拉完（有上限保护，避免接口异常时死循环）
+  loadAllRemainingContacts()
 }
 
 function closeCreateModal() {
@@ -2373,6 +2470,26 @@ onMounted(() => {
 
 .cag-panel {
   max-width: 1100px;
+}
+
+.cag-list-more-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 14px;
+  margin-top: 10px;
+  color: var(--cag-text-2);
+  font-size: 13px;
+}
+
+.cag-list-more-hint.clickable {
+  cursor: pointer;
+  color: var(--cag-primary);
+}
+
+.cag-list-more-hint.clickable:hover {
+  text-decoration: underline;
 }
 
 /* 空状态 / 加载 */

@@ -286,7 +286,15 @@ export const useMessagePopupStore = defineStore('messagePopup', () => {
     }
 
     const publicIp = getCachedPublicIp()
-    const wsUrl = buildWsUrl(`${wsBaseUrl()}/wss/private-chat`, { token, cip: publicIp })
+    const wsUrl = buildWsUrl(`${wsBaseUrl()}/wss/private-chat`, {
+      token,
+      cip: publicIp,
+      // popup=1：告知服务端这是弹窗专用连接，不做离线消息补发。
+      // 否则登录后弹窗作为「第一条连接」收到最近 200 条历史，每条都被当成
+      // 新消息弹一次、响一次提示音；且每次从私聊页切回（suspend→resume）
+      // 重建连接都会重演一遍，表现为「切个页面弹窗就一直弹」。
+      popup: 1,
+    })
     const ws = new WebSocket(wsUrl)
     attachHeartbeat(ws)
     popupWs = ws
@@ -295,6 +303,8 @@ export const useMessagePopupStore = defineStore('messagePopup', () => {
       try {
         const message = JSON.parse(event.data)
         if (message.type !== 'message') return
+        // replay 是重连历史回放帧（服务端补发），不是新消息，绝不弹窗
+        if (message.replay) return
 
         const currentUser = getCurrentUsernameFromToken()
         if (message.receiver !== currentUser) return

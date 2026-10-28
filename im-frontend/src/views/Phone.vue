@@ -30,8 +30,11 @@
             placeholder="搜索联系人..."
           >
         </div>
-        <div class="contact-list">
-          <div v-if="filteredContacts.length === 0" class="no-contacts">
+        <div class="contact-list" @scroll="onContactListScroll">
+          <div v-if="contactsLoading" class="no-contacts">
+            <i class="fas fa-spinner fa-spin"></i> 加载中...
+          </div>
+          <div v-else-if="filteredContacts.length === 0" class="no-contacts">
             {{ contactSearch ? '未找到匹配的联系人' : '暂无联系人' }}
           </div>
           <div
@@ -58,6 +61,16 @@
                 <span class="status-dot"></span>{{ contact.online ? '在线' : '离线' }}
               </div>
             </div>
+          </div>
+          <div v-if="contactsLoadingMore" class="no-contacts">
+            <i class="fas fa-spinner fa-spin"></i> 加载更多...
+          </div>
+          <div
+            v-else-if="contactsHasMore && !contactsLoading"
+            class="no-contacts list-more"
+            @click="loadMoreContacts"
+          >
+            加载更多
           </div>
         </div>
       </div>
@@ -158,6 +171,7 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { api } from '@/js/common/api-client.js'
+import { useScrollPagedList, watchDebounced } from '@/js/common/use-scroll-paged-list.js'
 import {
   useVoiceCall,
   getAvatarLetter,
@@ -181,7 +195,6 @@ const {
 } = useVoiceCall()
 
 const contactSearch = ref('')
-const allContacts = ref([])
 const selectedContact = ref(null)
 const showCallConfirm = ref(false)
 
@@ -195,9 +208,46 @@ const wsBadgeText = computed(() => {
   return '连接中...'
 })
 
-const filteredContacts = computed(() => {  if (!contactSearch.value.trim()) return allContacts.value
+/** 分页拉取联系人（后端 /v1/contacts/list 支持 page/size/keyword） */
+async function fetchContactPage({ page, size }) {
+  const body = { page, size }
+  const kw = contactSearch.value.trim()
+  if (kw) body.keyword = kw
+
+  const response = await api.post('/v1/contacts/list', body)
+  if (!response.ok) throw new Error('网络响应不正常')
+  const data = await response.json()
+  // 兼容老版本直接返回数组的情况
+  const pageData = Array.isArray(data)
+    ? { records: data, page, total: data.length, size, totalPages: 1 }
+    : (data || {})
+
+  return { ...pageData, records: pageData.records || [] }
+}
+
+const {
+  items: contacts,
+  loading: contactsLoading,
+  loadingMore: contactsLoadingMore,
+  hasMore: contactsHasMore,
+  reload: reloadContacts,
+  loadMore: loadMoreContacts,
+  onScroll: onContactListScroll
+} = useScrollPagedList({
+  fetchPage: fetchContactPage,
+  keyOf: contact => contact.username,
+  afterLoad: ({ items }) => {
+    items.forEach(c => { if (c.username) fetchAvatar(c.username) })
+  },
+  onError: () => showToast('加载联系人失败', 'error')
+})
+
+watchDebounced(contactSearch, () => { reloadContacts() }, 300)
+
+const filteredContacts = computed(() => {
+  if (!contactSearch.value.trim()) return contacts.value
   const term = contactSearch.value.trim().toLowerCase()
-  return allContacts.value.filter((c) => (c.username || '').toLowerCase().includes(term))
+  return contacts.value.filter((c) => (c.username || '').toLowerCase().includes(term))
 })
 
 function setToastRef(id, el) {
@@ -235,19 +285,8 @@ function showToast(message, type = 'info') {
   }, 3000)
 }
 
-async function loadContacts() {
-  try {
-    const response = await api.post('/v1/contacts/list', {})
-    if (!response.ok) throw new Error('网络响应不正常')
-    const data = await response.json()
-    allContacts.value = data || []
-    allContacts.value.forEach((c) => {
-      if (c.username) fetchAvatar(c.username)
-    })
-  } catch (error) {
-    console.error('加载联系人失败:', error)
-    showToast('加载联系人失败', 'error')
-  }
+function loadContacts() {
+  return reloadContacts()
 }
 
 function showCallConfirmDialog(contact) {
@@ -482,6 +521,17 @@ onBeforeUnmount(() => {
   text-align: center;
   color: var(--vc-text-3);
   font-size: 13px;
+}
+
+.list-more {
+  padding: 12px;
+  cursor: pointer;
+  color: #1a73e8;
+  font-size: 13px;
+}
+
+.list-more:hover {
+  text-decoration: underline;
 }
 
 .contact-item {

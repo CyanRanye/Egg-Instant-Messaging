@@ -2,6 +2,8 @@ package com.im.pivot.repository;
 
 import com.im.pivot.entity.UserContact;
 import jakarta.transaction.Transactional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -18,6 +20,18 @@ public interface UserContactRepository extends JpaRepository<UserContact, Long> 
 
     @Query("SELECT u.contactUsername FROM UserContact u WHERE u.username = ?1")
     List<String> findContactUsernamesByUsername(String username);
+
+    /** 联系人列表分页版：配合联系人列表滚动触底加载 */
+    @Query(value = "SELECT u.contactUsername FROM UserContact u WHERE u.username = ?1",
+            countQuery = "SELECT COUNT(u) FROM UserContact u WHERE u.username = ?1")
+    Page<String> findContactUsernamesByUsername(String username, Pageable pageable);
+
+    /** 联系人列表分页 + 关键字过滤（关键字为空时请改用上面的无参版本） */
+    @Query(value = "SELECT u.contactUsername FROM UserContact u WHERE u.username = ?1 " +
+            "AND LOWER(u.contactUsername) LIKE CONCAT('%', LOWER(?2), '%')",
+            countQuery = "SELECT COUNT(u) FROM UserContact u WHERE u.username = ?1 " +
+                    "AND LOWER(u.contactUsername) LIKE CONCAT('%', LOWER(?2), '%')")
+    Page<String> searchContactUsernamesByUsername(String username, String keyword, Pageable pageable);
 
     @Transactional
     @Modifying

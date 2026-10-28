@@ -10,11 +10,10 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 私聊消息按“接收方所在节点”投递。
- *
+ * 私聊消息按“接收方所在节点”投递
+
  * 通过 UserNodeRegistry 查到目标节点，然后 publish 到 im:private:node:{nodeId}，
  * 目标节点上的 PrivateChatNodeSubscriber 只处理本节点用户。
- * 这样既修复了原 CLUSTERING 消费者“随机节点消费、非目标节点直接丢弃”的问题，
  * 也避免把每条私聊广播到所有节点。
  */
 @Slf4j
@@ -43,6 +42,17 @@ public class PrivateChatDeliveryPublisher {
         String nodeId = userNodeRegistry.lookup(targetUser);
         if (nodeId == null || nodeId.isBlank()) {
             // 接收方离线：消息已落库，上线后走离线拉取
+            return;
+        }
+        publishToNode(nodeId, targetUser, payloads, unreadCount);
+    }
+
+    /**
+     * 定向发布到指定节点。路由表已命中时由调用方直接传入 nodeId，
+     * 避免 lookup 与发布之间注册过期造成的窗口。
+     */
+    public void publishToNode(String nodeId, String targetUser, java.util.List<String> payloads, Long unreadCount) {
+        if (payloads == null || payloads.isEmpty() || nodeId == null || nodeId.isBlank()) {
             return;
         }
 

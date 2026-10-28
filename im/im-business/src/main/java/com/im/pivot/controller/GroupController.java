@@ -66,32 +66,70 @@ public class GroupController {
         return groupInfo;
     }
 
-    // 获取用户加入的所有群聊
+    /**
+     * 获取用户加入的所有群聊（分页）
+     *
+     * @param page    页码，从 1 开始
+     * @param size    每页条数，上限 MAX_PAGE_SIZE
+     * @param keyword 群名关键字，可为空
+     * @return PageResult{ records, total, page, size, totalPages }
+     */
     @GetMapping("/my-groups")
     @EncryptedApi
-    public R<List<Map<String, Object>>> getMyGroups(
-            @RequestHeader("X-Username") String username) {
-        List<Group> groups = groupRepository.findByMembersContaining(username);
+    public R<PageResult<Map<String, Object>>> getMyGroups(
+            @RequestHeader("X-Username") String username,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String keyword) {
 
-        List<Map<String, Object>> response = groups.stream()
+        page = Math.max(page, 1);
+        size = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
+        String safeKeyword = normalizeKeyword(keyword);
+        PageRequest pageable = PageRequest.of(page - 1, size, Sort.by(Sort.Direction.ASC, "id"));
+
+        Page<Group> groupPage = safeKeyword == null
+                ? groupRepository.findByMembersContaining(username, pageable)
+                : groupRepository.findByMembersContainingAndNameKeyword(username, safeKeyword, pageable);
+
+        List<Map<String, Object>> records = groupPage.getContent().stream()
                 .map(group -> toGroupInfo(group, true, username))
                 .collect(Collectors.toList());
 
-        return R.ok(response);
+        return R.ok(new PageResult<>(records, groupPage.getTotalElements(), page, size, groupPage.getTotalPages()));
     }
 
-    // 获取用户管理的群聊
+    /**
+     * 获取用户管理的群聊（分页，参数同 {@link #getMyGroups}）
+     */
     @GetMapping("/managed-groups")
     @EncryptedApi
-    public R<List<Map<String, Object>>> getManagedGroups(
-            @RequestHeader("X-Username") String username) {
-        List<Group> groups = groupRepository.findByOwner(username);
+    public R<PageResult<Map<String, Object>>> getManagedGroups(
+            @RequestHeader("X-Username") String username,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String keyword) {
 
-        List<Map<String, Object>> response = groups.stream()
+        page = Math.max(page, 1);
+        size = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
+        String safeKeyword = normalizeKeyword(keyword);
+        PageRequest pageable = PageRequest.of(page - 1, size, Sort.by(Sort.Direction.ASC, "id"));
+
+        Page<Group> groupPage = safeKeyword == null
+                ? groupRepository.findByOwner(username, pageable)
+                : groupRepository.findByOwnerAndNameKeyword(username, safeKeyword, pageable);
+
+        List<Map<String, Object>> records = groupPage.getContent().stream()
                 .map(group -> toGroupInfo(group, true, username))
                 .collect(Collectors.toList());
 
-        return R.ok(response);
+        return R.ok(new PageResult<>(records, groupPage.getTotalElements(), page, size, groupPage.getTotalPages()));
+    }
+
+    /** 关键字去空白，空串按“未传”处理 */
+    private static String normalizeKeyword(String keyword) {
+        if (keyword == null) return null;
+        String trimmed = keyword.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     // 创建群聊

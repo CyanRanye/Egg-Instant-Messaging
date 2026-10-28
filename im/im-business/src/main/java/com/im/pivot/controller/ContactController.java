@@ -63,9 +63,14 @@ public class ContactController {
         /** 每页条数，可选 */
         private Integer size;
 
+        /** 联系人列表的关键字过滤（可选，传空表示不过滤） */
+        private String keyword;
+
         public void setPage(Integer page) { this.page = page; }
 
         public void setSize(Integer size) { this.size = size; }
+
+        public void setKeyword(String keyword) { this.keyword = sanitizeInput(keyword); }
 
         public void setTargetUsername(String targetUsername) {
             this.targetUsername = sanitizeInput(targetUsername);
@@ -87,34 +92,64 @@ public class ContactController {
         }
     }
 
-    // 获取联系人列表
+    /**
+     * 获取联系人列表（分页）
+     *
+     * 请求体 { page?, size?, keyword? }，三项都可省略：
+     * 省略时不传 body 也兼容（历史调用方 RemoteControl 等直接 POST 无 body）。
+     *
+     * 分页落在 user_contact 表上并按主键排序，保证翻页顺序稳定；
+     * 命中当前页的姓名只在本页内回查 user 表，避免一次拉全量用户行。
+     *
+     * 返回统一分页体 PageResult：{ records, total, page, size, totalPages }
+     */
     @PostMapping("/list")
     @EncryptedApi
-    public R<?> getContactList(@RequestHeader("X-Username") String username) {
-        username = sanitizeUsername(username);
-        Optional<User> userOpt = userRepository.findByUsername(username);
+    public R<PageResult<Map<String, Object>>> getContactList(
+            @RequestHeader("X-Username") String username,
+            @RequestBody(required = false) ContactRequest request) {
 
-        if (!userOpt.isPresent()) {
+        String safeUser = sanitizeUsername(username);
+        if (!userRepository.existsByUsername(safeUser)) {
             return R.badRequest("用户不存在");
         }
 
-        User user = userOpt.get();
-        List<String> contacts = userContactRepository.findContactUsernamesByUsername(username);
+        int page = request == null || request.getPage() == null || request.getPage() < 1 ? 1 : request.getPage();
+        int size = request == null || request.getSize() == null || request.getSize() < 1
+                ? DEFAULT_PAGE_SIZE : Math.min(request.getSize(), MAX_PAGE_SIZE);
 
-        List<User> contactUsers = userRepository.findByUsernameIn(contacts);
-        // 从Redis批量查询在线状态
-        Map<String, Boolean> onlineStatusMap = onlineUserService.batchCheckOnline(contacts);
+        String keyword = request == null ? null : request.getKeyword();
+        boolean hasKeyword = keyword != null && !keyword.trim().isEmpty();
+        if (hasKeyword) {
+            keyword = keyword.trim();
+        }
 
-        List<Map<String, Object>> result = contactUsers.stream()
-                .map(u -> {
-                    Map<String, Object> map = new HashMap<>();
-                    map.put("username", escapeHtml(u.getUsername()));
-                    map.put("online", onlineStatusMap.getOrDefault(u.getUsername(), false));
-                    return map;
-                })
-                .collect(Collectors.toList());
+        PageRequest pageable = PageRequest.of(page - 1, size, Sort.by(Sort.Direction.ASC, "id"));
+        Page<String> namePage = hasKeyword
+                ? userContactRepository.searchContactUsernamesByUsername(safeUser, keyword, pageable)
+                : userContactRepository.findContactUsernamesByUsername(safeUser, pageable);
 
-        return R.ok(result);
+        List<String> pageUsernames = namePage.getContent();
+
+        // 只对本页联系人做在线状态 / 用户行查询
+        Map<String, Boolean> onlineStatusMap = onlineUserService.batchCheckOnline(pageUsernames);
+        Set<String> existingUsers = pageUsernames.isEmpty()
+                ? Collections.emptySet()
+                : userRepository.findByUsernameIn(pageUsernames).stream()
+                        .map(User::getUsername)
+                        .collect(Collectors.toSet());
+
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (String contactName : pageUsernames) {
+            // 联系人关系还在但用户已注销时跳过，避免前端渲染出空行
+            if (!existingUsers.contains(contactName)) continue;
+            Map<String, Object> map = new HashMap<>(4);
+            map.put("username", escapeHtml(contactName));
+            map.put("online", onlineStatusMap.getOrDefault(contactName, false));
+            result.add(map);
+        }
+
+        return R.ok(new PageResult<>(result, namePage.getTotalElements(), page, size, namePage.getTotalPages()));
     }
 
     // 获取好友请求列表

@@ -34,7 +34,7 @@ class UserNodeRegistryTest {
 
         new UserNodeRegistry(redis, node).register("alice");
 
-        verify(ops).set("im:private:user-node:alice", "node-1", Duration.ofSeconds(120));
+        verify(ops).set("im:private:user-node:alice", "node-1", Duration.ofSeconds(960));
     }
 
     @Test
@@ -54,12 +54,12 @@ class UserNodeRegistryTest {
         ValueOperations<String, String> ops = valueOps(redis);
         NodeIdentity node = mock(NodeIdentity.class);
         when(node.getNodeId()).thenReturn("node-1");
-        when(redis.expire("im:private:user-node:alice", Duration.ofSeconds(120))).thenReturn(false);
+        when(redis.expire("im:private:user-node:alice", Duration.ofSeconds(960))).thenReturn(false);
 
         UserNodeRegistry registry = new UserNodeRegistry(redis, node);
         registry.refresh("alice");
 
-        verify(ops).set("im:private:user-node:alice", "node-1", Duration.ofSeconds(120));
+        verify(ops).set("im:private:user-node:alice", "node-1", Duration.ofSeconds(960));
     }
 
     @Test

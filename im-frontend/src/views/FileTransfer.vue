@@ -23,8 +23,11 @@
           placeholder="搜索联系人..."
         >
       </div>
-      <div class="contacts-list">
-        <div v-if="filteredContacts.length === 0" class="no-contacts">
+      <div class="contacts-list" @scroll="onContactListScroll">
+        <div v-if="contactsLoading" class="no-contacts">
+          <i class="fas fa-spinner fa-spin"></i> 加载中...
+        </div>
+        <div v-else-if="filteredContacts.length === 0" class="no-contacts">
           {{ contactSearch ? '没有匹配的联系人' : '暂无联系人' }}
         </div>
         <div
@@ -48,6 +51,16 @@
               {{ contact.online ? '在线' : '离线' }}
             </div>
           </div>
+        </div>
+        <div v-if="contactsLoadingMore" class="no-contacts">
+          <i class="fas fa-spinner fa-spin"></i> 加载更多...
+        </div>
+        <div
+          v-else-if="contactsHasMore && !contactsLoading"
+          class="no-contacts list-more"
+          @click="loadMoreContacts"
+        >
+          加载更多
         </div>
       </div>
     </div>
@@ -235,6 +248,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
 import { api } from '@/js/common/api-client.js'
+import { useScrollPagedList, watchDebounced } from '@/js/common/use-scroll-paged-list.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
 
 const fileTabs = [
@@ -251,7 +265,6 @@ const contactSearch = ref('')
 const currentContact = ref(null)
 const currentContactOnline = ref(false)
 const activeFileTab = ref('shared')
-const allContacts = ref([])
 
 const sharedFiles = ref([])
 const sentFiles = ref([])
@@ -272,6 +285,42 @@ const errorMessage = ref('')
 
 let successTimer = null
 let errorTimer = null
+
+/** 分页拉取联系人（后端 /v1/contacts/list 支持 page/size/keyword） */
+async function fetchContactPage({ page, size }) {
+  const body = { page, size }
+  const kw = contactSearch.value.trim()
+  if (kw) body.keyword = kw
+
+  const response = await api.post('/v1/contacts/list', body)
+  if (!response.ok) throw new Error('网络响应不正常')
+  const data = await response.json()
+  // 兼容老版本直接返回数组的情况
+  const pageData = Array.isArray(data)
+    ? { records: data, page, total: data.length, size, totalPages: 1 }
+    : (data || {})
+
+  return { ...pageData, records: pageData.records || [] }
+}
+
+const {
+  items: allContacts,
+  loading: contactsLoading,
+  loadingMore: contactsLoadingMore,
+  hasMore: contactsHasMore,
+  reload: reloadContacts,
+  loadMore: loadMoreContacts,
+  onScroll: onContactListScroll
+} = useScrollPagedList({
+  fetchPage: fetchContactPage,
+  keyOf: contact => contact.username,
+  afterLoad: ({ items }) => {
+    items.forEach(c => { if (c.username) fetchAvatar(c.username) })
+  },
+  onError: () => showError('加载联系人失败')
+})
+
+watchDebounced(contactSearch, () => { reloadContacts() }, 300)
 
 const filteredContacts = computed(() => {
   if (!contactSearch.value.trim()) return allContacts.value
@@ -387,17 +436,8 @@ async function loadUserInfo() {
   await fetchAvatar(myUsername.value)
 }
 
-async function loadContacts() {
-  try {
-    const response = await api.post('/v1/contacts/list', {})
-    if (!response.ok) throw new Error('网络响应不正常')
-    const data = await response.json()
-    allContacts.value = data || []
-    allContacts.value.forEach(c => { if (c.username) fetchAvatar(c.username) })
-  } catch (error) {
-    console.error('加载联系人失败:', error)
-    showError('加载联系人失败')
-  }
+function loadContacts() {
+  return reloadContacts()
 }
 
 function selectContact(contact) {
@@ -905,6 +945,17 @@ onMounted(() => {
   text-align: center;
   color: var(--text-muted);
   font-size: 14px;
+}
+
+.list-more {
+  padding: 12px;
+  cursor: pointer;
+  color: #1a73e8;
+  font-size: 13px;
+}
+
+.list-more:hover {
+  text-decoration: underline;
 }
 
 .contact-item {

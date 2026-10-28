@@ -12,7 +12,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.format.annotation.DateTimeFormat;
+import com.im.common.result.PageResult;
 import com.im.common.result.R;
 import org.springframework.web.bind.annotation.*;
 import java.time.LocalDateTime;
@@ -31,16 +33,36 @@ public class GroupChatController {
     private final UserRepository userRepository;
     private final IpRegionService ipRegionService;
 
-    // 获取用户所有群聊的最新消息摘要
+    /**
+     * 获取用户群聊列表摘要（分页）
+     * @param page    页码，从 1 开始
+     * @param size    每页条数
+     * @param keyword 群名关键字，可为空
+     * @return PageResult{ records, total, page, size, totalPages }
+     */
     @GetMapping("/summary")
     @EncryptedApi
-    public R<List<Map<String, Object>>> getGroupChatSummary(
-            @RequestHeader("X-Username") String username) {
+    public R<PageResult<Map<String, Object>>> getGroupChatSummary(
+            @RequestHeader("X-Username") String username,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String keyword) {
 
-        // 获取用户加入的所有群聊
-        List<Group> groups = groupRepository.findByMembersContaining(username);
+        page = Math.max(page, 1);
+        size = Math.min(Math.max(size, 1), 50);
+        String safeKeyword = keyword == null ? null : keyword.trim();
+        if (safeKeyword != null && safeKeyword.isEmpty()) safeKeyword = null;
 
-        // 一次 SQL 批量取每个群的最新一条消息（窗口函数按群分组取最新行），同时收集 senderId
+        // 按群 id 升序，保证多页顺序稳定，不会因为数据库返回顺序不定导致重复或漏群
+        PageRequest pageable = PageRequest.of(page - 1, size, Sort.by(Sort.Direction.ASC, "id"));
+
+        Page<Group> groupPage = safeKeyword == null
+                ? groupRepository.findByMembersContaining(username, pageable)
+                : groupRepository.findByMembersContainingAndNameKeyword(username, safeKeyword, pageable);
+
+        List<Group> groups = groupPage.getContent();
+
+        // 一次 SQL 批量取这批群的最新一条消息（窗口函数按群分组取最新行），同时收集 senderId
         Set<Long> allSenderIds = new HashSet<>();
         Map<Long, ChatGroupMessage> groupLatestMap = new HashMap<>();
 
@@ -56,7 +78,7 @@ public class GroupChatController {
         Map<Long, String> usernameCache = userRepository.findAllById(allSenderIds)
                 .stream().collect(Collectors.toMap(User::getId, User::getUsername));
 
-        List<Map<String, Object>> summary = groups.stream().map(group -> {
+        List<Map<String, Object>> records = groups.stream().map(group -> {
             Map<String, Object> groupInfo = new HashMap<>();
             groupInfo.put("groupId", group.getId());
             groupInfo.put("groupName", group.getName());
@@ -82,7 +104,7 @@ public class GroupChatController {
             return groupInfo;
         }).collect(Collectors.toList());
 
-        return R.ok(summary);
+        return R.ok(new PageResult<>(records, groupPage.getTotalElements(), page, size, groupPage.getTotalPages()));
     }
 
     // 分页获取群聊历史消息（最新的在前）

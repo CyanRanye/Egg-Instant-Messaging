@@ -29,7 +29,7 @@
         </div>
       </div>
 
-      <div class="pc-contact-list">
+      <div class="pc-contact-list" @scroll="onContactListScroll">
         <div
           v-for="contact in sortedContacts"
           :key="contact.username"
@@ -56,9 +56,22 @@
             </div>
           </div>
         </div>
-        <div v-if="filteredContacts.length === 0" class="pc-empty-list">
+        <div v-if="contactsLoading" class="pc-list-hint">
+          <i class="fas fa-spinner fa-spin"></i> 加载中...
+        </div>
+        <div v-else-if="filteredContacts.length === 0" class="pc-empty-list">
           <i class="fas fa-user-friends"></i>
           <p>{{ searchKeyword ? '未找到匹配的联系人' : '暂无好友' }}</p>
+        </div>
+        <div v-if="contactsLoadingMore" class="pc-list-hint">
+          <i class="fas fa-spinner fa-spin"></i> 加载更多...
+        </div>
+        <div
+          v-else-if="contactsHasMore && !contactsLoading"
+          class="pc-list-hint pc-list-more"
+          @click="loadMoreContacts"
+        >
+          加载更多
         </div>
       </div>
 
@@ -301,12 +314,12 @@ import { api } from '@/js/common/api-client.js'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
 import { useMessagePopupStore } from '@/stores/messagePopup.js'
+import { useScrollPagedList, watchDebounced, DEFAULT_PAGE_SIZE } from '@/js/common/use-scroll-paged-list.js'
 import { attachHeartbeat } from '../utils/wsHeartbeat'
 import { buildWsUrl } from '../js/common/ws-url.js'
 
 const API_BASE_URL = window.location.origin.replace(/^http:/, 'https:')
 
-const contacts = ref([])
 const searchKeyword = ref('')
 const currentContact = ref(null)
 const currentContactId = ref(null)
@@ -401,14 +414,47 @@ const hasAnyUnread = computed(() => Object.values(unreadCounts).some(count => co
 /** 已撤回消息 ID 集合：撤回事件可能先于原消息到达，用于屏蔽后到的原消息 */
 const recalledMessageIds = new Set()
 
+/** 会话摘要缓存：后端一次返回全部会话最后一条消息，翻页时复用，避免每页都整表查一次 */
+const contactSummaries = new Map()
+let summariesLoaded = false
+
+const {
+  items: contacts,
+  loading: contactsLoading,
+  loadingMore: contactsLoadingMore,
+  hasMore: contactsHasMore,
+  reload: reloadContacts,
+  loadMore: loadMoreContacts,
+  onScroll: onContactListScroll
+} = useScrollPagedList({
+  fetchPage: fetchContactsPage,
+  keyOf: contact => contact.username,
+  afterLoad: async ({ items }) => {
+    items.forEach(c => fetchUserAvatar(c.username))
+    if (!summariesLoaded) await loadConversationSummaries()
+    applyContactSummaries(items)
+  },
+  onError: () => showError('加载联系人失败')
+})
+
+// 搜索词变化后按关键字重新拉第一页（后端做过滤，避免只搜到已加载的前几页）
+watchDebounced(searchKeyword, () => { reloadContacts() }, 300)
+
 const chatTargetUser = inject('chatTargetUser', null)
 
-watch([chatTargetUser, contacts], ([newUser, newContacts]) => {
-  if (!newUser || !newContacts || !newContacts.length) return
-  const contact = newContacts.find(c => c.username === newUser)
+/** 已处理过的目标好友：翻页也会触发 watch，同一个目标只自动打开一次 */
+let resolvedTargetUser = null
+watch([chatTargetUser, contacts], async ([newUser, newContacts]) => {
+  if (!newUser || resolvedTargetUser === newUser) return
+  resolvedTargetUser = newUser
+  const contact = (newContacts || []).find(c => c.username === newUser)
   if (contact) {
     selectContact(contact)
+    return
   }
+  // 目标好友可能排在第二页之后：向服务端按用户名补查一次
+  const fetched = await ensureChatTargetContact()
+  if (fetched) selectContact(fetched)
 })
 
 const popupStore = useMessagePopupStore()
@@ -809,14 +855,20 @@ function initWebSocket() {
             )
             scrollToBottom()
             if (message.sender !== currentUser) {
-              playMessageSound()
-              updateContactLastMessage(message.sender, message.content, message.time)
-              markAllAsRead(currentContactId.value)
+              updateContactLastMessage(message.sender, message.content, message.time, message.replay === true)
+              // replay = 重连历史回放：只渲染与清未读，不响提示音（否则
+              // 每次进入私聊页都会把 200 条补发逐条响一遍）
+              if (!message.replay) {
+                playMessageSound()
+                markAllAsRead(currentContactId.value)
+              }
             }
           } else if (message.receiver === currentUser) {
-            updateContactLastMessage(message.sender, message.content, message.time)
-            playMessageSound()
-            triggerMessagePopup(message)
+            updateContactLastMessage(message.sender, message.content, message.time, message.replay === true)
+            if (!message.replay) {
+              playMessageSound()
+              triggerMessagePopup(message)
+            }
           }
           updateUnreadBadges()
           break
@@ -1143,30 +1195,113 @@ async function uploadChatImage(file) {
   return { success: true, path: sanitize(result.path) }
 }
 
-async function loadContacts() {
-  try {
-    const response = await api.post('/v1/contacts/list', {})
-    if (!response.ok) throw new Error('网络响应不正常')
-    const data = await response.json()
-    contacts.value = (data || []).map(c => ({
-      ...c,
-      username: sanitize(c.username),
-      lastMessage: '',
-      lastMessageTime: ''
-    }))
-    contacts.value.forEach(c => fetchUserAvatar(c.username))
-  } catch (error) {
-    console.error('加载联系人失败:', error)
-    showError('加载联系人失败')
+/** 联系人对象映射：接口只返回 username/online，其余展示字段本地补 */
+function mapContact(contact) {
+  return {
+    ...contact,
+    username: sanitize(contact.username),
+    lastMessage: '',
+    lastMessageTime: ''
   }
 }
 
-function updateContactLastMessage(username, content, time) {
+/**
+ * 分页拉取联系人。
+ * 后端 /v1/contacts/list 已支持 page/size/keyword，返回 PageResult{records,total,page,size,totalPages}。
+ * keyword 显式传 undefined 时沿用搜索框内容，传具体值时按该关键字查（补查目标好友用）。
+ */
+async function fetchContactsPage({ page, size, keyword }) {
+  const body = { page, size }
+  const kw = keyword === undefined ? searchKeyword.value.trim() : keyword
+  if (kw) body.keyword = kw
+
+  const response = await api.post('/v1/contacts/list', body)
+  if (!response.ok) throw new Error('网络响应不正常')
+  const data = await response.json()
+  // 兼容老版本直接返回数组的情况
+  const pageData = Array.isArray(data)
+    ? { records: data, page, total: data.length, size, totalPages: 1 }
+    : (data || {})
+
+  return {
+    ...pageData,
+    records: (pageData.records || []).map(mapContact)
+  }
+}
+
+/** 目标好友可能不在已加载的分页里：按用户名补查一页，命中后插到列表头部 */
+let resolvingTargetUser = null
+async function ensureChatTargetContact() {
+  const target = chatTargetUser && chatTargetUser.value
+  if (!target) return null
+
+  const existing = contacts.value.find(c => c.username === target)
+  if (existing) return existing
+  if (resolvingTargetUser === target) return null
+
+  resolvingTargetUser = target
+  try {
+    const result = await fetchContactsPage({ page: 1, size: DEFAULT_PAGE_SIZE, keyword: target })
+    const match = (result.records || []).find(c => c.username === target)
+    if (!match) return null
+    if (!contacts.value.some(c => c.username === target)) {
+      contacts.value = [match, ...contacts.value]
+    }
+    fetchUserAvatar(match.username)
+    return match
+  } catch (e) {
+    console.error('补查目标联系人失败:', e)
+    return null
+  } finally {
+    if (resolvingTargetUser === target) resolvingTargetUser = null
+  }
+}
+
+function applyContactSummaries(items) {
+  for (const contact of items) {
+    const summary = contactSummaries.get(contact.username)
+    if (!summary) continue
+    contact.lastMessage = summary.lastMessage
+    contact.lastMessageTime = summary.lastMessageTime
+  }
+}
+
+async function loadContacts() {
+  const ok = await reloadContacts()
+  if (!ok) return
+  await ensureChatTargetContact()
+}
+
+/**
+ * 会话摘要：每个联系人最后一条消息（双向）。
+ * 一次批量查询后缓存，翻页时只对刚加载出来的联系人套用，不再重复请求。
+ */
+async function loadConversationSummaries() {
+  try {
+    const response = await api.get('/v1/private-messages/conversation-summaries')
+    if (!response.ok) return
+    const summaries = await response.json()
+    for (const [username, item] of Object.entries(summaries || {})) {
+      const text = item.tp ? '[图片]' : (item.content || '')
+      contactSummaries.set(username, {
+        lastMessage: item.mine ? `我: ${text}` : text,
+        lastMessageTime: formatTime(item.time)
+      })
+    }
+    summariesLoaded = true
+    applyContactSummaries(contacts.value)
+  } catch (e) {
+    console.error('加载会话摘要失败:', e)
+  }
+}
+
+function updateContactLastMessage(username, content, time, replay = false) {
   const contact = contacts.value.find(c => c.username === username)
   if (contact) {
     contact.lastMessage = content || '[图片]'
     contact.lastMessageTime = formatTime(time)
-    if (currentContact.value !== username) {
+    // replay = 重连历史回放：只刷新预览，不计未读——未读数以服务端为准
+    if (!replay && currentContact.value !== username) {
       if (!unreadCounts[username]) unreadCounts[username] = 0
       unreadCounts[username]++
     }
@@ -1737,6 +1872,25 @@ onUnmounted(() => {
   color: #9aa0a6;
 }
 
+.pc-list-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px;
+  color: #9aa0a6;
+  font-size: 0.78rem;
+}
+
+.pc-list-more {
+  cursor: pointer;
+  color: #1a73e8;
+}
+
+.pc-list-more:hover {
+  text-decoration: underline;
+}
+
 .pc-empty-list i {
   font-size: 2.5rem;
   margin-bottom: 12px;
@@ -1861,9 +2015,10 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   background: #fff;
-  margin: 16px;
-  border-radius: 16px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  /* 空状态与聊天窗口一致：铺满整个聊天区，不再留出灰色外边距 */
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .pc-empty-icon {
@@ -1901,10 +2056,10 @@ onUnmounted(() => {
   flex-direction: column;
   min-height: 0;
   background: #fff;
-  margin: 16px;
-  margin-left: 0;
-  border-radius: 16px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  /* 去掉卡片式外边距/圆角，让聊天窗口铺满右侧内容区 */
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
   overflow: hidden;
 }
 

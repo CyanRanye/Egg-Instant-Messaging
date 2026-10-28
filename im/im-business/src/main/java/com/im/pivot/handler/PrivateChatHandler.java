@@ -35,11 +35,8 @@ import java.io.IOException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 
 /**
  * 私聊 WebSocket 信令处理器
@@ -71,20 +68,6 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
     /** 消费端未就绪时建议等待更久，避免客户端立刻形成重试风暴 */
     private static final int UNAVAILABLE_RETRY_AFTER_MS = 2000;
 
-    /**
-     * 上线补发未读消息的独立线程池：有界队列 + 丢弃策略，
-     * 避免建连风暴时在握手线程里同步查库、逐条推送。
-     */
-    private static final ExecutorService OFFLINE_PUSH_EXECUTOR = new ThreadPoolExecutor(
-            4, 16, 60L, TimeUnit.SECONDS,
-            new ArrayBlockingQueue<>(2000),
-            r -> {
-                Thread t = new Thread(r, "ws-private-offline-push");
-                t.setDaemon(true);
-                return t;
-            },
-            new ThreadPoolExecutor.DiscardPolicy());
-
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
         SessionRegistry.get().register(channel(), session);
@@ -99,11 +82,14 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
         // 但弹窗仍在弹。
         Set<WebSocketSession> sessions = activeSessions.computeIfAbsent(
                 username, k -> ConcurrentHashMap.newKeySet());
-        boolean firstConnection = sessions.isEmpty();
         sessions.add(session);
         userNodeRegistry.register(username);
 
-        // 未读计数走 Redis；离线消息补发移出握手线程，最多补发 200 条
+        // 未读计数走 Redis：建连时把当前真实未读推给客户端（红点的服务端事实源）。
+        // 历史消息不在此处补发：会话内容由客户端拉历史接口加载，
+        // 会话摘要由 conversation-summaries 批量接口填充——
+        // 此前的「最近 200 条补发」会把历史当新消息逐条上屏/响铃/累加未读，
+        // 用户表现为「每次打开私聊页红点都亮一下再被清掉」「切个页面弹窗炸一波」。
         userRepository.findByUsername(username).ifPresent(user -> {
             session.getAttributes().put("userId", user.getId());
 
@@ -113,60 +99,7 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
             } catch (IOException e) {
                 log.warn("发送未读计数失败, username={}: {}", username, e.getMessage());
             }
-
-            // 离线消息只补发给第一条连接，避免页面和弹窗各收一遍
-            if (firstConnection) {
-                OFFLINE_PUSH_EXECUTOR.execute(() -> {
-                    try {
-                        pushOfflineMessages(session, user.getId());
-                    } catch (Exception e) {
-                        log.warn("推送离线消息失败, username={}: {}", username, e.getMessage());
-                    }
-                });
-            }
         });
-    }
-
-    /**
-     * 上线后拉取离线消息：把接收方尚未读的消息逐条以 message 格式推给客户端，
-     * 让会话列表摘要、未读数和会话缓存在上线后立即被填充。
-     */
-    private void pushOfflineMessages(WebSocketSession session, Long receiverId) throws IOException {
-        // 已读状态不再落主表，上线补发改为"最近 200 条"（QQ/微信的重连行为）：
-        // 只为把会话摘要、未读数和会话缓存填出来，客户端按 id 去重，不会重复上屏。
-        // 取最新 200 条后反转成时间升序推送。
-        List<PrivateMessage> unread = new ArrayList<>(messageRepository
-                .findTop200ByReceiverIdOrderBySentTimeDesc(receiverId));
-        if (unread.isEmpty()) return;
-        Collections.reverse(unread);
-
-        // 批量解析用户 id -> username
-        Set<Long> userIds = new HashSet<>();
-        for (PrivateMessage m : unread) {
-            userIds.add(m.getSenderId());
-            userIds.add(m.getReceiverId());
-        }
-        Map<Long, String> usernameCache = new HashMap<>();
-        userRepository.findAllById(userIds)
-                .forEach(u -> usernameCache.put(u.getId(), u.getUsername()));
-
-        // 同一发送者的属地只查一次 Redis
-        Map<Long, String> regionCache = new HashMap<>();
-        for (PrivateMessage m : unread) {
-            Map<String, Object> msg = new HashMap<>();
-            msg.put("type", "message");
-            msg.put("id", String.valueOf(m.getId()));
-            msg.put("senderId", m.getSenderId());
-            msg.put("receiverId", m.getReceiverId());
-            msg.put("sender", usernameCache.getOrDefault(m.getSenderId(), "未知用户"));
-            msg.put("receiver", usernameCache.getOrDefault(m.getReceiverId(), "未知用户"));
-            msg.put("content", m.getContent());
-            msg.put("tp", m.getTp() != null ? m.getTp() : "");
-            msg.put("time", m.getSentTime().toString());
-            msg.put("ipRegion", regionCache.computeIfAbsent(m.getSenderId(),
-                    id -> ipRegionService.getByUsername(usernameCache.get(id))));
-            session.sendMessage(new TextMessage(objectMapper.writeValueAsString(msg)));
-        }
     }
 
     @Override
@@ -472,6 +405,36 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
                 sessions.remove(session);
             }
         }
+    }
+
+    /**
+     * 落库回执兜底：路由表查不到发送者所在节点时，先试本节点直接推。
+     * 返回是否真正推送过（false = 本节点没有该用户的连接）。
+     */
+    public boolean pushAckToLocal(String username, String frame) {
+        if (username == null || username.isBlank() || frame == null) {
+            return false;
+        }
+        Set<WebSocketSession> sessions = activeSessions.get(username);
+        if (sessions == null || sessions.isEmpty()) {
+            return false;
+        }
+        boolean pushed = false;
+        for (WebSocketSession session : new ArrayList<>(sessions)) {
+            if (!session.isOpen()) {
+                sessions.remove(session);
+                continue;
+            }
+            try {
+                synchronized (session) {
+                    session.sendMessage(new TextMessage(frame));
+                }
+                pushed = true;
+            } catch (Exception e) {
+                log.warn("本地推送落库回执失败: user={}, error={}", username, e.getMessage());
+            }
+        }
+        return pushed;
     }
 
     /**

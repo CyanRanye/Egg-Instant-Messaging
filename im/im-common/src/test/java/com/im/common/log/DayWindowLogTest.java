@@ -6,6 +6,7 @@ import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.joran.JoranConfigurator;
 import ch.qos.logback.classic.spi.LoggingEvent;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import java.io.File;
 import java.nio.file.Files;
@@ -23,6 +24,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DayWindowLogTest {
 
     private static final String TEST_LOG_HOME = "uploads-test";
+
+    @BeforeAll
+    static void cleanBefore() {
+        // 上次运行异常退出会残留目录，导致「关闭开关时不建目录」等断言误判
+        deleteRecursively(new File(TEST_LOG_HOME));
+    }
 
     @AfterAll
     static void cleanup() {

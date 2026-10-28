@@ -20,7 +20,7 @@
         >
       </div>
 
-      <div class="friends-container">
+      <div class="friends-container" @scroll="onFriendListScroll">
         <ul class="friends-list" v-if="filteredFriends.length > 0">
           <li
             v-for="friend in filteredFriends"
@@ -68,8 +68,21 @@
             </div>
           </li>
         </ul>
-        <div class="no-friends" v-else>
-          暂无好友，添加好友开始位置共享
+        <div class="no-friends" v-if="friendsLoading">
+          <i class="fas fa-spinner fa-spin"></i> 加载中...
+        </div>
+        <div class="no-friends" v-else-if="filteredFriends.length === 0">
+          {{ searchTerm ? '未找到匹配的好友' : '暂无好友，添加好友开始位置共享' }}
+        </div>
+        <div class="no-friends list-more" v-if="friendsLoadingMore">
+          <i class="fas fa-spinner fa-spin"></i> 加载更多...
+        </div>
+        <div
+          class="no-friends list-more"
+          v-else-if="friendsHasMore && !friendsLoading"
+          @click="loadMoreFriends"
+        >
+          加载更多
         </div>
       </div>
     </div>
@@ -108,6 +121,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, reactive, nextTick } from 'vue'
 import { api } from '@/js/common/api-client.js'
+import { useScrollPagedList, watchDebounced } from '@/js/common/use-scroll-paged-list.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
 import { ensureBaiduMap } from '@/js/baidu-map-loader.js'
 import { attachHeartbeat } from '../utils/wsHeartbeat'
@@ -120,7 +134,43 @@ const mapRef = ref(null)
 let map = null
 let socket = null
 let currentUser = ''
-const friends = ref([])
+
+/** 分页拉取好友（后端 /v1/contacts/list 支持 page/size/keyword） */
+async function fetchFriendPage({ page, size }) {
+  const body = { page, size }
+  const keyword = searchTerm.value.trim()
+  if (keyword) body.keyword = keyword
+
+  const response = await api.post('/v1/contacts/list', body)
+  if (!response.ok) throw new Error('加载好友列表失败')
+  const data = await response.json().catch(() => null)
+  // 兼容老版本直接返回数组的情况
+  const pageData = Array.isArray(data)
+    ? { records: data, page, total: data.length, size, totalPages: 1 }
+    : (data || {})
+
+  return { ...pageData, records: pageData.records || [] }
+}
+
+const {
+  items: friends,
+  loading: friendsLoading,
+  loadingMore: friendsLoadingMore,
+  hasMore: friendsHasMore,
+  reload: reloadFriends,
+  loadMore: loadMoreFriends,
+  onScroll: onFriendListScroll
+} = useScrollPagedList({
+  fetchPage: fetchFriendPage,
+  keyOf: friend => friend.username,
+  afterLoad: ({ items }) => {
+    items.forEach(f => { if (f.username) fetchAvatar(f.username) })
+  },
+  onError: () => updateStatus('加载好友列表失败', 'error')
+})
+
+watchDebounced(searchTerm, () => { reloadFriends() }, 300)
+
 const markers = reactive({})
 const currentShareWith = ref(null)
 let myLocationMarker = null
@@ -586,17 +636,8 @@ async function initBaiduMap() {
 
 async function loadFriends() {
   updateStatus('正在加载好友列表...')
-  try {
-    const response = await api.post('/v1/contacts/list', {})
-    const data = await response.json().catch(() => [])
-    friends.value = data || []
-    friends.value.forEach(f => {
-      if (f.username) fetchAvatar(f.username)
-    })
-    updateStatus('好友列表加载完成', 'success')
-  } catch {
-    updateStatus('加载好友列表失败', 'error')
-  }
+  const ok = await reloadFriends()
+  if (ok) updateStatus('好友列表加载完成', 'success')
 }
 
 function handleVisibilityChange() {
@@ -873,6 +914,16 @@ onUnmounted(() => {
   text-align: center;
   color: var(--ls-text-3);
   font-size: 13px;
+}
+
+.no-friends.list-more {
+  padding: 12px;
+  cursor: pointer;
+  color: #1a73e8;
+}
+
+.no-friends.list-more:hover {
+  text-decoration: underline;
 }
 
 /* ==================== 按钮 ==================== */

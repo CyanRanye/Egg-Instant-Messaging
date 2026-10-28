@@ -70,7 +70,6 @@ public interface PrivateMessageRepository extends JpaRepository<PrivateMessage, 
             @Param("user2") Long user2);
 
     // 上线补发：最近 200 条（已读状态已不落主表，未读数改由 conversation_unread 维护）
-    List<PrivateMessage> findTop200ByReceiverIdOrderBySentTimeDesc(Long receiverId);
 
     @Transactional
     @Modifying
@@ -78,4 +77,28 @@ public interface PrivateMessageRepository extends JpaRepository<PrivateMessage, 
     int deleteMessageByIdAndSenderId(
             @Param("id") Long id,
             @Param("senderId") Long senderId);
+
+    /**
+     * 每个会话只取最新一条消息（含双向），供会话列表摘要一次性填充。
+     * ROW_NUMBER 按「对端用户」分区、时间倒序取第一条；撤回是物理删除，自然不会出现。
+     */
+    @Query(value = """
+            SELECT u.username AS peer,
+                   pm.sender_id AS senderId,
+                   pm.content AS content,
+                   pm.tp AS tp,
+                   pm.sent_time AS sentTime
+            FROM (
+                SELECT pm1.id, pm1.sender_id, pm1.receiver_id, pm1.content, pm1.tp, pm1.sent_time,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY IF(pm1.sender_id = :userId, pm1.receiver_id, pm1.sender_id)
+                           ORDER BY pm1.sent_time DESC, pm1.id DESC
+                       ) AS rn
+                FROM private_messages pm1
+                WHERE pm1.sender_id = :userId OR pm1.receiver_id = :userId
+            ) pm
+            JOIN users u ON u.id = IF(pm.sender_id = :userId, pm.receiver_id, pm.sender_id)
+            WHERE pm.rn = 1
+            """, nativeQuery = true)
+    List<Object[]> findLatestPerConversation(@Param("userId") Long userId);
 }

@@ -28,7 +28,13 @@ public class UserNodeRegistry {
     public static final String NAMESPACE_PRIVATE = "private";
     public static final String NAMESPACE_VOICE = "voice";
 
-    private static final Duration TTL = Duration.ofSeconds(120);
+    /**
+     * 路由 TTL 必须显著大于客户端心跳间隔（WS 心跳 8 分钟）：
+     * ack / 消息投递都按这张表查「目标用户在哪个节点」，注册一旦过期，
+     * lookup 返回 null，回推会被当成「用户离线」静默丢弃。
+     * 取心跳间隔的 2 倍（16 分钟），即使客户端连续丢一次心跳也不会过期。
+     */
+    private static final Duration TTL = Duration.ofSeconds(960);
 
     private static final DefaultRedisScript<Long> COMPARE_AND_DELETE = new DefaultRedisScript<>("""
             if redis.call('GET', KEYS[1]) == ARGV[1] then

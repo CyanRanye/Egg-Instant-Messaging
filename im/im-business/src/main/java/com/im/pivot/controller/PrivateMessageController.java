@@ -154,7 +154,7 @@ public class PrivateMessageController {
         }
 
         // 从 Redis 批量读取各联系人未读数，miss 时回源 DB 批量统计
-        Map<Long, Long> unreadBySender = unreadCountService.getConversations(userId, contactUserIds.values());
+        Map<Long, Long> unreadBySender = unreadCountService.getConversations(userId, new java.util.ArrayList<>(contactUserIds.values()));
 
         Map<String, Long> counts = new HashMap<>();
         for (String contact : contacts) {
@@ -183,7 +183,30 @@ public class PrivateMessageController {
         return R.ok(Map.of("updated", cleared));
     }
 
-    // 一键已读：当前用户所有会话的未读清零（小表按接收者批量置 0 + 清缓存）
+    /**
+     * 会话摘要批量接口：每个联系人返回最后一条消息
+     * 会话列表的 lastMessage 预览由此填充
+     * 客户端在加载联系人时主动拉取
+     */
+    @GetMapping("/conversation-summaries")
+    @EncryptedApi
+    public R<?> conversationSummaries(@RequestHeader("X-Username") String username) {
+        Long userId = getUserId(username);
+        if (userId == null) return R.badRequest("用户不存在");
+
+        Map<String, Map<String, Object>> summaries = new HashMap<>();
+        for (Object[] row : messageRepository.findLatestPerConversation(userId)) {
+            Map<String, Object> item = new HashMap<>();
+            item.put("content", row[2] != null ? row[2] : "");
+            item.put("tp", row[3] != null ? row[3] : "");
+            item.put("time", row[4] != null ? row[4].toString() : "");
+            item.put("mine", userId.equals(((Number) row[1]).longValue()));
+            summaries.put(String.valueOf(row[0]), item);
+        }
+        return R.ok(summaries);
+    }
+
+    // 一键已读：当前用户所有会话的未读清零
     @PostMapping("/mark-all-read")
     @EncryptedApi
     public R<?> markAllRead(@RequestHeader("X-Username") String username) {
@@ -224,9 +247,7 @@ public class PrivateMessageController {
         map.put("content", msg.getContent());
         map.put("tp", msg.getTp() != null ? msg.getTp() : "");
         map.put("sentTime", msg.getSentTime());
-        // 已读回执已下线（对标 QQ/微信：只展示"已送达"，不展示"对方已读"）。
-        // is_read 列保留，仅用于接收方未读数的 DB 兜底，不再对外暴露。
-        // 历史消息显示发送者当前 IP 属地（登录时记录在 Redis，无需改库）
+        // 历史消息显示发送者当前 IP 属地
         map.put("ipRegion", ipRegionService.getByUsername(usernameCache.get(msg.getSenderId())));
         return map;
     }

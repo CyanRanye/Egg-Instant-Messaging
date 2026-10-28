@@ -16,13 +16,42 @@ import java.util.Optional;
  */
 public interface GroupRepository extends JpaRepository<Group, Long> {
 
-    @Query("SELECT g FROM Group g WHERE g.members = :username OR " +
+    // 成员匹配的谓词多处复用，抽成常量避免分页版和关键字版各写一份导致漏改
+    String MEMBER_MATCH = "g.members = :username OR " +
             "g.members LIKE CONCAT(:username, ',%') OR " +
             "g.members LIKE CONCAT('%,', :username) OR " +
-            "g.members LIKE CONCAT('%,', :username, ',%')")
+            "g.members LIKE CONCAT('%,', :username, ',%')";
+
+    @Query("SELECT g FROM Group g WHERE " + MEMBER_MATCH)
     List<Group> findByMembersContaining(@Param("username") String username);
 
+    /** 我加入的群聊：分页版 */
+    @Query(value = "SELECT g FROM Group g WHERE " + MEMBER_MATCH,
+            countQuery = "SELECT COUNT(g) FROM Group g WHERE " + MEMBER_MATCH)
+    Page<Group> findByMembersContaining(@Param("username") String username, Pageable pageable);
+
+    /** 我加入的群聊：分页 + 群名关键字过滤 */
+    @Query(value = "SELECT g FROM Group g WHERE (" + MEMBER_MATCH + ") " +
+            "AND LOWER(g.name) LIKE CONCAT('%', LOWER(:keyword), '%')",
+            countQuery = "SELECT COUNT(g) FROM Group g WHERE (" + MEMBER_MATCH + ") " +
+                    "AND LOWER(g.name) LIKE CONCAT('%', LOWER(:keyword), '%')")
+    Page<Group> findByMembersContainingAndNameKeyword(@Param("username") String username,
+                                                      @Param("keyword") String keyword,
+                                                      Pageable pageable);
+
     List<Group> findByOwner(@Param("owner") String owner);
+
+    /** 我管理的群聊：分页版 */
+    Page<Group> findByOwner(@Param("owner") String owner, Pageable pageable);
+
+    /** 我管理的群聊：分页 + 群名关键字过滤 */
+    @Query(value = "SELECT g FROM Group g WHERE g.owner = :owner " +
+            "AND LOWER(g.name) LIKE CONCAT('%', LOWER(:keyword), '%')",
+            countQuery = "SELECT COUNT(g) FROM Group g WHERE g.owner = :owner " +
+                    "AND LOWER(g.name) LIKE CONCAT('%', LOWER(:keyword), '%')")
+    Page<Group> findByOwnerAndNameKeyword(@Param("owner") String owner,
+                                          @Param("keyword") String keyword,
+                                          Pageable pageable);
 
     Optional<Group> findByName(@Param("name") String name);
 

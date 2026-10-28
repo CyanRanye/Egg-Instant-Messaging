@@ -21,7 +21,7 @@
         </div>
       </div>
 
-      <div class="gc-group-list">
+      <div class="gc-group-list" @scroll="onGroupListScroll">
         <div
           v-for="group in filteredGroups"
           :key="group.groupId"
@@ -42,9 +42,22 @@
             </div>
           </div>
         </div>
-        <div v-if="filteredGroups.length === 0" class="gc-empty-list">
+        <div v-if="groupsLoading" class="gc-list-hint">
+          <i class="fas fa-spinner fa-spin"></i> 加载中...
+        </div>
+        <div v-else-if="filteredGroups.length === 0" class="gc-empty-list">
           <i class="fas fa-users"></i>
           <p>{{ searchKeyword ? '未找到匹配的群聊' : '暂无群聊，请联系管理员创建' }}</p>
+        </div>
+        <div v-if="groupsLoadingMore" class="gc-list-hint">
+          <i class="fas fa-spinner fa-spin"></i> 加载更多...
+        </div>
+        <div
+          v-else-if="groupsHasMore && !groupsLoading"
+          class="gc-list-hint gc-list-more"
+          @click="loadMoreGroups"
+        >
+          加载更多
         </div>
       </div>
 
@@ -253,12 +266,61 @@ import { api } from '@/js/common/api-client.js'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
 import { attachHeartbeat } from '../utils/wsHeartbeat'
+import { useScrollPagedList, watchDebounced, DEFAULT_PAGE_SIZE } from '@/js/common/use-scroll-paged-list.js'
 import { buildWsUrl } from '../js/common/ws-url.js'
 
 const API_BASE_URL = window.location.origin.replace(/^http:/, 'https:')
 
-const groups = ref([])
 const searchKeyword = ref('')
+
+/** 群聊摘要对象映射：接口字段 → 侧边栏展示字段 */
+function mapGroupSummary(group) {
+  return {
+    groupId: group.groupId,
+    groupName: sanitize(group.groupName),
+    memberCount: group.totalMembers || 0,
+    // 群头像：后端返回的是对象存储相对路径，对外统一 /uploads/ 前缀
+    avatar: sanitizeAvatarUrl(group.avatar),
+    description: sanitize(group.description || '')
+  }
+}
+
+/** 分页拉取我加入的群聊摘要，搜索词变化后按群名关键字重新拉第一页 */
+async function fetchGroupPage({ page, size, keyword }) {
+  const params = new URLSearchParams({ page: String(page), size: String(size) })
+  const kw = keyword === undefined ? searchKeyword.value.trim() : keyword
+  if (kw) params.set('keyword', kw)
+
+  const response = await api.get(`/group-chat/summary?${params.toString()}`)
+  if (!response.ok) throw new Error('网络响应不正常')
+  const data = await response.json()
+  // 兼容老版本直接返回数组的情况
+  const pageData = Array.isArray(data)
+    ? { records: data, page, total: data.length, size, totalPages: 1 }
+    : (data || {})
+
+  return {
+    ...pageData,
+    records: (pageData.records || []).map(mapGroupSummary)
+  }
+}
+
+const {
+  items: groups,
+  loading: groupsLoading,
+  loadingMore: groupsLoadingMore,
+  hasMore: groupsHasMore,
+  reload: reloadGroups,
+  loadMore: loadMoreGroups,
+  onScroll: onGroupListScroll
+} = useScrollPagedList({
+  fetchPage: fetchGroupPage,
+  keyOf: group => group.groupId,
+  onError: () => showError('加载群聊列表失败')
+})
+
+watchDebounced(searchKeyword, () => { reloadGroups() }, 300)
+
 const currentGroup = ref(null)
 const currentGroupInfo = ref(null)
 const currentGroupId = ref(null)
@@ -284,12 +346,19 @@ const unreadBadges = reactive({})
 
 const chatTargetGroupName = inject('chatTargetGroupName', null)
 
-watch([chatTargetGroupName, groups], ([newGroupName, newGroups]) => {
-  if (!newGroupName || !newGroups || !newGroups.length) return
-  const group = newGroups.find(g => g.groupName === newGroupName)
+/** 已处理过的目标群：翻页也会触发 watch，同一个目标只自动打开一次 */
+let resolvedTargetGroup = null
+watch([chatTargetGroupName, groups], async ([newGroupName, newGroups]) => {
+  if (!newGroupName || resolvedTargetGroup === newGroupName) return
+  resolvedTargetGroup = newGroupName
+  const group = (newGroups || []).find(g => g.groupName === newGroupName)
   if (group) {
     selectGroup(group)
+    return
   }
+  // 目标群可能排在第二页之后：向服务端按群名补查一次
+  const fetched = await ensureChatTargetGroup()
+  if (fetched) selectGroup(fetched)
 })
 
 let socket = null
@@ -977,23 +1046,37 @@ async function uploadChatImage(file) {
   return { success: true, path: sanitize(result.path) }
 }
 
-async function loadGroups() {
+/** 目标群可能不在已加载的分页里：按群名补查一页，命中后插到列表头部 */
+let resolvingTargetGroup = null
+async function ensureChatTargetGroup() {
+  const target = chatTargetGroupName && chatTargetGroupName.value
+  if (!target) return null
+
+  const existing = groups.value.find(g => g.groupName === target)
+  if (existing) return existing
+  if (resolvingTargetGroup === target) return null
+
+  resolvingTargetGroup = target
   try {
-    const response = await api.get('/group-chat/summary')
-    if (!response.ok) throw new Error('网络响应不正常')
-    const data = await response.json()
-    groups.value = (data || []).map(g => ({
-      groupId: g.groupId,
-      groupName: sanitize(g.groupName),
-      memberCount: g.totalMembers || 0,
-      // 群头像：后端返回的是对象存储相对路径，对外统一 /uploads/ 前缀
-      avatar: sanitizeAvatarUrl(g.avatar),
-      description: sanitize(g.description || '')
-    }))
-  } catch (error) {
-    console.error('加载群聊列表失败:', error)
-    showError('加载群聊列表失败')
+    const result = await fetchGroupPage({ page: 1, size: DEFAULT_PAGE_SIZE, keyword: target })
+    const match = (result.records || []).find(g => g.groupName === target)
+    if (!match) return null
+    if (!groups.value.some(g => g.groupId === match.groupId)) {
+      groups.value = [match, ...groups.value]
+    }
+    return match
+  } catch (e) {
+    console.error('补查目标群聊失败:', e)
+    return null
+  } finally {
+    if (resolvingTargetGroup === target) resolvingTargetGroup = null
   }
+}
+
+async function loadGroups() {
+  const ok = await reloadGroups()
+  if (!ok) return
+  await ensureChatTargetGroup()
 }
 
 async function selectGroup(group) {
@@ -1423,6 +1506,25 @@ onUnmounted(() => {
   color: #9aa0a6;
 }
 
+.gc-list-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px;
+  color: #9aa0a6;
+  font-size: 0.78rem;
+}
+
+.gc-list-more {
+  cursor: pointer;
+  color: #1a73e8;
+}
+
+.gc-list-more:hover {
+  text-decoration: underline;
+}
+
 .gc-empty-list i {
   font-size: 2.5rem;
   margin-bottom: 12px;
@@ -1547,9 +1649,10 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   background: #fff;
-  margin: 16px;
-  border-radius: 16px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  /* 空状态与聊天窗口一致：铺满整个聊天区，不再留出灰色外边距 */
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .gc-empty-icon {
@@ -1587,10 +1690,10 @@ onUnmounted(() => {
   flex-direction: column;
   min-height: 0;
   background: #fff;
-  margin: 16px;
-  margin-left: 0;
-  border-radius: 16px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  /* 去掉卡片式外边距/圆角，让聊天窗口铺满右侧内容区 */
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
   overflow: hidden;
 }
 

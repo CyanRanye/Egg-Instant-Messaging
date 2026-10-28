@@ -27,7 +27,7 @@
           <input class="rc-contact-search" type="text" v-model="contactSearch"
                  placeholder="搜索好友..." @input="filterContacts">
         </div>
-        <div class="rc-contact-list">
+        <div class="rc-contact-list" @scroll="onContactListScroll">
           <div v-if="showContactLoading" class="rc-contact-empty">
             <i class="fas fa-spinner fa-spin"></i> 加载中...
           </div>
@@ -56,6 +56,16 @@
                     @click.stop="requestRemoteControl(contact.username)">
               <i class="fas fa-play"></i> 控制
             </button>
+          </div>
+          <div v-if="contactsLoadingMore" class="rc-contact-empty">
+            <i class="fas fa-spinner fa-spin"></i> 加载更多...
+          </div>
+          <div
+            v-else-if="contactsHasMore && !showContactLoading"
+            class="rc-contact-empty rc-contact-more"
+            @click="loadMoreContacts"
+          >
+            加载更多
           </div>
         </div>
       </div>
@@ -195,6 +205,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'v
 import { useRouter } from 'vue-router'
 import { startHeartbeat, stopHeartbeat } from '@/js/common/online.js'
 import { api } from '@/js/common/api-client.js'
+import { useScrollPagedList, watchDebounced } from '@/js/common/use-scroll-paged-list.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
 import { RemoteControl } from '@/js/remote-control.js'
 
@@ -204,7 +215,6 @@ const currentUsername = ref(localStorage.getItem('username') || '我')
 const accessToken = getAccessToken()
 
 let rcInstance = null
-const allContacts = reactive([])
 const contactSearch = ref('')
 const selectedContact = ref(null)
 const sidebarHidden = ref(false)
@@ -263,6 +273,51 @@ const connectionStatusText = ref('未连接')
 const connectionBadgeClass = ref('idle')
 const showContactLoading = ref(true)
 const contactLoadError = ref(false)
+
+/** 分页拉取好友（后端 /v1/contacts/list 支持 page/size/keyword） */
+async function fetchContactPage({ page, size }) {
+  const body = { page, size }
+  const kw = contactSearch.value.trim()
+  if (kw) body.keyword = kw
+
+  const resp = await api.post('/v1/contacts/list', body)
+  if (!resp.ok) throw new Error('加载好友列表失败')
+  const data = await resp.json().catch(() => null)
+  // 兼容老版本直接返回数组的情况
+  const pageData = Array.isArray(data)
+    ? { records: data, page, total: data.length, size, totalPages: 1 }
+    : (data || {})
+
+  return {
+    ...pageData,
+    // 自己不作为可被控好友展示
+    records: (pageData.records || []).filter(c => c && c.username !== currentUsername.value)
+  }
+}
+
+const {
+  items: allContacts,
+  loading: contactsLoading,
+  loadingMore: contactsLoadingMore,
+  hasMore: contactsHasMore,
+  reload: reloadContacts,
+  loadMore: loadMoreContacts,
+  onScroll: onContactListScroll
+} = useScrollPagedList({
+  fetchPage: fetchContactPage,
+  keyOf: contact => contact.username,
+  afterLoad: ({ items }) => {
+    contactLoadError.value = false
+    showContactLoading.value = false
+    items.forEach(c => { if (c.username) fetchAvatar(c.username) })
+  },
+  onError: () => {
+    contactLoadError.value = true
+    showContactLoading.value = false
+  }
+})
+
+watchDebounced(contactSearch, () => { reloadContacts() }, 300)
 const toasts = reactive([])
 let toastIdCounter = 0
 let pendingController = null
@@ -276,9 +331,9 @@ const remoteVideoRef = ref(null)
 const localPreviewRef = ref(null)
 
 const filteredContacts = computed(() => {
-  if (!contactSearch.value.trim()) return allContacts
+  if (!contactSearch.value.trim()) return allContacts.value
   const q = contactSearch.value.trim().toLowerCase()
-  return allContacts.filter(c => c.username.toLowerCase().includes(q))
+  return allContacts.value.filter(c => c.username.toLowerCase().includes(q))
 })
 
 function showToast(message, type = 'info', duration = 4000) {
@@ -397,24 +452,7 @@ function setDefaultEmptyState() {
 async function loadContacts() {
   showContactLoading.value = true
   contactLoadError.value = false
-  try {
-    const resp = await api.post('/v1/contacts/list')
-    const data = await resp.json()
-    let contacts = []
-    if (data && Array.isArray(data)) {
-      contacts = data.filter(c => c && c.username !== currentUsername.value)
-    }
-    allContacts.length = 0
-    contacts.forEach(c => {
-      allContacts.push(c)
-      if (c.username) fetchAvatar(c.username)
-    })
-  } catch (err) {
-    console.error('加载好友列表失败:', err)
-    contactLoadError.value = true
-  } finally {
-    showContactLoading.value = false
-  }
+  await reloadContacts()
 }
 
 function filterContacts() {
@@ -793,6 +831,16 @@ onBeforeUnmount(() => {
   padding: 30px;
   color: var(--text-secondary);
   font-size: 13px;
+}
+
+.rc-contact-more {
+  padding: 12px;
+  cursor: pointer;
+  color: var(--accent-blue);
+}
+
+.rc-contact-more:hover {
+  text-decoration: underline;
 }
 
 .rc-contact-item {
