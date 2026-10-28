@@ -858,15 +858,12 @@ function initWebSocket() {
           updateContactStatus(message.username, message.online)
           break
         case 'message_ack':
-          const ackMsg = messages.value.find(m => m.tempId === message.clientId || String(m.id) === String(message.id))
-          if (ackMsg && message.time) {
-            ackMsg.id = message.id
-            ackMsg.tempId = null
-            ackMsg.time = formatTime(message.time)
-            ackMsg.timestamp = new Date(message.time).getTime()
-            ackMsg.sendState = 'sent'
-            ackMsg.failReason = ''
-            if (message.ipRegion) ackMsg.ipRegion = message.ipRegion
+          applyMessageAck(message)
+          break
+        case 'message_ack_batch':
+          // ack 由消费端在批量落库成功后回推，一批消息合并成一帧
+          if (Array.isArray(message.acks)) {
+            message.acks.forEach(applyMessageAck)
           }
           break
         case 'error': {
@@ -985,6 +982,29 @@ function sendMessage() {
 
   clearTimeout(typingTimeout)
   sendSocketMessage({ type: 'typing_end', contact: currentContact.value })
+}
+
+/**
+ * 应用一条落库回执：把本地乐观消息替换成服务端 id 与时间。
+ * ack 现在由消费端在落库成功后批量回推，所以延迟比"broker 收下"高（几十毫秒），
+ * 换来的语义是"已送达 = 真的进库了"。
+ */
+function applyMessageAck(ack) {
+  if (!ack) return
+  const target = messages.value.find(m => m.tempId != null && (
+    (ack.clientId != null && String(m.tempId) === String(ack.clientId)) ||
+    (ack.id != null && String(m.id) === String(ack.id))
+  ))
+  if (!target) return
+  if (ack.id != null) target.id = ack.id
+  target.tempId = null
+  target.sendState = 'sent'
+  target.failReason = ''
+  if (ack.time) {
+    target.time = formatTime(ack.time)
+    target.timestamp = new Date(ack.time).getTime()
+  }
+  if (ack.ipRegion) target.ipRegion = ack.ipRegion
 }
 
 /**

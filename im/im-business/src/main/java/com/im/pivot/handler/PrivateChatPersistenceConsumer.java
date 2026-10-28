@@ -143,6 +143,9 @@ public class PrivateChatPersistenceConsumer {
         Map<String, List<String>> payloadsByReceiver = new java.util.LinkedHashMap<>();
         Map<String, Long> receiverIds = new HashMap<>();
         Map<ConversationKey, Long> increments = new HashMap<>();
+        // 落库回执：同一发送者的一批消息聚合成一条 message_ack_batch，
+        // 把 ack 从"broker 收下"改成"确实进库了"，顺带把逐条 ack 压成批量
+        Map<String, List<Map<String, Object>>> acksBySender = new java.util.LinkedHashMap<>();
 
         for (int i = 0; i < parsed.size(); i++) {
             PrivateChatMqMessage message = parsed.get(i);
@@ -156,6 +159,12 @@ public class PrivateChatPersistenceConsumer {
                     .computeIfAbsent(message.getReceiver(), key -> new ArrayList<>())
                     .add(buildDeliveryPayload(message));
             receiverIds.put(message.getReceiver(), message.getReceiverId());
+
+            if (message.getSender() != null) {
+                acksBySender
+                        .computeIfAbsent(message.getSender(), key -> new ArrayList<>())
+                        .add(buildAck(message));
+            }
 
             if (i < updated.length && updated[i] > 0) {
                 // 新插入才增加未读；按会话聚合，减少 Redis 调用
@@ -185,6 +194,49 @@ public class PrivateChatPersistenceConsumer {
             }
             deliveryPublisher.publishBatch(receiver, entry.getValue(), total);
         }
+
+        // 落库完成后才回执给发送方；放在消息投递之后，
+        // 这样投递失败触发 MQ 重投时不会先发出一批"其实还没送达"的 ack
+        publishAcks(acksBySender);
+    }
+
+    /**
+     * 按发送者聚合回执，一次 Redis 发布带一整批 ack。
+     *
+     * <p>尽力而为：投递失败只记日志，不回退 MQ。否则整批重投会把已投递的消息
+     * 再推一遍给接收方，制造重复消息。</p>
+     */
+    private void publishAcks(Map<String, List<Map<String, Object>>> acksBySender) {
+        for (Map.Entry<String, List<Map<String, Object>>> entry : acksBySender.entrySet()) {
+            String sender = entry.getKey();
+            List<Map<String, Object>> acks = entry.getValue();
+            if (acks.isEmpty()) {
+                continue;
+            }
+            try {
+                Map<String, Object> frame = new HashMap<>(2);
+                frame.put("type", "message_ack_batch");
+                frame.put("acks", acks);
+                deliveryPublisher.publishBatch(sender, java.util.List.of(objectMapper.writeValueAsString(frame)), null);
+            } catch (Exception e) {
+                log.warn("落库回执投递失败(不影响落库): sender={}, count={}, error={}",
+                        sender, acks.size(), e.getMessage());
+            }
+        }
+    }
+
+    private Map<String, Object> buildAck(PrivateChatMqMessage message) {
+        Map<String, Object> ack = new HashMap<>(4);
+        // Snowflake ID 超过 JS 安全整数范围，必须字符串化
+        ack.put("id", String.valueOf(message.getId()));
+        if (message.getClientId() != null) {
+            ack.put("clientId", message.getClientId());
+        }
+        ack.put("time", message.getSentTime());
+        if (message.getIpRegion() != null) {
+            ack.put("ipRegion", message.getIpRegion());
+        }
+        return ack;
     }
 
     private record ConversationKey(Long receiverId, Long senderId) {

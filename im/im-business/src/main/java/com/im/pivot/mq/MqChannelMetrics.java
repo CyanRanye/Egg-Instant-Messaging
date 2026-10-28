@@ -3,13 +3,18 @@ package com.im.pivot.mq;
 import java.util.ArrayDeque;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
- * 单通道发送指标：在途量、成功/失败/拒绝计数、发送时延分位。
+ * 单通道发送指标与在途计数。
  *
- * <p>只做内存计数，不依赖 Micrometer/Actuator；由 {@link MqSendGate} 每 10 秒
+ * <p>在途用 {@link AtomicInteger} 自增+回滚实现，而不是 {@link java.util.concurrent.Semaphore}：
+ * 配额需要随消费 lag 动态升降，信号量无法安全缩容（release 会让许可"长回去"），
+ * 而计数器每次准入都读一次当前上限，天然支持运行期调整。</p>
+ *
+ * <p>指标只做内存计数，不依赖 Micrometer/Actuator；由 {@link MqSendGate} 每 10 秒
  * 采样一次，controller 读取时用"当前累积值 - 60 秒前采样值"算出窗口速率。</p>
  */
 public class MqChannelMetrics {
@@ -18,12 +23,15 @@ public class MqChannelMetrics {
     private static final int HISTORY_SIZE = 6;
 
     private final MqChannel channel;
-    private final AtomicLong inFlight = new AtomicLong();
+    private final AtomicInteger inFlight = new AtomicInteger();
     private final AtomicLong maxInFlight = new AtomicLong();
     private final LongAdder accepted = new LongAdder();
     private final LongAdder succeeded = new LongAdder();
     private final LongAdder failed = new LongAdder();
+    /** 在途闸门拒绝 */
     private final LongAdder rejected = new LongAdder();
+    /** 消费 lag 背压拒绝 */
+    private final LongAdder throttled = new LongAdder();
     private final MqLatencyHistogram latency = new MqLatencyHistogram();
 
     private final ArrayDeque<Cumulative> history = new ArrayDeque<>(HISTORY_SIZE + 1);
@@ -49,11 +57,25 @@ public class MqChannelMetrics {
 
     // ==================== 埋点入口 ====================
 
-    /** 拿到许可，消息进入在途 */
-    void onAccepted() {
-        accepted.increment();
-        long current = inFlight.incrementAndGet();
-        maxInFlight.accumulateAndGet(current, Math::max);
+    /**
+     * 占一个在途名额（准入）。
+     *
+     * @param limit 当前生效上限（可能被 lag 背压下调）
+     * @return false 表示已达上限
+     */
+    boolean tryEnter(int limit) {
+        while (true) {
+            int current = inFlight.get();
+            if (current >= limit) {
+                return false;
+            }
+            if (inFlight.compareAndSet(current, current + 1)) {
+                accepted.increment();
+                int now = current + 1;
+                maxInFlight.accumulateAndGet(now, Math::max);
+                return true;
+            }
+        }
     }
 
     void onSucceeded(long latencyMicros) {
@@ -68,9 +90,14 @@ public class MqChannelMetrics {
         inFlight.decrementAndGet();
     }
 
-    /** 网关拒绝：消息没有进入在途，只是被快速失败 */
+    /** 在途已满：消息没有进入在途，只是被快速失败 */
     void onRejected() {
         rejected.increment();
+    }
+
+    /** 消费 lag 过高：主动丢弃准入，保护下游 */
+    void onThrottled() {
+        throttled.increment();
     }
 
     // ==================== 采样与快照 ====================
@@ -86,7 +113,7 @@ public class MqChannelMetrics {
         return new Cumulative(
                 System.currentTimeMillis(),
                 accepted.sum(), succeeded.sum(), failed.sum(), rejected.sum(),
-                latency.copyCounts());
+                throttled.sum(), latency.copyCounts());
     }
 
     Map<String, Object> snapshot() {
@@ -96,6 +123,7 @@ public class MqChannelMetrics {
         long succeededTotal = succeeded.sum();
         long failedTotal = failed.sum();
         long rejectedTotal = rejected.sum();
+        long throttledTotal = throttled.sum();
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("label", channel.label());
@@ -109,8 +137,10 @@ public class MqChannelMetrics {
         out.put("succeeded", succeededTotal);
         out.put("failed", failedTotal);
         out.put("rejected", rejectedTotal);
+        out.put("throttled", throttledTotal);
         out.put("failureRatePercent", ratePercent(failedTotal, acceptedTotal));
-        out.put("rejectRatePercent", ratePercent(rejectedTotal, acceptedTotal + rejectedTotal));
+        out.put("rejectRatePercent",
+                ratePercent(rejectedTotal + throttledTotal, acceptedTotal + rejectedTotal + throttledTotal));
         out.put("recent", recentSnapshot());
         return out;
     }
@@ -132,6 +162,7 @@ public class MqChannelMetrics {
         long dSucceeded = base == null ? now.succeeded() : now.succeeded() - base.succeeded();
         long dFailed = base == null ? now.failed() : now.failed() - base.failed();
         long dRejected = base == null ? now.rejected() : now.rejected() - base.rejected();
+        long dThrottled = base == null ? now.throttled() : now.throttled() - base.throttled();
 
         long[] dBuckets = new long[now.buckets().length];
         for (int i = 0; i < dBuckets.length; i++) {
@@ -145,6 +176,7 @@ public class MqChannelMetrics {
         recent.put("succeededPerSec", MqLatencyHistogram.round2(dSucceeded / seconds));
         recent.put("failureRatePercent", ratePercent(dFailed, dAccepted));
         recent.put("rejectRatePercent", ratePercent(dRejected, dAccepted + dRejected));
+        recent.put("throttleRatePercent", ratePercent(dThrottled, dAccepted + dThrottled));
         recent.put("p50Ms", MqLatencyHistogram.percentileMs(dBuckets, 0.50));
         recent.put("p95Ms", MqLatencyHistogram.percentileMs(dBuckets, 0.95));
         recent.put("p99Ms", MqLatencyHistogram.percentileMs(dBuckets, 0.99));
@@ -159,6 +191,7 @@ public class MqChannelMetrics {
     }
 
     /** 累积值快照，用于计算窗口增量 */
-    private record Cumulative(long at, long accepted, long succeeded, long failed, long rejected, long[] buckets) {
+    private record Cumulative(long at, long accepted, long succeeded, long failed, long rejected,
+                              long throttled, long[] buckets) {
     }
 }

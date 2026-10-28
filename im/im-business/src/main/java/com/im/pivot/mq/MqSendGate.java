@@ -15,37 +15,56 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 
 /**
- * MQ 异步发送的有界闸门。
+ * MQ 异步发送的有界闸门 + 消费 lag 背压。
  *
  * <p>原实现直接 {@code rocketMQTemplate.asyncSend}，在途消息数没有任何上限：
  * broker 变慢时消息全堆在客户端的异步发送队列里，既撑爆堆（3.9GB/4GB），
  * 又让 ACK 率一路掉到 51%，而调用方毫不知情。</p>
  *
- * <p>现在的语义：</p>
+ * <p>三层保护，语义从内到外：</p>
  * <ol>
- *   <li>发送前抢占所属通道的许可，拿不到就立刻抛 {@link MqBusyException}，绝不排队；</li>
- *   <li>许可在 broker 确认（成功/失败）后归还，所以"许可数"就是硬性的在途上限；</li>
- *   <li>每次发送记录时延、成功/失败/拒绝，供 /api/monitor/mq 读取。</li>
+ *   <li><b>在途上限</b>：许可只在 broker 确认（成功/失败）后归还，所以"许可数"就是硬性的
+ *       在途上限，直接约束堆内存与客户端队列；</li>
+ *   <li><b>lag 背压</b>：下游落库追不上时，按消费 lag 分档限流——SOFT 用令牌桶把准入速率
+ *       压到配置值，HARD 直接全量拒收，直到回落到 SOFT 阈值以下（带回滞）；</li>
+ *   <li><b>快速失败</b>：任何一档拒绝都抛 {@link MqBusyException}，由调用方立刻回客户端
+ *       "服务繁忙"，绝不排队。</li>
  * </ol>
  *
- * <p>通道之间独立配额，群扇出的突发不会把私聊落库饿死。</p>
+ * <p>通道之间独立配额与独立 lag，群扇出的突发不会把私聊落库饿死。</p>
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class MqSendGate {
 
+    /** 准入档位 */
+    public enum LagMode {
+        /** 正常放行 */
+        NORMAL,
+        /** 积压偏高：按令牌桶限速准入 */
+        SOFT,
+        /** 积压严重：全量拒收 */
+        HARD
+    }
+
+    /** 等待许可的最小睡眠粒度 */
+    private static final long ACQUIRE_SLEEP_NANOS = 1_000_000L;
+
     private final RocketMQTemplate rocketMQTemplate;
     private final MqBackpressureProperties properties;
+    private final MqConsumeLagMonitor lagMonitor;
 
-    private final Map<MqChannel, Semaphore> semaphores = new EnumMap<>(MqChannel.class);
     private final Map<MqChannel, MqChannelMetrics> metrics = new EnumMap<>(MqChannel.class);
+    private final Map<MqChannel, SendTokenBucket> buckets = new EnumMap<>(MqChannel.class);
+    private final Map<MqChannel, AtomicReference<LagMode>> modes = new EnumMap<>(MqChannel.class);
     /** 饱和告警节流：每个通道 30s 内最多一条 */
     private final Map<MqChannel, AtomicLong> lastSaturationWarnAt = new EnumMap<>(MqChannel.class);
 
@@ -53,13 +72,14 @@ public class MqSendGate {
 
     @PostConstruct
     void init() {
+        MqBackpressureProperties.Lag lagCfg = properties.getLag();
         for (MqChannel channel : MqChannel.values()) {
             MqBackpressureProperties.Channel cfg = properties.channel(channel);
             int permits = cfg.getPermits() > 0 ? cfg.getPermits() : channel.defaultPermits();
             cfg.setPermits(permits);
-            // 非公平信号量：过载时优先保证吞吐，不保证先来先服务
-            semaphores.put(channel, new Semaphore(permits, false));
             metrics.put(channel, new MqChannelMetrics(channel, permits));
+            buckets.put(channel, new SendTokenBucket(lagCfg.getSoftAdmitPerSecond()));
+            modes.put(channel, new AtomicReference<>(LagMode.NORMAL));
             lastSaturationWarnAt.put(channel, new AtomicLong(0));
         }
         sampler = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -67,10 +87,10 @@ public class MqSendGate {
             t.setDaemon(true);
             return t;
         });
-        sampler.scheduleWithFixedDelay(this::sampleAndWarn, 10, 10, TimeUnit.SECONDS);
+        sampler.scheduleWithFixedDelay(this::sampleAndAdjust, 10, 10, TimeUnit.SECONDS);
 
-        log.info("MQ 发送反压已装配: enabled={}, private-persist={}, group-persist={}, group-fanout={}",
-                properties.isEnabled(),
+        log.info("MQ 发送反压已装配: enabled={}, lagBackpressure={}, private-persist={}, group-persist={}, group-fanout={}",
+                properties.isEnabled(), lagCfg.isEnabled(),
                 capabilities(MqChannel.PRIVATE_PERSIST),
                 capabilities(MqChannel.GROUP_PERSIST),
                 capabilities(MqChannel.GROUP_FANOUT));
@@ -87,44 +107,74 @@ public class MqSendGate {
     /**
      * 有界异步发送。
      *
-     * @throws MqBusyException 通道在途已满，消息未进入 MQ，调用方应回"服务繁忙"
+     * @throws MqBusyException 在途已满或正在 lag 背压，消息未进入 MQ，调用方应回"服务繁忙"
      */
     public void sendAsync(MqChannel channel, String destination, Object payload, SendCallback callback) {
         MqChannelMetrics channelMetrics = metrics.get(channel);
         MqBackpressureProperties.Channel cfg = properties.channel(channel);
 
-        boolean permitHeld = false;
         if (properties.isEnabled()) {
-            permitHeld = tryAcquire(semaphores.get(channel), cfg.getMaxWaitMillis());
-            if (!permitHeld) {
-                channelMetrics.onRejected();
-                throw new MqBusyException(channel, channelMetrics.inFlight(), cfg.getPermits());
+            MqBusyException.Reason rejectedReason = admit(channel, channelMetrics, cfg);
+            if (rejectedReason != null) {
+                if (rejectedReason == MqBusyException.Reason.CONSUME_LAG) {
+                    channelMetrics.onThrottled();
+                } else {
+                    channelMetrics.onRejected();
+                }
+                throw new MqBusyException(channel, channelMetrics.inFlight(), cfg.getPermits(), rejectedReason);
             }
+        } else {
+            // 降级直通：不拒绝，但仍计数以便观察真实在途
+            channelMetrics.tryEnter(Integer.MAX_VALUE);
         }
 
-        SendTicket ticket = new SendTicket(channelMetrics, semaphores.get(channel), permitHeld);
-        channelMetrics.onAccepted();
+        SendTicket ticket = new SendTicket(channelMetrics);
         try {
             rocketMQTemplate.asyncSend(destination, payload, new GuardedCallback(ticket, callback));
         } catch (RuntimeException | Error e) {
-            // 同步抛出：消息根本没进客户端队列，必须立刻归还许可，否则会永久泄漏
+            // 同步抛出：消息根本没进客户端队列，必须立刻归还名额，否则会永久泄漏
             ticket.failed();
             throw e;
         }
     }
 
-    private boolean tryAcquire(Semaphore semaphore, long maxWaitMillis) {
-        if (semaphore == null) {
+    /**
+     * 准入判定。
+     *
+     * @return null 表示放行；否则返回拒绝原因
+     */
+    private MqBusyException.Reason admit(MqChannel channel, MqChannelMetrics channelMetrics,
+                                         MqBackpressureProperties.Channel cfg) {
+        LagMode mode = modeOf(channel);
+        if (mode == LagMode.HARD) {
+            return MqBusyException.Reason.CONSUME_LAG;
+        }
+        if (mode == LagMode.SOFT) {
+            SendTokenBucket bucket = buckets.get(channel);
+            if (bucket != null && !bucket.tryAcquire()) {
+                return MqBusyException.Reason.CONSUME_LAG;
+            }
+        }
+        return tryEnter(channelMetrics, cfg.getPermits(), cfg.getMaxWaitMillis())
+                ? null
+                : MqBusyException.Reason.IN_FLIGHT;
+    }
+
+    private boolean tryEnter(MqChannelMetrics channelMetrics, int limit, long maxWaitMillis) {
+        if (channelMetrics.tryEnter(limit)) {
+            return true;
+        }
+        if (maxWaitMillis <= 0) {
             return false;
         }
-        try {
-            return maxWaitMillis > 0
-                    ? semaphore.tryAcquire(maxWaitMillis, TimeUnit.MILLISECONDS)
-                    : semaphore.tryAcquire();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return false;
+        long deadline = System.nanoTime() + maxWaitMillis * 1_000_000L;
+        while (System.nanoTime() < deadline) {
+            LockSupport.parkNanos(ACQUIRE_SLEEP_NANOS);
+            if (channelMetrics.tryEnter(limit)) {
+                return true;
+            }
         }
+        return false;
     }
 
     // ==================== 指标读取 ====================
@@ -142,30 +192,54 @@ public class MqSendGate {
         return properties.channel(channel).getPermits();
     }
 
+    public LagMode modeOf(MqChannel channel) {
+        AtomicReference<LagMode> ref = modes.get(channel);
+        return ref == null ? LagMode.NORMAL : ref.get();
+    }
+
     /** 供 /api/monitor/mq 输出 */
     public Map<String, Object> snapshot() {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("enabled", properties.isEnabled());
+        out.put("lagMonitoring", lagMonitor.isAvailable());
         out.put("timestamp", new Date());
         Map<String, Object> channels = new LinkedHashMap<>();
         for (MqChannel channel : MqChannel.values()) {
             MqChannelMetrics m = metrics.get(channel);
-            if (m != null) {
-                channels.put(channel.key(), m.snapshot());
+            if (m == null) {
+                continue;
             }
+            Map<String, Object> item = m.snapshot();
+            item.put("consumerGroup", channel.consumerGroup());
+            item.put("consumeLag", lagMonitor.lagOf(channel.consumerGroup()));
+            item.put("lagMode", modeOf(channel).name());
+            item.put("admitPerSecond", properties.getLag().getSoftAdmitPerSecond());
+            channels.put(channel.key(), item);
         }
         out.put("channels", channels);
         return out;
     }
 
-    private void sampleAndWarn() {
+    // ==================== 采样 / lag 档位调整 ====================
+
+    private void sampleAndAdjust() {
         long now = System.currentTimeMillis();
+        boolean lagEnabled = properties.getLag().isEnabled() && properties.isEnabled();
+        MqBackpressureProperties.Lag lagCfg = properties.getLag();
+
         for (MqChannel channel : MqChannel.values()) {
             MqChannelMetrics m = metrics.get(channel);
             if (m == null) {
                 continue;
             }
             m.sample();
+
+            if (lagEnabled) {
+                applyMode(channel, decideMode(lagMonitor.lagOf(channel.consumerGroup()), lagCfg, modeOf(channel)));
+            } else if (modeOf(channel) != LagMode.NORMAL) {
+                applyMode(channel, LagMode.NORMAL);
+            }
+
             int permits = m.permits();
             if (!properties.isEnabled() || permits <= 0) {
                 continue;
@@ -174,9 +248,43 @@ public class MqSendGate {
             AtomicLong lastWarn = lastSaturationWarnAt.get(channel);
             if (nearCapacity && lastWarn != null && now - lastWarn.get() >= 30_000) {
                 lastWarn.set(now);
-                log.warn("MQ 通道接近饱和: channel={}, inFlight={}/{}, 建议核对消费者积压与发送超时配置",
-                        channel.key(), m.inFlight(), permits);
+                log.warn("MQ 通道接近饱和: channel={}, inFlight={}/{}, lagMode={}",
+                        channel.key(), m.inFlight(), permits, modeOf(channel));
             }
+        }
+    }
+
+    /**
+     * 档位判定，带迟滞：进入 HARD 后必须回落到 SOFT 阈值以下才解除，
+     * 避免 lag 在阈值附近抖动导致准入忽开忽关。
+     */
+    private LagMode decideMode(long lag, MqBackpressureProperties.Lag cfg, LagMode current) {
+        if (lag < 0) {
+            return LagMode.NORMAL;
+        }
+        if (lag >= cfg.getHardThreshold()) {
+            return LagMode.HARD;
+        }
+        if (current == LagMode.HARD && lag > cfg.getSoftThreshold()) {
+            return LagMode.HARD;
+        }
+        if (lag >= cfg.getSoftThreshold()) {
+            return LagMode.SOFT;
+        }
+        return LagMode.NORMAL;
+    }
+
+    private void applyMode(MqChannel channel, LagMode next) {
+        AtomicReference<LagMode> ref = modes.get(channel);
+        if (ref == null) {
+            return;
+        }
+        LagMode prev = ref.getAndSet(next);
+        if (prev != next) {
+            log.warn("MQ 准入档位切换: channel={}, {} -> {}, lag={}, admitPerSecond={}",
+                    channel.key(), prev, next,
+                    lagMonitor.lagOf(channel.consumerGroup()),
+                    next == LagMode.SOFT ? properties.getLag().getSoftAdmitPerSecond() : -1);
         }
     }
 
@@ -188,20 +296,16 @@ public class MqSendGate {
     // ==================== 单次发送的生命周期 ====================
 
     /**
-     * 一次发送的凭据：保证许可只归还一次、指标只记一次。
+     * 一次发送的凭据：保证在途名额只归还一次、指标只记一次。
      */
     private static final class SendTicket {
 
         private final MqChannelMetrics metrics;
-        private final Semaphore semaphore;
-        private final boolean permitHeld;
         private final long startNanos = System.nanoTime();
         private final AtomicBoolean finished = new AtomicBoolean(false);
 
-        SendTicket(MqChannelMetrics metrics, Semaphore semaphore, boolean permitHeld) {
+        SendTicket(MqChannelMetrics metrics) {
             this.metrics = metrics;
-            this.semaphore = semaphore;
-            this.permitHeld = permitHeld;
         }
 
         void succeeded() {
@@ -217,13 +321,7 @@ public class MqSendGate {
         }
 
         private boolean finish() {
-            if (!finished.compareAndSet(false, true)) {
-                return false;
-            }
-            if (permitHeld && semaphore != null) {
-                semaphore.release();
-            }
-            return true;
+            return finished.compareAndSet(false, true);
         }
 
         private long elapsedMicros() {
@@ -232,8 +330,8 @@ public class MqSendGate {
     }
 
     /**
-     * 包装调用方回调：先归还许可、记指标，再执行原回调。
-     * 原回调自身抛异常不能影响许可归还，否则一次业务 bug 就会把通道锁死。
+     * 包装调用方回调：先记指标、归还在途名额，再执行原回调。
+     * 原回调自身抛异常不能影响名额归还，否则一次业务 bug 就会把通道锁死。
      */
     private final class GuardedCallback implements SendCallback {
 

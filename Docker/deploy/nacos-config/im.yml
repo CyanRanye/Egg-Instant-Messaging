@@ -191,6 +191,18 @@ im:
       group-fanout:
         permits: 6000
         max-wait-millis: 500
+      # 消费 lag 背压: 在途闸门管不住"broker 已确认但消费者追不上"的积压,
+      # 这里按各消费组的 lag 分档限流。采集失败一律放行(退化为只有在途闸门)。
+      lag:
+        enabled: true
+        # 采集间隔,同时是 lag 变化的最短感知周期
+        interval-millis: 10000
+        # 积压超过 soft 进入 SOFT 档(令牌桶限速),超过 hard 进入 HARD 档(全量拒收)
+        # 按落库 12.8k 行/s 估算: 50000 ≈ 4s 积压, 200000 ≈ 16s 积压
+        soft-threshold: 50000
+        hard-threshold: 200000
+        # SOFT 档每通道每秒准入上限; <=0 表示 SOFT 只做在途限制、不额外限速
+        soft-admit-per-second: 3500
 
 # WebSocket 扇出参数(世界频道/群聊/直播/临时聊天室共用)
 ws:

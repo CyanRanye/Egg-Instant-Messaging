@@ -261,15 +261,13 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
         try {
             mqSendGate.sendAsync(MqChannel.PRIVATE_PERSIST, RocketMQConfig.PRIVATE_CHAT_PERSIST_TOPIC, mqBody,
                     new SendCallback() {
+                        /**
+                         * broker 确认只说明"消息进了 MQ"，不代表已落库。
+                         * 回执统一由 PrivateChatPersistenceConsumer 在批量落库成功后回推，
+                         * 所以这里刻意什么都不做——同时也让 RocketMQ 的 4 个回调线程零负担。
+                         */
                         @Override
                         public void onSuccess(SendResult sendResult) {
-                            Map<String, Object> ack = new HashMap<>();
-                            ack.put("type", "message_ack");
-                            ack.put("id", String.valueOf(messageId));
-                            ack.put("clientId", clientIdObj);
-                            ack.put("time", sentTime);
-                            ack.put("ipRegion", ipRegion);
-                            sendJson(session, ack);
                         }
 
                         @Override
@@ -280,12 +278,12 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
                         }
                     });
         } catch (MqBusyException e) {
-            // 有界闸门拒绝：消息没有进入 MQ，立刻回"服务繁忙"让客户端自己重试，
+            // 有界闸门 / lag 背压拒绝：消息没有进入 MQ，立刻回"服务繁忙"让客户端自己重试，
             // 而不是像以前那样无限排队直到把堆撑到 3.9GB
-            log.warn("私聊消息被反压拒绝: id={}, channel={}, inFlight={}/{}",
-                    messageId, e.getChannel().key(), e.getInFlight(), e.getPermits());
+            log.warn("私聊消息被拒: id={}, channel={}, reason={}, inFlight={}/{}",
+                    messageId, e.getChannel().key(), e.getReason(), e.getInFlight(), e.getPermits());
             sendError(session, clientIdObj, WsErrorCode.SERVER_BUSY,
-                    "服务繁忙，请稍后重试", BUSY_RETRY_AFTER_MS);
+                    "服务繁忙，请稍后重试", e.suggestedRetryAfterMs());
         } catch (Exception e) {
             log.error("私聊消息发送到持久化MQ失败: id={}, error={}", messageId, e.getMessage());
             sendError(session, clientIdObj, WsErrorCode.SEND_FAILED,
