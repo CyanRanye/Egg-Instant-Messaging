@@ -6,11 +6,12 @@
 - **前端**:Vue 3.5 / Vite 8 / Pinia
 - **桌面端**:Electron 34 / electron-builder(NSIS 安装包)
 - **数据库**:MySQL 8.0
-- **对象存储**:SeaweedFS 4.51(S3 兼容)+ AWS SDK v2;`/uploads/**` ,启动检查连通性,失败自动回退本地 `uploads/`
+- **对象存储**:SeaweedFS 4.51(S3 协议)+ AWS SDK v2;`/uploads/**` ,启动检查连通性,失败自动回退本地 `uploads/`
 - **Docker**:内置 Docker Compose 编排,一条命令拉起基础设施 + SeaweedFS + 全部微服务
-- **消息可靠性**:私聊异步持久化(Snowflake ID + `client_id` 幂等 + 批量 `INSERT IGNORE`)、Redis 未读计数、撤回补偿、多连接投递
-- **高并发扇出**:世界频道 / 群聊 / 直播 / 聊天室统一扇出引擎(有界队列 + 虚拟线程 worker + 慢客户端丢弃)
-- **压测数据**:统一见 [`压测报告.md`](压测报告.md)
+- **消息可靠性**:私聊异步持久化(Snowflake ID + `client_id` 幂等 + 批量 `INSERT IGNORE`)、会话未读小表 + Redis 缓存、撤回补偿、多连接投递
+- **过载保护**:私聊落库 / 群聊落库 / 群扇出三条通道各自独立的在途闸门 + 消费 lag 背压,过载时明确回 `SERVER_BUSY` 而不是无限排队堆内存
+- **高并发扇出**:世界频道 / 群聊 / 直播 / 聊天室统一扇出引擎(分片 + 每连接有界队列 + 虚拟线程 worker + 批量投递 + 慢客户端丢弃)
+- **压测数据**:单机 24,740 msg/s 落库、60,000~80,000 帧/s 扇出、4,000 并发连接;详见 [`压测报告.md`](压测报告.md)
 
 ---
 
@@ -37,8 +38,8 @@
 
 | 功能 | 说明 |
 | --- | --- |
-| 私聊 | 文字 / 图片消息,支持撤回、已读回执、正在输入提示、未读计数;异步落库、多连接投递、一键已读 |
-| 群聊 | 建群、入群申请审批、群成员管理、群消息广播 |
+| 私聊 | 文字 / 图片消息,支持撤回、正在输入提示、未读计数;异步落库、多连接投递、一键清除未读。**不做已读回执**(对标 QQ / 微信),未读状态由独立小表 `conversation_unread` 维护,消息主表只保存消息本身 |
+| 群聊 | 建群、入群申请审批、群成员管理、群消息广播;服务端批量落库(500 条/事务)并按群分组批量扇出 |
 | 世界大厅 | 全局公开聊天频道 |
 | 匿名匹配 | 随机匹配陌生人匿名聊天(基于 Redis 跨节点匹配) |
 | 临时聊天室 | 按房间号加入的临时会话 |
@@ -91,13 +92,13 @@
 | 基础框架 | Spring Boot 4.0.6、Spring Cloud 2025.1.2、Spring Cloud Alibaba 2025.1.0.0 |
 | 运行环境 | JDK 25(开启**虚拟线程**) |
 | 微服务组件 | Nacos(注册 / 配置中心)、Spring Cloud Gateway(响应式网关)、Sentinel(限流) |
-| 消息中间件 | RocketMQ(私聊异步持久化、群聊持久化与扩散) |
+| 消息中间件 | RocketMQ(私聊异步持久化、群聊批量落库与扩散);发送侧统一经反压闸门,过载快速失败而非排队 |
 | 缓存 / 订阅 | Redis(跨节点消息、在线状态、未读计数、用户→节点路由、IP 黑名单缓存) |
 | 本地缓存 | Caffeine(私聊好友关系) |
 | 数据访问 | Spring Data JPA(Hibernate)、MySQL 8、P6Spy(SQL 日志) |
-| 对象存储 | SeaweedFS 4.51(S3 兼容)、AWS SDK v2、path-style、启动健康检查 + 本地回退 |
+| 对象存储 | SeaweedFS 4.51(S3 协议)、AWS SDK v2、path-style、启动健康检查 + 本地回退 |
 | 日志 | Logback 控制台 + 可选 8 小时窗口文件滚动(`LogConfig.LOG_FILE_ENABLED`,默认关闭);文件只写本地 `los/`,不进入对象存储 |
-| 实时通信 | Spring WebSocket(9 个信令端点)+ 自研多频道扇出引擎 |
+| 实时通信 | Spring WebSocket(9 个信令端点)+ 自研多频道扇出引擎 + 应用层心跳(`__ping__` / pong) |
 | 安全 | JWT(双 Token)、网关与业务本地验签(HS512)、RSA + AES 接口加密、BCrypt 密码散列、网关 IP 黑名单(Redis) |
 | 外部服务 | 火山方舟 Ark(LLM)、百度地图、163 SMTP(邮件验证码) |
 
@@ -181,9 +182,9 @@ flowchart TB
 
 ### 消息链路(核心亮点)
 
-- **私聊**:发送方 WS → Caffeine 好友关系校验 → Snowflake ID + `client_id` → RocketMQ `PRIVATE_CHAT_PERSIST` → 消费者批量 `INSERT IGNORE` → Redis 未读 `INCRBY` → 按 `user → node` 路由 → Redis 节点频道 → 接收方所有在线 session。发送方在 MQ 发送成功即收到 ACK,不等待落库。
-- **群聊**:发送 → RocketMQ `GROUP_CHAT` 异步落库 → `GROUP_FANOUT` 扩散 → `WorldFanoutEngine` 的 `group:{id}` 频道 → 本节点在线群成员;MQ 线程只入队,不直接写 socket。
-- **世界频道**:上行 → `WorldFanoutEngine` 的 `world` 频道本地扇出 + Redis `websocket:cross-node:world_chat` 跨节点广播;历史消息在 Redis List 中保留最近 50 条。
+- **私聊**:发送方 WS → Caffeine 好友关系校验 → Snowflake ID + `client_id` → 在途闸门 → RocketMQ `PRIVATE_CHAT_PERSIST` → 消费者批量 500 条 `INSERT IGNORE` → 会话未读小表 UPSERT + Redis 缓存 → 按 `user → node` 路由 → Redis 节点频道 → 接收方所有在线 session。**ACK 在落库之后由消费端批量回推**,语义是"已送达 = 真的进库了";过载时闸门直接回 `SERVER_BUSY`,不排队。
+- **群聊**:发送 → `GROUP_CHAT` 批量落库(500 条/事务)→ 32 条合批的 `GROUP_FANOUT` → 消费端按群分组批量投递到 `group:{id}` 频道 → 本节点在线群成员;MQ 线程只入队,不写 socket。
+- **世界频道**:上行 → `WorldFanoutEngine` 的 `world` 频道本地扇出 + Redis `websocket:cross-node:world_chat` 跨节点广播。**不保留历史**:新连接不补发历史消息,也不提供历史查询接口。
 - **直播 / 临时聊天室**:使用 `live:{roomId}`、`lts:lobby`、`lts:room:{name}` 频道隔离,一条房间消息只投递给订阅该房间的连接。
 - **匿名匹配**:基于 Redis 发布 / 订阅 + 节点身份(`NodeIdentity`)实现跨节点匹配。
 - **实时音视频**:直播媒体流经 `sfu-server` 中转,主播 simulcast 三层推流,观众按带宽选层;语音通话为 WebRTC P2P,仅 SDP / ICE 信令经 WebSocket 转发。
@@ -192,8 +193,8 @@ flowchart TB
 
 | 端点 | 说明 |
 | --- | --- |
-| `/wss/chat` | 世界大厅 |
-| `/wss/private-chat` | 私聊(消息 / 撤回 / 已读回执 / 正在输入) |
+| `/wss/chat` | 世界大厅(纯实时,不补发历史) |
+| `/wss/private-chat` | 私聊(消息 / 撤回 / 正在输入) |
 | `/wss/group-chat` | 群聊 |
 | `/wss/anonymous-chat` | 匿名匹配聊天 |
 | `/wss/lts-chat` | 临时聊天室 |
@@ -209,21 +210,24 @@ flowchart TB
 - **双认证、fail-closed**:网关 `AuthGlobalFilter` 先本地验签一次,业务 `AuthHandshakeInterceptor` 再用同一密钥本地自验一次;无 token、token 无效、token 过期一律拒绝握手,全程无网络调用。
 - **真实连接统计**:`SessionRegistry` 在各端点 `afterConnectionEstablished` / `afterConnectionClosed` 按 `sessionId` 登记 / 注销,不受账号去重影响;直播通道额外维护 `host` / `audience` 角色。
 - **私聊多连接**:同一用户允许多条私聊连接(页面 + 消息弹窗 / 多标签页),投递时发给该用户所有在线 session;只有最后一条连接关闭时才摘除 `user → node` 路由。
-- **语音通道单账号单连接**:语音信令是账号级资源,同一账号后建立的连接会顶替旧连接,旧连接以 **`4001`** 关闭且客户端**不再自动重连**(否则两个窗口会互相踢成乒乓),只在用户切回该窗口时重新抢占。旧连接的关闭回调只删除"自己那一条"(compare-and-remove),不会误删新连接的注册——这是"切页面后收不到来电"的历史根因。
+- **语音通道单账号单连接**:语音信令是账号级资源,同一账号后建立的连接会顶替旧连接,旧连接以 **`4001`** 关闭,客户端不自动重连(否则两个窗口会互相踢成乒乓),只在用户切回该窗口时重新抢占。关闭回调只删除"自己那一条"(compare-and-remove),不会误删新连接的注册。
 - **语音在线表**:`im:voice:user-node:{username}` 独立于私聊的 `im:private:user-node:{username}`(同一 `UserNodeRegistry` 按命名空间隔离),跨节点呼叫据此判定被叫是否在线。
-- **WS buffer 可配置**:`ws.max-text-buffer-size` / `ws.max-binary-buffer-size`,默认 1MB。buffer 按 session 预分配,1MB 会显著增加每连接内存;高连接场景建议 64KB / 128KB。
+- **WS buffer 必须显式配置**:`ws.max-text-buffer-size` / `ws.max-binary-buffer-size`,**代码里不提供默认值**,缺失会启动失败。Tomcat 的 `WsFrameBase` 在每次握手时按这两个值预分配缓冲区(与是否收发消息无关),配置值直接决定每连接内存:512KB / 1MB 时每连接约占 **2.37MB**(2,000 连接即 4.7GB);模板配置为 **8KB / 8KB**,实测每连接约 **119KB**。
+- **应用层心跳**:客户端每 8 分钟发一次 `__ping__`,服务端由 `WebSocketHandlerDecorator` 在进入业务 handler 之前拦下并回 `{"type":"pong"}`,不广播、不落库。配合容器 `maxSessionIdleTimeout`(10 分钟)及时回收僵尸连接占用的缓冲区。
 - **统一扇出引擎**:世界频道 / 群聊 / 直播 / 聊天室共用 `WorldFanoutEngine`,每连接一个有界队列、分片 dispatcher、虚拟线程 worker,慢客户端丢弃 / 关闭,不阻塞广播线程。
 
 ### 服务监控(运维能力)
 
-平台内置**服务监控接口**,供管理后台监控服务器与 WebSocket 运行状态。沿用既有 Java WebSocket 9 个端点统一接入,所有采集均使用**原生 JDK API**,零第三方依赖。
+平台内置**服务监控接口**,供管理后台监控服务器与 WebSocket 运行状态。与 9 个 WebSocket 端点共用同一套接入方式,所有采集均使用**原生 JDK API**,无第三方依赖。
 
 | 接口 | 说明 |
 | --- | --- |
 | `GET /api/monitor/server` | 服务器 CPU 使用率、物理内存总量 / 可用、各磁盘分区容量与可用,以及 JVM 内存(堆 used / committed / max、非堆)与 GC 统计 |
 | `GET /api/monitor/ws` | 各 WebSocket 通道实时连接数与总数,直播通道额外附"主播 / 观众"细分 |
+| `GET /api/monitor/mq` | 三条 MQ 发送通道各自的许可数、在途量、成功 / 失败 / 拒绝 / 限流计数、发送时延 p50 / p95 / p99,以及消费 lag 与当前档位(NORMAL / SOFT / HARD) |
+| `GET /api/monitor/fanout` | 扇出引擎:`deliveredFrames`(已投递帧数)、`sinkFramesDropped`(单连接队列溢出)、`shardTasksDropped`(分片任务溢出)、`readyQueueDepth`、各频道订阅数与总连接数 |
 
-- **鉴权**:两个接口统一挂载在 `JwtAuthInterceptor` 上,需携带合法 `Authorization: Bearer <token>`,与现有后台接口规则一致,缺失 / 无效均拒绝(fail-closed)。
+- **鉴权**:四个接口统一挂载在 `JwtAuthInterceptor` 上,需携带合法 `Authorization: Bearer <token>`,与现有后台接口规则一致,缺失 / 无效均拒绝(fail-closed)。
 - **真实连接统计**:`SessionRegistry` 在各端点的 `afterConnectionEstablished` / `afterConnectionClosed` 统一按 `sessionId` 登记 / 注销,得到不受账号去重、业务状态影响的**真实连接数**(建立 +1、断开 -1);直播通道在 create / join / leave 时额外同步 `host` / `audience` 角色用于细分。
 - **数据展示**:管理后台「服务监控」页(默认落地页)每 5 秒自动刷新,支持手动刷新;卡片式展示 CPU / 内存 / 磁盘 / JVM 堆与 GC,表格展示各 WebSocket 通道连接数。
 
@@ -326,28 +330,29 @@ sequenceDiagram
     WS->>C: 好友关系校验-命中零SQL
     WS->>WS: Snowflake ID + client_id
     WS->>MQ: asyncSend-不等待DB
-    MQ-->>WS: SendResult
-    WS-->>S: message_ack
-    MQ->>P: 批量消费-默认100条
+    MQ-->>WS: SendResult(仅表示broker收下,不回ACK)
+    MQ->>P: 批量消费-默认500条(pullBatchSize 与 consumeMessageBatchMaxSize 需同时设置)
     P->>DB: INSERT IGNORE-批量-client_id幂等
-    P->>R: 未读 INCRBY-total/conv-Lua
+    P->>R: 会话未读 UPSERT + Redis INCRBY
     P->>R: 查询 user 到 node 路由
-    P->>N: 发布到节点频道
+    P->>N: 发布待投递消息到节点频道
     N->>B: 推送给该用户所有在线 session
+    N-->>S: 回推 message_ack_batch(证明已落库)
     Note over P,B: 落库后投递,pending recall 跳过,重复消息由 client_id 幂等
 ```
 
 链路要点:
 
-- **ACK 不等落库**:WS 线程只做好友校验、Snowflake 生成、MQ 异步发送,发送成功即回 `message_ack`;DB 写入完全移出 WS 热路径。
+- **ACK 下沉到落库之后**:WS 线程只做好友校验、Snowflake 生成、MQ 异步发送,**不直接回 ACK**;由消费端在批量落库成功后按发送者聚合成 `message_ack_batch` 回推。好处是"已送达"真的等于"已入库",且 RocketMQ 的回调线程不承担任何业务逻辑。代价是 ack 延迟从毫秒级变成批量落库延迟。
 - **幂等落库**:`private_messages.id` 为 Snowflake(无自增),`client_id` + `(sender_id, client_id)` 唯一索引配合 `INSERT IGNORE`;MQ 重试 / 客户端重发不会产生重复行。
-- **批量写入**:consumer 默认 100 条一批,配合 `rewriteBatchedStatements=true`,显著减少网络往返;`rewriteBatchedStatements` 应常开,不要只压测时开。
-- **未读计数**:落库成功后用 Lua 同时 `INCRBY` 总未读与会话未读;上线时从 DB 重建,Redis 异常回源 DB。
+- **批量写入**:consumer 默认 **500 条一批**,配合 `rewriteBatchedStatements=true`,显著减少网络往返;`rewriteBatchedStatements` 应常开,不要只压测时开。**`pullBatchSize` 与 `consumeMessageBatchMaxSize` 必须同时设置**——只设后者会被前者(默认 32)卡住;broker 侧 `maxTransferCountOnMessageInDisk` 默认仅 8,追积压时批大小实际会掉到 8,需要一并放开。
+- **未读计数**:落库成功后按会话聚合成一次 UPSERT 写 `conversation_unread`(主键 `(receiver_id, sender_id)`,每会话一行),再同步 Redis;打开会话时把该行清零(1 个事务),而不是按 30 条一批回写消息主表。
 - **节点路由**:`im:private:user-node:{username}` 存 `nodeId`,TTL 120s,心跳续期;私聊按接收方所在节点投递到 `im:private:node:{nodeId}`,不在全节点广播。
 - **多连接投递**:同一用户允许多条私聊 WS 连接(页面 + 弹窗 / 多标签页),投递时发给该用户所有在线 session;最后一条连接关闭才摘除节点路由。
-- **撤回补偿**:撤回先按 `id + senderId` 删除;消息还在 MQ 未落库时写入 pending recall,消费者插入后立即删除并跳过投递;撤回事件的 `messageId` 必须字符串化,避免 Snowflake 在 JS 中丢精度。
+- **撤回补偿**:撤回先按 `id + senderId` 删除;消息还在 MQ 未落库时写入 pending recall,消费者插入后立即删除并跳过投递;撤回成功后对方该会话未读 `GREATEST(count-1, 0)`,并发通知刷新徽标。撤回事件的 `messageId` 必须字符串化,避免 Snowflake 在 JS 中丢精度。
 - **时间字段**:`sent_time` 以 `yyyy-MM-dd HH:mm:ss` 字符串绑定,避免 JDBC `serverTimezone=UTC` 与 JPA 读取之间的 8 小时偏移;群聊走 JPA save 无此问题。
-- **一键已读**:`POST /api/v1/private-messages/mark-all-read` 批量置为已读,并清空 Redis 总未读/会话未读缓存。
+- **清除未读**:`POST /api/v1/private-messages/mark-all-as-read?contactId=X` 清单个会话、`POST /api/v1/private-messages/mark-all-read` 清全部,两者都只写 `conversation_unread` 与删 Redis 缓存,不触碰消息主表。
+- **无已读回执**:不做"对方已读"标记(对标 QQ / 微信)。`private_messages` 不含 `is_read` 列与 `idx_receiver_read` 索引,每条消息只需维护 4 棵 B-tree。
 - **已知边界**:私聊主要瓶颈在 MySQL 批量落库 / consumer,不是 WebSocket 发送;具体容量数据见压测报告。
 
 ### 5.4 群聊消息链路(异步持久化 + 广播扩散)
@@ -366,10 +371,10 @@ sequenceDiagram
     WS->>MQ: asyncSend GROUP_CHAT:MSG<br/>(发送线程不碰 DB,立即返回,削峰解耦)
     MQ->>PC: 消费 GROUP_CHAT
     Note over PC: 幂等落库:clientId + groupId 唯一索引查重<br/>重复消费直接复用已存记录
-    PC->>PC: saveAndFlush 写入 MySQL,取自增 id
-    PC->>MQ: asyncSend GROUP_FANOUT:MSG<br/>(payload 携带落库 id + clientId)
-    MQ->>FC: 广播投递(BROADCASTING)<br/>同组所有节点实例都收到同一份
-    FC->>R: 推送给本节点该群所有在线会话
+    PC->>PC: 整批单事务批量写入 MySQL(500 条/批),取自增 id
+    PC->>MQ: asyncSend GROUP_FANOUT<br/>(32 条扩散条目合并为一条 MQ 消息)
+    MQ->>FC: 批量消费 64 条(BROADCASTING)<br/>同组所有节点实例都收到同一份
+    FC->>R: 按 group:{id} 分组后批量投递<br/>每个群的连接集合只遍历一次
     Note over R: 按 id 渲染,替换本地乐观占位(clientId 匹配)
     Note over C,R: 离线用户:消息已落库<br/>上线后经历史拉取兜底
 ```
@@ -377,11 +382,13 @@ sequenceDiagram
 链路要点:
 
 - **削峰解耦**:发送线程仅发消息到 MQ 就返回响应给客户端,不阻塞等待 DB 写入;由 `GROUP_CHAT` 消费者幂等落库,削平写入峰值。
-- **两阶段投递**:第一阶段(`GROUP_CHAT`):消息持久化到 MySQL,幂等检查(依赖前端 `clientId + groupId` 唯一键),重发/重复消费不脏写;第二阶段(`GROUP_FANOUT`):将落库完成的消息(含自增 id)广播投递,同组所有节点都收到一份,本地直接推送给在线成员。
+- **批量落库**:一次消费最多 500 条,**整批放进一个事务**提交,提交次数等于批数、与消息条数无关;幂等查重按 `clientId` 集合一次批量查询。
+- **两阶段投递**:第一阶段(`GROUP_CHAT`):消息持久化到 MySQL,幂等检查(依赖前端 `clientId + groupId` 唯一键),重发/重复消费不脏写;第二阶段(`GROUP_FANOUT`):**事务提交之后**才扩散,避免回滚了却已经把消息广播出去。同组所有节点都收到一份,本地推给在线成员。
+- **扩散消息合批**:落库后把 32 条扩散条目合并成一条 MQ 消息发送,消费端解析后按群分组批量投递。1,200 msg/s 上行时,扩散发送次数约为 38/s。
 - **幂等兜底**:重复消费由 `clientId + groupId` 唯一索引去重:已存在就复用已有记录再扩散一次,不会插入两条重复消息。
 - **乐观渲染**:前端发送成功后在对话列表乐观插入占位,服务端落地并广播后客户端按 `clientId` 匹配,替换占位为真实 id,保证一致。
 - **离线兜底**:离线用户上线后拉取历史消息(以对话最后一条 id 或时间为锚点),自动补全离线期间未读消息。
-- **频道化扇出**:`GROUP_FANOUT` 由 `GroupChatFanoutConsumer` 投递到 `WorldFanoutEngine` 的 `group:{id}` 频道,只遍历该群连接;worker 异步写 socket,慢客户端丢弃/关闭,不在 MQ 消费线程直接写 socket。
+- **频道化扇出**:`GroupChatFanoutConsumer` 投递到 `WorldFanoutEngine` 的 `group:{id}` 频道,只遍历该群连接;worker 异步写 socket,慢客户端丢弃/关闭,不在 MQ 消费线程直接写 socket。
 
 ### 5.5 多频道扇出引擎
 
@@ -390,10 +397,12 @@ sequenceDiagram
 - **频道隔离**:`world`、`group:{id}`、`live:{roomId}`、`lts:lobby`、`lts:room:{name}`;一条消息只投递给订阅该频道的连接,不会串到其他房间。
 - **每连接有界队列**:`SessionSink` 使用 `ArrayBlockingQueue`(默认 64);满时丢最旧消息,连续丢弃达到 `max-drops-before-close`(默认 500)后异步关闭慢客户端。
 - **分片 + worker**:连接按 `sessionId` 哈希分片(默认 16),每分片一个 dispatcher;固定数量虚拟线程 worker(默认 128)从 `readyQueue` 取 sink,`drainBatch(32)` 后让出,保证公平。
+- **批量投递**:`broadcastBatch(channel, payloads)` 把同一频道的一批消息作为**一个**扇出任务处理——连接集合只遍历一次、每个连接只入队一次,由 `SessionSink.offerAll` 一次写入多条。把"N 条消息 × M 个连接"的连接集合遍历次数压缩为 1 次。
+- **窗口上限**:单次批量投递最多 32 条(与队列容量 64 对齐,留一半缓冲),消费端按 32 条一个窗口切分,避免一次性灌满队列触发"丢最旧"。
 - **不阻塞上游**:MQ 消费者 / Redis 订阅线程 / WS 广播线程只做非阻塞 `offer`,真正 `sendMessage` 由 fanout worker 执行。
 - **跨节点**:世界频道走 Redis `websocket:cross-node:world_chat`;群聊走 RocketMQ `GROUP_FANOUT` BROADCASTING;直播 / 房间按节点路由。
 - **参数**:`ws.world.outbound-queue-capacity`、`ws.world.max-drops-before-close`、`ws.world.fanout-workers`、`ws.world.fanout-shards`。
-- **容量边界**:高扇出场景需要拆频道、增加 worker/分片和多节点;具体数据见压测报告。
+- **容量边界**:实测单机群聊扇出 60,000 帧/s、世界频道 80,000 帧/s,两级丢弃计数均为 0;继续提升受限于单机 CPU 与压测客户端,不是扇出引擎本身。
 
 ### 5.6 SFU 直播链路
 
@@ -523,14 +532,14 @@ sequenceDiagram
 - **先拨先占,后拨必拒**:呼叫前用一段 Lua 脚本**原子**校验并写入双方索引——只要被叫(或主叫自己)已在通话中,脚本直接返回失败,主叫收到 `user_busy`。因此"两个人同时拨打同一人"只会成一通,另一通在写状态阶段就被拦下,不存在双方同时振铃的窗口。
 - **通话状态在 Redis**(`VoiceCallRegistry`):`im:voice:call:{callId}` 存通话对象,`im:voice:user-call:{username}` 是双向索引;TTL 5 分钟、由 20 秒心跳续期,进程崩溃后靠 TTL 与"对端在线校验"自动释放,不会出现"永久忙"。拆话用 CAS,只删仍指向本次 `callId` 的索引,不会误删用户刚发起的新通话。
 - **callId 关联一次通话**:所有信令都携带 `callId`,服务端严格按它解析、查不到就丢弃(绝不回落到"发送者的当前通话",否则 B 正和 C 通话时拒接 A 的来电会误伤 C);客户端也据它丢弃上一通的迟到信令。
-- **忙线语义**:被叫正在**呼叫别人**回 `reason=calling`、正在**振铃**回 `reason=ringing`、**已接通**回 `reason=busy`,主叫端三种文案不同,不再一律显示"对方正在通话中"。
+- **忙线语义**:被叫正在**呼叫别人**回 `reason=calling`、正在**振铃**回 `reason=ringing`、**已接通**回 `reason=busy`,主叫端按三种情况展示不同文案。
 - **跨节点**:在线判断先看本节点会话,再查 `im:voice:user-node:{username}`;被叫在别的节点时经 Redis 用户级通道转发,由**持有该用户的节点投递成功后回 `call_ringing`**,主叫才能区分"对方在振铃"与"消息掉进黑洞"。
 - **媒体直连**:协商完成后双方建立 UDP 点对点媒体流(DTLS/SRTP 加密),不占用服务器带宽。
 - **兜底**:被叫离线 / 忙线 / 40 秒未接听分别返回 `user_offline` / `user_busy` / `no_response`;任一方连接断开时服务端自动向对端推送 `end_call` 并清理状态。
 
 **TRTC 形态**
 
-`im.rtc.mode = trtc` 时呼叫信令仍走原有 `/wss/voice-chat`,媒体改由 TRTC 承载:双方以主播角色进入同一个 TRTC 房间(房间标识取本次通话的 `callId`),音频经云端中转。被叫回的 `answer` 不再携带 SDP,只作为"媒体已就绪"的标记,后端据此把通话置为 `ESTABLISHED`。
+`im.rtc.mode = trtc` 时呼叫信令走 `/wss/voice-chat`,媒体由 TRTC 承载:双方以主播角色进入同一个 TRTC 房间(房间标识取本次通话的 `callId`),音频经云端中转。被叫回的 `answer` 不带 SDP,只作为"媒体已就绪"的标记,后端据此把通话置为 `ESTABLISHED`。
 
 ```mermaid
 sequenceDiagram
@@ -564,8 +573,8 @@ sequenceDiagram
 
 TRTC 形态要点:
 
-- **信令与状态机保留**:先拨先占、忙线三态、40s 未接、断线自动 `end_call` 等逻辑全部沿用,变化只在媒体面。
-- **媒体就绪的判定**:`call_response` 的 `answer` 不再承载 SDP,而是模式标记;后端仍按"`answer` 非空"把通话置为 `ESTABLISHED`,通话状态机与 Redis 结构无需调整。
+- **信令与状态机共用**:两种模式共用同一套信令与状态机——先拨先占、忙线三态、40s 未接、断线自动 `end_call`,差异只在媒体面。
+- **媒体就绪的判定**:`call_response` 的 `answer` 不承载 SDP,只作模式标记;后端仍按"`answer` 非空"把通话置为 `ESTABLISHED`,通话状态机与 Redis 结构无需调整。
 - **静音语义更彻底**:内网 P2P 是本地轨道 `enabled=false`,TRTC 形态走 `updateLocalAudio({ mute: true })`,即停止上行,对端确实收不到。
 - **电平表来源变化**:内网用 `AnalyserNode` 读取本地流,TRTC 形态改用 `AUDIO_VOLUME` 事件(150ms 一次)驱动同一组柱状图。
 - **进房失败重签重试**:进房失败会销毁实例、重新签发 `userSig` 后再试一次;进房途中被挂断会立刻退房释放,不留占位会话。
@@ -618,7 +627,7 @@ flowchart LR
 
 - **词表来源**:MySQL `sensitive_words` 表,只加载 `enabled = 1` 的词条;启动时加载并构建自动机,加载失败或库中无启用词时**沿用当前词表**(首次启动回落到内置词表),避免过滤静默失效。
 - **热生效**:管理端 `/api/pw/sensitiveWords`(分页查看 / 新增 / 启停 / 删除,需超级管理员)写库成功后,本节点立即重建并 `PUBLISH im:sensitive:word:refresh`;其它节点订阅该频道后从库重建。另有默认 5 分钟的周期对齐,兜底 Redis 丢消息、节点重启错过通知、广播失败等场景。**全程无需重启**。
-- **重建方式**:每次用**全新的 `AhoCorasickFilter` 实例**构建后原子替换引用(`build` 是增量追加,原地重建会残留已删除的词,并发匹配也可能读到构建到一半的结构);热路径只读本地内存,不查库、不查 Redis。
+- **重建方式**:每次用**全新的 `AhoCorasickFilter` 实例**构建后原子替换引用(`build` 是增量追加,原地重建会残留过期词条,并发匹配也可能读到构建到一半的结构);热路径只读本地内存,不查库、不查 Redis。
 - **工作原理**:先把全部敏感词构建成一棵 Trie(前缀树),再通过 BFS 为每个节点补上 fail 指针;匹配时单次从左到右扫描文本,当前字符匹配失败就沿 fail 链回退,无需回退已扫描的字符,即可命中全部敏感词。
 - **复杂度**:建表 O(词库总字符数);每次匹配 **O(n + m)**(n=文本长度,m=命中词总数),远优于对每个敏感词逐一子串匹配的 O(n · k)(k=词数)。词库规模越大收益越明显。
 - **中文友好**:Trie 按**字符级**匹配,天然适配中文,无需分词;`AhoCorasickFilter` 用 `HashMap` 存储子边,一个 Char 即一个节点。
@@ -653,7 +662,7 @@ sequenceDiagram
     B-->>C: 返回相对路径 / 头像文件名
 ```
 
-读链路保持兼容前端:
+读链路返回前端可直接消费的格式:
 
 ```text
 浏览器 GET /uploads/{key}
@@ -719,13 +728,37 @@ flowchart LR
 - **凭证与房间号**:`userSig` 全部由后端按 `userId` 实时签发,`secret-key` 不出服务端;业务房间号经 Redis 映射为 TRTC 数字房间号,三类场景号段独立。
 - **计费口径**:TRTC 按"用户在房间内的时长"计费,与是否开麦、是否推流无关。进房即开始计时,正常退房立即停止;异常掉线时服务端 90 秒后才清理,这段时间仍计入在房时长。
 
+### 5.11 MQ 发送反压与过载保护
+
+所有 `asyncSend` 都不直接调用 `RocketMQTemplate`,而是先过 `MqSendGate`。目的是让过载表现为**明确拒绝**,而不是**无限排队直到堆爆**。
+
+```mermaid
+flowchart LR
+    WS["WS 线程<br/>私聊 / 群聊上行"] --> G{"MqSendGate<br/>通道在途未超上限?"}
+    C["群落库消费者<br/>扇出发送"] --> G
+    G -->|是| MQ["RocketMQ<br/>asyncSend"]
+    G -->|否| R1["WS: 回 SERVER_BUSY<br/>前端标记失败并可重试"]
+    G -->|否| R2["消费: 等 500ms<br/>仍满则抛异常触发重投"]
+    MQ -->|"broker 回调"| REL["归还许可 + 记录发送时延"]
+    REL --> G
+```
+
+- **三通道独立配额**:私聊落库 10,000、群聊落库 4,000、群扇出 6,000。互不抢占,群扇出打满不会饿死私聊。
+- **快速失败**:`tryAcquire` 失败立刻抛 `MqBusyException`,不排队、不阻塞 Tomcat 工作线程;异常对象不采集堆栈(过载时每秒可能抛上万次,采栈会自己把 CPU 打满)。
+- **拒绝语义按通道区分**:WS 线程(私聊 / 群聊)直接回 `{type:error, code:SERVER_BUSY, retryAfterMs:500, clientId}`,前端标记失败气泡并支持点击重试;群扇出在消费线程,先等 500ms 吸收瞬时突发,仍满才抛异常触发 MQ 重投——该消息已落库,丢了群成员就永远收不到实时推送。
+- **许可归还**:在 broker 回调(成功 / 失败)后归还,回调自身抛异常也保证归还;`SendTicket` 用 CAS 防重复归还。
+- **lag 背压**:`MqConsumeLagMonitor` 定期采消费组 lag 并分三档——`NORMAL` 正常放行、`SOFT` 用令牌桶限制准入速率、`HARD` 全量拒收且带迟滞(回落到 SOFT 阈值以下才解除)。采集失败一律 fail-open,退化成"只有在途闸门",不会因为监控组件异常卡死写链路。
+- **重试安全**:拒绝时客户端复用原 `clientId` 重发,`(sender_id, client_id)` 唯一索引保证不会产生重复消息。
+- **可观测**:`GET /api/monitor/mq` 输出每通道许可数、在途量、成功 / 失败 / 拒绝 / 限流计数、发送时延 p50 / p95 / p99 与当前 lag 档位。
+- **降级开关**:`im.mq.backpressure.enabled=false` 一键退化为直通,指标仍照常采集。
+
 ---
 
 ## 六、数据库设计
 
 数据库为 MySQL 8.0,库名 `im`,建表脚本见 [`数据库表文件/im.sql`](数据库表文件/im.sql)。
 
-> 已下线的 EC 项目专用表(`ec_users` / `ec_update_announcements` / `post_comments` / `sq_videos` / `tz`)已从建表脚本中移除;存量库可执行 [`数据库表文件/drop_ec_tables.sql`](数据库表文件/drop_ec_tables.sql) 清理,`users` / `friend_requests` / `user_contacts` 等 EIM 仍在使用的共享表会保留。
+> 建表脚本只包含 EIM 自身的表。EC 项目专用的 `ec_users` / `ec_update_announcements` / `post_comments` / `sq_videos` / `tz` 不在其中;若存量库中保留了这些表,可执行 [`数据库表文件/drop_ec_tables.sql`](数据库表文件/drop_ec_tables.sql) 清理,`users` / `friend_requests` / `user_contacts` 等共享表会保留。
 
 > 说明:所有表统一使用 **InnoDB** 引擎与 **utf8mb4_0900_ai_ci** 字符集,**禁止任何物理外键**,核心表之间采用逻辑外键 + 应用层校验,方便 IM 高频写入场景;索引覆盖了高频查询路径的复合索引,尽量避免全表扫描
 >
@@ -747,6 +780,7 @@ erDiagram
     users ||--o{ friend_requests : "好友申请(from/to)"
     users ||--o{ private_messages : "私聊(sender_id)"
     users ||--o{ private_messages : "私聊(receiver_id)"
+    users ||--o{ conversation_unread : "会话未读(receiver_id)"
     users ||--o{ ql : "创建群(owner)"
     ql ||--o{ chatql : "群消息(group_id)"
     users ||--o{ sq : "入群申请(applicant)"
@@ -790,10 +824,14 @@ erDiagram
         bigint sender_id
         bigint receiver_id
         text content
-        tinyint is_read
         varchar tp "消息类型"
         datetime sent_time
         varchar client_id "幂等键"
+    }
+    conversation_unread {
+        bigint receiver_id PK "接收者"
+        bigint sender_id PK "发送者"
+        int unread_count "该会话未读数"
     }
     ql {
         bigint id PK
@@ -880,9 +918,12 @@ EIM即时通讯平台/
 │   ├── im-auth/                    #   令牌签发服务(:8081)
 │   ├── im-business/                #   业务核心(:8080, REST + WebSocket + SFU 信令)
 │   │   └── src/main/java/com/im/pivot/
-│   │       ├── controller/         #   REST 控制器(含 UploadsProxyController)
+│   │       ├── controller/         #   REST 控制器(含 UploadsProxyController、MonitorController)
 │   │       ├── storage/            #   ObjectStorageService / Local / S3 / Resilient
-│   │       ├── handler/            #   9 个 WebSocket 端点
+│   │       ├── handler/            #   9 个 WebSocket 端点 + MQ 消费者
+│   │       ├── mq/                 #   MqSendGate 反压闸门 / 三通道配额 / 消费 lag 背压 / 指标
+│   │       ├── fanout/             #   WorldFanoutEngine / SessionSink(分片 + 批量投递)
+│   │       ├── monitor/            #   ServerMonitor / SessionRegistry 连接统计
 │   │       ├── service/            #   业务服务(文件、消息持久化、VoiceCallRegistry 通话状态)
 │   │       └── ...
 │   └── im-gateway/                 #   网关(:8443, Spring Cloud Gateway)
@@ -902,17 +943,9 @@ EIM即时通讯平台/
 ├── sfu-server/                     #   SFU 媒体服务(:3350, Node.js + mediasoup)
 ├── 数据库表文件/
 │   ├── im.sql                      #   MySQL 建表脚本
-│   └── drop_ec_tables.sql          #   存量库清理已下线 EC 专用表
-├── 压测报告.md                      #   压测报告
+│   └── drop_ec_tables.sql          #   清理存量库中的 EC 专用表
+├── 压测报告.md                      #   压测方法与数据
 └── nacos配置.md                    #   各服务 Nacos 配置参考
-```
-
-运行时目录(不提交):
-
-```text
-im/im-business/uploads/ 或 im/uploads/   # 本地回退文件(以启动工作目录为准)
-im/los/ 或 im/im-business/los/           # 本地文件日志(开启 LOG_FILE_ENABLED 时,以启动工作目录为准)
-SeaweedFS 的 data/                        # 建议放仓库外,如 C:\Users\<user>\Documents\SeaweedFS\data
 ```
 
 ---
@@ -997,7 +1030,7 @@ docker compose logs -f
 | `S3_BUCKET` | 对象存储桶名,默认 `eim-uploads`;SeaweedFS 启动时自动创建 |
 | `S3_ADMIN_PASSWORD` | SeaweedFS Admin UI 密码(用户名 `admin`);生产必须替换 |
 | `STORAGE_TYPE` | `s3`(默认,使用 SeaweedFS)或 `local`(回退本地 `uploads/`) |
-| `S3_REGION` | AWS SDK region,默认 `us-east-1`,自建 S3 兼容存储可不改 |
+| `S3_REGION` | AWS SDK region,默认 `us-east-1`,自建 S3 协议存储可不改 |
 
 可选:`MAIL_USERNAME` / `MAIL_PASSWORD`(163 SMTP)、`AI_API_KEY`(AI 对话)、`BAIDU_AK`(位置共享)、`SFU_ANNOUNCED_IP`(局域网演示填宿主机 IP,见下)。
 
@@ -1035,7 +1068,7 @@ docker compose logs -f
 | Redis | 5.X |
 | RocketMQ | 4.x / 5.x(默认 127.0.0.1:9876) |
 | Nacos | 2.x / 3.x(注册 + 配置中心) |
-| SeaweedFS | 4.51(S3 兼容;可用官方二进制或 Docker;也可用 `STORAGE_TYPE=local` 跳过) |
+| SeaweedFS | 4.51(S3 协议;可用官方二进制或 Docker;也可用 `STORAGE_TYPE=local` 跳过) |
 
 ### 9.2 初始化基础设施
 
@@ -1184,22 +1217,24 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 | `rocketmq.name-server` | RocketMQ 地址,默认 `127.0.0.1:9876`;私聊使用 `PRIVATE_CHAT_PERSIST`,群聊使用 `GROUP_CHAT` / `GROUP_FANOUT` |
 | `spring.data.redis.*` | Redis 地址与连接池;未读计数、`user → node` 路由、节点频道、IP 黑名单共用 |
 | `spring.datasource.*` | MySQL 连接(HikariCP 连接池);URL 建议常开 `rewriteBatchedStatements=true` |
-| `storage.type` | `local`(默认,写本地 `uploads/`)或 `s3`(写 SeaweedFS 等 S3 兼容存储);Docker 模板默认 `s3` |
+| `storage.type` | `local`(默认,写本地 `uploads/`)或 `s3`(写 SeaweedFS 等 S3 协议存储);Docker 模板默认 `s3` |
 | `storage.s3.endpoint` | S3 端点,容器内 `http://seaweedfs:8333`,本机 `http://127.0.0.1:8333` |
 | `storage.s3.access-key` / `secret-key` | S3 凭据,必须与 SeaweedFS 启动时的 `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` 一致 |
 | `storage.s3.bucket` | 桶名,默认 `eim-uploads`;`auto-create-bucket=true` 时不存在会自动创建 |
-| `storage.s3.region` / `path-style` | 自建 S3 兼容存储使用 `us-east-1` + `path-style: true` |
+| `storage.s3.region` / `path-style` | 自建 S3 协议存储使用 `us-east-1` + `path-style: true` |
 | `file.upload-dir` | 本地存储/回退目录,默认 `uploads/` |
 | `spring.servlet.multipart.max-file-size` | 单文件上限,默认 `500MB`;ZIP 上传与聊天图片分别还有更小的业务限制 |
 | `logging` / `logback-spring.xml` / `LogConfig.LOG_FILE_ENABLED` | 日志级别与 8 小时窗口滚动;文件日志默认关闭,开启后只写本地 `los/`,与 `storage` 配置无关 |
 | `ws.world.*` | 扇出参数:`outbound-queue-capacity=64`、`max-drops-before-close=500`、`fanout-workers=128`、`fanout-shards=16` |
+| `im.mq.backpressure.*` | MQ 反压总开关与三通道配额(`private-persist` / `group-persist` / `group-fanout`);`enabled=false` 一键降级为直通,指标仍照常采集 |
+| `im.mq.backpressure.lag.*` | 消费 lag 背压:采样间隔、SOFT / HARD 档阈值、SOFT 档限速(每秒放行数) |
 | `contact.cache.*` | 私聊好友关系 Caffeine 缓存:`max-size=200000`、`ttl-seconds=60` |
 | `im.rtc.mode` | 媒体面模式:`native`(自建 WebRTC)或 `trtc`(腾讯云 TRTC);服务启动时读取,运行期不切换 |
 | `im.rtc.sdk-app-id` / `secret-key` | TRTC 应用凭证,仅服务端使用;`secret-key` 不下发前端,前端只拿按 `userId` 签发的 `userSig` |
 | `im.rtc.sig-expire-seconds` | `userSig` 有效期,默认 7200s;每次进房均按需重新签发 |
 | `im.rtc.room-id-base.*` | 各场景数字房间号基址(`live` / `call` / `voiceroom`),三者必须互不重叠 |
 | `im.sfu.url` / `im.sfu.token` | 自建 SFU 内部通道地址与共享密钥;`mode=trtc` 时不建立该连接 |
-| `ws.max-text-buffer-size` / `ws.max-binary-buffer-size` | WS session buffer,默认 1MB;高连接场景建议 64KB / 128KB |
+| `ws.max-text-buffer-size` / `ws.max-binary-buffer-size` | WS 单连接缓冲区,同时也是**单条消息上限**。**必填,代码不提供默认值**,缺失直接启动失败;模板 8192 / 8192(每连接约 119KB)。超限消息会被拒绝并以关闭码 1009 断开 |
 | `auth.service.url` | `im-auth` 地址,默认 `http://localhost:8081`;仅登录 / 刷新令牌时调用 |
 | `im.sfu.url` | `sfu-server` 内部 WebSocket 地址,默认 `ws://127.0.0.1:3350` |
 
@@ -1227,7 +1262,9 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 | WebSocket 连不上 | 确认 `im-business` 已启动、网关 `wss` 路由与 `vite.config.js` 中 `VITE_WSS_TARGET` 一致 |
 | 消息无法跨端送达 | 确认 RocketMQ NameServer 可达,且 `PRIVATE_CHAT_PERSIST` / `GROUP_CHAT` / `GROUP_FANOUT` 的消费者组正常 |
 | 上传文件失败 | 先看控制台 `[存储] 当前存储类型`;S3 模式检查 endpoint / S3 凭据 / 桶,local 模式检查 `file.upload-dir` 权限与 `spring.servlet.multipart.max-file-size` |
-| 头像/图片上传报 `Content input stream does not support mark/reset` | 旧实现使用了 `RequestBody.fromInputStream`;当前已改为 `fromContentProvider`,请重新编译并**重启** im-business |
-| 私聊时间整体偏移 8 小时 | 检查 JDBC URL 的 `serverTimezone`;`sent_time` 已按字符串绑定,若仍偏移,确认是否走了旧的 `Timestamp` 写入路径 |
-| 高连接数下 OOM | 把 `ws.max-text-buffer-size` / `ws.max-binary-buffer-size` 从 1MB 降到 64KB / 128KB,并确认堆大小 |
+| 私聊时间整体偏移 8 小时 | 检查 JDBC URL 的 `serverTimezone`;`sent_time` 已按字符串绑定,若仍偏移,确认写入使用的是字符串绑定而非 `Timestamp` |
+| 高连接数下 OOM | WS 缓冲区是**按连接预分配**的(与是否收发消息无关):512KB / 1MB 时每连接约占 2.37MB,2,000 连接就是 4.7GB。把 `ws.max-text-buffer-size` / `ws.max-binary-buffer-size` 设为 `8192` / `8192`,每连接约 119KB |
+| 启动报缺少 `ws.max-text-buffer-size` | 该配置项必须在 Nacos 的 `im` 配置里显式填写;`Docker/deploy/nacos-config/im.yml` 与 `nacos配置.md` 提供了模板 |
+| 建连风暴后服务假死(HTTP 也超时) | `java -jar` 启动时,Spring Boot 嵌套 JAR 的类加载锁会与虚拟线程下的类加载交叉死锁,触发点是 JWT 的 `ServiceLoader` 查找。改用解压目录 `-cp "BOOT-INF/classes;BOOT-INF/lib/*"` 启动,或启动后先手动连一条 WS 预热 |
+| 客户端挂机一段时间被断开 | 容器 `maxSessionIdleTimeout` 为 10 分钟;前端每 8 分钟发一次 `__ping__`,服务端回 `{"type":"pong"}`。自研客户端需实现同样的心跳 |
 ---
