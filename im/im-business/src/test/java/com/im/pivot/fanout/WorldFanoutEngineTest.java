@@ -2,9 +2,12 @@ package com.im.pivot.fanout;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -188,5 +191,66 @@ class WorldFanoutEngineTest {
 
         assertEquals(0, engine.channelSize("lts:room:r1"));
         assertEquals(1, engine.channelSize("lts:lobby"));
+    }
+
+    @Test
+    void broadcastBatchDeliversAllMessagesInOrder() throws Exception {
+        WorldFanoutEngine engine = engine();
+        WebSocketSession s1 = session("s1");
+        engine.register(s1, "group:7");
+
+        engine.broadcastBatch("group:7", List.of("m1", "m2", "m3"));
+
+        ArgumentCaptor<TextMessage> captor = ArgumentCaptor.forClass(TextMessage.class);
+        verify(s1, timeout(2000).times(3)).sendMessage(captor.capture());
+        assertEquals(List.of("m1", "m2", "m3"),
+                captor.getAllValues().stream().map(TextMessage::getPayload).toList());
+    }
+
+    @Test
+    void broadcastBatchKeepsChannelsIsolated() throws Exception {
+        WorldFanoutEngine engine = engine();
+        WebSocketSession s1 = session("s1");
+        WebSocketSession s2 = session("s2");
+        engine.register(s1, "group:7");
+        engine.register(s2, "group:9");
+
+        engine.broadcastBatch("group:7", List.of("a", "b"));
+        engine.broadcastBatch("group:9", List.of("c"));
+
+        ArgumentCaptor<TextMessage> s1Captor = ArgumentCaptor.forClass(TextMessage.class);
+        verify(s1, timeout(2000).times(2)).sendMessage(s1Captor.capture());
+        assertEquals(List.of("a", "b"), s1Captor.getAllValues().stream().map(TextMessage::getPayload).toList());
+        verify(s2, timeout(2000).times(1)).sendMessage(any(TextMessage.class));
+    }
+
+    @Test
+    void broadcastBatchToUnknownChannelIsNoop() throws Exception {
+        WorldFanoutEngine engine = engine();
+        WebSocketSession s1 = session("s1");
+        engine.register(s1, "group:7");
+
+        engine.broadcastBatch("group:404", List.of("x"));
+
+        verify(s1, after(300).times(0)).sendMessage(any(TextMessage.class));
+    }
+
+    @Test
+    void statsExposeChannelsAndDeliveredFrames() throws Exception {
+        WorldFanoutEngine engine = engine();
+        WebSocketSession s1 = session("s1");
+        engine.register(s1, "group:7");
+        engine.register(s1, "world");
+
+        engine.broadcastBatch("group:7", List.of("a", "b"));
+
+        verify(s1, timeout(2000).times(2)).sendMessage(any(TextMessage.class));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Integer> channels = (Map<String, Integer>) engine.stats().get("channels");
+        assertEquals(1, channels.get("group:7"));
+        assertEquals(1, channels.get("world"));
+        assertEquals(1, engine.stats().get("sinks"));
+        assertTrue((Long) engine.stats().get("deliveredFrames") >= 2);
     }
 }

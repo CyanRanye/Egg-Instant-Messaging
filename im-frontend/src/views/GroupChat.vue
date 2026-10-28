@@ -178,6 +178,7 @@
           <div class="gc-input-row">
             <textarea
               v-model="messageText"
+              maxlength="2000"
               class="gc-input-field"
               placeholder="输入消息..."
               rows="1"
@@ -251,6 +252,7 @@ import { ref, computed, onMounted, onUnmounted, nextTick, reactive, inject, watc
 import { api } from '@/js/common/api-client.js'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
+import { attachHeartbeat } from '../utils/wsHeartbeat'
 
 const API_BASE_URL = window.location.origin.replace(/^http:/, 'https:')
 
@@ -660,6 +662,7 @@ function initWebSocket() {
   const publicIp = getCachedPublicIp()
   const wsUrl = `wss://${window.location.hostname}:8443/wss/group-chat?token=${token}${publicIp ? '&cip=' + publicIp : ''}`
   socket = new WebSocket(wsUrl)
+  attachHeartbeat(socket)
 
   socket.onopen = () => {
     reconnectAttempts = 0

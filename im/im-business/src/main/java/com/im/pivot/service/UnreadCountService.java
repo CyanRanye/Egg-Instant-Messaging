@@ -1,6 +1,5 @@
 package com.im.pivot.service;
 
-import com.im.pivot.repository.PrivateMessageRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.Cursor;
@@ -17,13 +16,17 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 私聊未读数 Redis 计数器。
+ * 私聊未读数的读缓存 + 写入口。
  *
- * 原实现每条私聊消息都执行一次 COUNT(*)；这里改成：
- * - 新消息：一次 Lua 同时 INCR 总未读 + 会话未读，并刷新 TTL；
- * - 已读：一次 Lua 同时 DECRBY 总未读 + 会话未读；
- * - 读取：优先 Redis，miss 时回源 DB 并回填；
- * - Redis 异常时回源 DB，不影响消息主流程。
+ * <p>分层：</p>
+ * <ul>
+ *   <li><b>事实源</b>：`conversation_unread` 小表（见 {@link ConversationUnreadService}），
+ *       每会话一行，行数随会话数增长而不是消息数；</li>
+ *   <li><b>读缓存</b>：Redis 的 total / conv 两个计数器，miss 时回源小表并回填；</li>
+ *   <li>Redis 异常时直接回源小表，不影响消息主流程。</li>
+ * </ul>
+ *
+ * <p>与旧实现的区别：不再扫 `private_messages`，主表的 is_read 列与索引已删除。</p>
  */
 @Slf4j
 @Service
@@ -42,30 +45,52 @@ public class UnreadCountService {
             return total
             """, Long.class);
 
-    private static final DefaultRedisScript<Long> DECREMENT_SCRIPT = new DefaultRedisScript<>("""
-            if redis.call('EXISTS', KEYS[1]) == 1 then
-                local total = redis.call('DECRBY', KEYS[1], ARGV[1])
-                if total < 0 then redis.call('SET', KEYS[1], 0) end
-                redis.call('EXPIRE', KEYS[1], ARGV[2])
-            end
-            if redis.call('EXISTS', KEYS[2]) == 1 then
-                local conv = redis.call('DECRBY', KEYS[2], ARGV[1])
-                if conv < 0 then redis.call('SET', KEYS[2], 0) end
-                redis.call('EXPIRE', KEYS[2], ARGV[2])
-            end
-            return 1
-            """, Long.class);
-
     private final StringRedisTemplate redisTemplate;
-    private final PrivateMessageRepository messageRepository;
+    private final ConversationUnreadService conversationUnreadService;
 
-    /** 新消息落库后调用：总未读 +1、会话未读 +1，返回新的总未读数；Redis 异常返回 -1 */
+    // ==================== 写 ====================
+
+    /** 单会话未读 +count，返回该接收者的新总未读；Redis 异常返回 -1 */
     public long increment(Long receiverId, Long senderId) {
-        return increment(receiverId, senderId, 1);
+        if (receiverId == null || senderId == null) {
+            return -1;
+        }
+        Map<Long, Long> totals = incrementBatch(
+                List.of(new ConversationUnreadService.Delta(receiverId, senderId, 1)));
+        Long total = totals.get(receiverId);
+        return total == null ? -1 : total;
     }
 
-    /** 批量落库后按会话聚合，一次 INCRBY 累加多条消息 */
-    public long increment(Long receiverId, Long senderId, long count) {
+    /**
+     * 批量累加未读：先把增量写进小表（事实源），再更新 Redis 缓存。
+     *
+     * <p>DB 写失败直接抛出，交给消费端触发 MQ 重试；重投时主表 INSERT IGNORE 返回 0 行，
+     * 调用方不会再生成增量，所以不会重复计数。</p>
+     *
+     * @return 每个接收者的最新总未读（取整批中最后一次 Redis 返回值）；Redis 异常时该接收者无 key
+     */
+    public Map<Long, Long> incrementBatch(List<ConversationUnreadService.Delta> deltas) {
+        Map<Long, Long> totals = new HashMap<>();
+        if (deltas == null || deltas.isEmpty()) {
+            return totals;
+        }
+
+        try {
+            conversationUnreadService.incrementBatch(deltas);
+        } catch (Exception e) {
+            throw new IllegalStateException("未读计数落库失败, size=" + deltas.size(), e);
+        }
+
+        for (ConversationUnreadService.Delta delta : deltas) {
+            long total = incrementRedis(delta.receiverId(), delta.senderId(), delta.count());
+            if (total >= 0) {
+                totals.put(delta.receiverId(), total);
+            }
+        }
+        return totals;
+    }
+
+    private long incrementRedis(Long receiverId, Long senderId, long count) {
         if (receiverId == null || senderId == null || count <= 0) {
             return -1;
         }
@@ -76,37 +101,54 @@ public class UnreadCountService {
                     List.of(totalKey, convKey), String.valueOf(count), String.valueOf(TTL_SECONDS));
             return total == null ? -1 : Math.max(0, total);
         } catch (Exception e) {
-            log.warn("未读数自增失败，回退 DB: receiver={}, sender={}, count={}, error={}",
+            log.warn("未读数自增失败，回源小表: receiver={}, sender={}, count={}, error={}",
                     receiverId, senderId, count, e.getMessage());
             safeDelete(totalKey, convKey);
             return -1;
         }
     }
 
-    /** 批量已读后调用：按实际更新条数减少总未读和会话未读 */
-    public void decrement(Long receiverId, Long senderId, long count) {
-        if (receiverId == null || senderId == null || count <= 0) {
+    /** 清单个会话：小表改一行 + 清掉 Redis 缓存，下次读取自动回源 */
+    public void clearConversation(Long receiverId, Long senderId) {
+        if (receiverId == null || senderId == null) {
             return;
         }
-        String totalKey = totalKey(receiverId);
-        String convKey = convKey(receiverId, senderId);
         try {
-            redisTemplate.execute(DECREMENT_SCRIPT,
-                    List.of(totalKey, convKey), String.valueOf(count), String.valueOf(TTL_SECONDS));
+            conversationUnreadService.clearConversation(receiverId, senderId);
         } catch (Exception e) {
-            log.warn("未读数扣减失败，回退 DB: receiver={}, sender={}, count={}, error={}",
-                    receiverId, senderId, count, e.getMessage());
-            safeDelete(totalKey, convKey);
+            log.warn("清除会话未读失败: receiver={}, sender={}, error={}", receiverId, senderId, e.getMessage());
         }
+        safeDelete(convKey(receiverId, senderId), totalKey(receiverId));
     }
 
     /**
-     * 一键已读：删除总未读和该用户所有会话未读缓存。
-     * DB 侧已全量标记已读，后续读取回源即可得到 0。
+     * 消息撤回后调用：接收方该会话未读 -1（最低 0），并清掉缓存让下次读取回源小表。
+     *
+     * <p>撤回只发生在发送后的短时间内，接收方多数还没打开会话；若已打开过，
+     * 计数本就是 0，GREATEST 会保持在 0。</p>
      */
+    public void decrementByRecall(Long receiverId, Long senderId) {
+        if (receiverId == null || senderId == null) {
+            return;
+        }
+        try {
+            conversationUnreadService.decrementConversation(receiverId, senderId);
+        } catch (Exception e) {
+            log.warn("撤回扣减未读失败: receiver={}, sender={}, error={}",
+                    receiverId, senderId, e.getMessage());
+        }
+        safeDelete(convKey(receiverId, senderId), totalKey(receiverId));
+    }
+
+    /** 一键已读：小表按接收者批量清零 + 清空该用户的 Redis 缓存 */
     public void clearAll(Long receiverId) {
         if (receiverId == null) {
             return;
+        }
+        try {
+            conversationUnreadService.clearAll(receiverId);
+        } catch (Exception e) {
+            log.warn("清空未读失败: receiver={}, error={}", receiverId, e.getMessage());
         }
         safeDelete(totalKey(receiverId));
         try (Cursor<String> cursor = redisTemplate.scan(ScanOptions.scanOptions()
@@ -119,9 +161,11 @@ public class UnreadCountService {
                 redisTemplate.delete(keys);
             }
         } catch (Exception e) {
-            log.warn("清空未读缓存失败，回退 DB: receiver={}, error={}", receiverId, e.getMessage());
+            log.warn("清空未读缓存失败: receiver={}, error={}", receiverId, e.getMessage());
         }
     }
+
+    // ==================== 读 ====================
 
     public long getTotal(Long receiverId) {
         if (receiverId == null) {
@@ -134,19 +178,19 @@ public class UnreadCountService {
                 return parse(value);
             }
         } catch (Exception e) {
-            log.warn("读取总未读数失败，回退 DB: receiver={}, error={}", receiverId, e.getMessage());
+            log.warn("读取总未读数失败，回源小表: receiver={}, error={}", receiverId, e.getMessage());
         }
-        long count = messageRepository.countByReceiverIdAndIsReadFalse(receiverId);
+        long count = conversationUnreadService.totalOf(receiverId);
         safeSet(key, count);
         return count;
     }
 
-    /** 用户上线时强制从 DB 重建总未读，修复异步落库崩溃窗口造成的计数偏差 */
+    /** 用户上线时强制从小表重建总未读，修复异步落库崩溃窗口造成的计数偏差 */
     public long rebuildTotal(Long receiverId) {
         if (receiverId == null) {
             return 0;
         }
-        long count = messageRepository.countByReceiverIdAndIsReadFalse(receiverId);
+        long count = conversationUnreadService.totalOf(receiverId);
         safeSet(totalKey(receiverId), count);
         return count;
     }
@@ -162,17 +206,15 @@ public class UnreadCountService {
                 return parse(value);
             }
         } catch (Exception e) {
-            log.warn("读取会话未读数失败，回退 DB: receiver={}, sender={}, error={}",
+            log.warn("读取会话未读数失败，回源小表: receiver={}, sender={}, error={}",
                     receiverId, senderId, e.getMessage());
         }
-        long count = messageRepository.countByReceiverIdAndSenderIdAndIsReadFalse(receiverId, senderId);
+        long count = conversationUnreadService.countOf(receiverId, senderId);
         safeSet(key, count);
         return count;
     }
 
-    /**
-     * 批量读取多个会话的未读数：一次 multiGet，miss 的会话再回源 DB 批量统计。
-     */
+    /** 批量读取多个会话的未读数：一次 multiGet，miss 的会话再回源小表批量查 */
     public Map<Long, Long> getConversations(Long receiverId, Collection<Long> senderIds) {
         Map<Long, Long> result = new HashMap<>();
         if (receiverId == null || senderIds == null || senderIds.isEmpty()) {
@@ -184,7 +226,7 @@ public class UnreadCountService {
         try {
             values = redisTemplate.opsForValue().multiGet(keys);
         } catch (Exception e) {
-            log.warn("批量读取会话未读数失败，回退 DB: receiver={}, error={}", receiverId, e.getMessage());
+            log.warn("批量读取会话未读数失败，回源小表: receiver={}, error={}", receiverId, e.getMessage());
             values = null;
         }
 
@@ -201,17 +243,16 @@ public class UnreadCountService {
             return result;
         }
 
-        Map<Long, Long> dbCounts = new HashMap<>();
-        for (Object[] row : messageRepository.countUnreadBySenderIds(receiverId, miss)) {
-            dbCounts.put((Long) row[0], ((Number) row[1]).longValue());
-        }
+        Map<Long, Long> fromDb = conversationUnreadService.countsOf(receiverId, miss);
         for (Long senderId : miss) {
-            long count = dbCounts.getOrDefault(senderId, 0L);
+            long count = fromDb.getOrDefault(senderId, 0L);
             result.put(senderId, count);
             safeSet(convKey(receiverId, senderId), count);
         }
         return result;
     }
+
+    // ==================== 工具 ====================
 
     private void safeSet(String key, long count) {
         try {
@@ -225,7 +266,7 @@ public class UnreadCountService {
         try {
             redisTemplate.delete(List.of(keys));
         } catch (Exception ignored) {
-            // Redis 不可用时无需继续处理，后续读取会自动回源 DB
+            // Redis 不可用时无需继续处理，后续读取会自动回源小表
         }
     }
 

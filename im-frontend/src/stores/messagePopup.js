@@ -4,6 +4,7 @@ import { api } from '@/js/common/api-client.js'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken, ensureAccessToken } from '@/js/common/token-manager.js'
 import { wsBaseUrl, avatarUrl as buildAvatarUrl } from '@/js/common/asset-url.js'
+import { attachHeartbeat } from '../utils/wsHeartbeat'
 
 export const useMessagePopupStore = defineStore('messagePopup', () => {
   const popupData = reactive({
@@ -271,6 +272,7 @@ export const useMessagePopupStore = defineStore('messagePopup', () => {
     const publicIp = getCachedPublicIp()
     const wsUrl = `${wsBaseUrl()}/wss/private-chat?token=${token}${publicIp ? '&cip=' + publicIp : ''}`
     const ws = new WebSocket(wsUrl)
+    attachHeartbeat(ws)
     popupWs = ws
 
     ws.onmessage = async (event) => {

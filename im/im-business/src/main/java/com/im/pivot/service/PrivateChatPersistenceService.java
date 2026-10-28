@@ -27,8 +27,8 @@ public class PrivateChatPersistenceService {
 
     private static final String INSERT_IGNORE_SQL = """
             INSERT IGNORE INTO private_messages
-                (id, sender_id, receiver_id, content, sent_time, is_read, tp, client_id)
-            VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+                (id, sender_id, receiver_id, content, sent_time, tp, client_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """;
 
     private final JdbcTemplate jdbcTemplate;

@@ -18,7 +18,6 @@ import java.time.LocalDateTime;
         indexes = {
         @Index(name = "idx_sender_receiver_id", columnList = "sender_id,receiver_id"),
         @Index(name = "idx_receiver_sender_id", columnList = "receiver_id,sender_id"),
-        @Index(name = "idx_receiver_id_read", columnList = "receiver_id,is_read"),
         @Index(name = "idx_private_msg_sent_time", columnList = "sent_time")
 })
 public class PrivateMessage {
@@ -43,9 +42,6 @@ public class PrivateMessage {
     @Column(name = "sent_time", nullable = false)
     private LocalDateTime sentTime = LocalDateTime.now();
 
-    @Column(name = "is_read", nullable = false)
-    private boolean isRead = false;
-
     /** 客户端消息ID，用于幂等去重 */
     @Column(name = "client_id", length = 64)
     private String clientId;
@@ -63,7 +59,6 @@ public class PrivateMessage {
                 ", content='" + (content != null ? "[text]" : "null") + '\'' +
                 ", tp='" + (tp != null ? "[file-path]" : "null") + '\'' +
                 ", sentTime=" + sentTime +
-                ", isRead=" + isRead +
                 '}';
     }
 

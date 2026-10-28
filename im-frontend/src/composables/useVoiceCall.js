@@ -20,6 +20,7 @@ import { api } from '@/js/common/api-client.js'
 import { getAccessToken, getValidAccessToken } from '@/js/common/token-manager.js'
 import { RtcMode, RtcScene } from '@/rtc/contract.js'
 import { loadRtcConfig } from '@/rtc/config.js'
+import { attachHeartbeat } from '../utils/wsHeartbeat'
 
 const WS_HOST_PORT = ':8443'
 const WS_PATH = '/wss/voice-chat'
@@ -286,6 +287,7 @@ async function openSocket() {
   let ws
   try {
     ws = new WebSocket(url)
+    attachHeartbeat(ws)
   } catch (error) {
     console.error('[voice] 创建连接失败', error)
     scheduleReconnect(epoch)

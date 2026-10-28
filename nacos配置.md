@@ -364,6 +364,9 @@ im:
         soft-admit-per-second: 3500
 # WebSocket 扇出参数(世界频道/群聊/直播/临时聊天室共用)
 ws:
+  # 单条消息上限 + 每连接预分配的缓冲区大小(字节)。
+  max-text-buffer-size: 8192
+  max-binary-buffer-size: 8192
   world:
     # 每个连接的有界发送队列容量,满了丢最旧消息
     outbound-queue-capacity: 64

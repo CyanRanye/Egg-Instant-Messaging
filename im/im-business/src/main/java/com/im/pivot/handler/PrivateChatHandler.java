@@ -132,10 +132,13 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
      * 让会话列表摘要、未读数和会话缓存在上线后立即被填充。
      */
     private void pushOfflineMessages(WebSocketSession session, Long receiverId) throws IOException {
-        // 最多补发 200 条，剩余由客户端走历史接口拉取，避免一次加载全部未读
-        List<PrivateMessage> unread = messageRepository
-                .findTop200ByReceiverIdAndIsReadFalseOrderBySentTimeAsc(receiverId);
+        // 已读状态不再落主表，上线补发改为"最近 200 条"（QQ/微信的重连行为）：
+        // 只为把会话摘要、未读数和会话缓存填出来，客户端按 id 去重，不会重复上屏。
+        // 取最新 200 条后反转成时间升序推送。
+        List<PrivateMessage> unread = new ArrayList<>(messageRepository
+                .findTop200ByReceiverIdOrderBySentTimeDesc(receiverId));
         if (unread.isEmpty()) return;
+        Collections.reverse(unread);
 
         // 批量解析用户 id -> username
         Set<Long> userIds = new HashSet<>();
@@ -160,7 +163,6 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
             msg.put("content", m.getContent());
             msg.put("tp", m.getTp() != null ? m.getTp() : "");
             msg.put("time", m.getSentTime().toString());
-            msg.put("isRead", m.isRead());
             msg.put("ipRegion", regionCache.computeIfAbsent(m.getSenderId(),
                     id -> ipRegionService.getByUsername(usernameCache.get(id))));
             session.sendMessage(new TextMessage(objectMapper.writeValueAsString(msg)));
@@ -182,8 +184,6 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
         try {
             if ("message".equals(payload.get("type"))) {
                 handleMessage(session, sender, payload);
-            } else if ("read_receipt".equals(payload.get("type"))) {
-                handleReadReceipt(session, payload);
             } else if ("typing".equals(payload.get("type"))) {
                 handleTyping(sender, payload);
             } else if ("recall".equals(payload.get("type"))) {
@@ -359,6 +359,12 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
                 log.warn("撤回使用了客户端临时ID，消息可能尚未收到ACK: messageId={}, sender={}",
                         messageId, sender);
             }
+        } else {
+            // 消息行已被删除，接收方该会话的未读计数要同步 -1，
+            // 否则撤回后对方徽标会一直挂着那个"1"
+            Long finalSenderId = senderId;
+            userRepository.findByUsername(receiver).ifPresent(user ->
+                    unreadCountService.decrementByRecall(user.getId(), finalSenderId));
         }
 
         Map<String, Object> recallMessage = new HashMap<>();
@@ -375,39 +381,6 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
             log.warn("撤回通知投递失败: receiver={}, messageId={}, error={}",
                     receiver, messageId, e.getMessage());
         }
-    }
-
-    private void handleReadReceipt(WebSocketSession session, Map<String, Object> payload) {
-        Object messageIdObj = payload.get("messageId");
-        if (messageIdObj == null) return;
-
-        Long messageId;
-        if (messageIdObj instanceof Integer) messageId = ((Integer) messageIdObj).longValue();
-        else if (messageIdObj instanceof Long) messageId = (Long) messageIdObj;
-        else if (messageIdObj instanceof String) {
-            try { messageId = Long.parseLong((String) messageIdObj); } catch (NumberFormatException e) { return; }
-        } else return;
-
-        Long receiverId = (Long) session.getAttributes().get("userId");
-        if (receiverId == null) return;
-
-        Long senderId = toLong(payload.get("senderId"));
-        if (senderId != null) {
-            // 客户端带了 senderId：单条 UPDATE，不再先查后改
-            int updated = messageRepository.markAsReadByIdAndReceiver(messageId, receiverId);
-            if (updated > 0) {
-                unreadCountService.decrement(receiverId, senderId, updated);
-            }
-            return;
-        }
-
-        // 兼容未带 senderId 的旧客户端：查一次消息拿到发送者，再更新
-        messageRepository.findById(messageId).ifPresent(msg -> {
-            if (!receiverId.equals(msg.getReceiverId()) || msg.isRead()) return;
-            msg.setRead(true);
-            messageRepository.save(msg);
-            unreadCountService.decrement(receiverId, msg.getSenderId(), 1);
-        });
     }
 
     private void handleTyping(String sender, Map<String, Object> payload) throws IOException {

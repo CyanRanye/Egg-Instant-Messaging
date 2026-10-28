@@ -166,7 +166,8 @@ public class PrivateMessageController {
         return R.ok(counts);
     }
 
-    // 标记与某个联系人的所有消息为已读（分批处理，每批30条）
+    // 标记与某个联系人的会话未读清零：小表改一行 + 清 Redis 缓存，
+    // 不再按 30 条一批回写主表（原来 1 万条未读要 300+ 个事务）
     @PostMapping("/mark-all-as-read")
     @EncryptedApi
     public R<?> markAllAsRead(
@@ -176,39 +177,23 @@ public class PrivateMessageController {
         Long userId = getUserId(username);
         if (userId == null) return R.badRequest("用户不存在");
 
-        int batchSize = 30;
-        int totalUpdated = 0;
+        long cleared = unreadCountService.getConversation(userId, contactId);
+        unreadCountService.clearConversation(userId, contactId);
 
-        while (true) {
-            Pageable pageable = PageRequest.of(0, batchSize);
-            Page<Long> idPage = messageRepository.findUnreadMessageIdsByPage(
-                    userId, contactId, pageable);
-
-            List<Long> ids = idPage.getContent();
-            if (ids.isEmpty()) break;
-
-            totalUpdated += messageRepository.markAsReadByIds(ids);
-            if (ids.size() < batchSize) break;
-        }
-
-        // 同步 Redis 未读计数；若 key 不存在会自动跳过，后续读取回源 DB
-        unreadCountService.decrement(userId, contactId, totalUpdated);
-
-        return R.ok(Map.of("updated", totalUpdated));
+        return R.ok(Map.of("updated", cleared));
     }
 
-    // 一键已读：当前用户所有会话的未读消息
+    // 一键已读：当前用户所有会话的未读清零（小表按接收者批量置 0 + 清缓存）
     @PostMapping("/mark-all-read")
     @EncryptedApi
     public R<?> markAllRead(@RequestHeader("X-Username") String username) {
         Long userId = getUserId(username);
         if (userId == null) return R.badRequest("用户不存在");
 
-        int updated = messageRepository.markAllAsReadByReceiverId(userId);
-        // 清空 Redis 未读缓存，下次读取直接回源 DB（此时已全部为已读）
+        long cleared = unreadCountService.getTotal(userId);
         unreadCountService.clearAll(userId);
 
-        return R.ok(Map.of("updated", updated));
+        return R.ok(Map.of("updated", cleared));
     }
 
     // ---- 辅助方法 ----
@@ -239,7 +224,8 @@ public class PrivateMessageController {
         map.put("content", msg.getContent());
         map.put("tp", msg.getTp() != null ? msg.getTp() : "");
         map.put("sentTime", msg.getSentTime());
-        map.put("isRead", msg.isRead());
+        // 已读回执已下线（对标 QQ/微信：只展示"已送达"，不展示"对方已读"）。
+        // is_read 列保留，仅用于接收方未读数的 DB 兜底，不再对外暴露。
         // 历史消息显示发送者当前 IP 属地（登录时记录在 Redis，无需改库）
         map.put("ipRegion", ipRegionService.getByUsername(usernameCache.get(msg.getSenderId())));
         return map;

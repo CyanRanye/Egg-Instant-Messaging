@@ -106,6 +106,7 @@
       <div class="ai-chat-input-container">
         <textarea
           v-model="userInput"
+          maxlength="2000"
           class="ai-chat-input"
           placeholder="输入您的问题..."
           rows="1"

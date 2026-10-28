@@ -69,61 +69,8 @@ public interface PrivateMessageRepository extends JpaRepository<PrivateMessage, 
             @Param("user1") Long user1,
             @Param("user2") Long user2);
 
-    @Query("SELECT m FROM PrivateMessage m WHERE m.receiverId = :receiverId AND m.isRead = false")
-    List<PrivateMessage> findByReceiverIdAndIsReadFalse(
-            @Param("receiverId") Long receiverId);
-
-    long countByReceiverIdAndIsReadFalse(
-            @Param("receiverId") Long receiverId);
-
-    // 一次性统计接收者到多个发送者的未读数，替代逐个联系人 COUNT（避免 N+1）
-    @Query("SELECT m.senderId, COUNT(m) FROM PrivateMessage m WHERE " +
-            "m.receiverId = :receiverId AND m.isRead = false AND m.senderId IN :senderIds " +
-            "GROUP BY m.senderId")
-    List<Object[]> countUnreadBySenderIds(
-            @Param("receiverId") Long receiverId,
-            @Param("senderIds") Collection<Long> senderIds);
-
-    long countByReceiverIdAndSenderIdAndIsReadFalse(
-            @Param("receiverId") Long receiverId,
-            @Param("senderId") Long senderId);
-
-    @Query("SELECT m FROM PrivateMessage m WHERE " +
-            "m.receiverId = :receiverId AND m.senderId = :senderId AND m.isRead = false")
-    List<PrivateMessage> findByReceiverIdAndSenderIdAndIsReadFalse(
-            @Param("receiverId") Long receiverId,
-            @Param("senderId") Long senderId);
-
-    // 分页查询未读消息ID（仅查ID，不加载整个实体）
-    @Query("SELECT m.id FROM PrivateMessage m WHERE " +
-            "m.receiverId = :receiverId AND m.senderId = :senderId AND m.isRead = false")
-    Page<Long> findUnreadMessageIdsByPage(
-            @Param("receiverId") Long receiverId,
-            @Param("senderId") Long senderId,
-            Pageable pageable);
-
-    // 批量按ID标记已读
-    @Transactional
-    @Modifying
-    @Query("UPDATE PrivateMessage m SET m.isRead = true WHERE m.id IN :ids")
-    int markAsReadByIds(@Param("ids") List<Long> ids);
-
-    // 单条已读：只更新属于当前接收方的消息，避免先 SELECT 再 save
-    @Transactional
-    @Modifying
-    @Query("UPDATE PrivateMessage m SET m.isRead = true WHERE m.id = :id AND m.receiverId = :receiverId")
-    int markAsReadByIdAndReceiver(@Param("id") Long id, @Param("receiverId") Long receiverId);
-
-    // 一键已读：把当前接收方的所有未读消息一次性标记为已读
-    @Transactional
-    @Modifying
-    @Query("UPDATE PrivateMessage m SET m.isRead = true WHERE m.receiverId = :receiverId AND m.isRead = false")
-    int markAllAsReadByReceiverId(@Param("receiverId") Long receiverId);
-
-    // 某会话未读数（Redis 缓存 miss 时回源）已在上方定义
-
-    // 上线补发：最多 200 条，避免一次加载全部未读
-    List<PrivateMessage> findTop200ByReceiverIdAndIsReadFalseOrderBySentTimeAsc(Long receiverId);
+    // 上线补发：最近 200 条（已读状态已不落主表，未读数改由 conversation_unread 维护）
+    List<PrivateMessage> findTop200ByReceiverIdOrderBySentTimeDesc(Long receiverId);
 
     @Transactional
     @Modifying

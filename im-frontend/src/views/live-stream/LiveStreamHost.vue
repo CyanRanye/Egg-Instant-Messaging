@@ -159,6 +159,7 @@ import { getAccessToken as _getAccessToken, ensureAccessToken } from '@/js/commo
 import { createSfuRequester, createMediasoupDevice, createSendTransport, produceTrack, closeProducer } from '@/composables/useSfuSession.js'
 import { RtcMode, RtcScene } from '@/rtc/contract.js'
 import { loadRtcConfig } from '@/rtc/config.js'
+import { attachHeartbeat } from '../../utils/wsHeartbeat'
 
 const props = defineProps({
   roomId: String
@@ -609,6 +610,7 @@ function initWebSocket() {
   connectionState = 1
   const wsUrl = `${WS_BASE_URL.value}?token=${getAccessToken()}`
   socket = new WebSocket(wsUrl)
+  attachHeartbeat(socket)
 
   socket.onopen = () => {
     connectionState = 2

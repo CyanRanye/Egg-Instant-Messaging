@@ -157,6 +157,7 @@
                 type="text"
                 class="vc-input-field"
                 placeholder="输入消息..."
+                maxlength="2000"
                 v-model="messageInput"
                 @keypress="handleKeyPress"
                 @input="handleTyping"
@@ -277,6 +278,7 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
 import { RtcMode, RtcScene } from '@/rtc/contract.js'
 import { loadRtcConfig } from '@/rtc/config.js'
+import { attachHeartbeat } from '../utils/wsHeartbeat'
 
 const purify = window.DOMPurify()
 purify.setConfig({
@@ -490,6 +492,7 @@ function initWebSocket() {
   connectionStatusText.value = '连接中...'
 
   socket = new WebSocket(wsUrl)
+  attachHeartbeat(socket)
 
   socket.onopen = () => {
     console.log('WebSocket连接已建立')

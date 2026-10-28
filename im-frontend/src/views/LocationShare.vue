@@ -110,6 +110,7 @@ import { ref, computed, onMounted, onUnmounted, reactive, nextTick } from 'vue'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
 import { ensureBaiduMap } from '@/js/baidu-map-loader.js'
+import { attachHeartbeat } from '../utils/wsHeartbeat'
 
 const SHARE_UPDATE_INTERVAL = 300000
 
@@ -448,6 +449,7 @@ function initWebSocket() {
 
   const wsUrl = `wss://${window.location.hostname}:8443/wss/location-share?token=${accessToken.value}`
   socket = new WebSocket(wsUrl)
+  attachHeartbeat(socket)
 
   socket.onopen = () => {
     updateStatus('请等待定位', 'success')

@@ -8,7 +8,12 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
@@ -30,6 +35,11 @@ import java.util.concurrent.atomic.AtomicLong;
  *    一条频道消息只投递给该频道的连接，不会串到其他房间；
  * 4. 固定数量的虚拟线程 worker 从 readyQueue 取连接，串行 drain 该连接的发送队列；
  * 5. 慢客户端只会阻塞一个 worker，且队列溢出后会关闭该连接，不影响其他连接。
+ *
+ * <p><b>批量投递（2026-10-28）</b>：{@link #broadcastBatch(String, List)} 允许把
+ * 一批消息作为<b>一个</b>扇出任务处理 —— 连接集合只遍历一次、每个连接只入队一次，
+ * 由 {@link SessionSink#offerAll} 一次性写入多条。群聊 fanout 消费者按群分组后调用它，
+ * 把“N 条消息 × M 个连接”的 N 次遍历压缩成 1 次。</p>
  */
 @Slf4j
 @Component
@@ -46,6 +56,7 @@ public class WorldFanoutEngine {
     private final Shard[] shards;
     private final ExecutorService workers;
     private final AtomicBoolean running = new AtomicBoolean(true);
+    private final AtomicLong deliveredFrames = new AtomicLong();
     private final int queueCapacity;
     private final int maxDropsBeforeClose;
     private final int batchSize;
@@ -153,11 +164,14 @@ public class WorldFanoutEngine {
         if (payload == null || payload.isEmpty()) {
             return;
         }
-        broadcast(channel, new TextMessage(payload));
+        enqueue(channel, List.of(new TextMessage(payload)), null);
     }
 
     public void broadcast(String channel, TextMessage message) {
-        enqueueToAllShards(new FanoutTask(channel, message, null));
+        if (message == null) {
+            return;
+        }
+        enqueue(channel, List.of(message), null);
     }
 
     /** 房间内广播但排除某个 session（例如发送者自己） */
@@ -165,19 +179,49 @@ public class WorldFanoutEngine {
         if (payload == null || payload.isEmpty()) {
             return;
         }
-        enqueueToAllShards(new FanoutTask(channel, new TextMessage(payload), excludeSessionId));
+        enqueue(channel, List.of(new TextMessage(payload)), excludeSessionId);
+    }
+
+    /**
+     * 批量广播同一频道的多条消息。
+     *
+     * <p>与逐条调用 {@link #broadcast(String, String)} 相比，连接集合只遍历一次、
+     * 每个连接只做一次入队判定，把“N 条消息 × M 个连接”的 N 次遍历压缩成 1 次 ——
+     * 这是群聊扇出消费者批量化后最直接的收益点。</p>
+     *
+     * @param payloads 已序列化好的消息体，按发生顺序投递给每个连接
+     */
+    public void broadcastBatch(String channel, List<String> payloads) {
+        if (channel == null || payloads == null || payloads.isEmpty()) {
+            return;
+        }
+        List<TextMessage> messages = new ArrayList<>(payloads.size());
+        for (String payload : payloads) {
+            if (payload != null && !payload.isEmpty()) {
+                messages.add(new TextMessage(payload));
+            }
+        }
+        if (messages.isEmpty()) {
+            return;
+        }
+        enqueue(channel, messages, null);
     }
 
     /** 用于控制消息/历史消息补发，直接进入该连接的有界队列 */
     public void sendTo(WebSocketSession session, TextMessage message) {
         SessionSink sink = sinks.get(session.getId());
         if (sink != null) {
-            deliver(sink, message);
+            deliver(sink, List.of(message));
         }
     }
 
-    private void enqueueToAllShards(FanoutTask task) {
+    private void enqueue(String channel, List<TextMessage> messages, String excludeSessionId) {
+        // 只投递给“本分片确实订阅了该频道”的分片：多房间场景下能省掉大量无意义入队
+        FanoutTask task = new FanoutTask(channel, List.copyOf(messages), excludeSessionId);
         for (Shard shard : shards) {
+            if (!shard.channelSinks.containsKey(channel)) {
+                continue;
+            }
             if (!shard.queue.offer(task)) {
                 // 分片队列积压：丢弃最旧任务，保护内存
                 shard.queue.poll();
@@ -185,7 +229,7 @@ public class WorldFanoutEngine {
                 long dropped = shard.dropped.incrementAndGet();
                 if (dropped == 1 || dropped % 100 == 0) {
                     log.warn("扇出分片队列积压，丢弃最旧消息: shard={}, channel={}, dropped={}",
-                            shard.name, task.channel, dropped);
+                            shard.name, channel, dropped);
                 }
             }
         }
@@ -195,16 +239,20 @@ public class WorldFanoutEngine {
         return shards[Math.floorMod(sessionId.hashCode(), shards.length)];
     }
 
-    private void deliver(SessionSink sink, TextMessage message) {
+    /** 一次把一批消息写入某个连接的有界队列，返回实际入队条数 */
+    private void deliver(SessionSink sink, List<TextMessage> messages) {
         if (sink.isClosed() || sink.isCloseRequested()) {
             return;
         }
-        sink.offer(message);
+        int accepted = sink.offerAll(messages);
+        if (accepted > 0) {
+            deliveredFrames.addAndGet(accepted);
+        }
         if (sink.isCloseRequested()) {
             closeAsync(sink);
             return;
         }
-        if (sink.markScheduled()) {
+        if (accepted > 0 && sink.markScheduled()) {
             readyQueue.offer(sink);
         }
     }
@@ -256,7 +304,7 @@ public class WorldFanoutEngine {
                 if (task.excludeSessionId != null && task.excludeSessionId.equals(sink.id())) {
                     continue;
                 }
-                deliver(sink, task.message);
+                deliver(sink, task.messages);
             }
         }
     }
@@ -316,6 +364,40 @@ public class WorldFanoutEngine {
         return total;
     }
 
+    /**
+     * 扇出引擎运行指标。
+     *
+     * <p>压测时关注：{@code sinkFramesDropped} 涨说明客户端消费不过来（发送队列溢出），
+     * {@code shardTasksDropped} 涨说明 dispatcher 追不上生产（分片队列溢出），
+     * 两者都为 0 时才算扇出链路健康。</p>
+     */
+    public Map<String, Object> stats() {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("sinks", sinks.size());
+        result.put("deliveredFrames", deliveredFrames.get());
+        result.put("readyQueueDepth", readyQueue.size());
+
+        long shardTasksDropped = 0;
+        for (Shard shard : shards) {
+            shardTasksDropped += shard.dropped.get();
+        }
+        result.put("shardTasksDropped", shardTasksDropped);
+
+        long sinkFramesDropped = 0;
+        for (SessionSink sink : sinks.values()) {
+            sinkFramesDropped += sink.droppedCount();
+        }
+        result.put("sinkFramesDropped", sinkFramesDropped);
+
+        Map<String, Integer> channels = new TreeMap<>();
+        for (Shard shard : shards) {
+            shard.channelSinks.forEach(
+                    (channel, set) -> channels.merge(channel, set.size(), Integer::sum));
+        }
+        result.put("channels", channels);
+        return result;
+    }
+
     @PreDestroy
     public void shutdown() {
         running.set(false);
@@ -331,8 +413,8 @@ public class WorldFanoutEngine {
         workers.shutdownNow();
     }
 
-    /** 一条待扇出的消息：频道 + 消息 + 可选的排除 session */
-    private record FanoutTask(String channel, TextMessage message, String excludeSessionId) {
+    /** 一条待扇出的消息批次：频道 + 消息列表 + 可选的排除 session */
+    private record FanoutTask(String channel, List<TextMessage> messages, String excludeSessionId) {
     }
 
     /** 一个分片：任务队列 + 各频道的连接集合 */

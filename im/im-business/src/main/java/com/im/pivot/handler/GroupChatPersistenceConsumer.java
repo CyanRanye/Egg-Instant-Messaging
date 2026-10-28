@@ -1,140 +1,312 @@
 package com.im.pivot.handler;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.im.pivot.config.NodeIdentity;
 import com.im.pivot.config.RocketMQConfig;
 import com.im.pivot.entity.ChatGroupMessage;
 import com.im.pivot.mq.MqBusyException;
 import com.im.pivot.mq.MqChannel;
 import com.im.pivot.mq.MqSendGate;
 import com.im.pivot.repository.ChatGroupMessageRepository;
+import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.rocketmq.client.consumer.DefaultMQPushConsumer;
+import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyStatus;
+import org.apache.rocketmq.client.consumer.listener.MessageListenerConcurrently;
 import org.apache.rocketmq.client.producer.SendCallback;
 import org.apache.rocketmq.client.producer.SendResult;
+import org.apache.rocketmq.common.consumer.ConsumeFromWhere;
 import org.apache.rocketmq.common.message.MessageExt;
-import org.apache.rocketmq.spring.annotation.RocketMQMessageListener;
-import org.apache.rocketmq.spring.annotation.SelectorType;
-import org.apache.rocketmq.spring.core.RocketMQListener;
-import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
+
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 群聊消息持久化消费者
- * 消费 GROUP_CHAT 消息:幂等落库(前端 clientId + 群组 唯一键防重) -> 取自增 id
- * -> 组织带 id 的完整 payload -> 发布 GROUP_FANOUT 扩散给所有节点广播。
- * 将写库从发送线程摘出,发送线程只做异步投递(削峰、解耦、抗突发)。
+ * 群聊消息持久化消费者。
+ *
+ * <p>改用自建 {@link DefaultMQPushConsumer} 而不是 {@code @RocketMQMessageListener}：
+ * 后者按单条分发，无法批量落库。现在一次消费最多 {@value #BATCH_SIZE} 条，
+ * 整批放进 <b>一个事务</b>提交 —— 提交次数从"每条一次"降到"每批一次"，
+ * 在 {@code flush_log_at_trx_commit=2} 下这笔账要差一两个数量级。</p>
+ *
+ * <p>处理顺序：解析（毒丸丢弃）→ 批量幂等查重 → 单事务落库 → 提交后逐条扩散。
+ * 扩散放在提交之后，避免事务回滚却已经把消息广播出去。</p>
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
-@RocketMQMessageListener(
-        topic = RocketMQConfig.GROUP_CHAT_TOPIC,
-        consumerGroup = RocketMQConfig.GROUP_MSG_CONSUMER_GROUP,
-        selectorType = SelectorType.TAG,
-        selectorExpression = "MSG"
-)
-public class GroupChatPersistenceConsumer implements RocketMQListener<MessageExt> {
+public class GroupChatPersistenceConsumer {
+
+    private static final int BATCH_SIZE = 500;
+
+    /**
+     * 一条 GROUP_FANOUT 消息最多承载的扩散条目数。
+     *
+     * <p>落库是 500 条一批，如果逐条发扩散消息就是一个批次 500 次序列化 + 500 次 asyncSend；
+     * 合并成 32 条一条消息后这两项各降 32 倍，消费端的回调次数也同步下降。
+     * 取 32 而不是 500 是为了控制单条消息体积（32 × 约 400B ≈ 13KB）以及重投粒度。</p>
+     */
+    private static final int FANOUT_ITEMS_PER_MESSAGE = 32;
 
     private final ChatGroupMessageRepository messageRepository;
     private final MqSendGate mqSendGate;
     private final ObjectMapper objectMapper;
+    private final TransactionTemplate transactionTemplate;
+    private final NodeIdentity nodeIdentity;
 
-    @Override
-    public void onMessage(MessageExt message) {
-        String body = new String(message.getBody(), StandardCharsets.UTF_8);
+    @Value("${rocketmq.name-server:}")
+    private String nameServer;
+
+    private final AtomicBoolean running = new AtomicBoolean(false);
+    private volatile DefaultMQPushConsumer consumer;
+    private ScheduledExecutorService starter;
+
+    @EventListener(ApplicationReadyEvent.class)
+    public void start() {
+        if (!running.compareAndSet(false, true)) {
+            return;
+        }
+        starter = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "group-persist-starter");
+            t.setDaemon(true);
+            return t;
+        });
+        // 立即尝试启动；RocketMQ 未就绪时每 10 秒重试
+        starter.scheduleWithFixedDelay(this::tryStart, 0, 10, TimeUnit.SECONDS);
+    }
+
+    private synchronized void tryStart() {
+        if (!running.get() || consumer != null) {
+            return;
+        }
+        DefaultMQPushConsumer next = null;
+        try {
+            next = new DefaultMQPushConsumer(RocketMQConfig.GROUP_MSG_CONSUMER_GROUP);
+            next.setNamesrvAddr(nameServer);
+            next.setInstanceName(RocketMQConfig.GROUP_MSG_CONSUMER_GROUP + "-" + nodeIdentity.getNodeId());
+            next.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_LAST_OFFSET);
+            // 两个都要设：pullBatchSize 决定单次拉取条数（默认 32），
+            // 只设 consumeMessageBatchMaxSize 会被 pullBatchSize 卡住
+            next.setPullBatchSize(BATCH_SIZE);
+            next.setConsumeMessageBatchMaxSize(BATCH_SIZE);
+            next.setConsumeThreadMin(8);
+            next.setConsumeThreadMax(32);
+            next.subscribe(RocketMQConfig.GROUP_CHAT_TOPIC, RocketMQConfig.TAG_MSG);
+            next.registerMessageListener((MessageListenerConcurrently) (messages, context) -> {
+                try {
+                    handleBatch(messages);
+                    return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                } catch (Exception e) {
+                    log.error("群聊批量落库失败，触发 MQ 重试: size={}", messages.size(), e);
+                    return ConsumeConcurrentlyStatus.RECONSUME_LATER;
+                }
+            });
+            next.start();
+            consumer = next;
+            log.info("群聊持久化消费者已启动: group={}, node={}, batchSize={}",
+                    RocketMQConfig.GROUP_MSG_CONSUMER_GROUP, nodeIdentity.getNodeId(), BATCH_SIZE);
+        } catch (Exception e) {
+            log.error("群聊持久化消费者启动失败，10s 后重试: {}", e.getMessage());
+            if (next != null) {
+                try {
+                    next.shutdown();
+                } catch (Exception ignored) {
+                    // 启动失败后的清理失败无需处理
+                }
+            }
+        }
+    }
+
+    // ==================== 批量处理 ====================
+
+    /** 一条待落库的群消息（解析结果 + 扩散所需的原始字段） */
+    private record Pending(ChatGroupMessage entity, String sender, String content,
+                           String imagePath, String clientId, String ipRegion) {
+    }
+
+    private void handleBatch(List<MessageExt> messages) {
+        List<Pending> pendings = new ArrayList<>(messages.size());
+        for (MessageExt raw : messages) {
+            Pending parsed = parse(raw);
+            if (parsed != null) {
+                pendings.add(parsed);
+            }
+        }
+        if (pendings.isEmpty()) {
+            return;
+        }
+
+        // 一次查出本批次里已落库的 clientId，替换掉逐条 SELECT
+        Map<String, ChatGroupMessage> existing = loadExisting(pendings);
+        List<Pending> toInsert = new ArrayList<>(pendings.size());
+        List<ChatGroupMessage> toRepublish = new ArrayList<>();
+        List<Pending> republishPendings = new ArrayList<>();
+        for (Pending pending : pendings) {
+            ChatGroupMessage hit = existing.get(dedupKey(pending.entity().getGroupId(), pending.clientId()));
+            if (hit != null) {
+                // MQ 重试或并发重复消费：消息已在库里，直接扩散，不再写一次
+                toRepublish.add(hit);
+                republishPendings.add(pending);
+            } else {
+                toInsert.add(pending);
+            }
+        }
+        if (!toRepublish.isEmpty()) {
+            publishFanoutBatch(toRepublish, republishPendings);
+        }
+        if (toInsert.isEmpty()) {
+            return;
+        }
+
+        // 整批一个事务：500 次 INSERT 只产生一次提交
+        List<ChatGroupMessage> saved = new ArrayList<>(toInsert.size());
+        transactionTemplate.executeWithoutResult(status -> {
+            for (Pending pending : toInsert) {
+                saved.add(messageRepository.save(pending.entity()));
+            }
+        });
+
+        // 提交之后才扩散，避免回滚了却已经把消息广播出去
+        publishFanoutBatch(saved, toInsert);
+    }
+
+    /** @return null 表示毒丸消息，直接丢弃不重试 */
+    private Pending parse(MessageExt raw) {
+        String body = new String(raw.getBody(), StandardCharsets.UTF_8);
         Map<String, Object> msgMap;
         try {
             msgMap = objectMapper.readValue(body, Map.class);
         } catch (Exception e) {
-            // 消息体损坏:重试也必然失败,直接确认消费,避免毒丸消息导致反复重试
-            log.error("解析群聊持久化消息失败,丢弃该消息: {}", body, e);
-            return;
+            log.error("解析群聊持久化消息失败，丢弃该消息: {}", body, e);
+            return null;
         }
 
         Long groupId = toLong(msgMap.get("groupId"));
         Long senderId = toLong(msgMap.get("senderId"));
-        // clientId 由前端生成,可能为数字(Date.now())或字符串,Jackson 反序列化后类型不定,统一转字符串
+        if (groupId == null || senderId == null) {
+            log.warn("群聊持久化消息缺少必要字段，丢弃该消息: {}", body);
+            return null;
+        }
+
         String clientId = msgMap.get("clientId") == null ? null : String.valueOf(msgMap.get("clientId"));
-        String ipRegion = (String) msgMap.get("ipRegion");
-        // sender/content/imagePath 类型同样不可信,统一走字符串化
         String sender = msgMap.get("sender") == null ? null : String.valueOf(msgMap.get("sender"));
         String content = msgMap.get("content") == null ? null : String.valueOf(msgMap.get("content"));
         String imagePath = msgMap.get("imagePath") == null ? null : String.valueOf(msgMap.get("imagePath"));
+        String ipRegion = (String) msgMap.get("ipRegion");
 
-        if (groupId == null || senderId == null) {
-            log.warn("群聊持久化消息缺少必要字段,丢弃该消息: {}", body);
-            return;
-        }
+        ChatGroupMessage entity = new ChatGroupMessage();
+        entity.setSenderId(senderId);
+        entity.setGroupId(groupId);
+        entity.setContent(content);
+        entity.setImagePath(imagePath);
+        entity.setClientId(clientId);
+        entity.setSentTime(LocalDateTime.now());
 
-        // 幂等检查:MQ 重试或并发重复消费时,已落库则直接复用,避免重复落库与重复扩散
-        if (clientId != null && !clientId.isBlank()) {
-            Optional<ChatGroupMessage> exist = messageRepository.findByClientIdAndGroupId(clientId, groupId);
-            if (exist.isPresent()) {
-                publishFanout(exist.get(), sender, content, imagePath, clientId, ipRegion);
-                return;
-            }
-        }
-
-        ChatGroupMessage chatMessage = new ChatGroupMessage();
-        chatMessage.setSenderId(senderId);
-        chatMessage.setGroupId(groupId);
-        chatMessage.setContent(content);
-        chatMessage.setImagePath(imagePath);
-        chatMessage.setClientId(clientId);
-        chatMessage.setSentTime(LocalDateTime.now());
-
-        try {
-            messageRepository.saveAndFlush(chatMessage);
-        } catch (DataIntegrityViolationException e) {
-            // 唯一索引冲突:并发重复消费,复用已存在记录
-            ChatGroupMessage exist = clientId != null
-                    ? messageRepository.findByClientIdAndGroupId(clientId, groupId).orElse(null)
-                    : null;
-            if (exist != null) {
-                publishFanout(exist, sender, content, imagePath, clientId, ipRegion);
-                return;
-            }
-            throw new RuntimeException("群聊消息落库唯一冲突且无法定位已存记录,触发MQ重试", e);
-        } catch (Exception e) {
-            throw new RuntimeException("群聊消息落库失败,触发MQ重试", e);
-        }
-
-        publishFanout(chatMessage, sender, content, imagePath, clientId, ipRegion);
+        return new Pending(entity, sender, content, imagePath, clientId, ipRegion);
     }
 
+    private Map<String, ChatGroupMessage> loadExisting(List<Pending> pendings) {
+        Set<String> clientIds = new HashSet<>();
+        for (Pending pending : pendings) {
+            if (pending.clientId() != null && !pending.clientId().isBlank()) {
+                clientIds.add(pending.clientId());
+            }
+        }
+        if (clientIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, ChatGroupMessage> result = new HashMap<>();
+        for (ChatGroupMessage message : messageRepository.findByClientIdIn(clientIds)) {
+            result.put(dedupKey(message.getGroupId(), message.getClientId()), message);
+        }
+        return result;
+    }
+
+    private static String dedupKey(Long groupId, String clientId) {
+        return groupId + "|" + clientId;
+    }
+
+    // ==================== 扩散 ====================
+
     /**
-     * 发布 GROUP_FANOUT 扩散消息,payload 携带落库后的消息 id 与前端 clientId
+     * 把整批落库结果按 {@value #FANOUT_ITEMS_PER_MESSAGE} 条一组发出扩散消息。
+     *
+     * <p>合并后一条 MQ 消息承载多条扩散请求，消费端解析后仍按群分组批量投递，
+     * 对端到端延迟几乎没有影响（同一批本来就是同一时间窗口内的消息）。</p>
      */
-    private void publishFanout(ChatGroupMessage saved, String sender, String content,
-                               String imagePath, String clientId, String ipRegion) {
+    private void publishFanoutBatch(List<ChatGroupMessage> saved, List<Pending> pendings) {
+        if (saved == null || saved.isEmpty()) {
+            return;
+        }
+        List<Map<String, Object>> items = new ArrayList<>(FANOUT_ITEMS_PER_MESSAGE);
+        for (int i = 0; i < saved.size(); i++) {
+            Map<String, Object> item = buildFanoutItem(saved.get(i), pendings.get(i));
+            if (item != null) {
+                items.add(item);
+            }
+            if (items.size() >= FANOUT_ITEMS_PER_MESSAGE) {
+                sendFanoutBatch(items);
+                items = new ArrayList<>(FANOUT_ITEMS_PER_MESSAGE);
+            }
+        }
+        if (!items.isEmpty()) {
+            sendFanoutBatch(items);
+        }
+    }
+
+    /** 构造单条扩散条目；序列化 payload 失败属于毒丸消息，返回 null 跳过 */
+    private Map<String, Object> buildFanoutItem(ChatGroupMessage saved, Pending pending) {
         Map<String, Object> payload = new HashMap<>();
         payload.put("type", "message");
         payload.put("id", saved.getId());
         payload.put("senderId", saved.getSenderId());
-        payload.put("sender", sender);
+        payload.put("sender", pending.sender());
         payload.put("groupId", saved.getGroupId());
-        payload.put("content", content);
-        payload.put("imagePath", imagePath);
+        payload.put("content", pending.content());
+        payload.put("imagePath", pending.imagePath());
         payload.put("sentTime", saved.getSentTime().toString());
-        payload.put("clientId", clientId);
-        payload.put("ipRegion", ipRegion);
+        payload.put("clientId", pending.clientId());
+        payload.put("ipRegion", pending.ipRegion());
 
+        try {
+            Map<String, Object> item = new HashMap<>();
+            item.put("targetGroup", saved.getGroupId());
+            // 与既有 fanout 消费者契约一致：payload 为 JSON 字符串，消费端解析出该串后直接推送
+            item.put("payload", objectMapper.writeValueAsString(payload));
+            return item;
+        } catch (Exception e) {
+            log.error("序列化群聊扩散条目失败, groupId={}, msgId={}", saved.getGroupId(), saved.getId(), e);
+            return null;
+        }
+    }
+
+    private void sendFanoutBatch(List<Map<String, Object>> items) {
         Map<String, Object> mqMsg = new HashMap<>();
-        mqMsg.put("targetGroup", saved.getGroupId());
+        mqMsg.put("batch", true);
+        mqMsg.put("items", items);
 
-        // 序列化失败属于毒丸消息（重试也必然失败），只记录不重投
         String body;
         try {
-            // 与既有 fanout 消费者契约一致:payload 为 JSON 字符串,消费端解析出该串后直接推送
-            mqMsg.put("payload", objectMapper.writeValueAsString(payload));
             body = objectMapper.writeValueAsString(mqMsg);
         } catch (Exception e) {
-            log.error("序列化群聊扩散消息失败, groupId={}, msgId={}", saved.getGroupId(), saved.getId(), e);
+            // 序列化失败重试也必然失败，只记录不重投
+            log.error("序列化群聊扩散批量消息失败, items={}", items.size(), e);
             return;
         }
 
@@ -149,26 +321,43 @@ public class GroupChatPersistenceConsumer implements RocketMQListener<MessageExt
                         }
                         @Override
                         public void onException(Throwable e) {
-                            log.error("发布群聊扩散消息到RocketMQ失败, groupId={}, msgId={}", saved.getGroupId(), saved.getId(), e);
+                            log.error("发布群聊扩散消息到RocketMQ失败, items={}", items.size(), e);
                         }
                     }
             );
         } catch (MqBusyException e) {
             // 扇出通道打满：消息已落库但还没扩散出去，必须抛出让 MQ 重投（带退避），
             // 不能像其它通道那样直接丢弃，否则群成员永远收不到这条实时推送
-            log.warn("群聊扇出通道繁忙, 触发MQ重试: groupId={}, msgId={}, inFlight={}/{}",
-                    saved.getGroupId(), saved.getId(), e.getInFlight(), e.getPermits());
+            log.warn("群聊扇出通道繁忙, 触发MQ重试: items={}, inFlight={}/{}",
+                    items.size(), e.getInFlight(), e.getPermits());
             throw e;
         } catch (Exception e) {
-            log.error("发布群聊扩散消息失败, 触发MQ重试: groupId={}, msgId={}", saved.getGroupId(), saved.getId(), e);
+            log.error("发布群聊扩散消息失败, 触发MQ重试: items={}", items.size(), e);
             throw new RuntimeException("群聊扩散消息发布失败,触发MQ重试", e);
         }
     }
 
-    /** Jackson 反序列化 JSON number 可能得到 Integer,统一转 Long */
+    /** Jackson 反序列化 JSON number 可能得到 Integer，统一转 Long */
     private Long toLong(Object value) {
         if (value == null) return null;
         if (value instanceof Number) return ((Number) value).longValue();
         try { return Long.valueOf(value.toString()); } catch (NumberFormatException e) { return null; }
+    }
+
+    @PreDestroy
+    public synchronized void stop() {
+        running.set(false);
+        if (starter != null) {
+            starter.shutdownNow();
+            starter = null;
+        }
+        if (consumer != null) {
+            try {
+                consumer.shutdown();
+            } catch (Exception e) {
+                log.warn("关闭群聊持久化消费者失败: {}", e.getMessage());
+            }
+            consumer = null;
+        }
     }
 }

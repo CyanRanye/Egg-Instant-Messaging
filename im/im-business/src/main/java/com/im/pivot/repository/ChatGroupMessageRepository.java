@@ -18,6 +18,9 @@ public interface ChatGroupMessageRepository extends JpaRepository<ChatGroupMessa
     // 幂等查询:按前端 clientId 与群组定位已落库消息(MQ 重试/并发重复消费时复用)
     Optional<ChatGroupMessage> findByClientIdAndGroupId(String clientId, Long groupId);
 
+    // 批量幂等查询:一次取出本批次里所有已落库的 clientId 对应消息,避免逐条 SELECT
+    List<ChatGroupMessage> findByClientIdIn(Collection<String> clientIds);
+
     // 分页查询群聊消息（按时间降序，最新的在前）
     @Query("SELECT m FROM ChatGroupMessage m WHERE m.groupId = :groupId ORDER BY m.sentTime DESC, m.id DESC")
     Page<ChatGroupMessage> findConversationByPage(

@@ -105,14 +105,19 @@ class PrivateChatPersistenceConsumerIT {
             st.execute("CREATE TABLE im_bench.private_messages (id bigint(20) NOT NULL,"
                     + "sender_id bigint(20) NOT NULL, receiver_id bigint(20) NOT NULL,"
                     + "content text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,"
-                    + "sent_time datetime NOT NULL, is_read tinyint(1) NOT NULL DEFAULT 0,"
+                    + "sent_time datetime NOT NULL,"
                     + "tp varchar(255) DEFAULT NULL, client_id varchar(64) DEFAULT NULL,"
                     + "PRIMARY KEY (id) USING BTREE,"
                     + "UNIQUE KEY uk_private_sender_client (sender_id, client_id) USING BTREE,"
                     + "KEY idx_sender_receiver_sent (sender_id,receiver_id,sent_time) USING BTREE,"
-                    + "KEY idx_receiver_sender_sent (receiver_id,sender_id,sent_time) USING BTREE,"
-                    + "KEY idx_receiver_read (receiver_id,is_read) USING BTREE"
+                    + "KEY idx_receiver_sender_sent (receiver_id,sender_id,sent_time) USING BTREE"
                     + ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci ROW_FORMAT=DYNAMIC");
+            st.execute("DROP TABLE IF EXISTS im_bench.conversation_unread");
+            st.execute("CREATE TABLE im_bench.conversation_unread ("
+                    + "receiver_id bigint(20) NOT NULL, sender_id bigint(20) NOT NULL,"
+                    + "unread_count int(11) NOT NULL DEFAULT 0,"
+                    + "PRIMARY KEY (receiver_id,sender_id) USING BTREE"
+                    + ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci");
             st.execute("DROP TABLE IF EXISTS im_bench.user_contacts");
             st.execute("DROP TABLE IF EXISTS im_bench.users");
             st.execute("CREATE TABLE im_bench.users (id bigint NOT NULL AUTO_INCREMENT, username varchar(50) NOT NULL,"

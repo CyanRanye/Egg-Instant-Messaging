@@ -61,15 +61,24 @@ CREATE TABLE `private_messages`  (
   `receiver_id` bigint(20) NOT NULL COMMENT '接收者用户ID',
   `content` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `sent_time` datetime(0) NOT NULL,
-  `is_read` tinyint(1) NOT NULL DEFAULT 0,
   `tp` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL,
   `client_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '客户端消息ID，用于幂等去重',
   PRIMARY KEY (`id`) USING BTREE,
   UNIQUE INDEX `uk_private_sender_client`(`sender_id`, `client_id`) USING BTREE,
   INDEX `idx_sender_receiver_sent`(`sender_id`, `receiver_id`, `sent_time`) USING BTREE,
-  INDEX `idx_receiver_sender_sent`(`receiver_id`, `sender_id`, `sent_time`) USING BTREE,
-  INDEX `idx_receiver_read`(`receiver_id`, `is_read`) USING BTREE
+  INDEX `idx_receiver_sender_sent`(`receiver_id`, `sender_id`, `sent_time`) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Table structure for conversation_unread
+-- ----------------------------
+DROP TABLE IF EXISTS `conversation_unread`;
+CREATE TABLE `conversation_unread`  (
+  `receiver_id` bigint(20) NOT NULL COMMENT '接收者用户ID',
+  `sender_id` bigint(20) NOT NULL COMMENT '发送者用户ID',
+  `unread_count` int(11) NOT NULL DEFAULT 0 COMMENT '该会话未读数',
+  PRIMARY KEY (`receiver_id`, `sender_id`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '私聊会话未读计数';
 
 -- ----------------------------
 -- Table structure for pyq_posts

@@ -223,7 +223,6 @@ class PrivateMessageJpaInsertBenchTest {
         message.setSenderId((long) (1 + Math.random() * 100_000));
         message.setReceiverId((long) (1 + Math.random() * 100_000));
         message.setContent(CONTENT);
-        message.setRead(false);
         return message;
     }
 

@@ -1,6 +1,7 @@
 package com.im.pivot.controller;
 
 import com.im.common.result.R;
+import com.im.pivot.fanout.WorldFanoutEngine;
 import com.im.pivot.monitor.ServerMonitor;
 import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.mq.MqSendGate;
@@ -20,6 +21,7 @@ public class MonitorController {
     private final ServerMonitor serverMonitor;
     private final SessionRegistry sessionRegistry;
     private final MqSendGate mqSendGate;
+    private final WorldFanoutEngine fanoutEngine;
 
     /** 服务器 CPU / 内存 / 磁盘 / JVM 堆监控 */
     @GetMapping("/server")
@@ -40,5 +42,17 @@ public class MonitorController {
     @GetMapping("/mq")
     public R<Map<String, Object>> mq() {
         return R.ok(mqSendGate.snapshot());
+    }
+
+    /**
+     * 扇出引擎监控：连接数、已投递帧数、各频道订阅数，以及两级丢弃计数。
+     *
+     * <p>{@code sinkFramesDropped} 涨说明客户端消费不过来（单连接发送队列溢出），
+     * {@code shardTasksDropped} 涨说明分片 dispatcher 追不上生产速度。
+     * 压测群聊/世界频道时两者都必须为 0 才算扇出链路健康。</p>
+     */
+    @GetMapping("/fanout")
+    public R<Map<String, Object>> fanout() {
+        return R.ok(fanoutEngine.stats());
     }
 }

@@ -82,6 +82,35 @@ final class SessionSink {
     }
 
     /**
+     * 批量入队：一次投递同一连接的多条消息。
+     *
+     * <p>与循环调用 {@link #offer} 相比，只在入口做一次状态判定；
+     * 队列满时沿用“丢最旧”策略，一旦触发关闭阈值立即停止后续入队。</p>
+     *
+     * @return 实际入队条数
+     */
+    int offerAll(java.util.List<TextMessage> messages) {
+        if (messages == null || messages.isEmpty()) {
+            return 0;
+        }
+        if (closed.get() || closeRequested.get()) {
+            return 0;
+        }
+        int accepted = 0;
+        for (TextMessage message : messages) {
+            if (!offer(message)) {
+                // 队列已请求关闭，后续消息不再尝试，避免无谓的入队/丢弃
+                if (closeRequested.get()) {
+                    break;
+                }
+                continue;
+            }
+            accepted++;
+        }
+        return accepted;
+    }
+
+    /**
      * 标记该 sink 已进入 readyQueue。
      * 返回 true 表示本次是 false -> true 的转换，调用方需要真正入队。
      */

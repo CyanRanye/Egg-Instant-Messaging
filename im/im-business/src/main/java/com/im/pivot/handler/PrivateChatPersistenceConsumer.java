@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.config.NodeIdentity;
 import com.im.pivot.config.RocketMQConfig;
 import com.im.pivot.model.PrivateChatMqMessage;
+import com.im.pivot.service.ConversationUnreadService;
 import com.im.pivot.service.PendingRecallService;
 import com.im.pivot.service.PrivateChatDeliveryPublisher;
 import com.im.pivot.service.PrivateChatPersistenceService;
@@ -45,7 +46,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RequiredArgsConstructor
 public class PrivateChatPersistenceConsumer {
 
-    private static final int BATCH_SIZE = 100;
+    private static final int BATCH_SIZE = 500;
 
     private final PrivateChatPersistenceService persistenceService;
     private final PrivateChatDeliveryPublisher deliveryPublisher;
@@ -92,6 +93,9 @@ public class PrivateChatPersistenceConsumer {
             next.setNamesrvAddr(nameServer);
             next.setInstanceName(RocketMQConfig.PRIVATE_CHAT_PERSIST_CONSUMER_GROUP + "-" + nodeIdentity.getNodeId());
             next.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_LAST_OFFSET);
+            // 两个都要设：pullBatchSize 决定单次拉取条数（默认 32），
+            // consumeMessageBatchMaxSize 只是分发上限，不放开 pullBatchSize 的话批量会被卡在 32
+            next.setPullBatchSize(BATCH_SIZE);
             next.setConsumeMessageBatchMaxSize(BATCH_SIZE);
             next.setConsumeThreadMin(16);
             next.setConsumeThreadMax(64);
@@ -175,14 +179,15 @@ public class PrivateChatPersistenceConsumer {
             }
         }
 
-        // 每个会话一次 INCRBY；同一接收方的多个会话，最后一次返回最终总未读
-        Map<Long, Long> totalsByReceiverId = new HashMap<>();
+        // 整批一次 UPSERT 写进 conversation_unread（每会话一行），再刷新 Redis 缓存。
+        // 同一接收方的多个会话，最后一次 Redis 返回值就是最新总未读。
+        List<ConversationUnreadService.Delta> deltas = new ArrayList<>(increments.size());
         for (Map.Entry<ConversationKey, Long> entry : increments.entrySet()) {
             ConversationKey key = entry.getKey();
-            long total = unreadCountService.increment(
-                    key.receiverId(), key.senderId(), entry.getValue());
-            totalsByReceiverId.put(key.receiverId(), total);
+            deltas.add(new ConversationUnreadService.Delta(
+                    key.receiverId(), key.senderId(), entry.getValue()));
         }
+        Map<Long, Long> totalsByReceiverId = unreadCountService.incrementBatch(deltas);
 
         // 每个接收方一次 Redis 发布
         for (Map.Entry<String, List<String>> entry : payloadsByReceiver.entrySet()) {
@@ -263,7 +268,6 @@ public class PrivateChatPersistenceConsumer {
         payload.put("content", message.getContent());
         payload.put("tp", message.getTp() == null ? "" : message.getTp());
         payload.put("time", message.getSentTime());
-        payload.put("isRead", false);
         payload.put("ipRegion", message.getIpRegion());
         return objectMapper.writeValueAsString(payload);
     }

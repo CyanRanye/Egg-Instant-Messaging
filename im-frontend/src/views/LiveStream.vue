@@ -125,6 +125,7 @@ import { api } from '@/js/common/api-client.js'
 import { getAccessToken as _getAccessToken, ensureAccessToken } from '@/js/common/token-manager.js'
 import LiveStreamHost from '@/views/live-stream/LiveStreamHost.vue'
 import LiveStreamViewer from '@/views/live-stream/LiveStreamViewer.vue'
+import { attachHeartbeat } from '../utils/wsHeartbeat'
 
 const router = useRouter()
 
@@ -258,6 +259,7 @@ function initWebSocket() {
   }
 
   socket = new WebSocket(wsUrl)
+  attachHeartbeat(socket)
 
   socket.onopen = () => {
     reconnectAttempts = 0

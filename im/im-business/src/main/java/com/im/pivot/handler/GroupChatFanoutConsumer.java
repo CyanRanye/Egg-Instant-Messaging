@@ -1,65 +1,221 @@
 package com.im.pivot.handler;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.im.pivot.config.NodeIdentity;
 import com.im.pivot.config.RocketMQConfig;
 import com.im.pivot.fanout.WorldFanoutEngine;
+import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.rocketmq.client.consumer.DefaultMQPushConsumer;
+import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyStatus;
+import org.apache.rocketmq.client.consumer.listener.MessageListenerConcurrently;
+import org.apache.rocketmq.common.consumer.ConsumeFromWhere;
 import org.apache.rocketmq.common.message.MessageExt;
-import org.apache.rocketmq.spring.annotation.MessageModel;
-import org.apache.rocketmq.spring.annotation.RocketMQMessageListener;
-import org.apache.rocketmq.spring.annotation.SelectorType;
-import org.apache.rocketmq.spring.core.RocketMQListener;
+import org.apache.rocketmq.remoting.protocol.heartbeat.MessageModel;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
+
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 群聊消息扩散 RocketMQ 消费者
- * 用于接收并处理群聊消息，包括普通消息、系统消息
+ * 群聊消息扩散消费者。
+ *
+ * <p>用于接收并处理群聊消息，包括普通消息、系统消息。</p>
+ *
+ * <p><b>为什么不用 {@code @RocketMQMessageListener}：</b>它按<b>单条</b>分发，
+ * 1,200 msg/s 的上行意味着每秒 1,200 次回调、1,200 次 JSON 解析、
+ * 每条消息各遍历一次全部分片。改成自建 {@link DefaultMQPushConsumer} 后
+ * 一次拉取最多 {@value #BATCH_SIZE} 条，按 {@code group:{id}} 分组后
+ * 每组只调用一次 {@link WorldFanoutEngine#broadcastBatch} ——
+ * 连接集合的遍历次数从“消息条数”降到“批内群数”。</p>
+ *
+ * <p>仍然保持 {@link MessageModel#BROADCASTING}：每个节点都要拿到全量扩散消息，
+ * 才能推给连在自己身上的群成员。</p>
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
-@RocketMQMessageListener(
-        topic = RocketMQConfig.GROUP_FANOUT_TOPIC,
-        consumerGroup = RocketMQConfig.GROUP_FANOUT_CONSUMER_GROUP,
-        selectorType = SelectorType.TAG,
-        selectorExpression = "MSG || SYSTEM",
-        // 广播模式:同组所有节点都收到同一份扩散消息,各自推给本节点群成员
-        messageModel = MessageModel.BROADCASTING
-)
-public class GroupChatFanoutConsumer implements RocketMQListener<MessageExt> {
+public class GroupChatFanoutConsumer {
+
+    /** 单次拉取/消费的最大条数。与 broker 的 maxTransferCount 保持一致才不会被压回 32。 */
+    private static final int BATCH_SIZE = 64;
+
     private final WorldFanoutEngine fanoutEngine;
     private final ObjectMapper objectMapper;
+    private final NodeIdentity nodeIdentity;
+
+    @Value("${rocketmq.name-server:}")
+    private String nameServer;
+
+    private final AtomicBoolean running = new AtomicBoolean(false);
+    private volatile DefaultMQPushConsumer consumer;
+    private ScheduledExecutorService starter;
+
+    @EventListener(ApplicationReadyEvent.class)
+    public void start() {
+        if (!running.compareAndSet(false, true)) {
+            return;
+        }
+        starter = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "group-fanout-starter");
+            t.setDaemon(true);
+            return t;
+        });
+        // 立即尝试启动；RocketMQ 未就绪时每 10 秒重试
+        starter.scheduleWithFixedDelay(this::tryStart, 0, 10, TimeUnit.SECONDS);
+    }
+
+    private synchronized void tryStart() {
+        if (!running.get() || consumer != null) {
+            return;
+        }
+        DefaultMQPushConsumer next = null;
+        try {
+            next = new DefaultMQPushConsumer(RocketMQConfig.GROUP_FANOUT_CONSUMER_GROUP);
+            next.setNamesrvAddr(nameServer);
+            // 广播模式下每个节点独立维护本地位点，instanceName 必须区分节点
+            next.setInstanceName(RocketMQConfig.GROUP_FANOUT_CONSUMER_GROUP + "-" + nodeIdentity.getNodeId());
+            next.setMessageModel(MessageModel.BROADCASTING);
+            next.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_LAST_OFFSET);
+            // 两个都要设：pullBatchSize 决定单次拉取条数（默认 32）
+            next.setPullBatchSize(BATCH_SIZE);
+            next.setConsumeMessageBatchMaxSize(BATCH_SIZE);
+            next.setConsumeThreadMin(8);
+            next.setConsumeThreadMax(32);
+            next.subscribe(RocketMQConfig.GROUP_FANOUT_TOPIC, "MSG || SYSTEM");
+            next.registerMessageListener((MessageListenerConcurrently) (messages, context) -> {
+                try {
+                    handleBatch(messages);
+                    return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                } catch (Exception e) {
+                    // 扩散失败只影响实时推送，消息已落库，重投可接受
+                    log.error("群聊扩散处理失败，触发 MQ 重试: size={}", messages.size(), e);
+                    return ConsumeConcurrentlyStatus.RECONSUME_LATER;
+                }
+            });
+            next.start();
+            consumer = next;
+            log.info("群聊扩散消费者已启动: group={}, node={}, mode=BROADCASTING, batchSize={}",
+                    RocketMQConfig.GROUP_FANOUT_CONSUMER_GROUP, nodeIdentity.getNodeId(), BATCH_SIZE);
+        } catch (Exception e) {
+            log.error("群聊扩散消费者启动失败，10s 后重试: {}", e.getMessage());
+            if (next != null) {
+                try {
+                    next.shutdown();
+                } catch (Exception ignored) {
+                    // 启动失败后的清理失败无需处理
+                }
+            }
+        }
+    }
+
+    // ==================== 消息处理 ====================
+
+    /** 单条处理入口（单元测试与兼容旧调用） */
+    public void onMessage(MessageExt message) {
+        handleBatch(List.of(message));
+    }
 
     /**
-     * 处理群聊消息扩散消息
-     * 从 RocketMQ 消息中提取群组 ID、消息内容，交给本地扇出引擎异步推送给本节点群成员。
+     * 单次 {@code broadcastBatch} 投递的最大条数。
+     *
+     * <p>单连接发送队列默认容量 64，一次投太多会立刻触发“丢最旧”甚至进入关闭流程。
+     * 取 32 是为了留一半缓冲：即使某个客户端正在追积压，这一批也不会把它挤出队头。</p>
      */
-    @Override
-    public void onMessage(MessageExt message) {
-        String body = new String(message.getBody(), StandardCharsets.UTF_8);
+    private static final int MAX_BATCH_PER_CHANNEL = 32;
+
+    /**
+     * 批量处理：解析 → 按频道分组 → 每组按窗口批量扇出。
+     *
+     * <p>分组是这一步的核心收益：同一批次里 64 条消息若只涉及 20 个群，
+     * 每个群的连接集合只遍历一次，而不是 64 次。</p>
+     */
+    void handleBatch(List<MessageExt> messages) {
+        if (messages == null || messages.isEmpty()) {
+            return;
+        }
+        Map<String, List<String>> byChannel = new LinkedHashMap<>();
+        for (MessageExt raw : messages) {
+            for (FanoutItem item : parse(raw)) {
+                byChannel
+                        .computeIfAbsent("group:" + item.groupId(), key -> new ArrayList<>())
+                        .add(item.payload());
+            }
+        }
+        for (Map.Entry<String, List<String>> entry : byChannel.entrySet()) {
+            List<String> payloads = entry.getValue();
+            for (int i = 0; i < payloads.size(); i += MAX_BATCH_PER_CHANNEL) {
+                List<String> window = payloads.subList(
+                        i, Math.min(i + MAX_BATCH_PER_CHANNEL, payloads.size()));
+                fanoutEngine.broadcastBatch(entry.getKey(), window);
+            }
+        }
+    }
+
+    /** 一条待扩散的消息：目标群 + 已序列化的推送帧 */
+    private record FanoutItem(Long groupId, String payload) {
+    }
+
+    /**
+     * 解析一条 MQ 消息，返回其中包含的扩散条目。
+     *
+     * <p>同时支持两种格式，便于滚动升级期间新旧生产者并存：</p>
+     * <pre>
+     * 单条：{"targetGroup":42,"payload":"{...}"}
+     * 批量：{"batch":true,"items":[{"targetGroup":42,"payload":"{...}"}, ...]}
+     * </pre>
+     *
+     * @return 空列表表示毒丸消息，直接丢弃不重试
+     */
+    private List<FanoutItem> parse(MessageExt raw) {
+        String body = new String(raw.getBody(), StandardCharsets.UTF_8);
         Map<String, Object> msgMap;
         try {
             msgMap = objectMapper.readValue(body, Map.class);
         } catch (Exception e) {
-            // 消息体损坏:重试也必然失败,直接确认消费,避免毒丸消息导致反复重试
-            log.error("解析群聊扩散RocketMQ消息失败,丢弃该消息: {}", body, e);
-            return;
+            // 消息体损坏：重试也必然失败，直接确认消费，避免毒丸消息导致反复重试
+            log.error("解析群聊扩散RocketMQ消息失败, 丢弃该消息: {}", body, e);
+            return List.of();
+        }
+
+        Object itemsObj = msgMap.get("items");
+        if (itemsObj instanceof List<?> items) {
+            List<FanoutItem> result = new ArrayList<>(items.size());
+            for (Object element : items) {
+                if (!(element instanceof Map<?, ?> item)) {
+                    continue;
+                }
+                Long groupId = toLong(item.get("targetGroup"));
+                Object payload = item.get("payload");
+                if (groupId == null || payload == null) {
+                    continue;
+                }
+                result.add(new FanoutItem(groupId, String.valueOf(payload)));
+            }
+            if (result.isEmpty()) {
+                log.warn("群聊扩散批量消息不含有效条目, 丢弃该消息: {}", body);
+            }
+            return result;
         }
 
         Long targetGroup = toLong(msgMap.get("targetGroup"));
-        String payload = (String) msgMap.get("payload");
-
-        if (targetGroup == null || payload == null || payload.isBlank()) {
-            log.warn("群聊扩散RocketMQ消息缺少必要字段,丢弃该消息: {}", body);
-            return;
+        Object payload = msgMap.get("payload");
+        if (targetGroup == null || payload == null) {
+            log.warn("群聊扩散RocketMQ消息缺少必要字段, 丢弃该消息: {}", body);
+            return List.of();
         }
-
-        // 只入队，不在 MQ 消费线程里遍历连接、写 socket；
-        // 慢成员由 SessionSink 的有界队列隔离，避免阻塞消费线程和触发整条消息重试。
-        fanoutEngine.broadcast("group:" + targetGroup, payload);
+        return List.of(new FanoutItem(targetGroup, String.valueOf(payload)));
     }
 
     /** Jackson 反序列化 JSON number 可能得到 Integer，统一转 Long */
@@ -67,5 +223,22 @@ public class GroupChatFanoutConsumer implements RocketMQListener<MessageExt> {
         if (value == null) return null;
         if (value instanceof Number) return ((Number) value).longValue();
         try { return Long.valueOf(value.toString()); } catch (NumberFormatException e) { return null; }
+    }
+
+    @PreDestroy
+    public synchronized void stop() {
+        running.set(false);
+        if (starter != null) {
+            starter.shutdownNow();
+            starter = null;
+        }
+        if (consumer != null) {
+            try {
+                consumer.shutdown();
+            } catch (Exception e) {
+                log.warn("关闭群聊扩散消费者失败: {}", e.getMessage());
+            }
+            consumer = null;
+        }
     }
 }

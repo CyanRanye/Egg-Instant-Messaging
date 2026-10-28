@@ -190,22 +190,17 @@
                   <div v-if="msg.content" class="pc-message-text" v-html="msg.content"></div>
                   <div class="pc-message-meta">
                     <span class="pc-message-time">{{ msg.time }}</span>
-                    <span v-if="msg.type === 'sent'" class="pc-message-status">
-                      <template v-if="msg.sendState === 'failed'">
-                        <button
-                          class="pc-retry-btn"
-                          :title="msg.failReason || '发送失败，点击重试'"
-                          @click.stop="retryMessage(msg)"
-                        >
-                          <i class="fas fa-exclamation-circle"></i> 发送失败，重试
-                        </button>
-                      </template>
-                      <template v-else-if="msg.isRead">
-                        <i class="fas fa-check-double pc-read"></i>
-                      </template>
-                      <template v-else>
-                        <i class="fas fa-check"></i> 已送达
-                      </template>
+                    <span
+                      v-if="msg.type === 'sent' && msg.sendState === 'failed'"
+                      class="pc-message-status"
+                    >
+                      <button
+                        class="pc-retry-btn"
+                        :title="msg.failReason || '发送失败，点击重试'"
+                        @click.stop="retryMessage(msg)"
+                      >
+                        <i class="fas fa-exclamation-circle"></i> 发送失败，重试
+                      </button>
                     </span>
                   </div>
                 </template>
@@ -231,6 +226,7 @@
           <div class="pc-input-row">
             <textarea
               v-model="messageText"
+              maxlength="2000"
               class="pc-input-field"
               placeholder="输入消息..."
               rows="1"
@@ -305,6 +301,7 @@ import { api } from '@/js/common/api-client.js'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
 import { useMessagePopupStore } from '@/stores/messagePopup.js'
+import { attachHeartbeat } from '../utils/wsHeartbeat'
 
 const API_BASE_URL = window.location.origin.replace(/^http:/, 'https:')
 
@@ -686,7 +683,7 @@ function shouldInsertDateDivider(messagesList, msgDate) {
   return !isSameDay(new Date(lastMsg.timestamp), new Date(msgDate))
 }
 
-function addMessageToView(sender, content, time, isRead, messageId, tp, ipRegion, prepend = false, rawPayload = null) {
+function addMessageToView(sender, content, time, messageId, tp, ipRegion, prepend = false, rawPayload = null) {
   const msgDate = new Date(time)
   const isCurrentUser = sender === currentUser
 
@@ -699,11 +696,10 @@ function addMessageToView(sender, content, time, isRead, messageId, tp, ipRegion
     imageUrl: null,
     imageLoading: false,
     time: formatTime(time),
-    isRead: isRead || false,
     recalled: false,
     ipRegion: ipRegion || '',
     timestamp: msgDate.getTime(),
-    // 发送态：ack 回来前是 sent（旧行为保持"已送达"），服务端回 error 则转 failed
+    // 发送态：只在失败时可重试时用到；正常发送不在气泡上展示任何状态（已无回执）
     sendState: isCurrentUser ? 'sent' : null,
     failReason: '',
     // 重试要复用原始 payload，保证 id（tempId）不变，
@@ -767,6 +763,7 @@ function initWebSocket() {
   const publicIp = getCachedPublicIp()
   const wsUrl = `wss://${window.location.hostname}:8443/wss/private-chat?token=${token}${publicIp ? '&cip=' + publicIp : ''}`
   socket = new WebSocket(wsUrl)
+  attachHeartbeat(socket)
 
   socket.onopen = () => {
     reconnectAttempts = 0
@@ -805,7 +802,6 @@ function initWebSocket() {
               message.sender,
               message.content,
               message.time || new Date().toISOString(),
-              message.isRead || false,
               message.id || Date.now(),
               message.tp,
               message.ipRegion
@@ -974,7 +970,7 @@ function sendMessage() {
 
   sendSocketMessage(rawPayload)
 
-  addMessageToView(currentUser, content, timestamp, false, messageId, undefined, '', false, rawPayload)
+  addMessageToView(currentUser, content, timestamp, messageId, undefined, '', false, rawPayload)
   updateContactLastMessage(currentContact.value, content, timestamp)
   messageText.value = ''
   scrollToBottom()
@@ -986,8 +982,8 @@ function sendMessage() {
 
 /**
  * 应用一条落库回执：把本地乐观消息替换成服务端 id 与时间。
- * ack 现在由消费端在落库成功后批量回推，所以延迟比"broker 收下"高（几十毫秒），
- * 换来的语义是"已送达 = 真的进库了"。
+ * ack 现在由消费端在落库成功后批量回推，所以延迟比"broker 收下"高（几十毫秒）。
+ * 它只用于把本地临时消息替换成服务端 id 与时间，不再对应任何"已读/已送达"展示。
  */
 function applyMessageAck(ack) {
   if (!ack) return
@@ -1088,7 +1084,7 @@ async function handleFileSelect(e) {
 
       sendSocketMessage(rawPayload)
 
-      addMessageToView(currentUser, '', timestamp, false, messageId, response.path, '', false, rawPayload)
+      addMessageToView(currentUser, '', timestamp, messageId, response.path, '', false, rawPayload)
       scrollToBottom()
     } else {
       showError(response.message || '图片上传失败')
@@ -1259,7 +1255,6 @@ async function loadChatHistory(contact) {
         sanitize(msg.sender),
         msg.content || '',
         msg.sentTime,
-        msg.isRead,
         msg.id,
         msg.tp,
         msg.ipRegion
@@ -1313,7 +1308,6 @@ async function loadOlderMessages() {
           sanitize(msg.sender),
           msg.content || '',
           msg.sentTime,
-          msg.isRead,
           msg.id,
           msg.tp,
           msg.ipRegion,
@@ -1362,7 +1356,6 @@ async function loadNewerMessages() {
           sanitize(msg.sender),
           msg.content || '',
           msg.sentTime,
-          msg.isRead,
           msg.id,
           msg.tp,
           msg.ipRegion
@@ -1423,15 +1416,12 @@ async function updateUnreadBadges() {
   }
 }
 
-/** 一键已读：清空服务端所有未读，并同步本地气泡与当前会话的已读状态 */
+/** 一键已读：清空服务端所有未读，并同步本地会话徽标 */
 async function markAllConversationsAsRead() {
   try {
     const response = await api.post('/v1/private-messages/mark-all-read', {})
     if (!response.ok) throw new Error('一键已读失败')
     Object.keys(unreadCounts).forEach(contact => { unreadCounts[contact] = 0 })
-    messages.value.forEach(msg => {
-      if (msg.type === 'received') msg.isRead = true
-    })
     updateUnreadBadges()
   } catch (error) {
     console.error('一键已读失败:', error)
@@ -2165,9 +2155,6 @@ onUnmounted(() => {
   align-items: center;
 }
 
-.pc-message-status .pc-read {
-  color: #a4d1ff;
-}
 
 /* 发送失败：反压/发送异常时出现，点击原样重发（服务端按 clientId 幂等） */
 .pc-retry-btn {

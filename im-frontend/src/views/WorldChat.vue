@@ -21,29 +21,17 @@
       </div>
     </div>
     <div class="chat-input">
-      <button class="load-more-btn" @click="loadMoreMessages">加载更多历史消息</button>
       <div class="chat-input-controls">
         <input
           type="text"
           v-model="messageText"
           placeholder="欢迎畅所欲言"
           autocomplete="off"
+          maxlength="2000"
           @keypress.enter="sendMessage"
         >
+        <span class="chat-input-counter">{{ messageText.length }}/2000</span>
         <button class="send-button" @click="sendMessage">发送</button>
-      </div>
-    </div>
-
-    <div
-      class="custom-modal"
-      :style="{ display: showNoMoreModal ? 'flex' : 'none' }"
-      @click.self="showNoMoreModal = false"
-    >
-      <div class="custom-modal-content">
-        <p>暂时没有更多历史消息了</p>
-        <div class="custom-modal-buttons">
-          <button class="custom-modal-button custom-modal-button-primary" @click="showNoMoreModal = false">确定</button>
-        </div>
       </div>
     </div>
   </div>
@@ -53,10 +41,10 @@
 import { ref, onMounted, onUnmounted, nextTick } from 'vue'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
+import { attachHeartbeat } from '../utils/wsHeartbeat'
 
 const messages = ref([])
 const messageText = ref('')
-const showNoMoreModal = ref(false)
 const chatMessagesRef = ref(null)
 
 const statusClass = ref('status-disconnected')
@@ -195,6 +183,7 @@ function connectWebSocket() {
   const token = getAccessToken()
   const publicIp = getCachedPublicIp()
   socket = new WebSocket(`wss://${window.location.hostname}:8443/wss/chat?token=${token}${publicIp ? '&cip=' + publicIp : ''}&did=${getDeviceId()}`)
+  attachHeartbeat(socket)
 
   socket.onopen = () => {
     reconnectAttempts = 0
@@ -252,67 +241,6 @@ function sendMessage() {
   } else {
     alert('连接已断开，正在尝试重新连接...')
     attemptReconnect()
-  }
-}
-
-async function loadMoreMessages() {
-  try {
-    const response = await fetch(`https://${window.location.hostname}:8443/api/chat/history?offset=${messageOffset}&limit=50`, {
-      headers: {
-        'Authorization': `Bearer ${getAccessToken()}`
-      }
-    })
-    const historyMessages = await response.json()
-    if (historyMessages.length > 0) {
-      const newMessages = historyMessages.reverse().map(msg => {
-        const parsed = parseWorldMessage(msg)
-        if (parsed) {
-          // 新 JSON 格式历史消息
-          const isSystem = parsed.type === 'system'
-          const isCurrentUser = !isSystem && parsed.sender === currentUser
-          if (isSystem) {
-            return { type: 'system', content: sanitizeText(parsed.content), ipRegion: '', time: parsed.time || '' }
-          }
-          if (isCurrentUser) {
-            return { type: 'sent', content: sanitizeText(parsed.content), ipRegion: parsed.ipRegion || '', time: parsed.time || '' }
-          }
-          return {
-            type: 'received',
-            content: `<strong>${sanitizeText(parsed.sender)}:</strong> ${sanitizeText(parsed.content)}`,
-            ipRegion: parsed.ipRegion || '',
-            time: parsed.time || ''
-          }
-        }
-
-        // 旧文本格式兼容
-        const isSystemMessage = msg.startsWith('[系统]')
-        const isCurrentUser = msg.startsWith(currentUser + ':')
-
-        let messageContent
-        if (isSystemMessage) {
-          messageContent = msg
-        } else if (isCurrentUser) {
-          messageContent = msg.replace(new RegExp(`^${currentUser}:\\s*`), '')
-        } else {
-          const colonIndex = msg.indexOf(':')
-          const senderName = colonIndex > -1 ? msg.substring(0, colonIndex) : msg
-          messageContent = `<strong>${sanitizeText(senderName)}:</strong> ${msg.replace(/^[^:]+:\s*/, '')}`
-        }
-
-        return {
-          type: isSystemMessage ? 'system' : (isCurrentUser ? 'sent' : 'received'),
-          content: messageContent,
-          time: ''
-        }
-      })
-      messages.value = [...newMessages, ...messages.value]
-      messageOffset += historyMessages.length
-    } else {
-      showNoMoreModal.value = true
-    }
-  } catch (error) {
-    console.error('加载历史消息出错:', error)
-    showNoMoreModal.value = true
   }
 }
 
@@ -527,6 +455,16 @@ onUnmounted(() => {
   display: flex;
   width: 100%;
   gap: 10px;
+  align-items: center;
+}
+
+/* 字数计数：接近上限时变色提醒，与 8KB 单帧上限配合避免发送失败 */
+.chat-input-counter {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--wc-text-secondary, #8a8f99);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
 }
 
 .chat-input-controls input {

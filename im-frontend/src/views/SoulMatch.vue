@@ -128,6 +128,7 @@ import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { api } from '@/js/common/api-client.js'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
+import { attachHeartbeat } from '../utils/wsHeartbeat'
 
 const featureList = [
   { icon: '🔒', title: '完全匿名', desc: '所有聊天内容完全匿名，保护您的隐私安全' },
@@ -237,6 +238,7 @@ function startMatch() {
   const wsUrl = `wss://${window.location.hostname}:8443/wss/anonymous-chat?token=${token}${params.length ? '&' + params.join('&') : ''}`
 
   socket = new WebSocket(wsUrl)
+  attachHeartbeat(socket)
 
   socket.onopen = () => {
     matchState.value = 'searching'
