@@ -1,29 +1,17 @@
-//心跳检测封装
-import { api } from './api-client.js';
-
-let heartbeatInterval = null;
-
-async function sendHeartbeat() {
-    try {
-        await api.post('/users/heartbeat');
-    } catch (error) {
-        console.error('发送心跳失败:', error);
-    }
-}
-
+/**
+ * 在线状态维护（已由 WebSocket 连接接管）。
+ *
+ * 服务端现在以「有没有活着的 WebSocket 连接」判定在线：
+ * 建连时连接计数 +1，断开时 -1，归零才真正离线。
+ * 因此客户端不需要再定时调用 HTTP 心跳接口。
+ *
+ * 这里保留同名导出，是为了让直播页 / 远程控制页等调用方不必同步改动；
+ * 后续可随页面重构一起删除。
+ */
 export function startHeartbeat() {
-    if (heartbeatInterval) return;
-    sendHeartbeat();
-    heartbeatInterval = setInterval(sendHeartbeat, 30000);
+  // no-op：心跳由 attachHeartbeat 在 WebSocket 上完成
 }
 
 export function stopHeartbeat() {
-    if (heartbeatInterval) {
-        clearInterval(heartbeatInterval);
-        heartbeatInterval = null;
-    }
+  // no-op
 }
-
-window.addEventListener('beforeunload', () => {
-    stopHeartbeat();
-});

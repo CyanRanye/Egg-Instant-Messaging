@@ -3,7 +3,6 @@ package com.im.pivot.handler;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.fanout.WorldFanoutEngine;
 import com.im.pivot.service.IpRegionService;
-import com.im.pivot.service.OnlineUserService;
 import com.im.pivot.monitor.WsChannelMonitor;
 import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.service.RedisMessagePublisher;
@@ -32,7 +31,6 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 public class ChatWebSocketHandler extends TextWebSocketHandler implements WsChannelMonitor {
 
-    private final OnlineUserService onlineUserService;
     private final RedisMessagePublisher redisMessagePublisher;
     private final RedisMessageSubscriber redisMessageSubscriber;
     private final SensitiveWordService sensitiveWordService;
@@ -54,26 +52,9 @@ public class ChatWebSocketHandler extends TextWebSocketHandler implements WsChan
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
         SessionRegistry.get().register(channel(), session);
-        String username = getUsernameFromSession(session);
-
-        // 检测是否被顶号（新设备登录了同一个账号）。
-        // 顶号提示已由主界面弹窗（/users/validateDevice 心跳校验）负责，这里不再下发任何提示消息，
-        // 仅静默断开被顶号旧设备的世界频道连接；且必须按设备ID匹配，避免新登录设备首连被误踢。
-        String deviceId = (String) session.getAttributes().get("deviceId");
-        if (onlineUserService.isKickedDevice(username, deviceId)) {
-            session.close(CloseStatus.NORMAL.withReason("账号在其他设备登录"));
-            return;
-        }
-
         fanoutEngine.register(session);
-        // 刷新Redis心跳确保在线状态（核心在线逻辑，必须同步执行，不能丢弃）
-        onlineUserService.refreshHeartbeat(username);
 
-        // 不再补发历史消息：
-        // 1) 每个新连接塞 50 条历史会让单连接发送队列（容量 64）几乎立即填满，
-        //    实时消息一进来就触发“丢最旧”；
-        // 2) 世界频道定位是“即时公共聊天”，历史回看已下线（前端列表从零开始）。
-        // 这样握手路径上不再有 Redis 读和 50 次入队，2000 连接同时建连时也不会形成分配洪峰。
+
     }
 
     @Override

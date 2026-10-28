@@ -1,6 +1,8 @@
 package com.im.pivot.monitor;
 
 import org.springframework.stereotype.Component;
+import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -9,6 +11,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -24,6 +27,10 @@ public class SessionRegistry {
     private final Map<String, Map<String, WebSocketSession>> channels = new ConcurrentHashMap<>();
     /** key: channel/sessionId -> "host"/"audience"，仅直播使用 */
     private final Map<String, String> roles = new ConcurrentHashMap<>();
+    /** username -> 该账号在本节点的全部 sessionId（顶号时按账号一次性摘除） */
+    private final Map<String, Set<String>> userSessions = new ConcurrentHashMap<>();
+    /** sessionId -> session，供按账号踢人时反查，避免遍历所有 channel */
+    private final Map<String, WebSocketSession> sessionIndex = new ConcurrentHashMap<>();
 
     public SessionRegistry() {
         instance = this;
@@ -40,6 +47,11 @@ public class SessionRegistry {
     public void register(String channel, WebSocketSession session) {
         if (channel == null || session == null || session.getId() == null) return;
         channels.computeIfAbsent(channel, k -> new ConcurrentHashMap<>()).put(session.getId(), session);
+        sessionIndex.put(session.getId(), session);
+        String username = usernameOf(session);
+        if (username != null) {
+            userSessions.computeIfAbsent(username, k -> ConcurrentHashMap.newKeySet()).add(session.getId());
+        }
     }
 
     /** 连接关闭：移除真实连接并清理角色 */
@@ -47,7 +59,71 @@ public class SessionRegistry {
         if (channel == null || session == null) return;
         Map<String, WebSocketSession> m = channels.get(channel);
         if (m != null) m.remove(session.getId());
-        if (session.getId() != null) roles.remove(roleKey(channel, session.getId()));
+        if (session.getId() != null) {
+            roles.remove(roleKey(channel, session.getId()));
+            sessionIndex.remove(session.getId());
+            String username = usernameOf(session);
+            if (username != null) {
+                Set<String> ids = userSessions.get(username);
+                if (ids != null) {
+                    ids.remove(session.getId());
+                    if (ids.isEmpty()) userSessions.remove(username, ids);
+                }
+            }
+        }
+    }
+
+    /**
+     * 踢掉某个账号在本节点的全部连接（顶号）。
+     *
+     * <p>先发一帧 {@code {"type":"kick"}} 让前端有机会提示，再以 NORMAL 关闭。
+     * 前端即便没处理这一帧，{@code onclose} 也能感知断开。</p>
+     *
+     * @return 被关闭的连接数
+     */
+    public int kickUser(String username, String reason) {
+        if (username == null) return 0;
+        Set<String> ids = userSessions.remove(username);
+        if (ids == null || ids.isEmpty()) return 0;
+        int kicked = 0;
+        for (String sessionId : ids) {
+            WebSocketSession session = sessionIndex.remove(sessionId);
+            if (session == null) continue;
+            try {
+                synchronized (session) {
+                    if (session.isOpen()) {
+                        session.sendMessage(new TextMessage(
+                                "{\"type\":\"kick\",\"reason\":\"" + reason + "\"}"));
+                        session.close(CloseStatus.NORMAL.withReason(reason));
+                    }
+                }
+                kicked++;
+            } catch (Exception e) {
+                // 连接可能已在关闭中，忽略即可
+            }
+        }
+        return kicked;
+    }
+
+    /** 某账号在本节点的在线连接数 */
+    public int countUserSessions(String username) {
+        Set<String> ids = username == null ? null : userSessions.get(username);
+        return ids == null ? 0 : ids.size();
+    }
+
+    /**
+     * 本节点在线账号数（按 username 去重，同一账号多端 / 多页签只算一个）。
+     *
+     * <p>用于后台仪表盘。多节点部署时这只是单节点的值——跨节点准确值需要额外的
+     * 全局结构维护，而在线人数已不作为对外功能。</p>
+     */
+    public int onlineUserCount() {
+        return userSessions.size();
+    }
+
+    private static String usernameOf(WebSocketSession session) {
+        Object username = session.getAttributes().get("username");
+        return username == null ? null : username.toString();
     }
 
     /** 更新某连接的直播角色；role 为 null 表示清空 */

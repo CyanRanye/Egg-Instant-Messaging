@@ -74,7 +74,6 @@
         <div class="user-meta">
           <p><span class="username">{{ username }}</span></p>
           <div class="time-display">{{ currentTime }}</div>
-          <p class="online-count">现在有<span>{{ onlineCount }}</span>&nbsp;人正在活跃</p>
         </div>
         <button class="logout-button" @click="showLogoutConfirm = true">
           <i class="fas fa-sign-out-alt"></i> <span class="menu-text">退出账号</span>
@@ -156,7 +155,6 @@ const router = useRouter()
 
 const username = ref('')
 const avatarSrc = ref(userStore.defaultAvatar)
-const onlineCount = ref(userStore.preloaded ? userStore.onlineCount : 0)
 const currentTime = ref('')
 const sidebarCollapsed = ref(false)
 const showThemeMenu = ref(false)
@@ -173,9 +171,6 @@ const profileTargetUser = ref(null)
 
 const iframeCache = new Map()
 let timeInterval = null
-let onlineCountInterval = null
-let deviceCheckInterval = null
-let heartbeatInterval = null
 
 const themeOptions = [
   { key: 'deepsea', label: '深海幻境', gradient: 'linear-gradient(135deg,#0f4c81 0%,#4b6cb7 50%,#9b59b6 100%)' },
@@ -326,22 +321,6 @@ async function displayUserInfo() {
     }
   } catch (error) {
     console.error('获取用户头像失败:', error)
-  }
-}
-
-async function fetchOnlineCount() {
-  if (userStore.preloaded && userStore.onlineCount > 0) {
-    onlineCount.value = userStore.onlineCount
-    return
-  }
-  try {
-    const response = await api.get('/users/onlineCount')
-    if (response.ok) {
-      const data = await response.json()
-      onlineCount.value = data.count
-    }
-  } catch (error) {
-    console.error('获取在线人数错误:', error)
   }
 }
 
@@ -511,48 +490,6 @@ async function handleLogoutConfirm() {
   }
 }
 
-async function checkDeviceValidation() {
-  const token = getAccessToken()
-  const dId = getDeviceId()
-  if (!token) return
-
-  // deviceId 缺失时不能静默返回。
-  // 原先的 `if (!token || !dId) return` 会让顶号检测彻底失效：
-  // 浏览器清缓存后 localStorage 丢了，校验被无声跳过，
-  // 用户既收不到顶号提示，也说不清为什么状态不对。
-  // 正确做法是用权威值补齐（登录响应里的那个），补不上则只记日志。
-  if (!dId) {
-    console.warn('[设备校验] 本地缺少 deviceId，顶号检测暂不可用')
-    return
-  }
-
-  try {
-    const response = await api.post('/users/validateDevice', { deviceId: dId })
-    if (!response || !response.ok) return
-    const data = await response.json()
-    // 严格检查：只有当 valid 明确为 false 时才触发顶号弹窗
-    // 使用 === false 避免 data.valid 为 undefined/null 时误触发
-    if (data.valid === false) {
-      // 通话锁屏层级高于顶号弹窗，必须先收尾通话，否则用户点不到「确定」
-      hangUpVoiceCall()
-      showForceLogout.value = true
-    }
-  } catch (error) {
-    console.error('设备验证失败:', error)
-  }
-}
-
-async function sendHeartbeat() {
-  try {
-    const response = await api.post('/users/heartbeat')
-    if (!response || !response.ok) {
-      console.warn('[心跳] 心跳请求失败, 状态码:', response?.status)
-    }
-  } catch (error) {
-    console.error('[心跳] 发送心跳异常:', error)
-  }
-}
-
 async function initTheme() {
   let savedTheme = localStorage.getItem('theme')
   if (!savedTheme && window.electronAPI && window.electronAPI.getTheme) {
@@ -582,13 +519,28 @@ function handleClickOutside(e) {
 onMounted(async () => {
   if (!(await checkAuth())) return
 
-  // 语音信令连接跟随主界面生命周期建立：任何页面都能收到来电
-  connectVoiceSocket()
+  // 语音信令连接跟随主界面生命周期建立：任何页面都能收到来电。
+  // 勿扰模式下不建立常驻连接（来电会被服务端直接拒绝），进入电话页面时由 Phone 自行建立。
+  if (!popupStore.dndEnabled) {
+    connectVoiceSocket()
+  }
+
+  // 勿扰开关切换语音连接：与消息弹窗连接（由 store 内部管理）保持同一语义——
+  // 勿扰 = 断开两条常驻 WSS；关闭 = 恢复。进入私聊/电话页面仍会按需自建。
+  watch(
+    () => popupStore.dndEnabled,
+    (on) => {
+      if (on) {
+        disconnectVoiceSocket()
+      } else {
+        connectVoiceSocket()
+      }
+    }
+  )
 
   initTheme()
   displayUserInfo()
   updateTime()
-  fetchOnlineCount()
 
   document.body.style.overflow = 'hidden'
   document.body.style.background = 'linear-gradient(135deg, #f5f7fa 0%, #e2e8f0 100%)'
@@ -596,6 +548,7 @@ onMounted(async () => {
   startIntervals()
 
   document.addEventListener('click', handleClickOutside)
+  window.addEventListener('eim:kicked', handleKicked)
 
   const pendingUser = popupStore.pendingChatUser
   if (pendingUser) {
@@ -612,21 +565,22 @@ onMounted(async () => {
 function startIntervals() {
   clearIntervals()
   timeInterval = setInterval(updateTime, 1000)
-  onlineCountInterval = setInterval(fetchOnlineCount, 10000)
-  deviceCheckInterval = setInterval(checkDeviceValidation, 10000)
-  heartbeatInterval = setInterval(sendHeartbeat, 30000)
 }
 
 /** 清理全部定时器（防止重复堆叠） */
 function clearIntervals() {
   if (timeInterval) clearInterval(timeInterval)
-  if (onlineCountInterval) clearInterval(onlineCountInterval)
-  if (deviceCheckInterval) clearInterval(deviceCheckInterval)
-  if (heartbeatInterval) clearInterval(heartbeatInterval)
   timeInterval = null
-  onlineCountInterval = null
-  deviceCheckInterval = null
-  heartbeatInterval = null
+}
+
+/**
+ * 顶号：服务端把旧设备的连接踢掉后会广播 eim:kicked 事件
+ * （由 wsHeartbeat 统一收敛，帧和关闭原因两条路径都会触发）。
+ * 这里负责收尾通话并展示强制下线弹窗。
+ */
+function handleKicked() {
+  hangUpVoiceCall()
+  showForceLogout.value = true
 }
 
 onUnmounted(() => {
@@ -636,6 +590,7 @@ onUnmounted(() => {
   clearIntervals()
 
   document.removeEventListener('click', handleClickOutside)
+  window.removeEventListener('eim:kicked', handleKicked)
 
   destroyAllIframes()
   // 退出主界面才释放语音信令连接（账号级资源）

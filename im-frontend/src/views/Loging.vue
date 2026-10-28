@@ -179,24 +179,11 @@ async function fetchUserAvatar() {
   }
 }
 
-async function fetchOnlineCount() {
-  try {
-    const response = await api.get('/users/onlineCount')
-    if (response.ok) {
-      const data = await response.json()
-      userStore.setOnlineCount(data.count)
-    }
-  } catch (error) {
-    console.error('获取在线人数失败:', error)
-  }
-}
-
 onMounted(async () => {
   document.body.style.overflow = 'hidden'
   document.body.style.background = THEMES[theme.value].bg
 
   displayUserInfo()
-  fetchOnlineCount()
   getGreeting()
 
   userStore.setPreloaded(true)

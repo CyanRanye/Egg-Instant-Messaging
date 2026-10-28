@@ -184,11 +184,6 @@ public class UserService {
     /**
      * 验证设备ID（基于Redis）
      */
-    public boolean validateDevice(String username, String deviceId) {
-        String redisDeviceId = onlineUserService.getDeviceId(username);
-        return deviceId.equals(redisDeviceId);
-    }
-
     /**
      * 登出（基于Redis）
      */
@@ -209,13 +204,6 @@ public class UserService {
      * 获取用户设备ID（基于Redis）
      */
     public String getDeviceId(String username) {return onlineUserService.getDeviceId(username);}
-
-    /**
-     * 获取在线人数（基于Redis SCARD，毫秒级响应）
-     */
-    public int getOnlineUserCount() {
-        return (int) onlineUserService.getOnlineCount();
-    }
 
     /**
      * 登录时刷新等级与头衔

@@ -2,12 +2,14 @@ package com.im.pivot.config;
 
 import com.im.pivot.handler.*;
 import com.im.pivot.service.IpRegionService;
+import com.im.pivot.service.OnlineUserService;
 import com.im.pivot.service.MatchService;
 import com.im.pivot.service.RedisMessagePublisher;
 import com.im.pivot.service.RedisMessageSubscriber;
 import com.im.pivot.service.SensitiveWordService;
 import com.im.pivot.interceptor.AuthHandshakeInterceptor;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -24,6 +26,7 @@ import org.springframework.web.socket.server.standard.ServletServerContainerFact
 /**
  * WebSocket配置
  */
+@Slf4j
 @Configuration
 @EnableWebSocket
 @RequiredArgsConstructor
@@ -46,6 +49,7 @@ public class WebSocketConfig implements WebSocketConfigurer {
     private final SensitiveWordService sensitiveWordService;
     private final AuthHandshakeInterceptor authHandshakeInterceptor;
     private final IpRegionService ipRegionService;
+    private final OnlineUserService onlineUserService;
 
     /**
      * 注册WebSocket处理程序
@@ -103,11 +107,58 @@ public class WebSocketConfig implements WebSocketConfigurer {
             public void handleMessage(WebSocketSession session, WebSocketMessage<?> message) throws Exception {
                 if (message instanceof TextMessage text && WsHeartbeat.isPing(text.getPayload())) {
                     WsHeartbeat.reply(session);
+                    // 心跳同时续期在线标记，客户端无需再调 HTTP 心跳接口。
+                    // 续期失败（Redis 抖动）不能影响心跳应答，否则会被容器判为空闲而断开。
+                    try {
+                        onlineUserService.refreshHeartbeat(usernameOf(session));
+                    } catch (Exception e) {
+                        log.warn("心跳续期在线状态失败: {}", e.getMessage());
+                    }
                     return;
                 }
                 super.handleMessage(session, message);
             }
+
+            /**
+             * 连接建立 = 上线。9 个端点共用这一处，业务 handler 不需要各自维护在线状态。
+             * 先执行原 handler（它可能因未认证 / 被顶号而直接关闭连接），关闭了就不再标记。
+             */
+            @Override
+            public void afterConnectionEstablished(WebSocketSession session) throws Exception {
+                super.afterConnectionEstablished(session);
+                if (session.isOpen()) {
+                    // 在线状态维护失败不能阻断连接建立，否则 Redis 抖动会导致整个 WS 不可用
+                    try {
+                        onlineUserService.markOnline(usernameOf(session), deviceIdOf(session));
+                    } catch (Exception e) {
+                        log.warn("建立连接时标记在线失败: {}", e.getMessage());
+                    }
+                }
+            }
+
+            /** 连接关闭 = 下线（多连接时按计数递减，归零才真正离线） */
+            @Override
+            public void afterConnectionClosed(WebSocketSession session, org.springframework.web.socket.CloseStatus status)
+                    throws Exception {
+                try {
+                    onlineUserService.markOffline(usernameOf(session));
+                } catch (Exception e) {
+                    log.warn("断开连接时清理在线状态失败: {}", e.getMessage());
+                } finally {
+                    super.afterConnectionClosed(session, status);
+                }
+            }
         };
+    }
+
+    private static String usernameOf(WebSocketSession session) {
+        Object value = session.getAttributes().get("username");
+        return value == null ? null : value.toString();
+    }
+
+    private static String deviceIdOf(WebSocketSession session) {
+        Object value = session.getAttributes().get("deviceId");
+        return value == null ? null : value.toString();
     }
 
     /**

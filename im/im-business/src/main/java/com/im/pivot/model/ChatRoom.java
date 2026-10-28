@@ -1,6 +1,5 @@
 package com.im.pivot.model;
 
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import lombok.Data;
 import java.util.HashSet;
 import java.util.Set;
@@ -33,29 +32,5 @@ public class ChatRoom {
         users.remove(oldUsername);
         users.add(newUsername);
     }
-}
-
-// 基础消息类
-@Data
-class BaseMessage {
-    protected String type;
-}
-
-// WebRTC相关消息类
-@Data
-class RTCSessionDescription {
-    private String type; // "offer" or "answer"
-    private String sdp;
-}
-
-
-@Data
-class RTCIceCandidate {
-    private String candidate;
-    private String sdpMid;
-    private Integer sdpMLineIndex;
-    private String usernameFragment;
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public RTCIceCandidate() {}
 }
 

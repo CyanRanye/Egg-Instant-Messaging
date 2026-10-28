@@ -134,6 +134,17 @@ export const useMessagePopupStore = defineStore('messagePopup', () => {
     if (!dndEnabled.value) {
       stopElectronFlash()
     }
+
+    // 连接随勿扰状态走：勿扰不只屏蔽弹窗，常驻的消息弹窗连接也一并断开，
+    // 否则消息照收、只是不弹，服务端与本地行为不一致。
+    // 进入私聊页面时 PrivateChat 会建立自己的连接，不受此影响。
+    if (dndEnabled.value) {
+      closePopupWebSocket()
+    } else {
+      initPopupWebSocket()
+    }
+    // 上报失败静默：勿扰状态以本地为准，服务端只是用来让主叫拿到更准确的提示
+    api.post('/users/dnd', { enabled: dndEnabled.value }).catch(() => {})
   }
 
   async function showPopup(data) {
@@ -231,6 +242,10 @@ export const useMessagePopupStore = defineStore('messagePopup', () => {
   }
 
   async function initPopupWebSocket() {
+    // 勿扰模式下不建立常驻弹窗连接：消息不推送、不弹窗，进入私聊页面时由页面自建连接
+    if (dndEnabled.value) {
+      return
+    }
     // 私聊页打开期间不建弹窗连接，避免两条私聊 WS 互相顶掉
     if (popupSuspended.value) {
       return

@@ -5,6 +5,7 @@ import com.im.pivot.service.RedisMessagePublisher;
 import com.im.pivot.service.RedisMessageSubscriber;
 import com.im.pivot.service.UserNodeRegistry;
 import com.im.pivot.service.VoiceCallRegistry;
+import com.im.pivot.service.DndService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -34,6 +35,7 @@ class VoiceChatHandlerTest {
     private final RedisMessageSubscriber subscriber = mock(RedisMessageSubscriber.class);
     private final UserNodeRegistry nodeRegistry = mock(UserNodeRegistry.class);
     private final VoiceCallRegistry callRegistry = mock(VoiceCallRegistry.class);
+    private final DndService dndService = mock(DndService.class);
 
     private VoiceChatHandler handler;
 
@@ -41,7 +43,8 @@ class VoiceChatHandlerTest {
     void setUp() {
         // SessionRegistry.get() 依赖静态实例，测试里先初始化
         new SessionRegistry();
-        handler = new VoiceChatHandler(publisher, subscriber, nodeRegistry, callRegistry);
+        when(dndService.isDnd(org.mockito.ArgumentMatchers.anyString())).thenReturn(false);
+        handler = new VoiceChatHandler(publisher, subscriber, nodeRegistry, callRegistry, dndService);
     }
 
     private WebSocketSession session(String username, String sessionId) {
@@ -189,6 +192,24 @@ class VoiceChatHandlerTest {
         handler.handleTextMessage(judy, new TextMessage(callRequest("mallory", "call-jm")));
 
         assertTrue(singleMessage(judy).contains("\"type\":\"user_offline\""));
+        verify(callRegistry, never()).tryCreate(any(), any(), any());
+    }
+
+    // ---------------- 勿扰用户（语音连接已断开，等同离线）直接拒绝并回 user_dnd ----------------
+
+    @Test
+    void dndCalleeIsRejectedWithDndSignalInsteadOfOffline() throws Exception {
+        WebSocketSession judy = session("judy", "s-judy");
+        handler.afterConnectionEstablished(judy);
+
+        when(callRegistry.currentCall("judy")).thenReturn(null);
+        when(nodeRegistry.lookup(eq(UserNodeRegistry.NAMESPACE_VOICE), eq("mallory"))).thenReturn(null);
+        // 勿扰：连接断开后在线表查不到，但服务端状态为勿扰
+        when(dndService.isDnd("mallory")).thenReturn(true);
+
+        handler.handleTextMessage(judy, new TextMessage(callRequest("mallory", "call-jd")));
+
+        assertTrue(singleMessage(judy).contains("\"type\":\"user_dnd\""));
         verify(callRegistry, never()).tryCreate(any(), any(), any());
     }
 }

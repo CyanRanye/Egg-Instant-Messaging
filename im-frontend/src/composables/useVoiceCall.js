@@ -470,13 +470,16 @@ function handleSignal(message) {
       handleCallAnswered(from, message.data)
       break
     case 'call_rejected':
-      handleCallAborted(from, '对方已拒绝通话')
+      handleCallAborted(from, rejectText(message.data))
       break
     case 'user_busy':
       handleCallAborted(from, busyText(message.data))
       break
     case 'user_offline':
       handleCallAborted(from, '对方不在线，无法接通')
+      break
+    case 'user_dnd':
+      handleCallAborted(from, '对方已开启勿扰模式，无法接通')
       break
     case 'delivery_failed':
       handleCallAborted(from, '呼叫未送达，请稍后重试')
@@ -884,8 +887,22 @@ export async function makeCall(username) {
   }
 }
 
+/** 勿扰开关的唯一本地事实源（messagePopup store 每次切换都会同步写这里） */
+function isDndLocally() {
+  return localStorage.getItem('eim_dnd_enabled') === '1'
+}
+
 async function handleIncomingCall(caller, offer, callId) {
   if (!caller) return
+  // 勿扰兜底：正常路径下勿扰用户已断开常驻语音连接，服务端会直接拒绝主叫；
+  // 这里覆盖「连接残留 / 多端在线」时信令仍然送进来的情况——不弹来电、直接拒接
+  if (isDndLocally()) {
+    sendSignal(
+      { type: 'call_response', target: caller, accepted: false, reason: 'dnd' },
+      callId || null
+    )
+    return
+  }
   // 必须在判断前拿到模式：trtc 模式下 offer 只是标记、没有 SDP
   await resolveRtcMode()
   if (phase.value !== CallPhase.IDLE && phase.value !== CallPhase.ENDING) {
@@ -1058,6 +1075,12 @@ function busyText(data) {
   if (reason === 'calling') return '对方正在呼叫其他用户'
   if (reason === 'ringing') return '对方正在响铃，请稍后再拨'
   return '对方正在通话中'
+}
+
+/** 主动拒接的原因文案（勿拒来自勿扰兜底自动拒接） */
+function rejectText(data) {
+  if (data && data.reason === 'dnd') return '对方已开启勿扰模式，无法接通'
+  return '对方已拒绝通话'
 }
 
 function handleRemoteHangup(from) {

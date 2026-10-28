@@ -11,6 +11,7 @@ import com.im.pivot.entity.User;
 import com.im.pivot.util.UserTitle;
 import com.im.pivot.service.HeartbeatService;
 import com.im.pivot.service.IpRegionService;
+import com.im.pivot.service.DndService;
 import com.im.pivot.util.IpUtils;
 import com.im.pivot.util.TokenCookieUtil;
 import com.im.common.result.R;
@@ -33,6 +34,7 @@ public class UserController {
     private final ObjectMapper objectMapper;
     private final HeartbeatService heartbeatService;
     private final IpRegionService ipRegionService;
+    private final DndService dndService;
     private final TokenCookieUtil tokenCookieUtil;
 
     // 修改验证凭证接口，使用BCrypt验证（支持用户名和邮箱）
@@ -56,6 +58,21 @@ public class UserController {
     @PostMapping("/heartbeat")
     public R<?> heartbeat(@RequestHeader("X-Username") String username) {
         heartbeatService.processHeartbeat(username);
+        return R.ok();
+    }
+
+    /**
+     * 勿扰模式开关。
+     *
+     * <p>客户端在断开常驻连接之前先上报，服务端因此能区分「对方开启了勿扰」与「对方不在线」：
+     * 否则勿扰用户断连后在语音在线表里等同离线，主叫只会看到「对方不在线」。</p>
+     */
+    @PostMapping("/dnd")
+    public R<?> setDnd(@RequestHeader("X-Username") String username,
+                       @RequestBody Map<String, Object> request) {
+        Object raw = request.get("enabled");
+        boolean enabled = Boolean.TRUE.equals(raw) || "true".equalsIgnoreCase(String.valueOf(raw));
+        dndService.set(username, enabled);
         return R.ok();
     }
 
@@ -212,22 +229,6 @@ public class UserController {
         return R.ok(response);
     }
 
-    // 设备验证接口
-    @PostMapping("/validateDevice")
-    @EncryptedApi
-    public R<Map<String, Object>> validateDevice(
-            @RequestHeader("X-Username") String username,
-            @RequestBody Map<String, String> request) {
-
-        Map<String, Object> response = new HashMap<>();
-        String deviceId = request.get("deviceId");
-
-        boolean isValid = userService.validateDevice(username, deviceId);
-
-        response.put("valid", isValid);
-        return R.ok(response);
-    }
-
     // 登出接口
     @PostMapping("/logout")
     public R<Map<String, Object>> logout(@RequestHeader("X-Username") String username,
@@ -248,16 +249,6 @@ public class UserController {
         Map<String, Object> response = new HashMap<>();
         boolean isOnline = userService.isUserOnline(username);
         response.put("isOnline", isOnline);
-        return R.ok(response);
-    }
-
-    // 获取在线人数接口
-    @GetMapping("/onlineCount")
-    @EncryptedApi
-    public R<Map<String, Object>> getOnlineCount() {
-        Map<String, Object> response = new HashMap<>();
-        int count = userService.getOnlineUserCount();
-        response.put("count", count);
         return R.ok(response);
     }
 

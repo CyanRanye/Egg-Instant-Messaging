@@ -3,6 +3,7 @@ package com.im.pivot.service;
 import com.im.common.result.R;
 import com.im.pivot.client.AuthClient;
 import com.im.pivot.entity.User;
+import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.util.Gender;
 import com.im.pivot.util.UserTitle;
 import com.im.pivot.repository.UserRepository;
@@ -203,7 +204,7 @@ public class AdminUserService {
         data.put("totalUsers", totalUsers);
 
         // 2. 在线用户数量（从Redis获取，毫秒级响应）
-        long onlineUsers = onlineUserService.getOnlineCount();
+        long onlineUsers = SessionRegistry.get().onlineUserCount();
         data.put("onlineUsers", onlineUsers);
 
         // 3. 年龄分布
