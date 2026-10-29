@@ -55,6 +55,9 @@ CREATE TABLE `hy_file_transfer`  (
 -- Table structure for private_messages
 -- ----------------------------
 DROP TABLE IF EXISTS `private_messages`;
+-- 按周 RANGE 分区（超过 7 天的消息自然冷却，写入热分区恒定小表性能）。
+-- 消费端幂等由 Redis done 标记承担
+-- 滚动维护：sp_private_ensure_partitions + 每日事件自动补足未来分区，无需人工干预。
 CREATE TABLE `private_messages`  (
   `id` bigint(20) NOT NULL,
   `sender_id` bigint(20) NOT NULL COMMENT '发送者用户ID',
@@ -65,9 +68,21 @@ CREATE TABLE `private_messages`  (
   `client_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '客户端消息ID，用于幂等去重',
   PRIMARY KEY (`id`) USING BTREE,
   UNIQUE INDEX `uk_private_sender_client`(`sender_id`, `client_id`) USING BTREE,
+  `client_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '客户端消息ID，服务端消费后以 Redis done 标记做幂等',
+  PRIMARY KEY (`id`, `sent_time`) USING BTREE,
   INDEX `idx_sender_receiver_sent`(`sender_id`, `receiver_id`, `sent_time`) USING BTREE,
   INDEX `idx_receiver_sender_sent`(`receiver_id`, `sender_id`, `sent_time`) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic
+PARTITION BY RANGE COLUMNS (sent_time) (
+    PARTITION p20261012 VALUES LESS THAN ('2026-10-19 00:00:00'),
+    PARTITION p20261019 VALUES LESS THAN ('2026-10-26 00:00:00'),
+    PARTITION p20261026 VALUES LESS THAN ('2026-11-02 00:00:00'),
+    PARTITION p20261102 VALUES LESS THAN ('2026-11-09 00:00:00'),
+    PARTITION p20261109 VALUES LESS THAN ('2026-11-16 00:00:00'),
+    PARTITION p20261116 VALUES LESS THAN ('2026-11-23 00:00:00'),
+    PARTITION pmax    VALUES LESS THAN (MAXVALUE)
+);
 
 -- ----------------------------
 -- Table structure for conversation_unread
@@ -274,3 +289,43 @@ INSERT INTO `sensitive_words` (`word`, `enabled`, `remark`) VALUES
   ('刷单', 1, '初始内置词');
 
 SET FOREIGN_KEY_CHECKS = 1;
+
+-- ----------------------------
+-- 私聊消息表按周分区的滚动维护（自动）
+-- 每天凌晨检查一次：pmax 前最后一个分区边界不足「今天 + 14 天」时自动补周分区。
+-- 过程幂等，缺才补；事件每天执行，无需人工干预。
+-- ----------------------------
+DROP PROCEDURE IF EXISTS `sp_private_ensure_partitions`;
+DELIMITER $$
+CREATE PROCEDURE sp_private_ensure_partitions()
+BEGIN
+    DECLARE max_boundary DATE;
+
+    SELECT MAX(CAST(PARTITION_DESCRIPTION AS DATE)) INTO max_boundary
+    FROM information_schema.PARTITIONS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'private_messages'
+      AND PARTITION_NAME <> 'pmax';
+
+    -- pmax 前最后一个分区边界至少要覆盖到「今天 + 14 天」，不足则每周补一个
+    WHILE max_boundary < DATE_ADD(CURDATE(), INTERVAL 14 DAY) DO
+        SET @next_boundary = DATE_ADD(max_boundary, INTERVAL 7 DAY);
+        SET @ddl = CONCAT(
+            'ALTER TABLE private_messages REORGANIZE PARTITION pmax INTO (',
+            'PARTITION p', DATE_FORMAT(@next_boundary, '%Y%m%d'),
+            ' VALUES LESS THAN (''', @next_boundary, '''),',
+            'PARTITION pmax VALUES LESS THAN (MAXVALUE))');
+        PREPARE stmt FROM @ddl;
+        EXECUTE stmt;
+        DEALLOCATE PREPARE stmt;
+        SET max_boundary = @next_boundary;
+    END WHILE;
+END$$
+DELIMITER ;
+
+DROP EVENT IF EXISTS `ev_private_weekly_partitions`;
+CREATE EVENT `ev_private_weekly_partitions`
+    ON SCHEDULE EVERY 1 DAY
+    STARTS (TIMESTAMP(CURRENT_DATE) + INTERVAL 3 HOUR)
+    DO CALL sp_private_ensure_partitions();
+

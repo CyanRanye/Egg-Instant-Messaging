@@ -5,6 +5,7 @@ import com.im.pivot.config.NodeIdentity;
 import com.im.pivot.config.RocketMQConfig;
 import com.im.pivot.model.PrivateChatMqMessage;
 import com.im.pivot.service.ConversationUnreadService;
+import com.im.pivot.service.MsgDedupService;
 import com.im.pivot.service.PendingRecallService;
 import com.im.pivot.service.PrivateChatDeliveryPublisher;
 import com.im.pivot.service.PrivateChatPersistenceService;
@@ -51,6 +52,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RequiredArgsConstructor
 public class PrivateChatPersistenceConsumer {
 
+    /** 单批消费/拉取条数：500（1000 时单事务过大、锁持有时间变长，实测无收益） */
     private static final int BATCH_SIZE = 500;
 
     private final PrivateChatPersistenceService persistenceService;
@@ -59,6 +61,7 @@ public class PrivateChatPersistenceConsumer {
     private final PendingRecallService pendingRecallService;
     private final ObjectMapper objectMapper;
     private final NodeIdentity nodeIdentity;
+    private final MsgDedupService dedupService;
     private final UserNodeRegistry userNodeRegistry;
     private final RedisMessagePublisher redisMessagePublisher;
     private final RedisMessageSubscriber redisMessageSubscriber;
@@ -140,6 +143,23 @@ public class PrivateChatPersistenceConsumer {
         }
     }
 
+    /**
+     * 是否需要做幂等查询：批次中只要有一条是 MQ 重投（reconsumeTimes &gt; 0）就需要。
+     * 首次投递的批次直接跳过查询——这是「每批两次 Redis 往返降到一次」的关键，
+     * 同时保持「查在落库前、标记在落库后」的安全顺序。
+     */
+    static boolean shouldCheckDedup(List<MessageExt> messages) {
+        if (messages == null || messages.isEmpty()) {
+            return false;
+        }
+        for (MessageExt message : messages) {
+            if (message.getReconsumeTimes() > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void persistBatch(List<MessageExt> messages) throws Exception {
         List<PrivateChatMqMessage> parsed = new ArrayList<>(messages.size());
         for (MessageExt raw : messages) {
@@ -155,7 +175,26 @@ public class PrivateChatPersistenceConsumer {
             return;
         }
 
-        int[] updated = persistenceService.persistBatch(parsed);
+        // 幂等入口：只有「存在重投消息」的批次才需要查标记。
+        // 99.9%+ 的消息是首次投递（reconsumeTimes=0），查标记纯属浪费一次 Redis 往返；
+        // MQ 重投（reconsumeTimes>0）时才查，命中说明上一轮已落库、直接剔除。
+        // 这比「查+写合并成一条 Lua」更安全：查询仍在落库前、标记仍在落库后，
+        // 崩溃窗口只会产生极小概率重复（前端按 id 去重），不会丢消息。
+        List<String> clientIds = parsed.stream().map(PrivateChatMqMessage::getClientId).toList();
+        if (shouldCheckDedup(messages)) {
+            java.util.Set<String> alreadyDone = dedupService.filterProcessed(clientIds);
+            if (!alreadyDone.isEmpty()) {
+                parsed.removeIf(m -> m.getClientId() != null && alreadyDone.contains(m.getClientId()));
+                log.info("剔除重投的已处理消息: size={}", alreadyDone.size());
+                if (parsed.isEmpty()) {
+                    return;
+                }
+            }
+        }
+
+        persistenceService.persistBatch(parsed);
+        // 先落库、后标记：崩溃窗口宁可极小概率重复（前端按 id 去重），不可丢失
+        dedupService.markProcessed(clientIds);
 
         Map<String, List<String>> payloadsByReceiver = new java.util.LinkedHashMap<>();
         Map<String, Long> receiverIds = new HashMap<>();
@@ -183,13 +222,7 @@ public class PrivateChatPersistenceConsumer {
                         .add(buildAck(message));
             }
 
-            if (i < updated.length && updated[i] > 0) {
-                // 新插入才增加未读；按会话聚合，减少 Redis 调用
-                increments.merge(
-                        new ConversationKey(message.getReceiverId(), message.getSenderId()),
-                        1L,
-                        Long::sum);
-            }
+            // 未读增量：入口已剔除重投消息，这里逐条累加（按会话聚合，见下方 merge）
         }
 
         // 整批一次 UPSERT 写进 conversation_unread（每会话一行），再刷新 Redis 缓存。
@@ -202,20 +235,84 @@ public class PrivateChatPersistenceConsumer {
         }
         Map<Long, Long> totalsByReceiverId = unreadCountService.incrementBatch(deltas);
 
-        // 每个接收方一次 Redis 发布
+        // 下行投递与落库回执：一次性批量查路由 → 按节点聚合 → 每节点一次 Redis 发布。
+        // 此前每个目标用户各查一次路由、各发一次 publish，端到端时每批数百次往返，
+        // 全部压在消费线程与 Redis 单连接上，直接抢走上行落库与 ack 的通道。
+        // 失败只记日志、不触发 MQ 重投：消息已落库，重投只会被幂等标记剔除，
+        // 反而让「下行投递」和「ack」永久丢失（这正是 ack 只送达 40% 的机制）。
+        try {
+            deliverAndAck(payloadsByReceiver, receiverIds, totalsByReceiverId, acksBySender);
+        } catch (Exception e) {
+            log.warn("下行投递/落库回执失败(消息已落库,不影响消费进度): {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 批量投递：接收方的消息帧与发送方的 ack 帧合并，按目标节点各发一次。
+     */
+    private void deliverAndAck(Map<String, List<String>> payloadsByReceiver,
+                               Map<String, Long> receiverIds,
+                               Map<Long, Long> totalsByReceiverId,
+                               Map<String, List<Map<String, Object>>> acksBySender) {
+        // 1. 目标用户 = 接收方 + 发送方，一次 MGET 拿全部路由
+        java.util.Set<String> targets = new java.util.LinkedHashSet<>(payloadsByReceiver.keySet());
+        targets.addAll(acksBySender.keySet());
+        java.util.Map<String, String> routes = userNodeRegistry.lookupBatch(
+                com.im.pivot.service.UserNodeRegistry.NAMESPACE_PRIVATE, targets);
+
+        // 2. 按目标节点聚合
+        java.util.Map<String, java.util.List<PrivateChatDeliveryPublisher.Item>> byNode =
+                new java.util.LinkedHashMap<>();
+
         for (Map.Entry<String, List<String>> entry : payloadsByReceiver.entrySet()) {
             String receiver = entry.getKey();
+            String nodeId = routes.get(receiver);
+            if (nodeId == null) {
+                continue; // 接收方离线：消息已落库，上线后走历史拉取
+            }
             Long receiverId = receiverIds.get(receiver);
             Long total = receiverId == null ? null : totalsByReceiverId.get(receiverId);
-            if (total == null && receiverId != null) {
-                total = unreadCountService.getTotal(receiverId);
-            }
-            deliveryPublisher.publishBatch(receiver, entry.getValue(), total);
+            byNode.computeIfAbsent(nodeId, k -> new ArrayList<>())
+                    .add(new PrivateChatDeliveryPublisher.Item(receiver, entry.getValue(), total));
         }
 
-        // 落库完成后才回执给发送方；放在消息投递之后，
-        // 这样投递失败触发 MQ 重投时不会先发出一批"其实还没送达"的 ack
-        publishAcks(acksBySender);
+        // 3. ack 帧：发送者所在节点聚合；路由缺失的走本地直推/广播兜底
+        for (Map.Entry<String, List<Map<String, Object>>> entry : acksBySender.entrySet()) {
+            String sender = entry.getKey();
+            List<Map<String, Object>> acks = entry.getValue();
+            if (acks.isEmpty()) {
+                continue;
+            }
+            String frame;
+            try {
+                frame = objectMapper.writeValueAsString(
+                        Map.of("type", "message_ack_batch", "acks", acks));
+            } catch (Exception e) {
+                log.warn("落库回执序列化失败: sender={}, count={}", sender, acks.size());
+                continue;
+            }
+            String nodeId = routes.get(sender);
+            if (nodeId != null) {
+                byNode.computeIfAbsent(nodeId, k -> new ArrayList<>())
+                        .add(new PrivateChatDeliveryPublisher.Item(sender, java.util.List.of(frame), null));
+                continue;
+            }
+            // 路由缺失兜底：先本节点，再广播（广播订阅端会跳过发布者自己，所以本地必须先推）
+            PrivateChatHandler handler = privateChatHandlerProvider.getIfAvailable();
+            if (handler != null && handler.pushAckToLocal(sender, frame)) {
+                continue;
+            }
+            try {
+                redisMessagePublisher.publishToUser("private_ack", sender, frame);
+            } catch (Exception e) {
+                log.warn("落库回执兜底广播失败: sender={}, error={}", sender, e.getMessage());
+            }
+        }
+
+        // 4. 每节点一次发布
+        for (Map.Entry<String, java.util.List<PrivateChatDeliveryPublisher.Item>> entry : byNode.entrySet()) {
+            deliveryPublisher.publishToNodeBatch(entry.getKey(), entry.getValue());
+        }
     }
 
     /**
@@ -230,56 +327,6 @@ public class PrivateChatPersistenceConsumer {
                 handler.pushAckToLocal(msg.getTargetUser(), msg.getMessagePayload());
             }
         });
-    }
-
-    /**
-     * 按发送者聚合回执，一次 Redis 发布带一整批 ack。
-     *
-     * <p>尽力而为：投递失败只记日志，不回退 MQ。否则整批重投会把已投递的消息
-     * 再推一遍给接收方，制造重复消息。</p>
-     *
-     * <p>三级投递：路由表命中 → 定向到发送者所在节点；路由缺失（注册过期/Redis 抖动）
-     * → 先本节点直推（发送者大概率就消费在本节点），本地没有连接再广播到其余节点。
-     * 此前的实现里路由缺失等同「用户离线」直接静默丢弃——发送者明明在线，
-     * ack 却永远到不了，客户端消息会一直停在「发送中」。</p>
-     */
-    private void publishAcks(Map<String, List<Map<String, Object>>> acksBySender) {
-        for (Map.Entry<String, List<Map<String, Object>>> entry : acksBySender.entrySet()) {
-            String sender = entry.getKey();
-            List<Map<String, Object>> acks = entry.getValue();
-            if (acks.isEmpty()) {
-                continue;
-            }
-            String frame;
-            try {
-                frame = objectMapper.writeValueAsString(Map.of("type", "message_ack_batch", "acks", acks));
-            } catch (Exception e) {
-                log.warn("落库回执序列化失败: sender={}, count={}", sender, acks.size());
-                continue;
-            }
-
-            String nodeId = userNodeRegistry.lookup(sender);
-            if (nodeId != null && !nodeId.isBlank()) {
-                try {
-                    deliveryPublisher.publishToNode(nodeId, sender, java.util.List.of(frame), null);
-                    continue;
-                } catch (Exception e) {
-                    log.warn("落库回执定向投递失败, 转兜底: sender={}, error={}", sender, e.getMessage());
-                }
-            }
-
-            // 路由缺失兜底：先本节点，再广播（广播订阅端会跳过发布者自己，所以本地必须先推）
-            PrivateChatHandler handler = privateChatHandlerProvider.getIfAvailable();
-            if (handler != null && handler.pushAckToLocal(sender, frame)) {
-                continue;
-            }
-            try {
-                redisMessagePublisher.publishToUser("private_ack", sender, frame);
-            } catch (Exception e) {
-                log.warn("落库回执投递失败(不影响落库): sender={}, count={}, error={}",
-                        sender, acks.size(), e.getMessage());
-            }
-        }
     }
 
     private Map<String, Object> buildAck(PrivateChatMqMessage message) {

@@ -55,20 +55,50 @@ public class PrivateChatDeliveryPublisher {
         if (payloads == null || payloads.isEmpty() || nodeId == null || nodeId.isBlank()) {
             return;
         }
-
         Map<String, Object> event = new HashMap<>();
         event.put("targetUser", targetUser);
         event.put("payloads", payloads);
         if (unreadCount != null && unreadCount >= 0) {
             event.put("unreadCount", unreadCount);
         }
+        sendEvent(nodeId, event);
+    }
 
+    /** 聚合投递条目：同一目标用户的一批 payload（消息帧或 ack 帧） */
+    public record Item(String targetUser, java.util.List<String> payloads, Long unreadCount) {
+    }
+
+    /**
+     * 一个节点一次发布：把发往该节点所有用户的帧合并成一条 Redis 消息。
+     *
+     * <p>此前每个目标用户各发一次 publish，端到端每批要发数百次，全部压在
+     * 消费线程与 Redis 单连接上，直接造成「下行投递抢走 ack 的通道」。
+     * 合并后每批每节点只有一次往返。</p>
+     */
+    public void publishToNodeBatch(String nodeId, java.util.List<Item> items) {
+        if (items == null || items.isEmpty() || nodeId == null || nodeId.isBlank()) {
+            return;
+        }
+        Map<String, Object> event = new HashMap<>();
+        event.put("items", items.stream().map(item -> {
+            Map<String, Object> one = new HashMap<>(3);
+            one.put("targetUser", item.targetUser());
+            one.put("payloads", item.payloads());
+            if (item.unreadCount() != null && item.unreadCount() >= 0) {
+                one.put("unreadCount", item.unreadCount());
+            }
+            return one;
+        }).toList());
+        sendEvent(nodeId, event);
+    }
+
+    private void sendEvent(String nodeId, Map<String, Object> event) {
         try {
             String json = objectMapper.writeValueAsString(event);
             redisTemplate.convertAndSend(NODE_CHANNEL_PREFIX + nodeId, json);
         } catch (Exception e) {
             // 抛出让持久化消费者触发 MQ 重试，避免实时消息被静默丢弃
-            throw new IllegalStateException("私聊投递到节点失败: targetUser=" + targetUser, e);
+            throw new IllegalStateException("私聊投递到节点失败: node=" + nodeId, e);
         }
     }
 }

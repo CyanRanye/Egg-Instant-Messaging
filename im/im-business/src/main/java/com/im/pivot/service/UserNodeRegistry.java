@@ -105,6 +105,35 @@ public class UserNodeRegistry {
         }
     }
 
+    /**
+     * 批量查询路由：一次 MGET 拿到整批用户的节点，替代逐个 GET。
+     * 消费端每批要查数百个用户的路由，逐个查会成为 Redis 往返瓶颈。
+     *
+     * @return username → nodeId；查不到的用户不在 map 中
+     */
+    public java.util.Map<String, String> lookupBatch(String namespace, java.util.Collection<String> usernames) {
+        java.util.Map<String, String> result = new java.util.HashMap<>();
+        if (usernames == null || usernames.isEmpty()) {
+            return result;
+        }
+        java.util.List<String> names = new java.util.ArrayList<>(usernames);
+        java.util.List<String> keys = names.stream().map(u -> key(namespace, u)).toList();
+        try {
+            java.util.List<String> values = redisTemplate.opsForValue().multiGet(keys);
+            if (values != null) {
+                for (int i = 0; i < names.size() && i < values.size(); i++) {
+                    String nodeId = values.get(i);
+                    if (nodeId != null && !nodeId.isBlank()) {
+                        result.put(names.get(i), nodeId);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("批量查询用户节点路由失败: ns={}, count={}, error={}", namespace, names.size(), e.getMessage());
+        }
+        return result;
+    }
+
     public void unregister(String namespace, String username) {
         if (username == null || username.isBlank()) {
             return;
