@@ -11,14 +11,12 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 
 /**
  * IP 黑名单全局过滤器
- * 每个请求解析客户端真实 IP 后校验 Redis 缓存键（{@code ip:blacklist:{ip}}），
- * 键存在即命中黑名单，返回 403。黑名单键无 TTL，直到进程重启或经管理接口删除。
- * 缓存由 im-business 维护（启动分批加载、新增写入、删除即时失效）。
- * order 小于认证过滤器（-100），保证对包括白名单在内的所有请求先做黑名单校验。
+ * 每个请求解析客户端真实 IP 后校验黑名单：键 {@code ip:blacklist:{ip}} 存在即命中，返回 403。
+ * 黑名单键无 TTL，直到进程重启或经管理接口删除；数据由 im-business 维护
+ * （启动分批加载、新增写入、删除即时失效）
  */
 @Component
 public class IpBlacklistGlobalFilter implements GlobalFilter, Ordered {
@@ -28,9 +26,11 @@ public class IpBlacklistGlobalFilter implements GlobalFilter, Ordered {
     private static final String IP_KEY_PREFIX = "ip:blacklist:";
 
     private final StringRedisTemplate redisTemplate;
+    private final IpBlacklistCache cache;
 
-    public IpBlacklistGlobalFilter(StringRedisTemplate redisTemplate) {
+    public IpBlacklistGlobalFilter(StringRedisTemplate redisTemplate, IpBlacklistCache cache) {
         this.redisTemplate = redisTemplate;
+        this.cache = cache;
     }
 
     @Override
@@ -39,12 +39,12 @@ public class IpBlacklistGlobalFilter implements GlobalFilter, Ordered {
         if (clientIp == null || clientIp.isBlank()) {
             return chain.filter(exchange);
         }
+
         String key = IP_KEY_PREFIX + clientIp;
-        // 同步 Redis 阻塞调用切换到 boundedElastic 线程，避免阻塞网关 Reactor eventloop 线程
-        return Mono.fromCallable(() -> Boolean.TRUE.equals(redisTemplate.hasKey(key)))
-                .subscribeOn(Schedulers.boundedElastic())
+        // 缓存命中直接判定；未命中时由缓存层在专用线程池里回源，并合并同一 IP 的并发查询
+        return Mono.fromFuture(cache.isBlocked(clientIp, () -> Boolean.TRUE.equals(redisTemplate.hasKey(key))))
                 .flatMap(blocked -> blocked ? forbidden(exchange) : chain.filter(exchange))
-                // Redis 故障时放行（fail-open），保证网关主链路可用性
+                // Redis 故障时放行（fail-open），异常条目不会被缓存，下次请求自动重试
                 .onErrorResume(e -> {
                     log.warn("[IP黑名单] Redis 校验异常，已放行请求: {}", e.getMessage());
                     return chain.filter(exchange);
