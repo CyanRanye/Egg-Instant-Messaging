@@ -40,12 +40,6 @@
             <groupId>com.github.ben-manes.caffeine</groupId>
             <artifactId>caffeine</artifactId>
         </dependency>
-        <!-- p6spy：SQL 参数显示 -->
-        <dependency>
-            <groupId>p6spy</groupId>
-            <artifactId>p6spy</artifactId>
-            <version>3.9.1</version>
-        </dependency>
         <!--MySQL 驱动程序-->
         <dependency>
             <groupId>com.mysql</groupId>

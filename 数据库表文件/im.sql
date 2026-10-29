@@ -65,14 +65,10 @@ CREATE TABLE `private_messages`  (
   `content` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `sent_time` datetime(0) NOT NULL,
   `tp` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL,
-  `client_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '客户端消息ID，用于幂等去重',
-  PRIMARY KEY (`id`) USING BTREE,
-  UNIQUE INDEX `uk_private_sender_client`(`sender_id`, `client_id`) USING BTREE,
   `client_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '客户端消息ID，服务端消费后以 Redis done 标记做幂等',
   PRIMARY KEY (`id`, `sent_time`) USING BTREE,
   INDEX `idx_sender_receiver_sent`(`sender_id`, `receiver_id`, `sent_time`) USING BTREE,
   INDEX `idx_receiver_sender_sent`(`receiver_id`, `sender_id`, `sent_time`) USING BTREE
-) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic
 PARTITION BY RANGE COLUMNS (sent_time) (
     PARTITION p20261012 VALUES LESS THAN ('2026-10-19 00:00:00'),

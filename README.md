@@ -11,7 +11,7 @@
 - **消息可靠性**:私聊异步持久化(Snowflake ID + `client_id` 幂等 + 批量 `INSERT IGNORE`)、会话未读小表 + Redis 缓存、撤回补偿、多连接投递
 - **过载保护**:私聊落库 / 群聊落库 / 群扇出三条通道各自独立的在途闸门 + 消费 lag 背压,过载时明确回 `SERVER_BUSY` 而不是无限排队堆内存
 - **高并发扇出**:世界频道 / 群聊 / 直播 / 聊天室统一扇出引擎(分片 + 每连接有界队列 + 虚拟线程 worker + 批量投递 + 慢客户端丢弃)
-- **压测数据**:单机 24,740 msg/s 落库、60,000~80,000 帧/s 扇出、4,000 并发连接;详见 [`压测报告.md`](压测报告.md)
+- **压测数据**:详见 [`压测报告.md`](压测报告.md)
 
 ---
 
@@ -95,7 +95,7 @@
 | 消息中间件 | RocketMQ(私聊异步持久化、群聊批量落库与扩散);发送侧统一经反压闸门,过载快速失败而非排队 |
 | 缓存 / 订阅 | Redis(跨节点消息、在线状态、未读计数、用户→节点路由、IP 黑名单缓存) |
 | 本地缓存 | Caffeine(私聊好友关系) |
-| 数据访问 | Spring Data JPA(Hibernate)、MySQL 8、P6Spy(SQL 日志) |
+| 数据访问 | Spring Data JPA(Hibernate)、MySQL 8、Hibernate SQL 日志 |
 | 对象存储 | SeaweedFS 4.51(S3 协议)、AWS SDK v2、path-style、启动健康检查 + 本地回退 |
 | 日志 | Logback 控制台 + 可选 8 小时窗口文件滚动(`LogConfig.LOG_FILE_ENABLED`,默认关闭);文件只写本地 `los/`,不进入对象存储 |
 | 实时通信 | Spring WebSocket(9 个信令端点)+ 自研多频道扇出引擎 + 应用层心跳(`__ping__` / pong) |
