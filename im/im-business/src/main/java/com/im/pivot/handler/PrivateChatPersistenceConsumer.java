@@ -223,11 +223,12 @@ public class PrivateChatPersistenceConsumer {
                         .add(buildAck(message));
             }
 
-            // 未读增量：入口已剔除重投消息，这里逐条累加（按会话聚合，见下方 merge）
+            // 未读增量：入口已剔除重投消息，这里逐条累加（按会话聚合，见下方 merge）。
+            accumulateUnread(message, increments);
         }
 
-        // 整批一次 UPSERT 写进 conversation_unread（每会话一行），再刷新 Redis 缓存。
-        // 同一接收方的多个会话，最后一次 Redis 返回值就是最新总未读。
+        // 整批一次 UPSERT 写进 conversation_unread（每会话一行），并取回每个接收者的最新总未读。
+        // 事实源只有这张小表，没有 Redis 计数缓存，因此这里返回的总量可以直接下发。
         List<ConversationUnreadService.Delta> deltas = new ArrayList<>(increments.size());
         for (Map.Entry<ConversationKey, Long> entry : increments.entrySet()) {
             ConversationKey key = entry.getKey();
@@ -344,7 +345,30 @@ public class PrivateChatPersistenceConsumer {
         return ack;
     }
 
-    private record ConversationKey(Long receiverId, Long senderId) {
+    /** 会话键：包级可见，便于单测直接断言方向 */
+    record ConversationKey(Long receiverId, Long senderId) {
+    }
+
+    /**
+     * 把一条消息累加进「接收方收件箱」的未读增量。
+     *
+     * <p>方向很关键：未读属于<b>接收方</b>，key 必须是 {@code (receiverId, senderId)}，
+     * 写反会让发送者自己的会话冒红点。</p>
+     *
+     * <p>抽成独立方法是为了可单测——这里曾经出现过「注释写着累加、代码却漏了」的情况，
+     * 结果 {@link ConversationUnreadService#incrementBatch} 永远收到空列表，
+     * {@code conversation_unread} 一行都不会写入，且没有任何报错。</p>
+     */
+    static void accumulateUnread(PrivateChatMqMessage message, Map<ConversationKey, Long> increments) {
+        if (message == null || increments == null) {
+            return;
+        }
+        Long receiverId = message.getReceiverId();
+        Long senderId = message.getSenderId();
+        if (receiverId == null || senderId == null || receiverId.equals(senderId)) {
+            return;
+        }
+        increments.merge(new ConversationKey(receiverId, senderId), 1L, Long::sum);
     }
 
     private void deleteWithRecallGuard(long messageId) throws Exception {

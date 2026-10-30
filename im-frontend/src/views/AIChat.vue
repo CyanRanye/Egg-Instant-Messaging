@@ -5,15 +5,24 @@
         <h1 class="ai-chat-title">智能对话助手</h1>
       </div>
       <div class="ai-chat-model-selector">
-        <button
-          v-for="model in models"
-          :key="model.key"
-          class="ai-chat-model-btn"
-          :class="{ active: currentModel === model.key }"
-          @click="switchModel(model.key)"
-        >
-          <i :class="model.icon"></i> {{ model.label }}
-        </button>
+        <template v-if="models.length > 0">
+          <select
+            class="ai-chat-model-select"
+            :value="currentModel"
+            :disabled="isStreaming"
+            @change="switchModel($event.target.value)"
+          >
+            <option v-for="model in models" :key="model.key" :value="model.key">
+              {{ model.label }}
+            </option>
+          </select>
+        </template>
+        <span v-if="modelsLoading" class="ai-chat-model-empty">
+          <i class="fas fa-spinner fa-spin"></i> 正在加载模型…
+        </span>
+        <span v-else-if="models.length === 0" class="ai-chat-model-empty">
+          <i class="fas fa-triangle-exclamation"></i> {{ modelsError || '暂无可选模型，请联系管理员在控制台配置' }}
+        </span>
       </div>
     </div>
 
@@ -98,7 +107,9 @@
             <span></span>
             <span></span>
             <span></span>
-            <div class="ai-chat-model-info">使用 {{ currentModelLabel }} 模型思考中...</div>
+            <div v-if="currentModelLabel" class="ai-chat-model-info">
+              使用 {{ currentModelLabel }} 模型思考中...
+            </div>
           </div>
         </div>
       </div>
@@ -119,7 +130,8 @@
           class="ai-chat-send-btn"
           v-show="!isStreaming"
           @click="sendMessage"
-          :disabled="!userInput.trim()"
+          :disabled="!userInput.trim() || !currentModel"
+          :title="currentModel ? '发送' : '暂无可选模型'"
         >
           <i class="fas fa-paper-plane"></i>
         </button>
@@ -145,7 +157,8 @@ const streamingMessageRef = ref(null)
 const inputRef = ref(null)
 
 const userInput = ref('')
-const currentModel = ref('deepseek-4.1-flash')
+// 当前模型 key 由后端模型列表决定，加载完成前为空（此状态下禁止发送）
+const currentModel = ref('')
 const isStreaming = ref(false)
 const isTyping = ref(false)
 const welcomeVisible = ref(false)
@@ -160,17 +173,47 @@ const messagePairs = ref([])
 let pairIndex = 0
 let abortController = null
 
-// key 必须与后端 AIChatService.modelConfigMap 的键完全一致，否则会返回「无效的模型选择」
-const models = [
-  { key: 'deepseek-4.1-flash', label: 'DeepSeek V4.1 Flash', icon: 'fas fa-leaf' },
-  { key: 'Kimi-3.1-Pro', label: 'Kimi K3.1 Pro', icon: 'fas fa-bolt' },
-  { key: 'GLM 5.3-flash', label: 'GLM5.3 Flash', icon: 'fas fa-rocket' }
-]
+/**
+ * 可选模型来自后端 /api/ai/models/list（表 ai_model），
+ * 与角色配置页共用同一个下拉数据源；控制台新增模型后用户刷新页面即可选到。
+ * 该接口返回全部模型（含停用），这里过滤掉停用项——普通用户不该选到已下线的模型。
+ */
+const models = ref([])
+const modelsLoading = ref(true)
+const modelsError = ref('')
 
 const currentModelLabel = computed(() => {
-  const model = models.find(m => m.key === currentModel.value)
+  const model = models.value.find(m => m.key === currentModel.value)
   return model ? model.label : ''
 })
+
+async function loadModels() {
+  modelsLoading.value = true
+  modelsError.value = ''
+  try {
+    // 与流式请求保持一致，这里也用裸 fetch：响应是标准 {code,message,data}，
+    // 不经过 api-client 的 unwrapR 拆包，读 data 即可
+    const res = await fetch('/api/ai/models/list', { headers: getAuthHeaders() })
+    if (!res.ok) {
+      modelsError.value = res.status === 401 ? '登录已过期，请重新登录' : '模型列表加载失败'
+      return
+    }
+    const body = await res.json()
+    const list = (body && Array.isArray(body.data)) ? body.data : []
+    models.value = list
+      .filter(item => Number(item.status) === 1)
+      .map(item => ({ key: item.key, label: item.label || item.key }))
+    // 默认选第一个；已选的模型若被管理员停用，回落到第一个可用项
+    if (models.value.length > 0 && !models.value.some(m => m.key === currentModel.value)) {
+      currentModel.value = models.value[0].key
+    }
+  } catch (e) {
+    console.error('[AI对话] 加载模型列表失败:', e)
+    modelsError.value = '无法连接服务器'
+  } finally {
+    modelsLoading.value = false
+  }
+}
 
 // 是否存在真实对话（模型切换提示行不计入），用于控制欢迎语显隐
 const hasConversation = computed(() => messagePairs.value.some(p => p.type !== 'notice'))
@@ -301,7 +344,7 @@ const switchModel = (modelKey) => {
   if (modelKey === currentModel.value) return
   // 生成中的回答先中断，避免残留到切换后的模型上
   if (isStreaming.value) stopStreaming()
-  const target = models.find(m => m.key === modelKey)
+  const target = models.value.find(m => m.key === modelKey)
   currentModel.value = modelKey
   // 对话保留，只在流中插入一行切换提示
   messagePairs.value.push({
@@ -327,7 +370,8 @@ const stopStreaming = () => {
 
 const sendMessage = async () => {
   const rawMessage = userInput.value.trim()
-  if (!rawMessage || isStreaming.value) return
+  // 没有可用模型时不发请求：后端只会返回「无效的模型选择」，不如在这里挡住
+  if (!rawMessage || isStreaming.value || !currentModel.value) return
 
   const timeStr = getTimeString()
   const currentPair = pairIndex++
@@ -394,25 +438,33 @@ const sendMessage = async () => {
       if (done) break
 
       buffer += decoder.decode(value, { stream: true })
-      const lines = buffer.split('\n')
-      buffer = lines.pop() || ''
+      // SSE 事件以空行分隔；按 \n\n 切块，最后一块可能不完整，留在 buffer 等下一批
+      const blocks = buffer.split('\n\n')
+      buffer = blocks.pop() || ''
 
-      for (const line of lines) {
-        if (line.startsWith('data: ')) {
-          let chunk = line.substring(6).trim()
-          if (chunk === '[DONE]' || chunk === '') continue
-          if (chunk.startsWith('[ERROR]')) {
-            chunk = chunk.substring(7)
-            fullText += chunk
-            streamingRawText.value = fullText
-            streamingContent.value = fullText
-            continue
-          }
-          chunk = chunk.replace(/\\n/g, '\n')
-          fullText += chunk
+      for (const block of blocks) {
+        const line = block.split('\n').find(l => l.startsWith('data:'))
+        if (!line) continue
+        const raw = line.slice(5).trim()
+        if (!raw) continue
+
+        // 后端统一输出 JSON 事件：{t:'d'|'e'|'end', c:'...'}
+        let event
+        try {
+          event = JSON.parse(raw)
+        } catch (e) {
+          continue
+        }
+
+        if (event.t === 'd') {
+          fullText += event.c || ''
           streamingRawText.value = fullText
           streamingContent.value = fullText
           scrollToBottom()
+        } else if (event.t === 'e') {
+          fullText += event.c || '生成失败'
+          streamingRawText.value = fullText
+          streamingContent.value = fullText
         }
       }
     }
@@ -480,6 +532,7 @@ const autoResize = () => {
 }
 
 onMounted(() => {
+  loadModels()
   setTimeout(() => {
     welcomeVisible.value = true
   }, 300)
@@ -540,46 +593,57 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-/* 模型切换：分段控件 */
+/* 模型切换：下拉框 */
 .ai-chat-model-selector {
   display: flex;
-  gap: 2px;
+  align-items: center;
+  gap: 8px;
   background: var(--ai-hover);
-  padding: 3px;
+  padding: 3px 6px;
   border-radius: 8px;
   flex-shrink: 0;
 }
 
-.ai-chat-model-btn {
+.ai-chat-model-icon {
+  font-size: 12px;
+  color: var(--ai-text-2);
+  padding-left: 4px;
+}
+
+.ai-chat-model-select {
+  appearance: none;
+  -webkit-appearance: none;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ai-text);
+  padding: 6px 22px 6px 2px;
+  cursor: pointer;
+  max-width: 240px;
+  /* 自绘箭头，避免不同系统原生下拉样式不一致 */
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath fill='%23888' d='M6 8.5 1.8 4.3l.9-.9L6 6.7l3.3-3.3.9.9z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 4px center;
+  background-size: 12px;
+}
+
+.ai-chat-model-select:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* 模型列表加载中 / 为空时的占位提示 */
+.ai-chat-model-empty {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 14px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  font-size: 13px;
-  font-weight: 500;
-  font-family: inherit;
-  cursor: pointer;
+  padding: 6px 10px;
+  font-size: 12.5px;
   color: var(--ai-text-2);
   white-space: nowrap;
-  transition: all 0.18s ease;
-}
-
-.ai-chat-model-btn i {
-  font-size: 12px;
-}
-
-.ai-chat-model-btn:hover:not(.active) {
-  color: var(--ai-text);
-}
-
-.ai-chat-model-btn.active {
-  background: var(--ai-panel);
-  color: var(--ai-text);
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
 /* ==================== 消息区 ==================== */

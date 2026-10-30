@@ -65,7 +65,7 @@
       </header>
 
       <div class="admin-content-area">
-        <transition name="adm-view">
+        <transition name="adm-view" appear>
           <component
             v-if="currentPageItem?.type === 'vue'"
             :is="currentPageItem.component"
@@ -99,6 +99,8 @@ import AdminReportManagement from '@/views/AdminReportManagement.vue'
 import AdminFeedbackManagement from '@/views/AdminFeedbackManagement.vue'
 import AdminIpBlacklist from '@/views/AdminIpBlacklist.vue'
 import AdminSensitiveWordManagement from '@/views/AdminSensitiveWordManagement.vue'
+import AdminAiRoleManagement from '@/views/AdminAiRoleManagement.vue'
+import AdminAiModelManagement from '@/views/AdminAiModelManagement.vue'
 import AdminServerMonitor from '@/views/AdminServerMonitor.vue'
 import { getAccessToken, ensureAccessToken, clearTokens } from '@/js/common/token-manager.js'
 
@@ -112,6 +114,8 @@ const navItems = [
   { key: 'admin-yj', type: 'vue', component: AdminFeedbackManagement, icon: 'fas fa-comment-alt', label: '用户意见反馈' },
   { key: 'ip-blacklist', type: 'vue', component: AdminIpBlacklist, icon: 'fas fa-ban', label: 'IP黑名单' },
   { key: 'sensitive-words', type: 'vue', component: AdminSensitiveWordManagement, icon: 'fas fa-filter', label: '敏感词管理' },
+  { key: 'ai-roles', type: 'vue', component: AdminAiRoleManagement, icon: 'fas fa-wand-magic-sparkles', label: 'AI 角色管理' },
+  { key: 'ai-models', type: 'vue', component: AdminAiModelManagement, icon: 'fas fa-microchip', label: 'AI 模型管理' },
 ]
 
 const currentPageItem = computed(() => {

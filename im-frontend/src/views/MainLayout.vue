@@ -218,6 +218,13 @@ function hideNavTip() {
 
 const iframeCache = new Map()
 let timeInterval = null
+/**
+ * 登录后延迟建立「消息弹窗」常驻 WS 的定时器。
+ * App.vue 在应用启动时调过一次 initPopupWebSocket，但那个时刻通常还在登录页、
+ * 内存里没有 token，函数会静默跳过且不再重试——这正是「必须先点一下私聊页
+ * 才能收到弹窗」的根因：只有私聊页卸载时的 resume 才会重新触发连接。
+ */
+let popupWsTimer = null
 
 // 页面列表
 const serviceList = [
@@ -561,6 +568,20 @@ onMounted(async () => {
     connectVoiceSocket()
   }
 
+  // 消息弹窗连接：登录成功进入主界面后延迟 5 秒建立。
+  // 不立即连的原因：登录瞬间主界面还在挂载、首屏请求集中，
+  // 再叠一条 WSS 握手容易和视频/语音页面的握手抢带宽；5 秒足够让首屏稳定。
+  popupWsTimer = setTimeout(() => {
+    popupWsTimer = null
+    // 用户可能在 5 秒内就点进了私聊页——那时私聊页自己持有一条 WS，
+    // 服务端按 username 投递，再建一条弹窗连接会把页面那条顶掉，必须跳过。
+    // 私聊页卸载时会自行 resume，不会漏连。
+    if (popupStore.inPrivateChat) {
+      return
+    }
+    popupStore.resumePopupWebSocket()
+  }, 5000)
+
   // 勿扰开关切换语音连接：与消息弹窗连接（由 store 内部管理）保持同一语义——
   // 勿扰 = 断开两条常驻 WSS；关闭 = 恢复。进入私聊/电话页面仍会按需自建。
   watch(
@@ -636,6 +657,13 @@ onUnmounted(() => {
   document.body.style.background = ''
 
   clearIntervals()
+
+  // 主界面已卸载（退出登录 / 被踢）：撤销尚未触发的弹窗连接定时器，
+  // 否则 5 秒后可能在登录页上凭空建一条 WSS
+  if (popupWsTimer) {
+    clearTimeout(popupWsTimer)
+    popupWsTimer = null
+  }
 
   window.removeEventListener('eim:kicked', handleKicked)
   window.removeEventListener('eim:handshake-rejected', handleHandshakeRejected)

@@ -204,6 +204,13 @@
             <button class="gc-toolbar-btn" @click="triggerFileInput" title="发送图片">
               <i class="fas fa-image"></i>
             </button>
+            <button
+              class="gc-toolbar-btn gc-toolbar-ai"
+              @click="openAssistant"
+              title="群聊助手：刷屏太多？让 AI 帮你划重点"
+            >
+              <i class="fas fa-layer-group"></i>
+            </button>
           </div>
           <div class="gc-input-row">
             <textarea
@@ -284,6 +291,18 @@
         {{ errorMessage }}
       </div>
     </transition>
+
+    <!-- 群聊助手：与私聊助手同一个组件，靠 variant 切换档位与文案。
+         key 绑定当前群：换群时强制重建，避免上一个群的重点残留 -->
+    <ReplyAssistant
+      :key="currentGroupId || 'none'"
+      variant="group"
+      :visible="assistantVisible"
+      :snapshot="groupAssistantSnapshot"
+      :context-name="currentGroup || ''"
+      :member-count="currentGroupMemberCount"
+      @close="closeAssistant"
+    />
   </div>
 </template>
 
@@ -296,6 +315,8 @@ import { attachHeartbeat } from '../utils/wsHeartbeat'
 import { useScrollPagedList, watchDebounced, DEFAULT_PAGE_SIZE } from '@/js/common/use-scroll-paged-list.js'
 import { buildWsUrl } from '../js/common/ws-url.js'
 import { useVoiceRecorder, isVoiceRecordSupported, MAX_VOICE_SECONDS } from '@/composables/useVoiceRecorder.js'
+import { buildGroupAssistSnapshot } from '@/composables/useAiAssist.js'
+import ReplyAssistant from '@/components/ReplyAssistant.vue'
 
 const API_BASE_URL = window.location.origin.replace(/^http:/, 'https:')
 
@@ -363,6 +384,9 @@ const socketConnected = ref(false)
 const chatMessagesRef = ref(null)
 const messageInputRef = ref(null)
 const fileInputRef = ref(null)
+
+// 群聊助手弹窗开关；流式请求由 ReplyAssistant 内部持有
+const assistantVisible = ref(false)
 
 // ---- 语音消息：按住说话 → 浏览器内编码 mp3 → 统一上传 → WS 发送 ----
 const voiceSupported = isVoiceRecordSupported()
@@ -1232,7 +1256,29 @@ async function loadGroups() {
   await ensureChatTargetGroup()
 }
 
+/* ==================== 群聊助手 ==================== */
+
+/**
+ * 交给群聊助手的消息快照。
+ * 传函数而不是数组：只有点「整理重点」时才真正取值，
+ * 避免群里每来一条消息就让弹窗重算一遍。
+ */
+function groupAssistantSnapshot(limit) {
+  return buildGroupAssistSnapshot(messages.value, limit)
+}
+
+function openAssistant() {
+  assistantVisible.value = true
+}
+
+function closeAssistant() {
+  // 组件内 watch(visible) 会同步 abort 在途请求
+  assistantVisible.value = false
+}
+
 async function selectGroup(group) {
+  // 换群必须掐断群聊助手：否则上一个群的聊天记录还会继续被送去生成摘要
+  if (assistantVisible.value) closeAssistant()
   // 切换群聊时正在录的音直接丢弃，避免录到一半发到另一个群
   if (isRecording.value) cancelVoiceRecording()
   stopVoicePlayback()
@@ -1455,6 +1501,8 @@ onMounted(async () => {
 onUnmounted(() => {
   document.removeEventListener('click', closeSoundPanel)
   if (socket) socket.close(1000)
+  // 离开群聊页：助手的在途请求必须立即中断
+  closeAssistant()
   // 释放麦克风与播放器，避免离开页面后还在占用设备
   disposeVoiceRecorder()
   stopVoicePlayback()
@@ -2164,6 +2212,16 @@ onUnmounted(() => {
 .gc-toolbar-btn:hover {
   background: #f0f2f5;
   color: #1a73e8;
+}
+
+/* 群聊助手入口：与普通工具按钮区分开 */
+.gc-toolbar-ai {
+  color: #0f9d58;
+}
+
+.gc-toolbar-ai:hover {
+  background: rgba(15, 157, 88, 0.1);
+  color: #0f9d58;
 }
 
 .gc-input-row {

@@ -1,416 +1,398 @@
 <template>
   <div class="auth-page">
-    <div class="auth-card">
-      <!-- 左侧半区：注册表单 -->
-      <div class="form-side register-side">
-        <div class="form-panel register-panel" :class="{ active: mode === 'register' }">
-          <h1 class="form-title">创建账号</h1>
-          <p class="form-subtitle">注册即可开始您的即时通讯之旅</p>
-          <form @submit.prevent="handleRegister">
-            <div class="form-group">
-              <label class="form-label" for="regUsername">用户名</label>
-              <div class="input-wrap">
-                <i class="form-icon fas fa-user"></i>
-                <input
-                  ref="regUsernameRef"
-                  class="form-input"
-                  type="text"
-                  id="regUsername"
-                  v-model="username"
-                  placeholder="请输入用户名"
-                  autocomplete="username"
-                  required
-                  @input="onUsernameInput"
-                >
-              </div>
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="regPassword">密码</label>
-              <div class="input-wrap">
-                <i class="form-icon fas fa-lock"></i>
-                <input
-                  class="form-input"
-                  :type="regShowPassword ? 'text' : 'password'"
-                  id="regPassword"
-                  v-model="password"
-                  placeholder="请输入密码"
-                  autocomplete="new-password"
-                  required
-                  @input="onPasswordInput"
-                >
-                <i class="fas fa-eye toggle-password" @click="regShowPassword = !regShowPassword"></i>
-              </div>
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="regConfirmPassword">确认密码</label>
-              <div class="input-wrap">
-                <i class="form-icon fas fa-lock"></i>
-                <input
-                  class="form-input"
-                  :type="regShowPassword ? 'text' : 'password'"
-                  id="regConfirmPassword"
-                  v-model="confirmPassword"
-                  placeholder="请再次输入密码"
-                  autocomplete="new-password"
-                  required
-                  @input="onConfirmPasswordInput"
-                >
-              </div>
-            </div>
-            <div class="password-requirements">
-              <div class="requirement" :class="{ met: lengthValid }">
-                <i :class="lengthValid ? 'fas fa-check-circle' : 'fas fa-circle'"></i>
-                <span>至少8个字符</span>
-              </div>
-              <div class="requirement" :class="{ met: uppercaseValid }">
-                <i :class="uppercaseValid ? 'fas fa-check-circle' : 'fas fa-circle'"></i>
-                <span>包含大写字母</span>
-              </div>
-              <div class="requirement" :class="{ met: lowercaseValid }">
-                <i :class="lowercaseValid ? 'fas fa-check-circle' : 'fas fa-circle'"></i>
-                <span>包含小写字母</span>
-              </div>
-              <div class="requirement" :class="{ met: numberValid }">
-                <i :class="numberValid ? 'fas fa-check-circle' : 'fas fa-circle'"></i>
-                <span>包含至少1位数字</span>
-              </div>
-              <div class="requirement" :class="{ met: matchValid }">
-                <i :class="matchValid ? 'fas fa-check-circle' : 'fas fa-circle'"></i>
-                <span>两次密码一致</span>
-              </div>
-            </div>
-            <button type="submit" class="auth-btn" :disabled="!allRequirementsMet || isLoading">
-              {{ isLoading ? '注册中...' : '立即注册' }}
-            </button>
-            <div id="result" :class="resultClass">{{ resultMessage }}</div>
-          </form>
-          <div class="switch-link">
-            已有账号？<a href="javascript:;" class="switch-btn" @click="switchTo('login')">直接登录</a>
-          </div>
+    <!-- 背景装饰：网格 + 模糊蓝白光晕（与官网首页同一套） -->
+    <div class="fx-grid" aria-hidden="true"></div>
+    <div class="fx-aura fx-aura--one" aria-hidden="true"></div>
+    <div class="fx-aura fx-aura--two" aria-hidden="true"></div>
+
+    <div class="auth-shell">
+      <!-- 左侧品牌区：简约白 + 蓝点缀 -->
+      <aside class="brand-side">
+        <div class="brand-deco" aria-hidden="true"></div>
+
+        <div class="brand-top">
+          <div class="brand-mark"><img class="brand-logo" :src="brandLogo" alt="EIM"></div>
+          <div class="brand-name">EIM<span>即时通讯平台</span></div>
         </div>
 
-        <!-- 邮箱登录表单（与注册表单在同一左侧半区动态切换） -->
-        <div class="form-panel email-panel" :class="{ active: mode === 'email' }">
-          <h1 class="form-title">邮箱登录</h1>
-          <p class="form-subtitle">使用邮箱验证码登录，无需记忆密码</p>
-          <form @submit.prevent="handleEmailLogin">
-            <div class="form-group">
-              <label class="form-label" for="emailUsername">用户名</label>
-              <div class="input-wrap">
-                <i class="form-icon fas fa-user"></i>
-                <input
-                  ref="emailUsernameRef"
-                  class="form-input"
-                  type="text"
-                  id="emailUsername"
-                  v-model="username"
-                  placeholder="请输入用户名"
-                  autocomplete="username"
-                  required
-                  @input="filterInput"
-                >
-              </div>
+        <div class="brand-body">
+          <Transition name="brand-swap">
+            <div class="brand-body-inner" :key="mode">
+              <h2 class="brand-headline">{{ brandContent.title }}</h2>
+              <p class="brand-desc">{{ brandContent.desc }}</p>
+              <ul class="brand-list">
+                <li v-for="f in brandContent.features" :key="f.title">
+                  <span class="brand-fi"><i :class="f.icon"></i></span>
+                  <div class="brand-fi-text">
+                    <h4>{{ f.title }}</h4>
+                    <p>{{ f.desc }}</p>
+                  </div>
+                </li>
+              </ul>
             </div>
-            <div class="form-group">
-              <label class="form-label" for="emailVerifyCode">验证码</label>
-              <div class="input-wrap">
-                <i class="form-icon fas fa-shield-alt"></i>
-                <input
-                  class="form-input code-input"
-                  type="text"
-                  id="emailVerifyCode"
-                  v-model="verifyCode"
-                  placeholder="请输入6位验证码"
-                  autocomplete="off"
-                  maxlength="6"
-                  required
-                  @input="onCodeInput"
-                >
-                <button
-                  type="button"
-                  class="send-code-btn"
-                  :disabled="sendCodeDisabled"
-                  @click="sendVerifyCode"
-                >{{ sendCodeText }}</button>
+          </Transition>
+        </div>
+
+        <div class="brand-foot">端到端加密 · 多端实时同步</div>
+      </aside>
+
+      <!-- 右侧表单区 -->
+      <section class="form-side">
+        <div class="form-inner" :class="swapDirClass">
+        <div class="brand-mini">
+          <div class="brand-mark sm"><img class="brand-logo" :src="brandLogo" alt="EIM"></div>
+          <div class="brand-name">EIM<span>即时通讯平台</span></div>
+        </div>
+
+        <!-- 标题：与表单同步交叉淡入淡出（不做 out-in，避免中途高度塌陷导致下方内容跳动） -->
+        <div class="head-swap">
+          <Transition name="mode-head">
+            <header class="form-head" :key="mode">
+              <h1 class="form-title">{{ modeTitle }}</h1>
+              <p class="form-subtitle">{{ modeSubtitle }}</p>
+            </header>
+          </Transition>
+        </div>
+
+        <!-- 登录 / 邮箱验证码 切换（常驻，滑块自滑动） -->
+        <div class="seg" v-if="mode === 'login' || mode === 'email'">
+          <span class="seg-thumb" :class="{ right: mode === 'email' }"></span>
+          <button type="button" class="seg-item" :class="{ on: mode === 'login' }" @click="switchTo('login')">密码登录</button>
+          <button type="button" class="seg-item" :class="{ on: mode === 'email' }" @click="switchTo('email')">邮箱验证码</button>
+        </div>
+
+        <!-- 表单区：高度形变容器 + 真正的交叉过渡（旧页在上层淡出，新页同时在原位淡入） -->
+        <div class="mode-swap" ref="swapRef">
+          <Transition
+            name="mode"
+            @before-leave="onSwapBeforeLeave"
+            @enter="onSwapEnter"
+            @after-enter="onSwapSettle"
+            @enter-cancelled="onSwapSettle"
+            @leave-cancelled="onSwapSettle"
+          >
+        <div class="mode-panel" :key="mode">
+          <!-- ===== 密码登录 ===== -->
+          <template v-if="mode === 'login'">
+            <form class="auth-form" @submit.prevent="handleLogin">
+              <div class="field">
+                <label class="field-label" for="loginUsername">账号</label>
+                <div class="control">
+                  <i class="fas fa-user lead"></i>
+                  <input
+                    ref="loginUsernameRef"
+                    id="loginUsername"
+                    class="input"
+                    type="text"
+                    v-model="username"
+                    placeholder="请输入用户名或邮箱"
+                    autocomplete="username"
+                    required
+                    @input="filterInput"
+                  >
+                </div>
               </div>
-            </div>
-            <div class="agreement-row">
-              <input type="checkbox" id="emailAgreeTerms" v-model="agreeTerms">
-              <label for="emailAgreeTerms" class="agreement-label">
-                我已阅读并同意
-                <a href="javascript:;" class="agreement-link" @click.prevent="openTerms('user')">《用户协议》</a>
-                和
-                <a href="javascript:;" class="agreement-link" @click.prevent="openTerms('privacy')">《隐私政策》</a>
+
+              <div class="field">
+                <label class="field-label" for="loginPassword">密码</label>
+                <div class="control">
+                  <i class="fas fa-lock lead"></i>
+                  <input
+                    id="loginPassword"
+                    class="input"
+                    :type="showPassword ? 'text' : 'password'"
+                    v-model="password"
+                    placeholder="请输入密码"
+                    autocomplete="current-password"
+                    required
+                    @input="filterPassword"
+                  >
+                  <button
+                    type="button"
+                    class="trail"
+                    :title="showPassword ? '隐藏密码' : '显示密码'"
+                    @click="showPassword = !showPassword"
+                  >
+                    <i :class="showPassword ? 'fas fa-eye-slash' : 'fas fa-eye'"></i>
+                  </button>
+                </div>
+              </div>
+
+              <div class="row-between">
+                <label class="check" for="rememberMe">
+                  <input type="checkbox" id="rememberMe" v-model="rememberMe">
+                  <span>记住我</span>
+                </label>
+                <a href="javascript:;" class="link" @click="goToOfficialSite" v-if="!isElectron">平台官网</a>
+              </div>
+
+              <label class="check agree">
+                <input type="checkbox" id="agreeTerms" v-model="agreeTerms">
+                <span>
+                  我已阅读并同意
+                  <a href="javascript:;" class="link" @click.prevent="openTerms('user')">《用户协议》</a>
+                  和
+                  <a href="javascript:;" class="link" @click.prevent="openTerms('privacy')">《隐私政策》</a>
+                </span>
               </label>
-            </div>
-            <button type="submit" class="auth-btn" :disabled="isLoading">
-              {{ isLoading ? '登录中...' : '登 录' }}
-            </button>
-            <div id="result" :class="resultClass">{{ resultMessage }}</div>
-          </form>
-          <div class="switch-link">
-            账号没有邮箱？<a href="javascript:;" class="switch-btn" @click="switchTo('login')">返回密码登录</a>
-          </div>
-        </div>
 
-        <!-- 管理员登录表单（与注册/邮箱表单在同一左侧半区动态切换） -->
-        <div class="form-panel admin-panel" :class="{ active: mode === 'admin' }">
-          <h1 class="form-title">控制台验证</h1>
-          <p class="form-subtitle">系统高级管理权限</p>
-          <div class="admin-warning">
-            <i class="fas fa-exclamation-triangle"></i>
-            警告：控制台仅供授权内部使用，未经授权访问将追究法律责任
-          </div>
-          <form @submit.prevent="handleAdminLogin">
-            <div class="form-group">
-              <label class="form-label" for="adminUsername">管理员账号</label>
-              <div class="input-wrap">
-                <i class="form-icon fas fa-user-shield"></i>
-                <input
-                  ref="adminUsernameRef"
-                  class="form-input"
-                  type="text"
-                  id="adminUsername"
-                  v-model="username"
-                  placeholder="请输入授权用户名"
-                  autocomplete="username"
-                  required
-                  @input="filterInput"
-                >
-              </div>
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="adminPassword">密码</label>
-              <div class="input-wrap">
-                <i class="form-icon fas fa-lock"></i>
-                <input
-                  class="form-input"
-                  type="password"
-                  id="adminPassword"
-                  v-model="password"
-                  placeholder="请输入密码"
-                  autocomplete="current-password"
-                  required
-                  @input="filterPassword"
-                >
-              </div>
-            </div>
-            <button type="submit" class="auth-btn" :disabled="isLoading">
-              {{ isLoading ? '登录中...' : '登 录' }}
-            </button>
-            <div id="result" :class="resultClass">{{ resultMessage }}</div>
-          </form>
-          <div class="switch-link">
-            <a href="javascript:;" class="switch-btn" @click="switchTo('login')"><i class="fas fa-arrow-left"></i> 返回普通用户登录</a>
-          </div>
-        </div>
-      </div>
+              <button type="submit" class="submit" :disabled="isLoading">
+                <i class="fas fa-spinner fa-spin" v-if="isLoading"></i>
+                {{ isLoading ? '登录中...' : '登 录' }}
+              </button>
 
-      <!-- 右侧半区：登录表单 -->
-      <div class="form-side login-side">
-        <div class="form-panel login-panel" :class="{ active: mode === 'login' }">
-          <div class="welcome-container">
-            <h1 class="form-title">{{ greeting }}</h1>
-            <p class="form-subtitle">{{ subtitle }}</p>
-          </div>
-          <form @submit.prevent="handleLogin">
-            <div class="form-group">
-              <label class="form-label" for="loginUsername">账号</label>
-              <div class="input-wrap">
-                <i class="form-icon fas fa-user-tie"></i>
-                <input
-                  ref="loginUsernameRef"
-                  class="form-input"
-                  type="text"
-                  id="loginUsername"
-                  v-model="username"
-                  placeholder="请输入用户名或邮箱"
-                  autocomplete="username"
-                  required
-                  @input="filterInput"
-                >
-              </div>
+              <div class="msg" :class="resultClass">{{ resultMessage }}</div>
+            </form>
+
+            <div class="alt-divider"><span>其他方式登录</span></div>
+            <div class="alt-actions">
+              <button type="button" class="alt-btn" title="邮箱登录" @click="switchTo('email')">
+                <i class="fas fa-envelope"></i><em>邮箱验证码</em>
+              </button>
+              <button type="button" class="alt-btn" title="进入控制台" @click="switchTo('admin')">
+                <i class="fas fa-tachometer-alt"></i><em>控制台</em>
+              </button>
             </div>
-            <div class="form-group">
-              <label class="form-label" for="loginPassword">密码</label>
-              <div class="input-wrap">
-                <i class="form-icon fas fa-key"></i>
-                <input
-                  class="form-input"
-                  :type="showPassword ? 'text' : 'password'"
-                  id="loginPassword"
-                  v-model="password"
-                  placeholder="请输入密码"
-                  autocomplete="current-password"
-                  required
-                  @input="filterPassword"
-                >
-                <i class="fas fa-eye toggle-password" @click="showPassword = !showPassword"></i>
+
+            <p class="switch-line">
+              还没有账号？
+              <a href="javascript:;" @click="switchTo('register')">立即注册</a>
+            </p>
+          </template>
+
+          <!-- ===== 注册 ===== -->
+          <template v-else-if="mode === 'register'">
+            <form class="auth-form" @submit.prevent="handleRegister">
+              <div class="field">
+                <label class="field-label" for="regUsername">用户名</label>
+                <div class="control">
+                  <i class="fas fa-user lead"></i>
+                  <input
+                    ref="regUsernameRef"
+                    id="regUsername"
+                    class="input"
+                    type="text"
+                    v-model="username"
+                    placeholder="请输入用户名"
+                    autocomplete="username"
+                    required
+                    @input="onUsernameInput"
+                  >
+                </div>
               </div>
-            </div>
-            <div class="login-options">
-              <div class="remember-me">
-                <input type="checkbox" id="rememberMe" v-model="rememberMe">
-                <label for="rememberMe">记住我</label>
+
+              <div class="field">
+                <label class="field-label" for="regPassword">密码</label>
+                <div class="control">
+                  <i class="fas fa-lock lead"></i>
+                  <input
+                    id="regPassword"
+                    class="input"
+                    :type="regShowPassword ? 'text' : 'password'"
+                    v-model="password"
+                    placeholder="请输入密码"
+                    autocomplete="new-password"
+                    required
+                    @input="onPasswordInput"
+                  >
+                  <button
+                    type="button"
+                    class="trail"
+                    :title="regShowPassword ? '隐藏密码' : '显示密码'"
+                    @click="regShowPassword = !regShowPassword"
+                  >
+                    <i :class="regShowPassword ? 'fas fa-eye-slash' : 'fas fa-eye'"></i>
+                  </button>
+                </div>
               </div>
-              <a href="javascript:;" class="forgot-password" @click="goToOfficialSite" v-if="!isElectron">平台官网</a>
-            </div>
-            <div class="agreement-row">
-              <input type="checkbox" id="agreeTerms" v-model="agreeTerms">
-              <label for="agreeTerms" class="agreement-label">
-                我已阅读并同意
-                <a href="javascript:;" class="agreement-link" @click.prevent="openTerms('user')">《用户协议》</a>
-                和
-                <a href="javascript:;" class="agreement-link" @click.prevent="openTerms('privacy')">《隐私政策》</a>
+
+              <div class="field">
+                <label class="field-label" for="regConfirmPassword">确认密码</label>
+                <div class="control">
+                  <i class="fas fa-lock lead"></i>
+                  <input
+                    id="regConfirmPassword"
+                    class="input"
+                    :type="regShowPassword ? 'text' : 'password'"
+                    v-model="confirmPassword"
+                    placeholder="请再次输入密码"
+                    autocomplete="new-password"
+                    required
+                    @input="onConfirmPasswordInput"
+                  >
+                </div>
+              </div>
+
+              <div class="requirements">
+                <div class="requirement" :class="{ met: lengthValid }">
+                  <i :class="lengthValid ? 'fas fa-check-circle' : 'fas fa-circle'"></i><span>至少8个字符</span>
+                </div>
+                <div class="requirement" :class="{ met: uppercaseValid }">
+                  <i :class="uppercaseValid ? 'fas fa-check-circle' : 'fas fa-circle'"></i><span>包含大写字母</span>
+                </div>
+                <div class="requirement" :class="{ met: lowercaseValid }">
+                  <i :class="lowercaseValid ? 'fas fa-check-circle' : 'fas fa-circle'"></i><span>包含小写字母</span>
+                </div>
+                <div class="requirement" :class="{ met: numberValid }">
+                  <i :class="numberValid ? 'fas fa-check-circle' : 'fas fa-circle'"></i><span>包含至少1位数字</span>
+                </div>
+                <div class="requirement" :class="{ met: matchValid }">
+                  <i :class="matchValid ? 'fas fa-check-circle' : 'fas fa-circle'"></i><span>两次密码一致</span>
+                </div>
+              </div>
+
+              <button type="submit" class="submit" :disabled="!allRequirementsMet || isLoading">
+                <i class="fas fa-spinner fa-spin" v-if="isLoading"></i>
+                {{ isLoading ? '注册中...' : '立即注册' }}
+              </button>
+
+              <div class="msg" :class="resultClass">{{ resultMessage }}</div>
+            </form>
+
+            <p class="switch-line">
+              已有账号？
+              <a href="javascript:;" @click="switchTo('login')">直接登录</a>
+            </p>
+          </template>
+
+          <!-- ===== 邮箱验证码登录 ===== -->
+          <template v-else-if="mode === 'email'">
+            <form class="auth-form" @submit.prevent="handleEmailLogin">
+              <div class="field">
+                <label class="field-label" for="emailUsername">用户名</label>
+                <div class="control">
+                  <i class="fas fa-user lead"></i>
+                  <input
+                    ref="emailUsernameRef"
+                    id="emailUsername"
+                    class="input"
+                    type="text"
+                    v-model="username"
+                    placeholder="请输入用户名"
+                    autocomplete="username"
+                    required
+                    @input="filterInput"
+                  >
+                </div>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="emailVerifyCode">验证码</label>
+                <div class="control">
+                  <i class="fas fa-shield-alt lead"></i>
+                  <input
+                    id="emailVerifyCode"
+                    class="input code"
+                    type="text"
+                    v-model="verifyCode"
+                    placeholder="请输入6位验证码"
+                    autocomplete="off"
+                    maxlength="6"
+                    inputmode="numeric"
+                    required
+                    @input="onCodeInput"
+                  >
+                  <button
+                    type="button"
+                    class="code-btn"
+                    :disabled="sendCodeDisabled"
+                    @click="sendVerifyCode"
+                  >{{ sendCodeText }}</button>
+                </div>
+              </div>
+
+              <label class="check agree">
+                <input type="checkbox" id="emailAgreeTerms" v-model="agreeTerms">
+                <span>
+                  我已阅读并同意
+                  <a href="javascript:;" class="link" @click.prevent="openTerms('user')">《用户协议》</a>
+                  和
+                  <a href="javascript:;" class="link" @click.prevent="openTerms('privacy')">《隐私政策》</a>
+                </span>
               </label>
-            </div>
-            <button type="submit" class="auth-btn" :disabled="isLoading">
-              {{ isLoading ? '登录中...' : '登 录' }}
-            </button>
-            <div id="result" :class="resultClass">{{ resultMessage }}</div>
-            <div class="login-divider">其他方式登录</div>
-            <div class="social-login">
-              <div class="social-btn" title="邮箱登录" @click="switchTo('email')">
-                <i class="fas fa-envelope"></i>
-              </div>
-              <div class="social-btn" title="进入控制台" @click="switchTo('admin')">
-                <i class="fas fa-tachometer-alt"></i>
-              </div>
-            </div>
-          </form>
-          <div class="switch-link">
-            还没有账号？<a href="javascript:;" class="switch-btn" @click="switchTo('register')">立即注册</a>
-          </div>
-        </div>
-      </div>
 
-      <!-- 蓝色介绍面板：登录时在左，注册/邮箱模式时滑到右侧 -->
-      <div class="brand-panel" :class="{ right: mode !== 'login' }">
-        <div class="floating-bubbles" ref="bubblesRef"></div>
-        <div class="brand-content">
-          <div class="brand-view" :class="{ hidden: mode !== 'login' }">
-            <div class="brand-logo"><i class="fas fa-comment-dots"></i></div>
-            <h1 class="brand-title">EIM即时通讯平台</h1>
-            <p class="brand-subtitle">连接世界，沟通无界<br>随时随地与他人保持联系</p>
-            <div class="brand-features">
-              <div class="feature-item">
-                <div class="feature-icon"><i class="fas fa-comment"></i></div>
-                <h3>在线聊天</h3>
-                <p>消息毫秒级收发</p>
+              <button type="submit" class="submit" :disabled="isLoading">
+                <i class="fas fa-spinner fa-spin" v-if="isLoading"></i>
+                {{ isLoading ? '登录中...' : '登 录' }}
+              </button>
+
+              <div class="msg" :class="resultClass">{{ resultMessage }}</div>
+            </form>
+
+            <p class="switch-line">
+              账号没有邮箱？
+              <a href="javascript:;" @click="switchTo('login')">返回密码登录</a>
+            </p>
+          </template>
+
+          <!-- ===== 管理员控制台 ===== -->
+          <template v-else>
+            <form class="auth-form" @submit.prevent="handleAdminLogin">
+              <div class="field">
+                <label class="field-label" for="adminUsername">管理员账号</label>
+                <div class="control">
+                  <i class="fas fa-user-shield lead"></i>
+                  <input
+                    ref="adminUsernameRef"
+                    id="adminUsername"
+                    class="input"
+                    type="text"
+                    v-model="username"
+                    placeholder="请输入授权用户名"
+                    autocomplete="username"
+                    required
+                    @input="filterInput"
+                  >
+                </div>
               </div>
-              <div class="feature-item">
-                <div class="feature-icon"><i class="fas fa-broadcast-tower"></i></div>
-                <h3>实时直播</h3>
-                <p>超低延迟互动</p>
+
+              <div class="field">
+                <label class="field-label" for="adminPassword">密码</label>
+                <div class="control">
+                  <i class="fas fa-lock lead"></i>
+                  <input
+                    id="adminPassword"
+                    class="input"
+                    type="password"
+                    v-model="password"
+                    placeholder="请输入密码"
+                    autocomplete="current-password"
+                    required
+                    @input="filterPassword"
+                  >
+                </div>
               </div>
-              <div class="feature-item">
-                <div class="feature-icon"><i class="fas fa-file-upload"></i></div>
-                <h3>文件共享</h3>
-                <p>快速传输下载</p>
-              </div>
-              <div class="feature-item">
-                <div class="feature-icon"><i class="fas fa-phone"></i></div>
-                <h3>高清语音</h3>
-                <p>稳定流畅通话</p>
-              </div>
-            </div>
-          </div>
-          <div class="brand-view" :class="{ hidden: mode !== 'register' }">
-            <div class="brand-logo"><i class="fas fa-user-plus"></i></div>
-            <h1 class="brand-title">加入我们</h1>
-            <p class="brand-subtitle">立即注册，体验安全、高效的即时通讯服务</p>
-            <div class="brand-features">
-              <div class="feature-item">
-                <div class="feature-icon"><i class="fas fa-shield-alt"></i></div>
-                <h3>安全保障</h3>
-                <p>端到端加密保护隐私</p>
-              </div>
-              <div class="feature-item">
-                <div class="feature-icon"><i class="fas fa-rocket"></i></div>
-                <h3>极速体验</h3>
-                <p>消息毫秒级到达</p>
-              </div>
-              <div class="feature-item">
-                <div class="feature-icon"><i class="fas fa-sync-alt"></i></div>
-                <h3>多端同步</h3>
-                <p>跨设备实时同步</p>
-              </div>
-              <div class="feature-item">
-                <div class="feature-icon"><i class="fas fa-brain"></i></div>
-                <h3>智能助手</h3>
-                <p>AI提升沟通效率</p>
-              </div>
-            </div>
-          </div>
-          <div class="brand-view" :class="{ hidden: mode !== 'email' }">
-            <div class="brand-logo"><i class="fas fa-envelope-open-text"></i></div>
-            <h1 class="brand-title">安全便捷</h1>
-            <p class="brand-subtitle">使用邮箱验证码登录<br>无需记忆密码</p>
-            <div class="brand-features">
-              <div class="feature-item">
-                <div class="feature-icon"><i class="fas fa-shield-alt"></i></div>
-                <h3>安全保障</h3>
-                <p>验证码一次性有效</p>
-              </div>
-              <div class="feature-item">
-                <div class="feature-icon"><i class="fas fa-bolt"></i></div>
-                <h3>快速登录</h3>
-                <p>验证码秒级登录</p>
-              </div>
-              <div class="feature-item">
-                <div class="feature-icon"><i class="fas fa-sync-alt"></i></div>
-                <h3>多端同步</h3>
-                <p>跨设备实时同步</p>
-              </div>
-              <div class="feature-item">
-                <div class="feature-icon"><i class="fas fa-check-circle"></i></div>
-                <h3>便捷操作</h3>
-                <p>无需记忆密码</p>
-              </div>
-            </div>
-          </div>
-          <div class="brand-view" :class="{ hidden: mode !== 'admin' }">
-            <div class="brand-logo"><i class="fas fa-user-shield"></i></div>
-            <h1 class="brand-title">EIM管理控制台面板</h1>
-            <p class="brand-subtitle">超级管理员 - 高级权限访问</p>
-            <div class="brand-features">
-              <div class="feature-item">
-                <div class="feature-icon"><i class="fas fa-cogs"></i></div>
-                <h3>系统配置</h3>
-                <p>全面控制系统参数</p>
-              </div>
-              <div class="feature-item">
-                <div class="feature-icon"><i class="fas fa-users-cog"></i></div>
-                <h3>用户管理</h3>
-                <p>管理所有账户权限</p>
-              </div>
-              <div class="feature-item">
-                <div class="feature-icon"><i class="fas fa-database"></i></div>
-                <h3>数据管理</h3>
-                <p>访问核心系统数据</p>
-              </div>
-              <div class="feature-item">
-                <div class="feature-icon"><i class="fas fa-shield-alt"></i></div>
-                <h3>审计处理</h3>
-                <p>查看和处理事件</p>
-              </div>
-            </div>
-          </div>
+
+              <button type="submit" class="submit" :disabled="isLoading">
+                <i class="fas fa-spinner fa-spin" v-if="isLoading"></i>
+                {{ isLoading ? '登录中...' : '登 录' }}
+              </button>
+
+              <div class="msg" :class="resultClass">{{ resultMessage }}</div>
+            </form>
+
+            <p class="switch-line">
+              <a href="javascript:;" @click="switchTo('login')"><i class="fas fa-arrow-left"></i> 返回普通用户登录</a>
+            </p>
+          </template>
         </div>
-      </div>
+          </Transition>
+        </div>
+        </div>
+      </section>
     </div>
 
     <!-- 强制登录弹窗 -->
-    <div class="modal-overlay" :class="{ active: showForceLoginModal }">
-      <div class="modal-content">
-        <div class="modal-title">⚠️ 账号已在其他地方登录</div>
-        <div class="modal-message">
-          该账号当前已在其他设备登录。强制登录将使另一设备的会话下线。
-          是否继续？
-        </div>
-        <div class="modal-buttons">
-          <button class="modal-button cancel" @click="cancelForceLogin">取消</button>
-          <button class="modal-button confirm" @click="confirmForceLogin">强制登录</button>
+    <div class="dialog-mask" :class="{ show: showForceLoginModal }">
+      <div class="dialog">
+        <div class="dialog-icon warn"><i class="fas fa-exclamation"></i></div>
+        <h3 class="dialog-title">账号已在其他地方登录</h3>
+        <p class="dialog-text">
+          该账号当前已在其他设备登录。强制登录将使另一设备的会话下线。<br>是否继续？
+        </p>
+        <div class="dialog-actions">
+          <button class="btn ghost" @click="cancelForceLogin">取消</button>
+          <button class="btn primary" @click="confirmForceLogin">强制登录</button>
         </div>
       </div>
     </div>
@@ -425,6 +407,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { api } from '@/js/common/api-client.js'
 import { setAccessToken } from '@/js/common/token-manager.js'
 import TermsModal from '@/components/TermsModal.vue'
+import brandLogo from '@/img/头像.png'
 
 const router = useRouter()
 const route = useRoute()
@@ -447,12 +430,46 @@ const resultType = ref('')
 const showForceLoginModal = ref(false)
 const showTerms = ref(false)
 const termsType = ref('user')
-const bubblesRef = ref(null)
 
 const regUsernameRef = ref(null)
 const loginUsernameRef = ref(null)
 const emailUsernameRef = ref(null)
 const adminUsernameRef = ref(null)
+
+/* ---- 模式切换动效 ---- */
+
+// 表单区容器（用于高度形变：切换时平滑地长高/收短，而不是瞬间跳变）
+const swapRef = ref(null)
+
+// 切换方向：login ↔ email 是左右换页（与分段控件滑块同向），其余为上下进出
+const swapDirClass = ref('')
+
+/**
+ * 高度形变三步：
+ * 1) before-leave —— 把容器高度锁成当前像素值（脱离 auto，才能做 transition）
+ * 2) enter        —— 新内容已插入，测出目标高度并写回，触发 0.34s 的高度过渡
+ * 3) after-enter  —— 还原成 auto，之后内容再变高也不会被裁
+ * 中途被打断（快速连点）也要还原，否则容器会永久卡在某个像素高度。
+ */
+function onSwapBeforeLeave() {
+  const el = swapRef.value
+  if (!el) return
+  el.style.height = el.offsetHeight + 'px'
+  el.classList.add('is-animating')
+}
+
+function onSwapEnter(el) {
+  const wrap = swapRef.value
+  if (!wrap) return
+  wrap.style.height = el.offsetHeight + 'px'
+}
+
+function onSwapSettle() {
+  const wrap = swapRef.value
+  if (!wrap) return
+  wrap.style.height = ''
+  wrap.classList.remove('is-animating')
+}
 
 // 邮箱验证码倒计时
 const sendCodeDisabled = ref(false)
@@ -484,6 +501,67 @@ const allRequirementsMet = computed(() =>
   lengthValid.value && uppercaseValid.value && lowercaseValid.value && numberValid.value && matchValid.value
 )
 
+// 标题 / 副标题（按模式）
+const modeTitle = computed(() => {
+  if (mode.value === 'register') return '创建账号'
+  if (mode.value === 'email') return '邮箱登录'
+  if (mode.value === 'admin') return '控制台验证'
+  return greeting.value
+})
+
+const modeSubtitle = computed(() => {
+  if (mode.value === 'register') return '注册即可开始您的即时通讯之旅'
+  if (mode.value === 'email') return '使用邮箱验证码登录，无需记忆密码'
+  if (mode.value === 'admin') return '系统高级管理权限'
+  return subtitle.value
+})
+
+// 左侧品牌区文案（按模式切换，与原介绍面板内容一致）
+const BRAND_CONTENT = {
+  login: {
+    title: '连接世界，沟通无界',
+    desc: '随时随地与他人保持联系',
+    features: [
+      { icon: 'fas fa-comment', title: '在线聊天', desc: '消息毫秒级收发' },
+      { icon: 'fas fa-broadcast-tower', title: '实时直播', desc: '超低延迟互动' },
+      { icon: 'fas fa-file-export', title: '文件共享', desc: '快速传输下载' },
+      { icon: 'fas fa-phone', title: '高清语音', desc: '稳定流畅通话' }
+    ]
+  },
+  register: {
+    title: '加入 EIM',
+    desc: '立即注册，体验安全、高效的即时通讯服务',
+    features: [
+      { icon: 'fas fa-shield-alt', title: '安全保障', desc: '端到端加密保护隐私' },
+      { icon: 'fas fa-bolt', title: '极速体验', desc: '消息毫秒级到达' },
+      { icon: 'fas fa-sync-alt', title: '多端同步', desc: '跨设备实时同步' },
+      { icon: 'fas fa-brain', title: '智能助手', desc: 'AI提升沟通效率' }
+    ]
+  },
+  email: {
+    title: '安全便捷',
+    desc: '使用邮箱验证码登录，无需记忆密码',
+    features: [
+      { icon: 'fas fa-shield-alt', title: '安全保障', desc: '验证码一次性有效' },
+      { icon: 'fas fa-bolt', title: '快速登录', desc: '验证码秒级登录' },
+      { icon: 'fas fa-sync-alt', title: '多端同步', desc: '跨设备实时同步' },
+      { icon: 'fas fa-check-circle', title: '便捷操作', desc: '无需记忆密码' }
+    ]
+  },
+  admin: {
+    title: 'EIM 管理控制台',
+    desc: '超级管理员 · 高级权限访问',
+    features: [
+      { icon: 'fas fa-cogs', title: '系统配置', desc: '全面控制系统参数' },
+      { icon: 'fas fa-users-cog', title: '用户管理', desc: '管理所有账户权限' },
+      { icon: 'fas fa-database', title: '数据管理', desc: '访问核心系统数据' },
+      { icon: 'fas fa-shield-alt', title: '审计处理', desc: '查看和处理事件' }
+    ]
+  }
+}
+
+const brandContent = computed(() => BRAND_CONTENT[mode.value] || BRAND_CONTENT.login)
+
 // 从 URL query 同步模式（支持 /login?mode=register、/login?mode=email、/login?mode=admin）
 watch(
   () => route.query.mode,
@@ -497,6 +575,14 @@ watch(
 // 切换登录/注册/邮箱/管理员模式
 function switchTo(target) {
   if (mode.value === target) return
+
+  // 方向：login ↔ email 走横向（去 email 向右、回 login 向左），其余纵向
+  if ((mode.value === 'login' && target === 'email') || (mode.value === 'email' && target === 'login')) {
+    swapDirClass.value = target === 'email' ? 'swap-x swap-right' : 'swap-x swap-left'
+  } else {
+    swapDirClass.value = ''
+  }
+
   mode.value = target
   verifyCode.value = ''
   clearMessage()
@@ -1028,51 +1114,12 @@ async function handleRegister() {
   }
 }
 
-// ===== 气泡动画 =====
-function createBubbles() {
-  const container = bubblesRef.value
-  if (!container) return
-
-  const count = 12
-  for (let i = 0; i < count; i++) {
-    const bubble = document.createElement('div')
-    bubble.className = 'bubble'
-
-    const size = Math.random() * 50 + 15
-    bubble.style.width = `${size}px`
-    bubble.style.height = `${size}px`
-    bubble.style.left = `${Math.random() * 100}%`
-
-    container.appendChild(bubble)
-
-    animateBubble(bubble)
-  }
-}
-
-function animateBubble(bubble) {
-  const duration = Math.random() * 20 + 10
-  const delay = Math.random() * 5
-
-  bubble.style.transition = `transform ${duration}s linear, opacity ${duration}s linear`
-  bubble.style.transform = 'translateY(-1000px) rotate(' + (Math.random() * 720) + 'deg)'
-  bubble.style.opacity = '0'
-
-  setTimeout(() => {
-    bubble.style.transform = 'translateY(0) rotate(0deg)'
-    bubble.style.opacity = '1'
-    bubble.style.left = `${Math.random() * 100}%`
-
-    setTimeout(() => animateBubble(bubble), 500)
-  }, duration * 1000 + delay * 1000)
-}
-
 // 页面加载时初始化
 onMounted(() => {
   getGreeting()
-  createBubbles()
 
   document.body.style.overflow = 'hidden'
-  document.body.style.background = 'linear-gradient(135deg, #f0f4fa 0%, #e3ecf7 100%)'
+  document.body.style.background = '#eff8ff'
 
   // 恢复记住的用户名
   async function loadRememberedUsername() {
@@ -1132,687 +1179,1005 @@ onUnmounted(() => {
 })
 </script>
 
-<style>
+<style scoped>
+/* ============ 设计变量：与 MainLayout 保持同一套简约白 + 蓝 ============ */
 .auth-page {
-  height: 100%;
-  display: flex;
-  align-items: stretch;
-  justify-content: center;
-  background: linear-gradient(135deg, #f0f4fa 0%, #e3ecf7 100%);
-  box-sizing: border-box;
-  animation: fadeIn 0.6s ease-out forwards;
-}
+  --accent: #2f6bff;
+  --accent-strong: #2559e0;
+  --accent-soft: #f0f5ff;
+  --text: #1f2430;
+  --text-2: #8a91a0;
+  --text-3: #adb3c0;
+  --line: #edeff3;
+  --hover: #f4f5f8;
 
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-.auth-card {
   position: relative;
   width: 100%;
   height: 100%;
-  background: #fff;
-  overflow: hidden;
+  box-sizing: border-box;
+  padding: 24px;
   display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background:
+    radial-gradient(940px 620px at 84% -8%, rgba(56, 189, 248, 0.2), transparent 62%),
+    radial-gradient(860px 580px at 0% 16%, rgba(14, 165, 233, 0.13), transparent 64%),
+    radial-gradient(760px 520px at 100% 62%, rgba(147, 197, 253, 0.16), transparent 66%),
+    linear-gradient(180deg, #ffffff 0%, #eff8ff 34%, #eaf6ff 62%, #ffffff 100%);
+  animation: auth-page-in 0.5s ease both;
+}
+
+@keyframes auth-page-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* ---- 背景：网格 ---- */
+.fx-grid {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(2, 119, 189, 0.055) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(2, 119, 189, 0.055) 1px, transparent 1px);
+  background-size: 72px 72px;
+  mask-image: radial-gradient(circle at 50% 30%, #000 8%, transparent 76%);
+  -webkit-mask-image: radial-gradient(circle at 50% 30%, #000 8%, transparent 76%);
+}
+
+/* ---- 背景：模糊光晕 ---- */
+.fx-aura {
+  position: absolute;
+  z-index: 0;
+  width: 620px;
+  height: 620px;
+  border-radius: 50%;
+  pointer-events: none;
+  filter: blur(120px);
+  opacity: 0.45;
+}
+
+.fx-aura--one {
+  top: -200px;
+  right: -140px;
+  background: rgba(56, 189, 248, 0.28);
+  animation: aura-drift 18s ease-in-out infinite;
+}
+
+.fx-aura--two {
+  bottom: -240px;
+  left: -180px;
+  background: rgba(147, 197, 253, 0.32);
+  animation: aura-drift 22s ease-in-out infinite reverse;
+}
+
+@keyframes aura-drift {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50%      { transform: translate3d(-40px, 30px, 0) scale(1.12); }
+}
+
+/* ============ 卡片骨架 ============ */
+.auth-shell {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 980px;
+  max-height: 100%;
+  min-height: 580px;
+  display: flex;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+}
+
+/* ============ 左侧品牌区 ============ */
+.brand-side {
+  position: relative;
+  flex: 0 0 372px;
+  box-sizing: border-box;
+  padding: 34px 32px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  border-right: 1px solid var(--line);
+  background: linear-gradient(180deg, #eaf4ff 0%, #f5faff 58%, #ffffff 100%);
+}
+
+.brand-deco {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.brand-deco::before,
+.brand-deco::after {
+  content: '';
+  position: absolute;
+  border-radius: 50%;
+}
+
+.brand-deco::before {
+  top: -110px;
+  right: -110px;
+  width: 280px;
+  height: 280px;
+  background: radial-gradient(circle at 35% 35%, rgba(47, 107, 255, 0.16), rgba(47, 107, 255, 0) 70%);
+}
+
+.brand-deco::after {
+  bottom: -140px;
+  left: -90px;
+  width: 320px;
+  height: 320px;
+  background: radial-gradient(circle at 50% 50%, rgba(47, 107, 255, 0.10), rgba(47, 107, 255, 0) 70%);
+}
+
+.brand-top,
+.brand-body,
+.brand-foot {
+  position: relative;
   z-index: 1;
 }
 
-/* ===== 表单半区 ===== */
+.brand-top {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.brand-mark {
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: #fff;
+  border: 1px solid rgba(47, 107, 255, 0.16);
+  box-shadow: 0 6px 16px rgba(47, 107, 255, 0.16);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.brand-logo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  border-radius: inherit;
+}
+
+.brand-mark.sm {
+  flex-basis: 32px;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+}
+
+.brand-name {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: 0.2px;
+  line-height: 1.3;
+}
+
+.brand-name span {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-2);
+  letter-spacing: 0.4px;
+}
+
+.brand-body {
+  position: relative;
+  padding: 26px 0;
+}
+
+/* 品牌文案随模式切换：与右侧表单同步交叉过渡（4 条功能点高度一致，无需高度形变） */
+@keyframes brand-in {
+  from { opacity: 0; transform: translateY(9px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes brand-out {
+  from { opacity: 1; transform: translateY(0); }
+  to   { opacity: 0; transform: translateY(-9px); }
+}
+
+.brand-swap-enter-active {
+  animation: brand-in 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.brand-swap-leave-active {
+  position: absolute;
+  top: 26px;
+  left: 0;
+  width: 100%;
+  z-index: 1;
+  pointer-events: none;
+  animation: brand-out 0.22s ease-in both;
+}
+
+.brand-headline {
+  margin: 0 0 8px;
+  font-size: 23px;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: 0.3px;
+}
+
+.brand-desc {
+  margin: 0 0 22px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-2);
+}
+
+.brand-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.brand-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.brand-fi {
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+}
+
+.brand-fi-text h4 {
+  margin: 0 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.brand-fi-text p {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.brand-foot {
+  font-size: 11px;
+  color: var(--text-3);
+  letter-spacing: 0.3px;
+}
+
+/* ============ 右侧表单区 ============ */
 .form-side {
   flex: 1;
-  display: grid;
-  place-items: center;
-  padding: 40px 56px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 38px 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   overflow-y: auto;
-  background: #fff;
+  scrollbar-width: none;
 }
 
-.form-panel {
-  grid-area: 1 / 1;
+.form-side::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+/* 表单内容块：在右侧栏内水平 + 垂直居中
+   （用 auto 外边距而非 justify-content:center —— 空间不足时自动归零，滚动时不会裁掉顶部内容） */
+.form-inner {
   width: 100%;
-  max-width: 400px;
-  opacity: 0;
-  transform: translateY(24px);
-  transition: opacity 0.45s ease, transform 0.45s ease;
-  pointer-events: none;
+  max-width: 360px;
+  margin: auto 0;
 }
 
-.form-panel.active {
-  opacity: 1;
-  transform: translateY(0);
-  pointer-events: auto;
-  transition-delay: 0.12s;
+/* 窄屏时替代左侧品牌区的紧凑标识 */
+.brand-mini {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 22px;
+}
+
+.form-head {
+  margin-bottom: 20px;
 }
 
 .form-title {
-  font-size: 1.9rem;
-  color: #1e293b;
+  margin: 0;
+  font-size: 22px;
   font-weight: 700;
-  margin-bottom: 0.4rem;
-  text-align: center;
+  color: var(--text);
+  letter-spacing: 0.3px;
 }
 
 .form-subtitle {
-  color: #94a3b8;
-  font-size: 0.95rem;
-  margin-bottom: 1.6rem;
-  text-align: center;
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--text-2);
 }
 
-/* ===== 表单控件 ===== */
-.form-group {
-  margin-bottom: 1.15rem;
+/* ============ 模式切换动效 ============
+   三条线同时跑，读起来像"同一个区块在变形"，而不是"换了一屏"：
+   1) 容器高度形变（JS 锁高 → 测新高度 → 还原 auto）
+   2) 旧内容在上层淡出 + 新内容在原位淡入（同时发生，无空白帧）
+   3) 位移方向：login ↔ email 横向（与分段滑块同向），其余纵向
+   位移量用 CSS 变量下发，方向类挂在 .form-inner 上，
+   这样离场的旧元素和新元素能读到同一组值（旧元素已脱离 vnode，class 不会更新）。 */
+.form-inner {
+  --swap-in-x: 0px;
+  --swap-in-y: 10px;
+  --swap-out-x: 0px;
+  --swap-out-y: -8px;
 }
 
-.form-label {
-  display: block;
-  margin-bottom: 0.4rem;
-  color: #475569;
-  font-weight: 500;
-  font-size: 0.88rem;
+.form-inner.swap-right {
+  --swap-in-x: 18px;
+  --swap-in-y: 0px;
+  --swap-out-x: -18px;
+  --swap-out-y: 0px;
 }
 
-.input-wrap {
+.form-inner.swap-left {
+  --swap-in-x: -18px;
+  --swap-in-y: 0px;
+  --swap-out-x: 18px;
+  --swap-out-y: 0px;
+}
+
+/* 高度形变容器 */
+.mode-swap {
+  position: relative;
+  transition: height 0.34s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* 只在切换过程中裁剪，避免平时切掉输入框的聚焦光圈 */
+.mode-swap.is-animating {
+  overflow: hidden;
+}
+
+@keyframes mode-in {
+  from { opacity: 0; transform: translate(var(--swap-in-x), var(--swap-in-y)); }
+  to   { opacity: 1; transform: translate(0, 0); }
+}
+
+@keyframes mode-out {
+  from { opacity: 1; transform: translate(0, 0); }
+  to   { opacity: 0; transform: translate(var(--swap-out-x), var(--swap-out-y)); }
+}
+
+.mode-enter-active {
+  animation: mode-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* 离场元素脱离文档流叠在上层，新元素立刻占位淡入 —— 真正的交叉过渡 */
+.mode-leave-active {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  z-index: 1;
+  pointer-events: none;
+  animation: mode-out 0.22s cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+/* ---- 标题：同样交叉过渡，幅度更小 ---- */
+.head-swap {
   position: relative;
 }
 
-.form-icon {
-  position: absolute;
-  left: 1rem;
-  top: 50%;
-  transform: translateY(-50%);
-  color: #94a3b8;
-  font-size: 0.9rem;
-  pointer-events: none;
+@keyframes mode-head-in {
+  from { opacity: 0; transform: translateY(5px); }
+  to   { opacity: 1; transform: translateY(0); }
 }
 
-.form-input {
+@keyframes mode-head-out {
+  from { opacity: 1; transform: translateY(0); }
+  to   { opacity: 0; transform: translateY(-5px); }
+}
+
+.mode-head-enter-active {
+  animation: mode-head-in 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mode-head-leave-active {
+  position: absolute;
+  top: 0;
+  left: 0;
   width: 100%;
-  padding: 0.85rem 2.8rem 0.85rem 2.8rem;
-  border: 1.5px solid #e2e8f0;
-  border-radius: 10px;
-  background: #f8fafc;
-  font-size: 0.95rem;
-  color: #1e293b;
-  transition: all 0.25s ease;
-  outline: none;
+  z-index: 1;
+  pointer-events: none;
+  animation: mode-head-out 0.2s ease-in both;
 }
 
-.form-input:focus {
-  border-color: #3b82f6;
+/* ---- 分段切换（密码登录 / 邮箱验证码） ---- */
+.seg {
+  position: relative;
+  display: flex;
+  margin-bottom: 20px;
+  padding: 3px;
+  background: #f1f3f7;
+  border-radius: 11px;
+}
+
+.seg-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: calc(50% - 3px);
+  height: calc(100% - 6px);
+  border-radius: 9px;
   background: #fff;
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+  transition: transform 0.28s cubic-bezier(0.34, 1.2, 0.64, 1);
 }
 
-.toggle-password {
-  position: absolute;
-  right: 15px;
-  top: 50%;
-  transform: translateY(-50%);
+.seg-thumb.right {
+  transform: translateX(100%);
+}
+
+.seg-item {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  height: 34px;
+  border: none;
+  background: transparent;
+  border-radius: 9px;
+  font-size: 13px;
+  color: var(--text-2);
   cursor: pointer;
-  color: #94a3b8;
-  transition: color 0.25s ease;
-  z-index: 3;
+  transition: color 0.22s ease;
 }
 
-.toggle-password:hover {
-  color: #3b82f6;
+.seg-item.on {
+  color: var(--accent);
+  font-weight: 600;
 }
 
-/* 邮箱验证码发送按钮 */
-.code-input {
-  padding-right: 7.5rem !important;
+/* ---- 表单控件 ---- */
+.auth-form {
+  width: 100%;
 }
 
-.send-code-btn {
+.field {
+  margin-bottom: 14px;
+}
+
+.field-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #5b6270;
+}
+
+.control {
+  position: relative;
+}
+
+.input {
+  width: 100%;
+  height: 44px;
+  box-sizing: border-box;
+  padding: 0 14px 0 40px;
+  border: 1px solid #e6e9f0;
+  border-radius: 10px;
+  background: #fafbfc;
+  font-size: 13.5px;
+  color: var(--text);
+  outline: none;
+  transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.input::placeholder {
+  color: #b9bfcb;
+}
+
+.input:focus {
+  border-color: var(--accent);
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(47, 107, 255, 0.12);
+}
+
+.input.code {
+  padding-right: 104px;
+}
+
+.control .lead {
   position: absolute;
-  right: 8px;
+  left: 14px;
   top: 50%;
   transform: translateY(-50%);
-  padding: 0.45rem 0.9rem;
+  font-size: 13px;
+  color: #b9bfcb;
+  pointer-events: none;
+  transition: color 0.2s ease;
+}
+
+.control:focus-within .lead {
+  color: var(--accent);
+}
+
+.control .trail {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
   border: none;
   border-radius: 8px;
-  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
-  color: #fff;
-  font-size: 0.82rem;
+  background: transparent;
+  color: #b9bfcb;
+  font-size: 13px;
   cursor: pointer;
-  transition: all 0.25s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 0.2s ease, background 0.2s ease;
+}
+
+.control .trail:hover {
+  color: var(--accent);
+  background: #f1f3f7;
+}
+
+.code-btn {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  min-width: 92px;
+  height: 32px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
   white-space: nowrap;
-  z-index: 3;
+  transition: background 0.2s ease, color 0.2s ease;
 }
 
-.send-code-btn:hover:not(:disabled) {
-  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.35);
-  transform: translateY(-50%) translateY(-1px);
+.code-btn:hover:not(:disabled) {
+  background: #e2ecff;
 }
 
-.send-code-btn:disabled {
-  background: #93c5fd;
+.code-btn:disabled {
+  background: #f1f3f7;
+  color: var(--text-3);
   cursor: not-allowed;
 }
 
-/* ===== 登录选项 ===== */
-.login-options {
+/* ---- 辅助行 ---- */
+.row-between {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  align-items: center;
-  margin: 0.8rem 0;
-  font-size: 0.88rem;
+  margin: 2px 0 12px;
+  font-size: 12.5px;
+  color: #5b6270;
 }
 
-.remember-me {
-  display: flex;
-  align-items: center;
-  color: #64748b;
-  cursor: pointer;
-}
-
-.remember-me input {
-  margin-right: 0.45rem;
-  accent-color: #3b82f6;
-  cursor: pointer;
-}
-
-.remember-me label {
-  cursor: pointer;
-}
-
-.forgot-password {
-  color: #3b82f6;
-  text-decoration: none;
-  font-size: 0.88rem;
-  transition: color 0.25s ease;
-}
-
-.forgot-password:hover {
-  color: #1d4ed8;
-}
-
-.agreement-row {
+.check {
   display: flex;
   align-items: flex-start;
-  gap: 0.5rem;
-  margin: 0.8rem 0 1rem;
-}
-
-.agreement-row input[type="checkbox"] {
-  margin-top: 3px;
-  flex-shrink: 0;
-  accent-color: #3b82f6;
-  cursor: pointer;
-}
-
-.agreement-label {
-  font-size: 0.83rem;
-  color: #64748b;
+  gap: 8px;
+  font-size: 12.5px;
   line-height: 1.6;
+  color: #5b6270;
   cursor: pointer;
+  user-select: none;
 }
 
-.agreement-link {
-  color: #3b82f6;
+.check input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex: 0 0 14px;
+}
+
+.check.agree {
+  margin-bottom: 16px;
+}
+
+.link {
+  color: var(--accent);
   text-decoration: none;
   cursor: pointer;
-  transition: color 0.25s ease;
+  transition: color 0.2s ease;
 }
 
-.agreement-link:hover {
-  color: #1d4ed8;
+.link:hover {
+  color: var(--accent-strong);
   text-decoration: underline;
 }
 
-/* ===== 主按钮 ===== */
-.auth-btn {
+/* ---- 主按钮 ---- */
+.submit {
   width: 100%;
-  padding: 0.9rem;
+  height: 44px;
   border: none;
   border-radius: 10px;
-  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  background: var(--accent);
   color: #fff;
-  font-size: 1rem;
+  font-size: 14px;
   font-weight: 600;
+  letter-spacing: 1px;
   cursor: pointer;
-  box-shadow: 0 6px 18px rgba(59, 130, 246, 0.3);
-  transition: all 0.3s ease;
-  letter-spacing: 2px;
-}
-
-.auth-btn:hover:not(:disabled) {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 24px rgba(59, 130, 246, 0.4);
-}
-
-.auth-btn:active:not(:disabled) {
-  transform: translateY(0);
-}
-
-.auth-btn:disabled {
-  opacity: 0.65;
-  cursor: not-allowed;
-}
-
-/* ===== 结果消息 ===== */
-#result {
-  padding: 0.75rem;
-  border-radius: 8px;
-  margin-top: 0.9rem;
-  text-align: center;
-  font-size: 0.88rem;
-  opacity: 0;
-  transform: translateY(8px);
-  transition: all 0.4s;
-}
-
-#result.show {
-  opacity: 1;
-  transform: translateY(0);
-}
-
-#result.success {
-  background: rgba(34, 197, 94, 0.1);
-  color: #16a34a;
-}
-
-#result.error {
-  background: rgba(244, 67, 54, 0.1);
-  color: #f44336;
-}
-
-/* ===== 其他登录方式 ===== */
-.login-divider {
   display: flex;
   align-items: center;
-  margin: 1.2rem 0;
-  color: #94a3b8;
-  font-size: 0.82rem;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 6px 16px rgba(47, 107, 255, 0.24);
+  transition: background 0.22s ease, transform 0.18s ease, box-shadow 0.22s ease;
 }
 
-.login-divider::before,
-.login-divider::after {
+.submit:hover:not(:disabled) {
+  background: var(--accent-strong);
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(47, 107, 255, 0.3);
+}
+
+.submit:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.submit:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* ---- 结果消息 ---- */
+.msg {
+  margin-top: 12px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  text-align: center;
+  line-height: 1.5;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.msg.show {
+  opacity: 1;
+  transform: translateY(0);
+  padding: 9px 12px;
+}
+
+.msg.success {
+  background: #edfaf1;
+  color: #15a34a;
+}
+
+.msg.error {
+  background: #fff2f2;
+  color: #e5484d;
+}
+
+/* ---- 其他登录方式 ---- */
+.alt-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 22px 0 14px;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+.alt-divider::before,
+.alt-divider::after {
   content: '';
   flex: 1;
   height: 1px;
-  background: linear-gradient(90deg, transparent, #e2e8f0, transparent);
+  background: var(--line);
 }
 
-.login-divider::before { margin-right: 1rem; }
-.login-divider::after { margin-left: 1rem; }
-
-.social-login {
+.alt-actions {
   display: flex;
-  justify-content: center;
-  gap: 1rem;
+  gap: 10px;
 }
 
-.social-btn {
-  width: 2.8rem;
-  height: 2.8rem;
-  border-radius: 50%;
+.alt-btn {
+  flex: 1;
+  height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: #5b6270;
+  font-size: 12.5px;
+  cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #f8fafc;
-  border: 1.5px solid #e2e8f0;
-  transition: all 0.3s ease;
-  color: #64748b;
-  cursor: pointer;
+  gap: 7px;
+  transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease;
 }
 
-.social-btn:hover {
-  transform: translateY(-3px);
-  border-color: #3b82f6;
-  color: #3b82f6;
-  box-shadow: 0 6px 16px rgba(59, 130, 246, 0.18);
+.alt-btn em {
+  font-style: normal;
 }
 
-.social-btn i {
-  font-size: 1.05rem;
+.alt-btn i {
+  font-size: 13px;
 }
 
-/* ===== 切换模式链接 ===== */
-.switch-link {
-  text-align: center;
-  margin-top: 1.2rem;
-  color: #64748b;
-  font-size: 0.9rem;
+.alt-btn:hover {
+  border-color: rgba(47, 107, 255, 0.4);
+  background: #fafcff;
+  color: var(--accent);
 }
 
-.switch-btn {
-  color: #3b82f6;
-  text-decoration: none;
+/* ---- 底部切换链接 ---- */
+.switch-line {
+  margin: 20px 0 0;
+  font-size: 12.5px;
+  color: var(--text-2);
+  text-align: left;
+}
+
+.switch-line a {
+  color: var(--accent);
   font-weight: 600;
-  margin-left: 0.2rem;
-  transition: color 0.25s ease;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 0.2s ease;
 }
 
-.switch-btn:hover {
-  color: #1d4ed8;
+.switch-line a:hover {
+  color: var(--accent-strong);
   text-decoration: underline;
 }
 
-/* 管理员登录警告 */
-.admin-warning {
-  background: #fef2f2;
-  border-left: 4px solid #ef4444;
-  padding: 0.8rem 0.9rem;
-  margin-bottom: 1.2rem;
-  border-radius: 8px;
-  color: #991b1b;
-  font-size: 0.82rem;
-  line-height: 1.5;
+.switch-line i {
+  font-size: 11px;
+  margin-right: 3px;
 }
 
-.admin-warning i {
-  margin-right: 0.5rem;
-  color: #ef4444;
-}
-
-/* ===== 注册密码要求 ===== */
-.password-requirements {
+/* ---- 注册：密码要求 ---- */
+.requirements {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 0.35rem 1rem;
-  margin-bottom: 1.1rem;
-  padding: 0.8rem 1rem;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  font-size: 0.8rem;
+  gap: 7px 14px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  background: #fafbfc;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 11.5px;
 }
 
 .requirement {
   display: flex;
   align-items: center;
-  color: #94a3b8;
-  transition: color 0.3s;
-  white-space: nowrap;
+  gap: 6px;
+  color: var(--text-3);
+  transition: color 0.2s ease;
 }
 
 .requirement i {
-  margin-right: 0.45rem;
-  font-size: 0.78rem;
+  font-size: 11px;
 }
 
 .requirement.met {
-  color: #16a34a;
+  color: #15a34a;
 }
 
-.requirement i.fa-check-circle { color: #16a34a; }
-.requirement i.fa-circle { color: #cbd5e1; }
-
-/* ===== 蓝色介绍面板 ===== */
-.brand-panel {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 50%;
-  height: 100%;
-  background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%);
-  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  box-shadow: 0 0 40px rgba(29, 78, 216, 0.25);
-}
-
-.brand-panel.right {
-  transform: translateX(100%);
-}
-
-.brand-panel::before {
-  content: '';
-  position: absolute;
-  top: -20%;
-  right: -20%;
-  width: 70%;
-  height: 70%;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.06);
-}
-
-.brand-panel::after {
-  content: '';
-  position: absolute;
-  bottom: -25%;
-  left: -15%;
-  width: 65%;
-  height: 65%;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.05);
-}
-
-.brand-content {
-  position: relative;
-  z-index: 2;
-  width: 100%;
-  height: 100%;
-}
-
-.brand-view {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  color: #fff;
-  padding: 32px 40px;
-  opacity: 1;
-  transition: opacity 0.4s ease;
-}
-
-.brand-view.hidden {
-  opacity: 0;
-  pointer-events: none;
-}
-
-.brand-logo {
-  width: 64px;
-  height: 64px;
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.15);
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 1.4rem;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
-}
-
-.brand-logo i {
-  font-size: 1.6rem;
-}
-
-.brand-title {
-  font-size: 1.8rem;
-  font-weight: 700;
-  margin-bottom: 0.8rem;
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
-}
-
-.brand-subtitle {
-  font-size: 0.98rem;
-  line-height: 1.7;
-  opacity: 0.9;
-  margin-bottom: 1.8rem;
-}
-
-.brand-features {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 0.8rem;
-  width: 100%;
-  max-width: 340px;
-}
-
-.feature-item {
-  background: rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(5px);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  padding: 0.9rem 0.7rem;
-  border-radius: 12px;
-  transition: all 0.3s ease;
-}
-
-.feature-item:hover {
-  transform: translateY(-4px);
-  background: rgba(255, 255, 255, 0.18);
-}
-
-.feature-icon {
-  font-size: 1.15rem;
-  margin-bottom: 0.45rem;
-}
-
-.feature-item h3 {
-  font-size: 0.9rem;
-  font-weight: 600;
-  margin-bottom: 0.2rem;
-}
-
-.feature-item p {
-  font-size: 0.75rem;
-  opacity: 0.75;
-}
-
-/* ===== 气泡 ===== */
-.floating-bubbles {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  z-index: 1;
-}
-
-.bubble {
-  position: absolute;
-  bottom: -100px;
-  background: rgba(255, 255, 255, 0.12);
-  border-radius: 50%;
-}
-
-/* ===== 强制登录弹窗 ===== */
-.modal-overlay {
+/* ============ 强制登录弹窗（与 MainLayout 弹窗同风格） ============ */
+.dialog-mask {
   position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(15, 23, 42, 0.5);
+  inset: 0;
+  background: rgba(15, 23, 42, 0.32);
+  backdrop-filter: blur(2px);
   display: flex;
-  justify-content: center;
   align-items: center;
+  justify-content: center;
   z-index: 1000;
   opacity: 0;
   visibility: hidden;
-  transition: all 0.3s;
+  transition: opacity 0.25s ease, visibility 0.25s;
 }
 
-.modal-overlay.active {
+.dialog-mask.show {
   opacity: 1;
   visibility: visible;
 }
 
-.modal-content {
-  background: #fff;
-  padding: 2rem;
-  border-radius: 14px;
+.dialog {
   width: 90%;
-  max-width: 400px;
-  box-shadow: 0 12px 40px rgba(15, 23, 42, 0.25);
-  transform: translateY(-20px);
-  transition: all 0.3s;
+  max-width: 340px;
+  background: #fff;
+  border-radius: 16px;
+  padding: 26px 24px 20px;
+  text-align: center;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.18);
+  transform: translateY(12px) scale(0.96);
+  opacity: 0;
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
 }
 
-.modal-overlay.active .modal-content {
-  transform: translateY(0);
+.dialog-mask.show .dialog {
+  transform: translateY(0) scale(1);
+  opacity: 1;
 }
 
-.modal-title {
-  font-size: 1.15rem;
-  font-weight: 700;
-  margin-bottom: 1rem;
-  color: #1e293b;
-}
-
-.modal-message {
-  margin-bottom: 1.5rem;
-  color: #475569;
-  line-height: 1.7;
-}
-
-.modal-buttons {
+.dialog-icon {
+  width: 44px;
+  height: 44px;
+  margin: 0 auto 14px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: #2f6bff;
   display: flex;
-  justify-content: flex-end;
-  gap: 0.8rem;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
 }
 
-.modal-button {
-  padding: 0.55rem 1.2rem;
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: 0.9rem;
-  transition: all 0.2s;
+.dialog-icon.warn {
+  background: #fff3f2;
+  color: #e5484d;
+}
+
+.dialog-title {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #1f2430;
+}
+
+.dialog-text {
+  margin: 0 0 20px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #7b8291;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+
+.btn {
+  min-width: 96px;
+  height: 36px;
+  padding: 0 16px;
   border: none;
+  border-radius: 10px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: transform 0.18s ease, box-shadow 0.22s ease, background 0.22s ease;
 }
 
-.modal-button.cancel {
-  background: #f1f5f9;
-  color: #475569;
-}
-
-.modal-button.cancel:hover {
-  background: #e2e8f0;
-}
-
-.modal-button.confirm {
-  background: #3b82f6;
+.btn.primary {
+  background: var(--accent);
   color: #fff;
+  box-shadow: 0 4px 14px rgba(47, 107, 255, 0.28);
 }
 
-.modal-button.confirm:hover {
-  background: #2563eb;
+.btn.primary:hover {
+  background: var(--accent-strong);
+  box-shadow: 0 6px 18px rgba(47, 107, 255, 0.34);
 }
 
-@media (max-width: 768px) {
-  .auth-card {
-    flex-direction: column;
-    overflow-y: auto;
+.btn.ghost {
+  background: #f1f3f7;
+  color: #5b6270;
+}
+
+.btn.ghost:hover {
+  background: #e7eaf0;
+}
+
+.btn:active {
+  transform: scale(0.97);
+}
+
+/* ============ 响应式 ============ */
+@media (max-width: 900px) {
+  .auth-page {
+    padding: 0;
   }
 
-  /* 窄屏：登录表单在上、注册表单在下，品牌面板底部横条 */
-  .form-side.login-side {
-    order: 1;
-    min-height: 55%;
-    padding: 32px 28px;
+  .auth-shell {
+    max-width: 100%;
+    min-height: 100%;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
   }
 
-  .form-side.register-side {
-    order: 2;
-    min-height: 55%;
-    padding: 32px 28px;
+  .brand-side {
+    display: none;
   }
 
-  .brand-panel {
-    order: 3;
-    width: 100%;
-    height: 45%;
-    top: auto;
-    bottom: 0;
+  .brand-mini {
+    display: flex;
   }
 
-  .brand-panel.right {
-    transform: translateY(-100%);
+  .form-side {
+    padding: 32px 24px;
   }
 
-  .password-requirements {
+  /* 窄屏整页滚动：表单块改为顶部对齐，避免上下留白把内容挤出视口 */
+  .form-inner {
+    margin: 0 auto;
+  }
+
+  .requirements {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-height: 620px) {
+  .auth-page {
+    padding: 12px;
+  }
+
+  .auth-shell {
+    min-height: 0;
+  }
+
+  .form-side {
+    padding: 24px 32px;
+  }
+
+  .brand-body {
+    padding: 14px 0;
+  }
+
+  .brand-list {
+    gap: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-page,
+  .mode-panel,
+  .mode-swap,
+  .mode-enter-active,
+  .mode-leave-active,
+  .mode-head-enter-active,
+  .mode-head-leave-active,
+  .brand-swap-enter-active,
+  .brand-swap-leave-active,
+  .seg-thumb,
+  .fx-aura,
+  .dialog,
+  .dialog-mask {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
   }
 }
 </style>

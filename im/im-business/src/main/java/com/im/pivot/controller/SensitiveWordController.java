@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/pw/sensitiveWords")
 @RequiredArgsConstructor
-public class AdminSensitiveWordController {
+public class SensitiveWordController {
     private final AdminUserService adminUserService;
     private final SensitiveWordAdminService sensitiveWordAdminService;
 

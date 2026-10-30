@@ -252,6 +252,13 @@
             <button class="pc-toolbar-btn" @click="triggerFileInput" title="发送图片">
               <i class="fas fa-image"></i>
             </button>
+            <button
+              class="pc-toolbar-btn pc-toolbar-ai"
+              @click="openAssistant"
+              title="对话小助手：不知道该怎么回？让 AI 给点建议"
+            >
+              <i class="fas fa-wand-magic-sparkles"></i>
+            </button>
           </div>
           <div class="pc-input-row">
             <textarea
@@ -332,6 +339,18 @@
         {{ errorMessage }}
       </div>
     </transition>
+
+    <!-- 对话小助手：独立组件，内部 Teleport 到 body，与私聊布局零耦合。
+         key 绑定当前会话：换好友时强制重建，避免上一个会话的建议残留在弹窗里 -->
+    <ReplyAssistant
+      :key="currentContact || 'none'"
+      variant="private"
+      :visible="assistantVisible"
+      :snapshot="assistantSnapshot"
+      :context-name="currentContact || ''"
+      @close="closeAssistant"
+      @insert="insertSuggestion"
+    />
   </div>
 </template>
 
@@ -343,6 +362,8 @@ import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
 import { useMessagePopupStore } from '@/stores/messagePopup.js'
 import { useVoiceRecorder, isVoiceRecordSupported, MAX_VOICE_SECONDS } from '@/composables/useVoiceRecorder.js'
 import { useScrollPagedList, watchDebounced, DEFAULT_PAGE_SIZE } from '@/js/common/use-scroll-paged-list.js'
+import { buildAssistSnapshot } from '@/composables/useAiAssist.js'
+import ReplyAssistant from '@/components/ReplyAssistant.vue'
 import { attachHeartbeat } from '../utils/wsHeartbeat'
 import { buildWsUrl } from '../js/common/ws-url.js'
 
@@ -361,6 +382,10 @@ const isLoading = ref(false)
 const isLoadingMore = ref(false)
 const chatMessagesRef = ref(null)
 const fileInputRef = ref(null)
+
+// 对话小助手弹窗开关；真正的流式请求由 ReplyAssistant 组件内部持有，
+// 这里只负责「什么时候允许它存在」
+const assistantVisible = ref(false)
 const messageInputRef = ref(null)
 
 // ---- 语音消息：按住说话 → 浏览器内编码 mp3 → 统一上传 → WS 发送 ----
@@ -1473,6 +1498,8 @@ function updateContactLastMessage(username, content, time, replay = false, msgTy
 async function selectContact(contact) {
   // 切换会话时正在录的音直接丢弃，避免录到一半发到新会话
   if (isRecording.value) cancelVoiceRecording()
+  // 切换好友必须掐断小助手：否则上一个会话的聊天记录还会继续被送去生成建议
+  if (assistantVisible.value) closeAssistant()
   stopVoicePlayback()
   currentContact.value = contact.username
   currentContactId.value = contact.id || null
@@ -1524,6 +1551,36 @@ function isValidContactId(contactId) {
   const normalized = String(contactId).trim()
   if (!normalized || normalized === 'null' || normalized === 'undefined') return false
   return !Number.isNaN(Number(normalized))
+}
+
+/* ==================== 对话小助手 ==================== */
+
+/**
+ * 交给小助手的消息快照。
+ * 传函数而不是数组：只有用户点「获取建议」时才真正取值，
+ * 避免每条新消息都让弹窗重算一遍。
+ */
+function assistantSnapshot(limit) {
+  return buildAssistSnapshot(messages.value, limit)
+}
+
+function openAssistant() {
+  assistantVisible.value = true
+}
+
+function closeAssistant() {
+  // 组件内 watch(visible) 会同步 abort 在途请求，这里只负责关掉
+  assistantVisible.value = false
+}
+
+/** 建议只填回输入框，绝不自动发送——发不发、改不改，由用户自己决定 */
+function insertSuggestion(text) {
+  messageText.value = text
+  closeAssistant()
+  nextTick(() => {
+    onInputChange()
+    messageInputRef.value?.focus()
+  })
 }
 
 /** 标记与联系人的消息全部已读；contactId 无效时直接跳过，避免后端类型转换报错 */
@@ -1810,6 +1867,8 @@ onMounted(async () => {
 onUnmounted(() => {
   document.removeEventListener('click', closeSoundPanel)
   clearTimeout(typingTimeout)
+  // 离开私聊页：小助手的在途请求必须立即中断，不能让它继续在后台生成
+  closeAssistant()
   popupStore.inPrivateChat = false
   if (socket) socket.close(1000)
   // 释放麦克风与播放器，避免离开页面后还在占用设备
@@ -2565,6 +2624,16 @@ onUnmounted(() => {
 .pc-toolbar-btn:hover {
   background: #f0f2f5;
   color: #1a73e8;
+}
+
+/* 对话小助手入口：与普通工具按钮区分开，避免用户以为它是发图片之类的常规操作 */
+.pc-toolbar-ai {
+  color: #6f4ef2;
+}
+
+.pc-toolbar-ai:hover {
+  background: rgba(111, 78, 242, 0.1);
+  color: #6f4ef2;
 }
 
 .pc-input-row {

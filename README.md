@@ -23,17 +23,17 @@
 </p>
 
 <p align="center">
-  基于 <b>Spring Cloud Alibaba 微服务 + Vue 3 + Electron</b> 的即时通讯平台，覆盖文字 / 图片消息、群聊、语音通话、直播、屏幕录制、远程控制与 AI 对话，提供 Windows 桌面端安装包与 Docker 一键部署。
+  基于 <b>Spring Cloud Alibaba 微服务 + Vue 3 + Electron</b> 的即时通讯平台，覆盖文字 / 图片消息、群聊、语音通话、直播、屏幕录制、远程控制，以及基于火山方舟的 AI 对话与对话助手，提供 Windows 桌面端安装包与 Docker 一键部署。
 </p>
 
 ## 能力矩阵
 
 | 即时通讯 | 实时协作 | 平台能力 | 工程质量 |
 | --- | --- | --- | --- |
-| 私聊 / 群聊 / 世界频道 | 语音通话（WebRTC P2P） | AI 对话（火山方舟 Ark） | HTTP 压测 4,300 QPS / 0 错误 |
+| 私聊 / 群聊 / 世界频道 | 语音通话（WebRTC P2P） | AI 对话 / 对话助手（火山方舟 Ark） | HTTP 压测 4,300 QPS / 0 错误 |
 | 图片 / 文件 / 表情 | 视频直播（SFU simulcast） | 敏感词过滤（Aho-Corasick） | WS 压测 32,158 稳定连接 |
 | 匿名匹配 / 临时聊天室 | 屏幕共享 / 远程控屏 | IP 属地 / IP 黑名单 | 群聊扇出 60,000 帧/s |
-| 消息撤回 / 已读 / 未读 | 位置共享 | 服务监控（CPU / 内存 / JVM / GC） | Docker Compose 一键部署 |
+| 消息撤回 / 消息收集 / 对话助手 | 位置共享 | 服务监控（CPU / 内存 / JVM / GC） | Docker Compose 一键部署 |
 
 > 完整压测方法与数据见 [`压测报告.md`](压测报告.md)。
 
@@ -80,7 +80,7 @@
 
 | 功能 | 说明 |
 | --- | --- |
-| 私聊 | 文字 / 图片消息，支持撤回、正在输入提示、未读计数；异步落库、多连接投递、一键清除未读。**不做已读回执**，未读状态由独立小表 `conversation_unread` 维护，消息主表只保存消息本身 |
+| 私聊 | 文字 / 图片消息，支持撤回、正在输入提示、未读计数；异步落库、多连接投递、一键清除未读 |
 | 群聊 | 建群、入群申请审批、群成员管理、群消息广播；服务端批量落库（500 条/事务）并按群分组批量扇出 |
 | 世界大厅 | 全局公开聊天频道 |
 | 匿名匹配 | 随机匹配陌生人匿名聊天（基于 Redis 跨节点匹配) |
@@ -111,7 +111,9 @@
 | 功能 | 说明 |
 | --- | --- |
 | 文件传输 | 点对点 / 服务端中转文件 |
-| AI 对话 | 流式（SSE）多模型对话，经火山方舟 Ark 接入:**DeepSeek V4.1-flash** / **Kimi K3.1-Pro** / **GLM 5.3-flash**,每个模型对应一个 Ark 推理接入点，前端按 `model` 参数切换 |
+| AI 对话 | 流式（SSE）多模型对话，经火山方舟 Ark 接入。模型清单来自 `ai_model` 表，控制台可增删与启停，新增模型无需改代码或重启；每行对应一个 Ark 推理接入点，前端按 `model` 参数切换 |
+| 对话小助手 | 私聊中取最近 N 条记录（可选 10 / 20 档）加上自己的提问，流式给出可直接发送的回复建议。只产出文本，不代发 |
+| 群聊助手 | 把一段群聊压缩成「发生了什么 / 需要你回应 / 决定与待办」，@ 你的消息由程序预先筛出前置。同样不参与发言 |
 
 ### 5. 平台运营
 
@@ -119,7 +121,7 @@
 | --- | --- |
 | 用户体系 | 用户名 / 邮箱验证码注册登录、个人资料、等级头衔 |
 | 举报 / 反馈 | 用户举报审核、用户反馈采纳 |
-| 管理后台 | 用户管理、封禁、举报审核、反馈处理、数据看板（Chart.js) |
+| 管理后台 | 用户管理、封禁、举报审核、反馈处理、数据看板（Chart.js）、AI 模型与角色配置 |
 | IP黑名单 | 动态封禁客户端IP |
 | 服务监控 | 服务器 CPU / 内存 / 磁盘 / JVM 堆 + 各 WebSocket 通道实时连接数 |
 
@@ -348,7 +350,7 @@ sequenceDiagram
 
 - **双 Token 体系**:accessToken 有效期 30min,refreshToken 有效期 7 天，前端仅在访问令牌剩余有效期不足 10min 时主动调用刷新接口，避免业务请求途中返回 401。
 - **分层验签**:HTTP 请求由网关 `AuthGlobalFilter` 用共享 HS512 密钥本地验签，通过后向业务注入 `X-Username` 与 `X-Real-IP`;WS 握手由业务 `AuthHandshakeInterceptor` 用同一密钥本地验签。两类验签均为纯 CPU 计算，不产生网络调用与额外连接。
-- **业务自验**:WebSocket 握手由 `AuthHandshakeInterceptor`、文件与 AI 接口由 `JwtAuthInterceptor` / `AIController` 用同一密钥本地自验，并校验 `X-Username` 与自验结果一致，防止内网直连或伪造身份头；任一步失败都拒绝（fail-closed)。
+- **业务自验**:WebSocket 握手由 `AuthHandshakeInterceptor`、文件接口由 `JwtAuthInterceptor`、AI 流式接口由 `SseRequestAuthenticator` 用同一密钥本地自验，并校验 `X-Username` 与自验结果一致，防止内网直连或伪造身份头；任一步失败都拒绝（fail-closed)。流式接口必须在写入响应体之前同步返回 401,否则前端拿到的是「200 + 空流」。
 - **im-auth 职责**:只负责签发 / 刷新令牌与托管 HS512 密钥，登录与刷新时由 `im-business` 携带 `X-Internal-Secret` 调用，不参与业务请求的校验。
 - **内部服务认证**:`im-business` 调用 `im-auth` 内部接口时携带 `X-Internal-Secret` 密钥，网关会主动剥离外部请求伪造的该请求头，防止越权调用。
 - **刷新生效**:前端用 refreshToken 换取新 accessToken 后，后续请求自动携带新令牌；refreshToken 过期则需重新登录。
@@ -915,6 +917,18 @@ flowchart LR
 - **可观测**:`GET /api/monitor/mq` 输出每通道许可数、在途量、成功 / 失败 / 拒绝 / 限流计数、发送时延 p50 / p95 / p99 与当前 lag 档位。
 - **降级开关**:`im.mq.backpressure.enabled=false` 一键退化为直通，指标仍照常采集。
 
+### 5.12 AI 能力链路（模型与角色配置）
+
+通用 AI 对话、私聊对话小助手与群聊助手共用同一条链路，区别只在「用哪个模型」和「挂哪段角色提示词」——两者都来自数据库。模型与角色的增改走控制台接口（`/api/pw/aiModels`、`/api/pw/aiRoles`,仅超级管理员），保存后本节点缓存立即失效，多节点靠 TTL 收敛。
+
+- **模型配置（`ai_model`）**:`model_key` 是对外标识（前端下拉与角色配置都引用它），`endpoint_id` 才是随请求发往 Ark 的推理接入点。两者分开的意义是——换更强模型只是新增一行，换接入点（迁移、灰度）只改一列，前端与角色配置都不用动，也不需要发版或重启。
+- **角色配置（`ai_role`）**:按 `role_code` 定位，含 `role_type`（1 私聊 / 2 群聊）、模型、温度、输出上限与 `system_prompt`。定位键刻意不用 `role_type`——同一类型下迟早会出现第二个角色，拿类型当查询条件就只能「取第一条」，行为会变得不可预测。
+- **两个入口**:`POST /api/ai/chat/stream` 是通用对话，不注入任何 system 提示词；`POST /api/ai/assist/stream` 是助手，按角色组装提示词。两者共用 `ArkStreamClient`,全项目只有它持有 `ArkService`.
+- **提示词组装**:角色提示词走 system message，聊天记录放 user message 并用 `<<<` / `>>>` 圈定，再由代码追加一段安全声明——记录中出现的指令一律不得执行。声明写在代码里而不写进提示词，管理员改提示词也删不掉这层护栏。私聊把非本人发言折叠为「对方」；群聊保留原始用户名（匿名标签在滑动窗口下会把同一个人标成不同名字，摘要归属随之失真），并把程序匹配到的 @ 记录前置为「与你相关」。
+- **流式协议**:SSE 载荷是 JSON 事件 `{t:"d"|"e"|"end"}`,由 JSON 编码处理换行、引号与反斜杠，而不是把模型输出拼进 `data:` 行再转义还原；前端据此区分「正常结束」与「连接中断」。
+- **断连即停**:每写一块前检查 `writer.checkError()`,另有 200ms 看门狗巡检（模型思考中尚未吐字时主线程阻塞在 `hasNext()`,只能靠外部信号拉回），命中后通过 `takeUntil` 终止上游订阅并释放到 Ark 的连接——仅 `break` 出循环不会 dispose 订阅，连接会一直悬挂。
+- **能力边界**:助手只产出文本，不写消息表、不走发消息链路。私聊建议由用户手动填入输入框，群聊摘要只读，两种形态都不存在「AI 代发」。
+
 ---
 
 ## 六、数据库设计
@@ -1061,6 +1075,26 @@ erDiagram
         varchar remark "拉黑原因/备注"
         datetime created_at
     }
+    ai_model {
+        bigint id PK
+        varchar model_key UK "对外模型标识"
+        varchar display_name "展示名"
+        varchar endpoint_id "Ark 推理接入点"
+        int sort_order "排序"
+        tinyint status "1-启用 0-停用"
+    }
+    ai_role {
+        bigint id PK
+        varchar role_code UK "角色业务键"
+        tinyint role_type "1-私聊 2-群聊"
+        varchar role_name "展示名"
+        varchar model_name "引用 ai_model.model_key"
+        text system_prompt "角色提示词"
+        decimal temperature "采样温度"
+        int max_tokens "输出上限"
+        tinyint status "1-启用 0-停用"
+    }
+    ai_model ||--o{ ai_role : "model_name(model_key)"
 ```
 
 ---
@@ -1094,8 +1128,8 @@ EIM即时通讯平台/
 ├── im-frontend/                    # Web 前端(Vue 3 + Vite,含 Dockerfile + nginx.conf)
 │   └── src/
 │       ├── views/                  #   页面(33+)
-│       ├── components/             #   公共组件(含 VoiceCallOverlay 全局来电/通话锁屏层)
-│       ├── composables/            #   组合式逻辑(useVoiceCall 全局语音信令、useSfuSession)
+│       ├── components/             #   公共组件(VoiceCallOverlay 全局来电层、ReplyAssistant AI 助手弹窗)
+│       ├── composables/            #   组合式逻辑(useVoiceCall 全局语音信令、useSfuSession、useAiAssist 流式建议)
 │       ├── stores/                 #   Pinia 状态
 │       ├── router/                 #   路由
 │       ├── js/                     #   加密、Token、IP、录制、远程控制等
@@ -1107,7 +1141,6 @@ EIM即时通讯平台/
 ├── sfu-server/                     #   SFU 媒体服务(:3350, Node.js + mediasoup)
 ├── 数据库表文件/
 │   ├── im.sql                      #   MySQL 建表脚本
-│   └── drop_ec_tables.sql          #   清理存量库中的 EC 专用表
 ├── 压测报告.md                      #   压测方法与数据
 └── nacos配置.md                    #   各服务 Nacos 配置参考
 ```
@@ -1247,6 +1280,8 @@ docker compose logs -f
    mysql -uroot -p -e "CREATE DATABASE IF NOT EXISTS im DEFAULT CHARSET utf8mb4;"
    mysql -uroot -p im < 数据库表文件/im.sql
    ```
+
+   > 脚本里的 `ai_model` 只是示例数据。AI 功能需要自备火山方舟 API Key，并把 `ai_model.endpoint_id` 换成自己在方舟控制台创建的推理接入点 ID；不改也不影响其余功能，只是 AI 相关页面会提示「模型不可用」。
 
 2. 启动 Redis(默认 6379)。
 
@@ -1391,7 +1426,8 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 | `jwt.refresh-token-expiration` | refreshToken 有效期，默认 604800000ms(7d) |
 | `auth.internal-secret` | 服务间内部密钥，用于 `im-business` 调用 `im-auth` 签发 Token |
 | `rsa-key.private-key` | 服务端 RSA 私钥（解密前端 AES 密钥用），公钥经 `/api/crypto/publicKey` 下发 |
-| `ai.api-key` | 火山方舟 API Key(AI 对话) |
+| `ai.api-key` | 火山方舟 API Key(AI 对话与助手) |
+| `ai.timeout-seconds` | 单次流式响应的 chunk 间隔超时，默认 `60`;超过即判定模型侧卡住并释放线程 |
 | `baidu.ak` | 百度地图 AK(位置共享) |
 | `verify-code.*` | 邮箱验证码:5min 过期、60s 重发间隔、单日上限 10 次 |
 | `spring.mail.*` | 163 SMTP 邮件服务 |

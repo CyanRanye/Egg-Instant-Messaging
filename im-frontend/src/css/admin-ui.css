@@ -73,7 +73,12 @@
   color: var(--adm-text);
   font-family: var(--adm-font);
   font-size: 13.5px;
-  animation: adm-fade 0.2s ease;
+  /* 注意：这里不要再写 animation。
+     子页面根元素就是 <transition name="adm-view"> 的作用元素，
+     若此处也声明动画，切换结束后 Vue 移除 .adm-view-enter-active，
+     计算出的 animation-name 会从 adm-view-in 变回这里的值，
+     浏览器视为"换了新动画"而重新播放一次淡入 —— 表现就是切换后连闪两下。
+     入场动画统一交给 adm-view 过渡负责（见本文件底部）。 */
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
@@ -881,8 +886,10 @@
   to { opacity: 0; }
 }
 
-.adm-view-enter-active {
-  animation: adm-view-in 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+.adm-view-enter-active,
+.adm-view-appear-active {
+  /* both：进场首帧就取 from 的 opacity:0，避免插入瞬间先按默认样式闪一帧 */
+  animation: adm-view-in 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .adm-view-leave-active {

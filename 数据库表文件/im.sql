@@ -329,3 +329,42 @@ CREATE EVENT `ev_private_weekly_partitions`
     STARTS (TIMESTAMP(CURRENT_DATE) + INTERVAL 3 HOUR)
     DO CALL sp_private_ensure_partitions();
 
+
+-- ----------------------------
+-- Table structure for ai_model
+-- ----------------------------
+DROP TABLE IF EXISTS `ai_model`;
+CREATE TABLE `ai_model`  (
+  `id`           bigint(20)   NOT NULL AUTO_INCREMENT,
+  `model_key`    varchar(64)  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '业务唯一键，前端与 ai_role.model_name 引用它，如 deepseek-4.1-flash',
+  `display_name` varchar(64)  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '展示名，如 DeepSeek V4.1 Flash',
+  `endpoint_id`  varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '方舟推理接入点 ID（ep-xxxxxxxx）',
+  `sort_order`   int(11)      NOT NULL DEFAULT 100 COMMENT '升序，数字小的排在前面',
+  `status`       tinyint(3) UNSIGNED NOT NULL DEFAULT 1 COMMENT '1-启用 0-停用',
+  `created_at`   datetime(0)  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`   datetime(0)  NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_model_key`(`model_key`) USING BTREE,
+  INDEX `idx_status_sort`(`status`, `sort_order`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = 'AI 模型配置' ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Table structure for ai_role
+-- ----------------------------
+DROP TABLE IF EXISTS `ai_role`;
+CREATE TABLE `ai_role`  (
+  `id`            bigint(20)   NOT NULL AUTO_INCREMENT,
+  `role_code`     varchar(64)  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '业务唯一键，接口传参用，如 private_reply_helper',
+  `role_type`     tinyint(3) UNSIGNED NOT NULL DEFAULT 1 COMMENT '1-对话小助手 2-群聊助手',
+  `role_name`     varchar(64)  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '展示名',
+  `model_name`    varchar(64)  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT 'ArkStreamClient 模型标识，如 deepseek-4.1-flash',
+  `system_prompt` text         CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '角色提示词，作为 system message 下发',
+  `temperature`   decimal(3, 2) NOT NULL DEFAULT 0.40 COMMENT '采样温度，建议类场景建议 0.30~0.50',
+  `max_tokens`    int(11)      NOT NULL DEFAULT 800 COMMENT '单次输出上限，同时作为成本闸门',
+  `status`        tinyint(3) UNSIGNED NOT NULL DEFAULT 1 COMMENT '1-启用 0-停用',
+  `created_at`    datetime(0)  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`    datetime(0)  NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_role_code`(`role_code`) USING BTREE,
+  INDEX `idx_type_status`(`role_type`, `status`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = 'AI 角色配置' ROW_FORMAT = Dynamic;
