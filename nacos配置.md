@@ -1,10 +1,10 @@
 # im-gateway（网关配置）
 ```yaml
 server:
-  port: 8443
-  address: "::"
+  port: 8444
+  address: "127.0.0.1"
   ssl:
-    enabled: true
+    enabled: false
     enabled-protocols: TLSv1.3,TLSv1.2
     ciphers: >-
       TLS_AES_256_GCM_SHA384,
@@ -69,14 +69,15 @@ logging:
 [
   {
     "resource": "im-business",
-    "count": 100,
-    "intervalSec": 1
+    "count": 1200,
+    "intervalSec": 1,
+    "burst": 200
   },
   {
     "resource": "im-business",
-    "count": 50,
+    "count": 100,
     "intervalSec": 1,
-    "burst": 10,
+    "burst": 50,
     "paramItem": {
       "parseStrategy": 2,
       "fieldName": "X-Username"
@@ -84,13 +85,15 @@ logging:
   },
   {
     "resource": "login_route",
-    "count": 20,
-    "intervalSec": 1
+    "count": 300,
+    "intervalSec": 1,
+    "burst": 100
   },
   {
     "resource": "auth_route",
-    "count": 30,
-    "intervalSec": 1
+    "count": 200,
+    "intervalSec": 1,
+    "burst": 50
   },
   {
     "resource": "file_upload_route",
@@ -127,10 +130,25 @@ logging:
   {
     "resource": "im-business",
     "grade": 0,
-    "count": 2000,
+    "count": 500,
     "slowRatioThreshold": 0.5,
     "timeWindow": 10,
-    "minRequestAmount": 10
+    "minRequestAmount": 20
+  },
+  {
+    "resource": "im-business",
+    "grade": 1,
+    "count": 0.3,
+    "timeWindow": 10,
+    "minRequestAmount": 20
+  },
+  {
+    "resource": "login_route",
+    "grade": 0,
+    "count": 600,
+    "slowRatioThreshold": 0.5,
+    "timeWindow": 10,
+    "minRequestAmount": 20
   },
   {
     "resource": "auth_route",

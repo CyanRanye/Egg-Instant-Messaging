@@ -1,12 +1,12 @@
 # EIM 即时通讯平台
 
-> 一个基于 **Spring Cloud Alibaba 微服务 + Vue 3 + Electron** 的即时通讯(IM)平台,支持文字/图片/语音消息、群聊、语音通话、直播、屏幕录制、远程控制、AI 对话等多种社交与协作能力,并提供 Windows 桌面端安装包
+> 一个基于 **Spring Cloud Alibaba 微服务 + Vue 3 + Electron** 的即时通讯(IM)平台,支持文字/图片、群聊、语音通话、直播、屏幕录制、远程控制、AI 对话等多种社交与协作能力,并提供 Windows 桌面端安装包
 
 - **后端**:Java 25 / Spring Boot 4.0.6 / Spring Cloud 2025.1.2 / Spring Cloud Alibaba 2025.1.0.0
 - **前端**:Vue 3.5 / Vite 8 / Pinia
 - **桌面端**:Electron 34 / electron-builder(NSIS 安装包)
 - **数据库**:MySQL 8.0
-- **对象存储**:SeaweedFS 4.51(S3 协议)+ AWS SDK v2;`/uploads/**` ,启动检查连通性,失败自动回退本地 `uploads/`
+- **对象存储**:SeaweedFS 4.51(S3 协议)+ AWS SDK v2;
 - **Docker**:内置 Docker Compose 编排,一条命令拉起基础设施 + SeaweedFS + 全部微服务
 - **消息可靠性**:私聊异步持久化(Snowflake ID + `client_id` 幂等 + 批量 `INSERT IGNORE`)、会话未读小表 + Redis 缓存、撤回补偿、多连接投递
 - **过载保护**:私聊落库 / 群聊落库 / 群扇出三条通道各自独立的在途闸门 + 消费 lag 背压,过载时明确回 `SERVER_BUSY` 而不是无限排队堆内存
@@ -91,7 +91,7 @@
 | --- | --- |
 | 基础框架 | Spring Boot 4.0.6、Spring Cloud 2025.1.2、Spring Cloud Alibaba 2025.1.0.0 |
 | 运行环境 | JDK 25(开启**虚拟线程**) |
-| 微服务组件 | Nacos(注册 / 配置中心)、Spring Cloud Gateway(响应式网关)、Sentinel(限流) |
+| 微服务组件 | Nacos(注册 / 配置中心)、Spring Cloud Gateway(响应式网关)、Sentinel(限流)、Nginx(统一入口:TLS 终结 / IP 黑名单 / 连接与握手限流) |
 | 消息中间件 | RocketMQ(私聊异步持久化、群聊批量落库与扩散);发送侧统一经反压闸门,过载快速失败而非排队 |
 | 缓存 / 订阅 | Redis(跨节点消息、在线状态、未读计数、用户→节点路由、IP 黑名单缓存) |
 | 本地缓存 | Caffeine(私聊好友关系) |
@@ -99,7 +99,7 @@
 | 对象存储 | SeaweedFS 4.51(S3 协议)、AWS SDK v2、path-style、启动健康检查 + 本地回退 |
 | 日志 | Logback 控制台 + 可选 8 小时窗口文件滚动(`LogConfig.LOG_FILE_ENABLED`,默认关闭);文件只写本地 `los/`,不进入对象存储 |
 | 实时通信 | Spring WebSocket(9 个信令端点)+ 自研多频道扇出引擎 + 应用层心跳(`__ping__` / pong) |
-| 安全 | JWT(双 Token)、网关与业务本地验签(HS512)、RSA + AES 接口加密、BCrypt 密码散列、网关 IP 黑名单(Redis) |
+| 安全 | JWT(双 Token)、网关与业务本地验签(HS512)、RSA + AES 接口加密、BCrypt 密码散列、IP 黑名单(Nginx 静态 deny + 网关 Redis 动态校验) |
 | 外部服务 | 火山方舟 Ark(LLM)、百度地图、163 SMTP(邮件验证码) |
 
 ### 前端(Web)
@@ -135,8 +135,8 @@ flowchart TB
     end
 
     subgraph Access["接入层"]
-        NG["Nginx :80<br/>静态托管 + /api /uploads /wss 反代"]
-        GW["im-gateway :8443 (HTTPS)<br/>Spring Cloud Gateway · WebFlux<br/>JWT 本地验签(HTTP + WS, HS512)<br/>Sentinel 限流 · 真实 IP<br/>IP 黑名单(Redis)"]
+        NG["nginx :8443 (HTTPS)<br/>TLS 终结 · IP 黑名单 · 连接/握手限流<br/>/wss/** → 业务节点 | /api/** → 网关"]
+        GW["im-gateway :8444 (内网明文)<br/>Spring Cloud Gateway · WebFlux<br/>JWT 本地验签(HTTP) · Sentinel 限流 · 真实 IP<br/>IP 黑名单(Redis)"]
     end
 
     subgraph Service["微服务层"]
@@ -157,12 +157,13 @@ flowchart TB
     Ops["运维浏览器<br/>Filer / Admin UI"]
 
     Web -->|"页面 / 静态资源"| NG
-    Desk -->|"HTTPS / WSS :8443"| GW
-    Web -->|"HTTPS / WSS :8443"| GW
-    NG -->|"/api/** /uploads/** /wss/**"| GW
+    Desk -->|"HTTPS / WSS :8443"| NG
+    Web -->|"HTTPS / WSS :8443"| NG
+    NG -->|"/wss/** 明文 WS"| BIZ
+    NG -->|"/api/** /uploads/**"| GW
     Web -->|"WebRTC 媒体流 (DTLS/SRTP UDP)"| SFU
     Desk -->|"WebRTC 媒体流 (DTLS/SRTP UDP)"| SFU
-    GW -->|"/api/** /wss/** /uploads/** (+ X-Username)"| BIZ
+    GW -->|"/api/** /uploads/** (+ X-Username)"| BIZ
     BIZ -->|"签发 / 刷新令牌(X-Internal-Secret)"| AUTH
     BIZ -->|"内部 WebSocket 信令"| SFU
     AUTH --> NACOS
@@ -203,11 +204,11 @@ flowchart TB
 | `/wss/live-stream` | 视频直播信令 |
 | `/wss/remote-control` | 远程控屏信令 |
 
-所有端点统一经 `?token=` 参数认证,握手时由 `AuthHandshakeInterceptor` 使用共享 HS512 密钥**本地验签**(不调用 `im-auth`),并注入 `username`、`deviceId`、`ip`;若网关透传了 `X-Username`,必须与自验结果一致。业务层不信任外部伪造的 `X-Username`。
+所有端点统一经 `?token=` 参数认证,握手时由 `AuthHandshakeInterceptor` 使用共享 HS512 密钥**本地验签**(不调用 `im-auth`),并注入 `username`、`deviceId`、`ip`。WS 流量经 Nginx 以 TCP 透传方式直达业务节点,业务层不信任任何外部注入的身份头。
 
 ### WebSocket 连接治理
 
-- **双认证、fail-closed**:网关 `AuthGlobalFilter` 先本地验签一次,业务 `AuthHandshakeInterceptor` 再用同一密钥本地自验一次;无 token、token 无效、token 过期一律拒绝握手,全程无网络调用。
+- **分层认证、fail-closed**:WS 握手由业务 `AuthHandshakeInterceptor` 本地验签,HTTP 请求由网关 `AuthGlobalFilter` 验签后转发、文件与 AI 接口再经业务拦截器自验;无 token、token 无效、token 过期一律拒绝,验签全程无网络调用。
 - **真实连接统计**:`SessionRegistry` 在各端点 `afterConnectionEstablished` / `afterConnectionClosed` 按 `sessionId` 登记 / 注销,不受账号去重影响;直播通道额外维护 `host` / `audience` 角色。
 - **私聊多连接**:同一用户允许多条私聊连接(页面 + 消息弹窗 / 多标签页),投递时发给该用户所有在线 session;只有最后一条连接关闭时才摘除 `user → node` 路由。
 - **语音通道单账号单连接**:语音信令是账号级资源,同一账号后建立的连接会顶替旧连接,旧连接以 **`4001`** 关闭,客户端不自动重连(否则两个窗口会互相踢成乒乓),只在用户切回该窗口时重新抢占。关闭回调只删除"自己那一条"(compare-and-remove),不会误删新连接的注册。
@@ -238,7 +239,8 @@ flowchart TB
 | 模块 | 端口 | 职责 |
 | --- | --- | --- |
 | `im-common` | - | 公共库:统一响应体 `R`、分页结果 `PageResult`、JWT 本地验签 `JwtVerifier`、统一异常、自定义日志滚动策略 |
-| `im-gateway` | 8443(HTTPS) | 统一入口:JWT 本地验签全局过滤器(HTTP + WS)、IP 黑名单过滤(Redis)、Sentinel 限流、HSTS、客户端真实 IP 解析与透传、剥离伪造内部密钥头 |
+| `nginx` | 8443(HTTPS) | 统一入口:TLS 终结、IP 黑名单(deny)、WS 并发连接/握手速率限制、静态资源托管预留 |
+| `im-gateway` | 8444(内网明文,仅本机) | HTTP 层:JWT 本地验签、IP 黑名单过滤(Redis 缓存)、Sentinel 限流、真实 IP 透传、剥离伪造内部密钥头 |
 | `im-auth` | 8081 | 令牌签发与密钥托管:登录 / 注册 / 邮箱验证码、JWT 签发与刷新、内部服务密钥校验 |
 | `im-business` | 8080 | 业务核心:用户 / 好友 / 群组 / 消息 / 朋友圈 / 文件 / AI / IP 黑名单管理 / 服务监控 / 后台管理等 REST API;9 个 WebSocket 端点;`WorldFanoutEngine` 多频道扇出;私聊异步持久化 consumer;Redis 未读计数与 `user → node` 路由;`ObjectStorageService`(SeaweedFS / 本地回退)与 `/uploads/**` 回源 |
 | `sfu-server` | 3350 | 流媒体服务(Node.js + mediasoup):WebRTC SFU 媒体中转、多人房间管理、simulcast 多层转发与观众选层(`set_preferred_layers`)、媒体面 UDP |
@@ -254,7 +256,7 @@ flowchart TB
 ```mermaid
 sequenceDiagram
     participant C as 客户端
-    participant GW as 网关 :8443
+    participant GW as 网关 :8444(内网)
     participant B as im-business :8080
     participant A as im-auth :8081
 
@@ -283,8 +285,8 @@ sequenceDiagram
 链路要点:
 
 - **双 Token 体系**:accessToken 有效期 30min,refreshToken 有效期 7 天,前端仅在访问令牌剩余有效期不足 10min 时主动调用刷新接口,避免业务请求途中返回 401。
-- **HTTP 与 WS 统一验签**:`AuthGlobalFilter` 在网关入口用共享 HS512 密钥一次性完成 HTTP 与 WebSocket 的 JWT 验签,通过后向业务注入 `X-Username` 与 `X-Real-IP`;验签为纯 CPU 计算,不产生网络调用与额外连接。
-- **业务二次自验**:WebSocket 握手由 `AuthHandshakeInterceptor`、文件与 AI 接口由 `JwtAuthInterceptor` / `AIController` 用同一密钥本地再验一次,并校验 `X-Username` 与自验结果一致,防止内网直连或伪造头绕过网关;任一步失败都拒绝(fail-closed)。
+- **分层验签**:HTTP 请求由网关 `AuthGlobalFilter` 用共享 HS512 密钥本地验签,通过后向业务注入 `X-Username` 与 `X-Real-IP`;WS 握手由业务 `AuthHandshakeInterceptor` 用同一密钥本地验签。两类验签均为纯 CPU 计算,不产生网络调用与额外连接。
+- **业务自验**:WebSocket 握手由 `AuthHandshakeInterceptor`、文件与 AI 接口由 `JwtAuthInterceptor` / `AIController` 用同一密钥本地自验,并校验 `X-Username` 与自验结果一致,防止内网直连或伪造身份头;任一步失败都拒绝(fail-closed)。
 - **im-auth 职责**:只负责签发 / 刷新令牌与托管 HS512 密钥,登录与刷新时由 `im-business` 携带 `X-Internal-Secret` 调用,不参与业务请求的校验。
 - **内部服务认证**:`im-business` 调用 `im-auth` 内部接口时携带 `X-Internal-Secret` 密钥,网关会主动剥离外部请求伪造的该请求头,防止越权调用。
 - **刷新生效**:前端用 refreshToken 换取新 accessToken 后,后续请求自动携带新令牌;refreshToken 过期则需重新登录。
@@ -642,7 +644,7 @@ flowchart LR
 ```mermaid
 sequenceDiagram
     participant C as 客户端
-    participant GW as 网关 :8443
+    participant GW as 网关 :8444(内网)
     participant B as im-business
     participant R as ResilientObjectStorageService
     participant S as SeaweedFS S3
@@ -926,7 +928,7 @@ EIM即时通讯平台/
 │   │       ├── monitor/            #   ServerMonitor / SessionRegistry 连接统计
 │   │       ├── service/            #   业务服务(文件、消息持久化、VoiceCallRegistry 通话状态)
 │   │       └── ...
-│   └── im-gateway/                 #   网关(:8443, Spring Cloud Gateway)
+│   └── im-gateway/                 #   网关(:8444, 内网明文, Spring Cloud Gateway)
 ├── im-frontend/                    # Web 前端(Vue 3 + Vite,含 Dockerfile + nginx.conf)
 │   └── src/
 │       ├── views/                  #   页面(33+)
@@ -953,6 +955,8 @@ EIM即时通讯平台/
 ## 八、Docker 一键部署
 
 > 平台提供一套完整的 **Docker Compose 编排**,一条命令即可拉起**基础设施(MySQL / Redis / Nacos / RocketMQ / SeaweedFS)+ 后端微服务 + SFU 流媒体 + Web 前端**,无需手工安装中间件、建库导表或发布 Nacos 配置。后端 / 前端 / 网关镜像由项目内置 Dockerfile **多阶段本地构建**,SeaweedFS 使用官方镜像。
+>
+> **两种部署形态**:容器编排中网关(`:8443`)同时承担 TLS 终结与 WS 代理,适用于开箱即用的一体化部署;单机裸机部署推荐 Nginx 作为统一入口(`:8443`,TLS + 黑名单 + 连接限流,`/wss/**` 直达业务节点、`/api/**` 转发网关 `:8444`),配置模板见仓库外 Nginx 安装目录的 `conf/nginx.conf` 与 `conf/blacklist.conf`。
 
 ### 8.1 部署文件说明
 
@@ -976,7 +980,7 @@ EIM即时通讯平台/
 | 端口 | 用途 |
 | --- | --- |
 | 80 | 前端页面(Nginx) |
-| 8443 | 应用网关 |
+| 8443 | 对外入口(容器编排:网关;裸机部署:Nginx) |
 | 3306 / 6379 | MySQL / Redis |
 | 8848 / 9848 | Nacos |
 | 9876 | RocketMQ NameServer |
@@ -1149,9 +1153,18 @@ cd ../im
 mvn clean install -pl im-common -DskipTests
 
 # 分别启动三个服务(建议 auth → business → gateway,网关最后启动可避免首连冷启动)
+# 业务多实例时用 --server.port 区分(如 8090 / 8092)
 mvn spring-boot:run -pl im-auth
-mvn spring-boot:run -pl im-business
-mvn spring-boot:run -pl im-gateway
+mvn spring-boot:run -pl im-business --spring.boot.run.arguments="--server.port=8090"
+mvn spring-boot:run -pl im-gateway --spring.boot.run.arguments="--server.port=8444 --server.address=127.0.0.1"
+
+# ===== 3. 启动 Nginx 统一入口(TLS 终结 + 粗粒度防护) =====
+# 安装 nginx 后,把证书(server.crt/server.key)与 conf/nginx.conf、conf/blacklist.conf 配好:
+#   /wss/**  → 127.0.0.1:8090 与 8092(明文 WS,轮询)
+#   /api/**、/uploads/** → 127.0.0.1:8444(网关)
+cd <nginx安装目录>
+./nginx.exe -t        # 校验配置
+./nginx.exe           # 启动(Linux 为 nginx)
 ```
 
 **对象存储配置(二选一)**:
@@ -1175,7 +1188,7 @@ mvn spring-boot:run -pl im-gateway
 
 验证:
 - SFU 服务:`http://localhost:3350`(mediasoup HTTP API)
-- 网关健康检查:`https://localhost:8443/...(白名单接口)`
+- Nginx 入口:`https://localhost:8443/nginx-health` 返回 `ok`
 - 服务注册:Nacos 控制台 → 服务列表应出现 `im-auth`、`im`、`im-gateway`
 
 ### 9.4 启动前端(Web)
@@ -1206,6 +1219,9 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 | 配置项 | 说明 |
 | --- | --- |
 | `jwt.secret-key` | JWT 签名与本地验签密钥(HS512,建议 64 字节 Base64 随机串);`im-auth`、`im-gateway`、`im-business` 三处必须完全一致 |
+| `server.port`(网关) | 裸机部署固定 `8444` 并绑 `127.0.0.1`(内网明文),对外 TLS 由 Nginx `:8443` 承担 |
+| Nginx `conf/blacklist.conf` | 长期 IP 黑名单(`deny <IP/网段>;`),`nginx -s reload` 热生效 |
+| Nginx `limit_conn` / `limit_req` | WS 每 IP 并发连接上限(默认 100)与握手速率(默认 50r/s + burst 100) |
 | `jwt.access-token-expiration` | accessToken 有效期,默认 1800000ms(30min) |
 | `jwt.refresh-token-expiration` | refreshToken 有效期,默认 604800000ms(7d) |
 | `auth.internal-secret` | 服务间内部密钥,用于 `im-business` 调用 `im-auth` 签发 Token |
@@ -1245,10 +1261,10 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 1. **JWT 双 Token**:短效 accessToken(30min)+ 长效 refreshToken(7d),前端在剩余有效期不足 10min 时主动预刷新。
 2. **接口负载加密**:请求体使用随机 AES 密钥加密,密钥再用 RSA 公钥加密传输,响应体同样 AES 加密返回,防止明文抓包。
 3. **内部密钥防伪造**:网关在转发请求时主动剥离 `X-Internal-Secret` 头,仅允许 `im-auth` 与 `im-business` 服务间直连携带。
-4. **网关本地验签 + 业务二次自验**:网关 `AuthGlobalFilter` 用共享 HS512 密钥在入口完成 HTTP / WebSocket 验签,通过后注入 `X-Username`;业务 `AuthHandshakeInterceptor`、文件与 AI 接口用同一密钥再本地自验一次,并核对 `X-Username`,任一步失败即 401 / 拒绝握手(fail-closed)。校验不产生网络调用,`im-auth` 只负责签发与密钥托管。
+4. **分层验签**:HTTP 由网关 `AuthGlobalFilter` 本地验签并注入 `X-Username`;WS 握手由业务 `AuthHandshakeInterceptor` 本地验签;文件与 AI 接口再经业务拦截器自验并核对 `X-Username`。任一步失败即 401 / 拒绝握手(fail-closed)。校验不产生网络调用,`im-auth` 只负责签发与密钥托管。
 5. **敏感词过滤(后端全链路)**:基于 **Aho-Corasick 多模式匹配算法**构建敏感词过滤器,在**私聊、群聊、世界大厅、匿名匹配、临时聊天室**全部文本消息通道后端统一打码,保证前端可被绕过时仍具备兜底合规能力;前端保留反调试保护,IP 属地展示仅到省区粒度。
 6. **密码安全**:密码使用 BCrypt 散列存储。
-7. **网关 IP 黑名单(Redis 驱动)**:黑名单由管理端在 `im-business` 维护,MySQL 持久化 + Redis 缓存(`ip:blacklist:{ip}`,键无 TTL);`im-gateway` 全局过滤器在认证之前对每个请求解析真实 IP,命中缓存键即返回 403。业务启动时按批(200 条)将库中 IP 灌入 Redis(已有键跳过),增删走接口即时写/删缓存、无需重启;网关兜底 fail-open,Redis 异常时放行保证可用性。
+7. **两层 IP 黑名单**:边缘层由 Nginx `deny` 承担长期 / 批量封禁(`blacklist.conf`,reload 热生效);应用层黑名单由管理端在 `im-business` 维护,MySQL 持久化 + Redis 缓存(`ip:blacklist:{ip}`,键无 TTL),网关全局过滤器在认证之前解析真实 IP,命中即 403,业务启动时按批(200 条)灌库中 IP 入 Redis,增删走接口即时生效、无需重启;Redis 异常时 fail-open 放行保证可用性。
 8. **WS 连接标识**:握手阶段记录 `username`、`deviceId`(`did`)、客户端真实 IP;业务侧按 `sessionId` 登记每条真实连接,支持同一账号多连接识别与后续顶号治理。
 9. **对象存储安全**:SeaweedFS 桶默认私有,浏览器访问的 `/uploads/**` 由 `im-business` 回源;ZIP 有独立鉴权下载接口,不会通过公开路径直接暴露。Filer UI 未鉴权、Admin UI 有密码,Compose 默认都把这两个控制台端口映射到 `127.0.0.1`,不要暴露公网。生产环境必须替换 `S3_SECRET_KEY` / `S3_ADMIN_PASSWORD`。
 10. **日志本地化**:文件日志默认关闭;开启 `LogConfig.LOG_FILE_ENABLED` 后只写本地 `los/`,不进入 SeaweedFS;Docker 使用 `im-logs` 卷持久化,避免容器重建丢日志。
@@ -1259,7 +1275,8 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 
 | 问题 | 排查建议 |
 | --- | --- |
-| WebSocket 连不上 | 确认 `im-business` 已启动、网关 `wss` 路由与 `vite.config.js` 中 `VITE_WSS_TARGET` 一致 |
+| WebSocket 连不上(502) | Nginx 在运行但上游不可达:确认两个 `im-business` 实例(8090/8092)已启动,再看 Nginx `logs/error.log` |
+| WebSocket 连不上(其他) | 确认 Nginx(8443)与 `im-business` 已启动、`vite.config.js` 的 `VITE_WSS_TARGET` 指向 Nginx 入口 |
 | 消息无法跨端送达 | 确认 RocketMQ NameServer 可达,且 `PRIVATE_CHAT_PERSIST` / `GROUP_CHAT` / `GROUP_FANOUT` 的消费者组正常 |
 | 上传文件失败 | 先看控制台 `[存储] 当前存储类型`;S3 模式检查 endpoint / S3 凭据 / 桶,local 模式检查 `file.upload-dir` 权限与 `spring.servlet.multipart.max-file-size` |
 | 私聊时间整体偏移 8 小时 | 检查 JDBC URL 的 `serverTimezone`;`sent_time` 已按字符串绑定,若仍偏移,确认写入使用的是字符串绑定而非 `Timestamp` |
@@ -1267,4 +1284,6 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 | 启动报缺少 `ws.max-text-buffer-size` | 该配置项必须在 Nacos 的 `im` 配置里显式填写;`Docker/deploy/nacos-config/im.yml` 与 `nacos配置.md` 提供了模板 |
 | 建连风暴后服务假死(HTTP 也超时) | `java -jar` 启动时,Spring Boot 嵌套 JAR 的类加载锁会与虚拟线程下的类加载交叉死锁,触发点是 JWT 的 `ServiceLoader` 查找。改用解压目录 `-cp "BOOT-INF/classes;BOOT-INF/lib/*"` 启动,或启动后先手动连一条 WS 预热 |
 | 客户端挂机一段时间被断开 | 容器 `maxSessionIdleTimeout` 为 10 分钟;前端每 8 分钟发一次 `__ping__`,服务端回 `{"type":"pong"}`。自研客户端需实现同样的心跳 |
+| `/uploads/**` 图片 404 | 存储类型为 `s3` 时由 `im-business` 从对象存储回源:确认 SeaweedFS 数据目录包含历史对象(重建数据目录会清空桶内文件),再检查数据库中的对象 key 与桶内一致 |
+| 建连大量失败报 `ENOBUFS` | Windows 单机全栈部署时内核网络缓冲耗尽(约 12.8 万 socket):减少同机 socket 总量或部署到 Linux |
 ---

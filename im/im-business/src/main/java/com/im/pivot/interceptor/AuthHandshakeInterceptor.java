@@ -2,6 +2,7 @@ package com.im.pivot.interceptor;
 
 import com.im.common.jwt.JwtVerifier;
 import com.im.pivot.service.EimTokenService;
+import com.im.pivot.service.IpBlacklistCache;
 import com.im.pivot.util.IpUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -25,6 +26,7 @@ import java.util.Map;
 public class AuthHandshakeInterceptor implements HandshakeInterceptor {
     private final JwtVerifier jwtVerifier;
     private final EimTokenService eimTokenService;
+    private final IpBlacklistCache ipBlacklistCache;
 
     /**
      * 握手前拦截 —— 业务层自验 JWT，不信任 X-Username 头
@@ -32,6 +34,17 @@ public class AuthHandshakeInterceptor implements HandshakeInterceptor {
     @Override
     public boolean beforeHandshake(ServerHttpRequest request, ServerHttpResponse response,
                                    WebSocketHandler wsHandler, Map<String, Object> attributes) {
+        // 客户端真实 IP：Nginx 透传的 X-Real-IP 优先，供黑名单校验与 IP 属地共用
+        String clientIp = IpUtils.getClientIp(request);
+
+        // IP 黑名单校验（与网关同一份 Redis 数据 ip:blacklist:{ip}）。
+        // WS 握手直达业务节点、不经网关，动态封禁在本层拦截；命中直接拒绝，
+        // 放在最前面以省掉被封 IP 的验签开销。Redis 异常时 fail-open 放行。
+        if (ipBlacklistCache.isBlocked(clientIp)) {
+            log.warn("[WS握手拒绝] IP 在黑名单中: ip={}", clientIp);
+            return false;
+        }
+
         // 从握手 URL 取 JWT（前端连接串 ?token=...，网关转发时保留原 query）
         String query = request.getURI().getQuery();
         String token = extractQueryParam(query, "token");
@@ -69,8 +82,7 @@ public class AuthHandshakeInterceptor implements HandshakeInterceptor {
             attributes.put("deviceId", deviceId);
         }
 
-        // 记录客户端真实 IP（网关 X-Real-IP 透传；内网部署时改用客户端上报的公网出口 IP cip 参数）
-        String clientIp = IpUtils.getClientIp(request);
+        // 记录客户端真实 IP（黑名单校验已解析过，此处复用；内网部署时改用客户端上报的公网出口 IP cip 参数）
         if (!IpUtils.isPublicIpv4(clientIp)) {
             String cip = extractQueryParam(query, "cip");
             if (IpUtils.isPublicIpv4(cip)) {
