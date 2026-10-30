@@ -8,7 +8,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Sentinel 规则启动检查器
- * 限流/降级规则已改为从 Nacos 动态下发，若两个规则 DataId 不存在，网关会以"无规则"状态
+ * 限流/降级规则由 Nacos 动态下发，若两个规则 DataId 不存在，网关会以"无规则"状态
  * 静默启动（失去全部保护）。本类在启动时强制校验这两个 DataId 是否存在，缺失则启动失败，
  * 并给出明确的修复指引，避免规则遗漏导致线上无保护。
  */

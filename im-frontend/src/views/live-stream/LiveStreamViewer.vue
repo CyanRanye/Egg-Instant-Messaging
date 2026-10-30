@@ -173,7 +173,7 @@ function getAccessToken() { return _getAccessToken() }
 
 const WS_BASE_URL = computed(() => `wss://${window.location.hostname}:8443/wss/live-stream`)
 
-// 拉流固定走 SFU（mediasoup）：观众经 WebSocket 信令向 SFU 订阅，不再有 P2P Mesh 回退路径
+// 拉流固定走 SFU（mediasoup）：观众经 WebSocket 信令向 SFU 订阅，没有 P2P Mesh 路径
 const VIEWER_BANDWIDTH_CONFIG = {
   MONITOR_INTERVAL: 3000,
   LOSS_THRESHOLD_HIGH: 0.08,
@@ -185,7 +185,7 @@ const VIEWER_BANDWIDTH_CONFIG = {
 const ConnectionState = { DISCONNECTED: 0, CONNECTING: 1, CONNECTED: 2, RECONNECTING: 3 }
 
 /**
- * 清晰度挡位不再硬编码，改由主播上报的 tiers 实时生成（见 qualityOptions）。
+ * 清晰度挡位由主播上报的 tiers 实时生成（见 qualityOptions），不做硬编码。
  * 说明：spatialLayer 与主播 simulcast 层一一对应（0 = 最低层）。
  * preferredLayers 是层的「上限」而非硬锁，网络变差时 mediasoup 仍会自动掉层。
  */
@@ -375,7 +375,7 @@ const qualityOptions = computed(() => {
   const tiers = videoTiers.value.length ? videoTiers.value : []
   const maxLayer = Math.max(0, (tiers.length || videoLayerCount.value) - 1)
 
-  // 挡位直接由主播上报的 tiers 生成，不再依赖硬编码的层数假设。
+  // 挡位直接由主播上报的 tiers 生成，不依赖硬编码的层数假设。
   // 主播 simulcast 层数一变（例如三层改两层），硬编码数组就会标签错位：
   // 最高层被 filter 掉、次高层挂上并不对应的分辨率标签。
   let levels
@@ -676,8 +676,7 @@ async function monitorSfuNetworkQuality() {
 /**
  * 「自动」挡位下的自动选层。
  *
- * 原先「自动」只是把层锁死在最高层，没有任何自适应 —— 弱机观众在内网一样会卡。
- * 这里按丢包率动态选层：降档一步到位（弱网要快），升档要连着几次都好才动，
+ * 按丢包率动态选层：降档一步到位（弱网要快），升档要连着几次都好才动，
  * 且两次切换之间强制冷却，否则丢包率在阈值附近抖动时会来回切层，观感比一直卡着还差。
  */
 function adaptQualityLayer(lossRate) {
@@ -894,7 +893,7 @@ async function initSfuViewer() {
 }
 
 async function consumeSfuProducer(info) {
-  // Node 的 new_producer 推送历史上只带 producerId，get_producers 返回的是 id，这里统一
+  // new_producer 推送只带 producerId，get_producers 返回的是 id，这里统一取值
   const producerId = info?.id || info?.producerId
   if (!producerId || !sfuInitialized || sfuConsumers.has(producerId)) return
   const isVideo = info?.kind === 'video'

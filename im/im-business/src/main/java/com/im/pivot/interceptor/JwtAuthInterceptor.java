@@ -12,7 +12,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
  * 文件类接口业务层 JWT 自验拦截器
  * 文件上传/下载类接口直接信任 {@code X-Username} 头（网关校验 Token 后注入），
  * 攻击者直连业务端口（绕过网关）可伪造任意 {@code X-Username} 上传/下载文件。
- * 本拦截器在业务层自验 JWT：使用共享密钥本地验签（不再调用 im-auth），
+ * 本拦截器在业务层自验 JWT：使用共享密钥本地验签（不依赖 im-auth），
  * 不信任网关透传的 X-Username；若透传的 X-Username 存在，要求与自验结果一致（双保险）。
  * token 缺失/无效一律拒绝（fail-closed），
  * 与 WebSocket 自验（AuthHandshakeInterceptor）、AI 接口（AIController.authenticate）同模式。

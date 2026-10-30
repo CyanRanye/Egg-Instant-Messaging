@@ -217,7 +217,7 @@ class AuthGatewayChainTest {
     @Test
     @DisplayName("合法签名但用户不存在：网关仍放行（只验签，不查用户）")
     void validSignatureForUnknownUserStillPassesGateway() {
-        // 说明：与改造前的远程 /api/auth/validate 一致，网关不校验用户是否存在；
+        // 说明：与 /api/auth/validate 的约定一致，网关不校验用户是否存在；
         // 攻击者无法伪造签名，因此该场景只可能由持有密钥的内部方产生。
         AtomicReference<ServerWebExchange> captured = new AtomicReference<>();
         MockServerWebExchange exchange = httpRequest(

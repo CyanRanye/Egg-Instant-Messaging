@@ -186,7 +186,7 @@ async function acquireScreenInElectron({ systemAudio, width, height, frameRate, 
   try {
     return await navigator.mediaDevices.getUserMedia(buildConstraints(systemAudio))
   } catch (e) {
-    // 部分 Windows 声卡驱动的 WASAPI loopback 与 APO 不兼容会抛 NotReadableError，
+    // 部分 Windows 声卡驱动的 WASAPI loopback 与 APO 冲突会抛 NotReadableError，
     // 这时降级为纯视频，别让整个屏幕共享失败
     if (systemAudio && e?.name === 'NotReadableError') {
       console.warn('[rtc] 系统声采集失败，降级为纯视频共享', e)

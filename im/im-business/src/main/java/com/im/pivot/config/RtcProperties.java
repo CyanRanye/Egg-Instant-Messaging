@@ -10,7 +10,7 @@ import java.util.Map;
 /**
  * RTC 双模配置（Nacos / im.rtc）
  *
- * <p>模式在服务启动前由 Nacos 决定，运行期不切换——进行中的会话不会迁移，
+ * <p>模式在服务启动前由 Nacos 决定，运行期不切换——进行中的会话不受影响，
  * 开关只对"下一次进房"生效。
  *
  * <p>Nacos DataId {@code im} 片段：

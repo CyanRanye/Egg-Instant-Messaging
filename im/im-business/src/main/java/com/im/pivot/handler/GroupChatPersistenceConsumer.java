@@ -41,7 +41,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 群聊消息持久化消费者。
  *
  * <p>改用自建 {@link DefaultMQPushConsumer} 而不是 {@code @RocketMQMessageListener}：
- * 后者按单条分发，无法批量落库。现在一次消费最多 {@value #BATCH_SIZE} 条，
+ * 后者按单条分发，无法批量落库。一次消费最多 {@value #BATCH_SIZE} 条，
  * 整批放进 <b>一个事务</b>提交 —— 提交次数从"每条一次"降到"每批一次"，
  * 在 {@code flush_log_at_trx_commit=2} 下这笔账要差一两个数量级。</p>
  *
@@ -160,7 +160,7 @@ public class GroupChatPersistenceConsumer {
         for (Pending pending : pendings) {
             ChatGroupMessage hit = existing.get(dedupKey(pending.entity().getGroupId(), pending.clientId()));
             if (hit != null) {
-                // MQ 重试或并发重复消费：消息已在库里，直接扩散，不再写一次
+                // MQ 重试或并发重复消费：消息已在库里，直接扩散，不重复写库
                 toRepublish.add(hit);
                 republishPendings.add(pending);
             } else {

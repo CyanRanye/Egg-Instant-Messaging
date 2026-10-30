@@ -15,7 +15,7 @@ import java.util.List;
 /**
  * 语音通话状态表（Redis）。
  *
- * <p>把原来 handler 里的静态 Map（callPairs / callStates）改为 Redis 存储，原因：
+ * <p>通话状态放在 Redis 而不是进程内 Map，原因：
  * 跨节点部署时，A 在节点 1、B 在节点 2，双方的「忙/空闲」必须共享同一份真相；
  * 进程挂掉后内存态会永久残留，而 Redis 靠 TTL 自动自愈。</p>
  *

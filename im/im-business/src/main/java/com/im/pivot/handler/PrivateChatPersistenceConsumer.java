@@ -200,7 +200,7 @@ public class PrivateChatPersistenceConsumer {
         Map<String, Long> receiverIds = new HashMap<>();
         Map<ConversationKey, Long> increments = new HashMap<>();
         // 落库回执：同一发送者的一批消息聚合成一条 message_ack_batch，
-        // 把 ack 从"broker 收下"改成"确实进库了"，顺带把逐条 ack 压成批量
+        // ack 语义是"确实进库了"，同时把逐条 ack 压成批量
         Map<String, List<Map<String, Object>>> acksBySender = new java.util.LinkedHashMap<>();
 
         for (int i = 0; i < parsed.size(); i++) {
@@ -236,7 +236,7 @@ public class PrivateChatPersistenceConsumer {
         Map<Long, Long> totalsByReceiverId = unreadCountService.incrementBatch(deltas);
 
         // 下行投递与落库回执：一次性批量查路由 → 按节点聚合 → 每节点一次 Redis 发布。
-        // 此前每个目标用户各查一次路由、各发一次 publish，端到端时每批数百次往返，
+        // 逐个目标用户各查一次路由、各发一次 publish 时，每批数百次往返，
         // 全部压在消费线程与 Redis 单连接上，直接抢走上行落库与 ack 的通道。
         // 失败只记日志、不触发 MQ 重投：消息已落库，重投只会被幂等标记剔除，
         // 反而让「下行投递」和「ack」永久丢失（这正是 ack 只送达 40% 的机制）。

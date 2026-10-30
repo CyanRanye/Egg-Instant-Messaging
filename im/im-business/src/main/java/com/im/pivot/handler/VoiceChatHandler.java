@@ -49,7 +49,7 @@ public class VoiceChatHandler extends TextWebSocketHandler implements WsChannelM
     /** 振铃超时（秒），需与前端 CALL_TIMEOUT 保持一致 */
     private static final long RING_TIMEOUT_SECONDS = 40L;
 
-    /** 连接被同账号新连接顶替时使用的关闭码，客户端收到后不再自动重连 */
+    /** 连接被同账号新连接顶替时使用的关闭码，客户端收到后不会自动重连 */
     public static final int CLOSE_SUPERSEDED = 4001;
 
     private static final String MESSAGE_CALL_REQUEST = "call_request";

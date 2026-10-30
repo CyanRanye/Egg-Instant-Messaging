@@ -41,7 +41,7 @@ public class PrivateChatNodeSubscriber implements MessageListener {
                 return;
             }
 
-            // 单用户格式（兼容旧版本发布端）
+            // 单用户格式
             deliverOne(event);
         } catch (Exception e) {
             log.warn("处理私聊节点投递事件失败: {}", e.getMessage());

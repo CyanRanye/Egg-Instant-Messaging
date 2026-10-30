@@ -26,7 +26,7 @@ public class RsaKeyConfig {
      */
     @Bean
     public PrivateKey privateKey() throws Exception {
-        // Base64解码（去除换行等空白字符，兼容Nacos yml中单行或多行写法）
+        // Base64解码（去除空白字符，支持 Nacos yml 单行或多行写法）
         byte[] keyBytes = Base64.getDecoder().decode(privateKeyBase64.replaceAll("\\s", ""));
 
         // 使用PKCS8EncodedKeySpec解析

@@ -78,7 +78,7 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
         }
 
         // 同一用户允许存在多条私聊连接（页面 + 消息弹窗、多个标签页），投递时全部推送。
-        // 之前用单个 session 覆盖，后建的连接会把先建的挤掉，表现为聊天页不再收消息、
+        // 若只保留单个 session，后建的连接会把先建的挤掉，表现为聊天页不再收消息、
         // 但弹窗仍在弹。
         Set<WebSocketSession> sessions = activeSessions.computeIfAbsent(
                 username, k -> ConcurrentHashMap.newKeySet());
@@ -87,9 +87,9 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
 
         // 未读计数走 Redis：建连时把当前真实未读推给客户端（红点的服务端事实源）。
         // 历史消息不在此处补发：会话内容由客户端拉历史接口加载，
-        // 会话摘要由 conversation-summaries 批量接口填充——
-        // 此前的「最近 200 条补发」会把历史当新消息逐条上屏/响铃/累加未读，
-        // 用户表现为「每次打开私聊页红点都亮一下再被清掉」「切个页面弹窗炸一波」。
+        // 会话摘要由 conversation-summaries 批量接口填充；
+        // 若补发「最近 200 条」，客户端会把历史当新消息逐条上屏/响铃/累加未读，
+        // 表现为「每次打开私聊页红点都亮一下再被清掉」「切个页面弹窗炸一波」。
         userRepository.findByUsername(username).ifPresent(user -> {
             session.getAttributes().put("userId", user.getId());
 
@@ -212,7 +212,7 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
                     });
         } catch (MqBusyException e) {
             // 有界闸门 / lag 背压拒绝：消息没有进入 MQ，立刻回"服务繁忙"让客户端自己重试，
-            // 而不是像以前那样无限排队直到把堆撑到 3.9GB
+            // 而不是无限排队直到把堆撑爆
             log.warn("私聊消息被拒: id={}, channel={}, reason={}, inFlight={}/{}",
                     messageId, e.getChannel().key(), e.getReason(), e.getInFlight(), e.getPermits());
             sendError(session, clientIdObj, WsErrorCode.SERVER_BUSY,

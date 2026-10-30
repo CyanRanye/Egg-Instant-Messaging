@@ -130,7 +130,7 @@ public class WebSocketConfig implements WebSocketConfigurer {
 
             /**
              * 连接建立 = 上线。9 个端点共用这一处，业务 handler 不需要各自维护在线状态。
-             * 先执行原 handler（它可能因未认证 / 被顶号而直接关闭连接），关闭了就不再标记。
+             * 先执行原 handler（它可能因未认证 / 被顶号而直接关闭连接），关闭了即不标记。
              */
             @Override
             public void afterConnectionEstablished(WebSocketSession session) throws Exception {
@@ -198,11 +198,11 @@ public class WebSocketConfig implements WebSocketConfigurer {
     /**
      * WS 容器参数。
      *
-     * <p><b>缓冲区必须显式配置，代码不再兜底</b>：Tomcat 的 {@code WsFrameBase} 在每次握手时
+     * <p><b>缓冲区必须显式配置，代码不做兜底</b>：Tomcat 的 {@code WsFrameBase} 在每次握手时
      * 按这两个值<b>预分配</b> {@code CharBuffer(文本)} 与 {@code ByteBuffer(二进制)}，
-     * 与是否收发消息无关。历史上默认值 512KB/1MB 让每个连接固定吃掉约 2.37MB 堆，
+     * 与是否收发消息无关。Tomcat 默认值 512KB/1MB 会让每个连接固定吃掉约 2.37MB 堆，
      * 2,000 连接就是 4.7GB —— 这就是世界频道 OOM 的根因。
-     * 现在配置为 8KB/8KB，实测每连接约 107KB，2,000 连接约 214MB。</p>
+     * 这里配置为 8KB/8KB，实测每连接约 107KB，2,000 连接约 214MB。</p>
      *
      * <p>注意这两个值同时是<b>单条消息上限</b>：超出会抛 {@code MessageTooBigException} 并关闭连接。
      * 前端聊天框已限制 2K 字（UTF-16 计 2000 char），8KB 有 4 倍余量；图片走 HTTP 上传，

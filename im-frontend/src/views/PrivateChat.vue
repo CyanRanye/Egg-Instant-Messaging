@@ -834,7 +834,7 @@ function initWebSocket() {
 
       switch (message.type) {
         case 'message': {
-          // 撤回事件可能先于原消息到达：命中撤回集合的消息不再上屏、不更新预览、不弹窗
+          // 撤回事件可能先于原消息到达：命中撤回集合的消息不上屏、不更新预览、不弹窗
           if (isMessageRecalled(message.id)) {
             updateUnreadBadges()
             break
@@ -1035,8 +1035,8 @@ function sendMessage() {
 
 /**
  * 应用一条落库回执：把本地乐观消息替换成服务端 id 与时间。
- * ack 现在由消费端在落库成功后批量回推，所以延迟比"broker 收下"高（几十毫秒）。
- * 它只用于把本地临时消息替换成服务端 id 与时间，不再对应任何"已读/已送达"展示。
+ * ack 由消费端在落库成功后批量回推，延迟比"broker 收下"高（几十毫秒）。
+ * 只用于替换 id 与时间，不参与"已读/已送达"展示。
  */
 function applyMessageAck(ack) {
   if (!ack) return
@@ -1218,7 +1218,7 @@ async function fetchContactsPage({ page, size, keyword }) {
   const response = await api.post('/v1/contacts/list', body)
   if (!response.ok) throw new Error('网络响应不正常')
   const data = await response.json()
-  // 兼容老版本直接返回数组的情况
+  // 接口可能返回数组，也可能返回分页对象
   const pageData = Array.isArray(data)
     ? { records: data, page, total: data.length, size, totalPages: 1 }
     : (data || {})
@@ -1274,7 +1274,7 @@ async function loadContacts() {
 
 /**
  * 会话摘要：每个联系人最后一条消息（双向）。
- * 一次批量查询后缓存，翻页时只对刚加载出来的联系人套用，不再重复请求。
+ * 一次批量查询后缓存，翻页时只对刚加载出来的联系人套用，避免重复请求。
  */
 async function loadConversationSummaries() {
   try {
@@ -2015,7 +2015,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   background: #fff;
-  /* 空状态与聊天窗口一致：铺满整个聊天区，不再留出灰色外边距 */
+  /* 空状态与聊天窗口一致：铺满整个聊天区，不留灰色外边距 */
   margin: 0;
   border-radius: 0;
   box-shadow: none;

@@ -46,7 +46,7 @@ public class MsgDedupService {
         }
         try {
             // 一次 MGET 完成全部查询：返回值与入参严格同序、null 表示不存在，
-            // 语义确定。（此前用 pipeline 原生回调批量 EXISTS，结果 List 与命令
+            // 语义确定。（用 pipeline 批量 EXISTS 时，结果 List 与命令
             // 数量不保证一一对应，索引错位会把未处理的消息误判为已处理、整批剔除。）
             List<String> keys = clientIds.stream().map(id -> KEY_PREFIX + id).toList();
             List<String> values = redisTemplate.opsForValue().multiGet(keys);

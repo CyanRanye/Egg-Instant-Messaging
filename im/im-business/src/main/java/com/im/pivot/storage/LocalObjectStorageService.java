@@ -12,7 +12,7 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 
 /**
- * 本地磁盘实现：保持原有 uploads/ 目录与 URL 语义，作为默认实现和回退方案。
+ * 本地磁盘实现：保持 uploads/ 目录与 URL 语义，作为默认实现。
  */
 @Service
 public class LocalObjectStorageService implements ObjectStorageService {

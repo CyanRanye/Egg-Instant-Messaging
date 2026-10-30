@@ -21,7 +21,7 @@ import java.time.LocalDateTime;
         @Index(name = "idx_private_msg_sent_time", columnList = "sent_time")
 })
 public class PrivateMessage {
-    // Phase 2: 由服务端 Snowflake 预生成，不再使用数据库 AUTO_INCREMENT
+    // 由服务端 Snowflake 预生成（不使用数据库 AUTO_INCREMENT）
     // Snowflake 超过 JS Number 安全整数范围，序列化为字符串，避免前端精度丢失
     @JsonSerialize(using = ToStringSerializer.class)
     @Id

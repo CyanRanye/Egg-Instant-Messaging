@@ -192,7 +192,7 @@ export async function apiRequest(url, options = {}, isRetry = false) {
  * 统一解包 R 响应体（{code, message, data, timestamp}）
  * 保持 Response 形状不变，调用方用法不变：
  * - 成功分支：response.json() 返回 data（业务数据），response.text() 返回可读消息
- * - 失败分支：response.json() 返回完整 body（兼容 errorData.message），response.text() 返回 message
+ * - 失败分支：response.json() 返回完整 body（含 errorData.message），response.text() 返回 message
  * 非 R 结构（文件流/SSE/裸 JSON）原样透传，不受影响。
  */
 async function unwrapR(response) {

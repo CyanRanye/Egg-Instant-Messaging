@@ -83,7 +83,7 @@ function scrollToBottom() {
   })
 }
 
-// 尝试解析世界频道新 JSON 消息格式（含 IP 属地），失败返回 null（旧文本格式兼容）
+// 尝试解析世界频道的 JSON 消息（含 IP 属地），失败返回 null
 function parseWorldMessage(raw) {
   try {
     const obj = JSON.parse(raw)
@@ -131,7 +131,7 @@ function addMessage(rawMessage) {
     return
   }
 
-  // 旧文本格式兼容
+  // 纯文本消息
   let isMalicious = false
   let displayMessage = rawMessage
 

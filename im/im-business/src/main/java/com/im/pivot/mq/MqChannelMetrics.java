@@ -145,7 +145,7 @@ public class MqChannelMetrics {
         return out;
     }
 
-    /** 最近 60 秒窗口：速率与分位比累积值更能反映"现在是否健康" */
+    /** 最近 60 秒窗口：速率与分位比累积值更能反映"当前是否健康" */
     private Map<String, Object> recentSnapshot() {
         Cumulative base;
         synchronized (this) {

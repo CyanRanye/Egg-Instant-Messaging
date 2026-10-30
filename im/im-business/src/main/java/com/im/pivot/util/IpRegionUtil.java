@@ -89,7 +89,7 @@ public class IpRegionUtil {
         if (!"中国".equals(country)) {
             return country;
         }
-        // 兼容新老库格式：新库 parts[1] 即省份；老库 parts[1] 是区域占位（通常为 0），省份在 parts[2]
+        // 库格式差异：parts[1] 是省份；若为区域占位（通常为 0），省份在 parts[2]
         String province = "0";
         if (parts.length > 1 && !parts[1].trim().isEmpty() && !"0".equals(parts[1].trim())) {
             province = parts[1].trim();

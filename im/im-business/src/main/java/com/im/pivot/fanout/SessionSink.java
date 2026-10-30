@@ -99,7 +99,7 @@ final class SessionSink {
         int accepted = 0;
         for (TextMessage message : messages) {
             if (!offer(message)) {
-                // 队列已请求关闭，后续消息不再尝试，避免无谓的入队/丢弃
+                // 队列已请求关闭，后续消息直接跳过，避免无谓的入队/丢弃
                 if (closeRequested.get()) {
                     break;
                 }

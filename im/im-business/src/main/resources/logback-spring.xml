@@ -46,7 +46,7 @@
     <!-- 项目自身代码按 LOG_LEVEL 输出 -->
     <logger name="com.im" level="${LOG_LEVEL}"/>
 
-    <!-- SQL 日志（Hibernate 原生，替代此前的 p6spy 驱动包装）
+    <!-- SQL 日志（Hibernate 原生，不使用 p6spy 驱动包装）
          默认 INFO = 不打印语句；需要看 SQL 时用环境变量开启，无需改代码：
            SQL_LOG_LEVEL=DEBUG        打印语句
            SQL_BIND_LOG_LEVEL=TRACE   额外打印 ? 绑定的真实参数

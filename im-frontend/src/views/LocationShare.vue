@@ -144,7 +144,7 @@ async function fetchFriendPage({ page, size }) {
   const response = await api.post('/v1/contacts/list', body)
   if (!response.ok) throw new Error('加载好友列表失败')
   const data = await response.json().catch(() => null)
-  // 兼容老版本直接返回数组的情况
+  // 接口可能返回数组，也可能返回分页对象
   const pageData = Array.isArray(data)
     ? { records: data, page, total: data.length, size, totalPages: 1 }
     : (data || {})
@@ -593,7 +593,7 @@ function initMap() {
       map.centerAndZoom(pt, 15)
       hasLocation = true
 
-      // 若此前已把自身位置当成好友标记画出来，先移除，保证只有一个“自己”
+      // 若自身位置已被当作好友标记画出，先移除，保证只有一个“自己”
       removeSelfOverlay()
 
       const myIcon = new BMapGL.Icon(
@@ -621,7 +621,7 @@ function initMap() {
 }
 
 async function initBaiduMap() {
-  // 地图脚本不再写在 index.html：进入本页才按需加载，失败会明确报错并可重试
+  // 地图脚本按需加载：进入本页才加载，失败会明确报错并可重试
   try {
     await ensureBaiduMap()
   } catch (e) {

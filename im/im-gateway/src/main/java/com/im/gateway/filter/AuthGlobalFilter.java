@@ -13,7 +13,7 @@ import java.util.Set;
 
 /**
  * 认证全局过滤器
- * HTTP 与 WebSocket 在网关入口一次性完成鉴权：本地 HS512 验签，不再调用 im-auth。
+ * HTTP 与 WebSocket 在网关入口一次性完成鉴权：本地 HS512 验签，不依赖 im-auth 服务。
  * 校验通过后向下游注入 X-Username；im-auth 只负责令牌签发与密钥托管。
  */
 @Component

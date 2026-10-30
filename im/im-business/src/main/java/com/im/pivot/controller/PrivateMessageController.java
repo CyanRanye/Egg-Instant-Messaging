@@ -132,7 +132,7 @@ public class PrivateMessageController {
         return R.ok(Map.of("count", count));
     }
 
-    // 获取未读消息计数（按联系人，返回 keyed by 用户名保持前端兼容）
+    // 获取未读消息计数（按联系人，返回 keyed by 用户名，前端直接使用）
     @GetMapping("/unread-counts")
     @EncryptedApi
     public R<?> getUnreadCounts(
@@ -167,7 +167,7 @@ public class PrivateMessageController {
     }
 
     // 标记与某个联系人的会话未读清零：小表改一行 + 清 Redis 缓存，
-    // 不再按 30 条一批回写主表（原来 1 万条未读要 300+ 个事务）
+    // 避免按 30 条一批回写主表（1 万条未读要 300+ 个事务）
     @PostMapping("/mark-all-as-read")
     @EncryptedApi
     public R<?> markAllAsRead(

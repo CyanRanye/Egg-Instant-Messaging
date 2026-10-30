@@ -102,7 +102,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler implements WsChan
      *
      * <p>广播线程只做非阻塞入队，真正的 socket 写由 fanout worker 完成；
      * 跨节点发布异步化，Redis 抖动/故障不影响本节点已完成的广播。
-     * 世界频道不再缓存历史消息，因此没有额外的 Redis 写。</p>
+     * 世界频道不缓存历史消息，因此没有额外的 Redis 写。</p>
      */
     private void broadcastMessage(String message) {
         fanoutEngine.broadcast(message);

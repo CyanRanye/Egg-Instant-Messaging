@@ -98,7 +98,7 @@ public class FileTransferService {
         }
 
         try {
-            // 删除对象存储中的文件（兼容旧记录里的绝对路径）
+            // 删除对象存储中的文件（记录里可能是绝对路径，统一转为对象 key）
             storage.delete(StorageKeys.toKey(fileTransfer.getFilePath()));
             // 删除数据库记录
             fileTransferRepository.delete(fileTransfer);

@@ -174,7 +174,7 @@ public class UserController {
                                                      HttpServletResponse response) {
         Map<String, Object> responseBody = new HashMap<>();
         // 优先采用客户端上报的设备标识，与 /forceLogin 保持同一套语义。
-        // 旧实现在服务端每次登录都现生成一个 UUID，与 forceLogin 用的客户端 ID 是两套值：
+        // 若服务端每次登录都现生成 UUID，会与 forceLogin 用的客户端 ID 变成两套值：
         // 一次「强制登录」会连着写两次不同的 deviceId，第二次还会触发一次空的踢人广播。
         String deviceId = loginRequest.getDeviceId();
         if (deviceId == null || deviceId.isBlank()) {

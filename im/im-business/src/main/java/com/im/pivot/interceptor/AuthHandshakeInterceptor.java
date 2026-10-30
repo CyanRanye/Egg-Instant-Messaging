@@ -16,7 +16,7 @@ import java.util.Map;
 /**
  * 认证握手拦截器
  * 业务层自验 JWT：不信任网关透传的 X-Username 请求头
- * 从握手 URL 的 token 参数取出 JWT，使用共享密钥在本地验签（不再调用 im-auth）
+ * 从握手 URL 的 token 参数取出 JWT，使用共享密钥在本地验签（不依赖 im-auth）
  * 验证失败（无 token / token 无效）一律拒绝握手（fail-closed）
  * 若同时存在网关透传的 X-Username，要求与自验结果一致，不一致拒绝
  */

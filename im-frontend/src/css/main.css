@@ -1,5 +1,5 @@
 /* 主布局基础样式：仅保留骨架、加载遮罩、iframe 容器等通用部分。
-   侧边栏 / 用户卡片 / 菜单 / 弹窗样式已迁移到 MainLayout.vue 的 scoped 样式中。 */
+   侧边栏 / 用户卡片 / 菜单 / 弹窗样式位于 MainLayout.vue 的 scoped 样式中。 */
 
 @keyframes fadeIn { to { opacity: 1; } }
 

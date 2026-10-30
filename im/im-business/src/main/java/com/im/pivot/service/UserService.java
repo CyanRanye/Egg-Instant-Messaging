@@ -191,7 +191,7 @@ public class UserService {
      * 被顶号的旧设备登出时，它的 deviceId 与当前权威设备不一致 —— 若不拦截，
      * {@code userOffline + invalidate} 会把新设备的在线标记和会话记录一并清掉，
      * 造成新设备 WebSocket 无限「会话已失效」、在线状态错乱。
-     * 因此只有权威设备本人（或未携带 deviceId 的旧客户端，保持兼容）才能终结账号会话。</p>
+     * 因此只有权威设备本人（或未携带 deviceId 的请求）才能终结账号会话。</p>
      */
     public void logoutUser(String username, String deviceId) {
         String currentDevice = onlineUserService.getDeviceId(username);

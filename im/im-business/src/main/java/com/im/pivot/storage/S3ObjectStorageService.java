@@ -36,7 +36,7 @@ import java.time.Duration;
 import java.util.Objects;
 
 /**
- * S3 兼容对象存储实现（SeaweedFS / RustFS / MinIO / Garage 等）。
+ * S3 协议对象存储实现（SeaweedFS / RustFS / MinIO / Garage 等）。
  * 使用 path-style 访问，适配自建对象存储。
  */
 @Service
@@ -79,7 +79,7 @@ public class S3ObjectStorageService implements ObjectStorageService {
                     .credentialsProvider(StaticCredentialsProvider.create(
                             AwsBasicCredentials.create(s3.getAccessKey(), s3.getSecretKey())))
                     .forcePathStyle(s3.isPathStyle())
-                    // 自建 S3 兼容存储通常不支持 aws-chunked，关闭以提升兼容性。
+                    // 自建 S3 存储通常不支持 aws-chunked，关闭后改走标准 checksum。
                     // 注意：校验和策略只在 client 级配置，不能同时设置 S3Configuration.checksumValidationEnabled，
                     // 否则 AWS SDK 会抛 "Checksum behavior has been configured on both ..."。
                     .serviceConfiguration(S3Configuration.builder()

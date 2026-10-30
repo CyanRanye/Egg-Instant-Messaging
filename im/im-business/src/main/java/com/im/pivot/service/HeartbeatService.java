@@ -16,8 +16,8 @@ public class HeartbeatService {
     private final OnlineUserService onlineUserService;
 
     /**
-     * 处理心跳：刷新Redis中用户在线状态的TTL
-     * 不再写入数据库，IO开销极小
+     * 处理心跳：刷新 Redis 中用户在线状态的 TTL
+     * 不写数据库，IO 开销极小
      */
     public void processHeartbeat(String username) {
         onlineUserService.refreshHeartbeat(username);

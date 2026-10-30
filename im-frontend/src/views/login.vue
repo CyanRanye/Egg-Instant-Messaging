@@ -714,7 +714,7 @@ async function handleLogin() {
       }
     }
 
-    // 执行登录（封禁状态已在前面检查过，不再重复查）
+    // 执行登录（封禁状态已在前面检查过，无需重复查）
     await performLogin(username.value, password.value, currentDeviceId, rememberMe.value)
   } catch(error) {
     showError(error.message || '网络错误')

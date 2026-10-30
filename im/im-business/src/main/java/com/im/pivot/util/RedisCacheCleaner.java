@@ -21,7 +21,7 @@ public class RedisCacheCleaner {
     private static final String USER_ONLINE_PREFIX = "user:online:";
     /**
      * 连接计数前缀（结构与 OnlineUserService#connKey 保持一致：user:conn:{username}:{deviceId}）。
-     * 之前漏清这个前缀，导致重启后残留的计数让 OnlineUserService 再也写不回 online 标记，
+     * 启动时必须清理：残留的计数会让 OnlineUserService 写不回 online 标记，
      * 出现「连得上、能发消息，但好友看到离线」的幽灵状态。
      */
     private static final String USER_CONN_PREFIX = "user:conn:";
@@ -117,7 +117,7 @@ public class RedisCacheCleaner {
      *
      * <p>必须与 user:online:* 成对清理。只清 online 不清计数的话，
      * 客户端带有效 token 重连时 INCR 出来的计数大于 1，
-     * 而旧逻辑只在计数为 1 时才回写 online —— 账号会一直卡在离线，直到计数 TTL 自然过期。</p>
+     * 而只在计数为 1 时才回写 online 的实现——账号会一直卡在离线，直到计数 TTL 自然过期。</p>
      */
     private void cleanConnectionCounters() {
         try {

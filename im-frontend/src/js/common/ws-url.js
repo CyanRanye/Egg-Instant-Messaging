@@ -5,10 +5,10 @@ import { getDeviceId } from './device-id.js'
  * ------------------------------------------------------------
  * 解决的问题：
  *   后端 AuthHandshakeInterceptor 从握手 URL 上取 `did`（设备标识），
- *   写进 session 属性后由 OnlineUserService 做「新/旧设备」判定。
- *   但原先只有 WorldChat 一处手动拼了 `&did=`，其余 11 处都没拼 ——
- *   于是 deviceId 恒为 null，markOnline 里的旧设备校验直接短路跳过，
- *   整条「顶号兜底」链路从来没生效过。
+ *   写进 session 属性后由 OnlineUserService 做设备校验。
+ *   但各处手动拼接容易遗漏，因此统一在这里拼接 `did=` ——
+ *   漏拼时 deviceId 为 null，markOnline 里的设备校验会被直接跳过，
+ *   整条「顶号兜底」链路失效。
  *
  * 约定：
  *   - 值不做 encodeURIComponent。后端 AuthHandshakeInterceptor 用

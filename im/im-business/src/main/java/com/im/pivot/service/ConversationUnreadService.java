@@ -17,14 +17,14 @@ import java.util.Map;
 /**
  * 私聊会话未读计数服务（表 {@code conversation_unread}）。
  *
- * <p>未读数原来存在 {@code private_messages.is_read} 上，意味着：</p>
+ * <p>未读数若存在 {@code private_messages.is_read} 上，意味着：</p>
  * <ul>
  *   <li>每条消息插入都要多维护一棵二级索引（receiver_id, is_read）；</li>
  *   <li>统计未读要 COUNT(*) 扫消息表；</li>
  *   <li>打开会话清未读要把未读行逐批 UPDATE 回主表（1 万条未读 = 300+ 个事务）。</li>
  * </ul>
  *
- * <p>现在未读按「会话一行」存放，行数等于会话数而不是消息数：
+ * <p>未读按「会话一行」存放，行数等于会话数而不是消息数：
  * 新消息一次累加，清未读改一行，总未读一次 SUM。</p>
  *
  * <p>Redis（{@link UnreadCountService}）仍然是读缓存，这里才是持久化事实源。</p>

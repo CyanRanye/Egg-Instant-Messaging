@@ -264,9 +264,9 @@ export const useMessagePopupStore = defineStore('messagePopup', () => {
       try { old.close(1000) } catch (e) { /* ignore */ }
     }
 
-    // 内存无 token 时先尝试静默续期，而不是直接 return 放弃。
-    // 页面冷启动必然处于「内存无 token」状态，原先的直接返回
-    // 会导致消息弹窗在冷启动后永远连不上，且没有任何报错。
+    // 内存无 token 时先尝试静默续期，避免直接放弃连接。
+    // 页面冷启动必然处于「内存无 token」状态，直接 return 会让弹窗
+    // 在冷启动后始终连不上，且没有任何报错。
     let token = getAccessToken()
     if (!token) {
       try {

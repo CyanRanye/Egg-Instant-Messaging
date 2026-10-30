@@ -89,7 +89,7 @@ onMounted(async () => {
   await bootstrapSession()
 
   // 主动预刷新定时器：依赖 bootstrapSession 拿到的初始 token，
-  // 因此必须放在引导之后调用（原实现在 token 为空时是空转的）
+  // 因此必须放在引导之后调用
   startProactiveTokenRefresh()
 
   popupStore.loadSoundSettings()

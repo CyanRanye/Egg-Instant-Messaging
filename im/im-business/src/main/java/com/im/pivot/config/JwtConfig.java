@@ -7,7 +7,7 @@ import org.springframework.context.annotation.Configuration;
 
 /**
  * 业务层本地验签配置
- * 密钥与 im-auth 签发侧一致，WS 握手与文件/AI 等接口直接在进程内校验，不再调用 im-auth。
+ * 密钥与 im-auth 签发侧一致，WS 握手与文件/AI 等接口直接在进程内校验，不依赖 im-auth。
  */
 @Configuration
 public class JwtConfig {

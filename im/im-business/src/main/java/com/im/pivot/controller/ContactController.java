@@ -96,7 +96,7 @@ public class ContactController {
      * 获取联系人列表（分页）
      *
      * 请求体 { page?, size?, keyword? }，三项都可省略：
-     * 省略时不传 body 也兼容（历史调用方 RemoteControl 等直接 POST 无 body）。
+     * 省略时不传 body 也可（RemoteControl 等调用方直接 POST 无 body）。
      *
      * 分页落在 user_contact 表上并按主键排序，保证翻页顺序稳定；
      * 命中当前页的姓名只在本页内回查 user 表，避免一次拉全量用户行。

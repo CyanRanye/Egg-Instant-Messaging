@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * 在线用户服务
  *
- * <p><b>在线模型（改动后）</b>：Redis 里维护两类键 ——
+ * <p><b>在线模型</b>：Redis 里维护两类键 ——
  * <ul>
  *   <li>{@code user:online:{username}}：当前<b>权威设备 ID</b>。登录时写入，
  *       登出 / 权威设备最后一条连接断开 / 被顶号时删除。它同时是
@@ -22,11 +22,11 @@ import java.util.concurrent.TimeUnit;
  *       同设备多页签时只有该设备的最后一条连接消失才算它离线。</li>
  * </ul>
  *
- * <p><b>为什么必须按设备而不是全局计数</b>：旧实现用全局计数 {@code user:conn:{username}}，
- * 归零就删 {@code user:online:{username}}。而顶号时「旧设备的连接」是在
- * 「新设备写入 online」之后才关闭的，于是旧设备的清理会误删新设备的在线标记，
+ * <p><b>为什么必须按设备而不是全局计数</b>：若只用全局计数 {@code user:conn:{username}}，
+ * 归零就删 {@code user:online:{username}}；而顶号时「被顶掉的设备的连接」是在
+ * 「新设备写入 online」之后才关闭的，这次清理会误删新设备的在线标记，
  * 导致：① 后续登录判定为「未在线」从而不触发顶号；② 好友列表里该账号显示离线。
- * 改成按设备后，非权威设备的连接关闭永远不会动到 online 键。</p>
+ * 按设备计数后，非权威设备的连接关闭永远不会动到 online 键。</p>
  */
 @Slf4j
 @Service
@@ -54,8 +54,8 @@ public class OnlineUserService {
      * 用户登录：写入设备信息，并在设备发生变更时把旧设备踢下线。
      *
      * <p>登录成功即视为「该账号由这台设备接管」，因此 online 键在这里写入，
-     * 之后不再依赖 WebSocket 连接计数去补写（旧实现依赖连接计数，
-     * 导致登录到建连之间出现「已登录但显示离线」的窗口）。</p>
+     * 不依赖 WebSocket 连接计数去补写（否则登录到建连之间会出现
+     * 「已登录但显示离线」的窗口）。</p>
      *
      * @return true 表示该账号此前已在线（发生了顶号）
      */
@@ -119,7 +119,7 @@ public class OnlineUserService {
         }
 
         // 无基线（典型场景：业务服务重启清理过 user:online，但客户端还握着有效 token 重连）。
-        // 旧实现在这里直接放行却什么都不写，导致「连得上、能发消息，但好友看到离线」。
+        // 此时必须补写 online 键，否则会出现「连得上、能发消息，但好友看到离线」。
         if (currentDevice == null) {
             redisTemplate.opsForValue()
                     .set(onlineKey(username), deviceId, ONLINE_TTL_SECONDS, TimeUnit.SECONDS);
@@ -128,7 +128,7 @@ public class OnlineUserService {
         String connKey = connKey(username, deviceId);
         redisTemplate.opsForValue().increment(connKey);
         redisTemplate.expire(connKey, ONLINE_TTL_SECONDS, TimeUnit.SECONDS);
-        // 无论这是第几条连接都要续期 online：旧实现只在「第一条」写入，
+        // 无论这是第几条连接都要续期 online：只靠「第一条」写入时，
         // 计数一旦残留就再也写不回去，账号会长期卡在离线态。
         redisTemplate.expire(onlineKey(username), ONLINE_TTL_SECONDS, TimeUnit.SECONDS);
 
@@ -170,17 +170,17 @@ public class OnlineUserService {
     /**
      * 续期（WS 心跳时调用）：延长 TTL，并校验这条连接是否仍属于当前权威设备。
      *
-     * <p>旧实现只做 expire，不校验设备 —— 于是被顶掉的旧设备只要还有一条漏网连接，
+     * <p>只做 expire 而不校验设备时，被顶掉的设备只要还有一条漏网连接，
      * 就会持续给「新设备」的 online 键续期，形成幽灵在线。这里返回
      * {@link HeartbeatResult#DEVICE_MISMATCH}，由调用方下发 kick 帧并关连接，
-     * 让「只在建连那一刻校验」升级为「持续校验」，漏踢可以自愈。</p>
+     * 让设备校验从「建连那一刻」扩展到「每次心跳」，漏踢可以自愈。</p>
      */
     public HeartbeatResult refreshHeartbeat(String username, String deviceId) {
         if (username == null || username.isBlank()) {
             return HeartbeatResult.UNKNOWN;
         }
         if (deviceId == null || deviceId.isBlank()) {
-            // 未提供设备标识：退化为旧行为，只续期，不做判定
+            // 未提供设备标识：退化为无判定行为，只续期
             redisTemplate.expire(onlineKey(username), ONLINE_TTL_SECONDS, TimeUnit.SECONDS);
             userNodeRegistry.refresh(username);
             return HeartbeatResult.UNKNOWN;
@@ -203,7 +203,7 @@ public class OnlineUserService {
         return HeartbeatResult.OK;
     }
 
-    /** 兼容 HTTP 心跳接口（无设备标识） */
+    /** HTTP 心跳接口入口（无设备标识） */
     public void refreshHeartbeat(String username) {
         refreshHeartbeat(username, null);
     }

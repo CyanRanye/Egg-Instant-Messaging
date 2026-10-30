@@ -164,7 +164,7 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
         }
 
         // 持久化与扩散转交 GROUP_CHAT -> GROUP_FANOUT 异步链路:
-        // GroupChatPersistenceConsumer 幂等落库后广播,发送线程不再阻塞写库,实现削峰与解耦
+        // GroupChatPersistenceConsumer 幂等落库后广播,发送线程不阻塞写库,实现削峰与解耦
         Object clientId = payload.get("clientId");
         Map<String, Object> mqMsg = new HashMap<>();
         mqMsg.put("groupId", currentGroupId);

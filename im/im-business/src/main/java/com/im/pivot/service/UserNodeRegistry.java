@@ -46,7 +46,7 @@ public class UserNodeRegistry {
     private final StringRedisTemplate redisTemplate;
     private final NodeIdentity nodeIdentity;
 
-    // ---------------- 私聊（默认命名空间，保持旧签名兼容） ----------------
+    // ---------------- 私聊（默认命名空间） ----------------
 
     public void register(String username) {
         register(NAMESPACE_PRIVATE, username);

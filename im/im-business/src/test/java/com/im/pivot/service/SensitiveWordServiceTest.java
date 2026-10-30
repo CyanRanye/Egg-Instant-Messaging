@@ -33,7 +33,7 @@ class SensitiveWordServiceTest {
 
         assertThat(service.getWordCount()).isEqualTo(1);
         assertThat(service.filter("这是内测词")).isEqualTo("这是***");
-        // 数据库词表非空时应以库为准，内置兜底词不再生效
+        // 数据库词表非空时应以库为准，内置兜底词不生效
         assertThat(service.contains("赌博")).isFalse();
     }
 

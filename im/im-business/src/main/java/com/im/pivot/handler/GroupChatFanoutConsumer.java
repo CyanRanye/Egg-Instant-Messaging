@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * <p><b>为什么不用 {@code @RocketMQMessageListener}：</b>它按<b>单条</b>分发，
  * 1,200 msg/s 的上行意味着每秒 1,200 次回调、1,200 次 JSON 解析、
- * 每条消息各遍历一次全部分片。改成自建 {@link DefaultMQPushConsumer} 后
+ * 每条消息各遍历一次全部分片。自建 {@link DefaultMQPushConsumer} 后
  * 一次拉取最多 {@value #BATCH_SIZE} 条，按 {@code group:{id}} 分组后
  * 每组只调用一次 {@link WorldFanoutEngine#broadcastBatch} ——
  * 连接集合的遍历次数从“消息条数”降到“批内群数”。</p>
@@ -122,7 +122,7 @@ public class GroupChatFanoutConsumer {
 
     // ==================== 消息处理 ====================
 
-    /** 单条处理入口（单元测试与兼容旧调用） */
+    /** 单条处理入口（单元测试与单条投递） */
     public void onMessage(MessageExt message) {
         handleBatch(List.of(message));
     }
@@ -170,7 +170,7 @@ public class GroupChatFanoutConsumer {
     /**
      * 解析一条 MQ 消息，返回其中包含的扩散条目。
      *
-     * <p>同时支持两种格式，便于滚动升级期间新旧生产者并存：</p>
+     * <p>同时支持单条与批量两种格式：</p>
      * <pre>
      * 单条：{"targetGroup":42,"payload":"{...}"}
      * 批量：{"batch":true,"items":[{"targetGroup":42,"payload":"{...}"}, ...]}

@@ -3,7 +3,7 @@ package com.im.pivot.storage;
 import java.net.URLConnection;
 
 /**
- * 对象 key 工具：保持现有相对路径语义，并兼容旧数据里的绝对路径。
+ * 对象 key 工具：保持现有的相对路径语义，并处理存量数据里的绝对路径。
  */
 public final class StorageKeys {
 
@@ -27,7 +27,7 @@ public final class StorageKeys {
     }
 
     /**
-     * 把历史数据中的绝对/相对路径转换为对象 key。
+     * 把存量数据中的绝对/相对路径转换为对象 key。
      * 例如：/app/uploads/wj/a.zip、C:/app/uploads/wj/a.zip、uploads/wj/a.zip → wj/a.zip
      */
     public static String toKey(String storedPath) {

@@ -1049,7 +1049,7 @@ async function fetchContactPage({ page, size }) {
   const response = await api.post('/v1/contacts/list', body)
   if (!response.ok) throw new Error('加载好友失败')
   const data = await response.json().catch(() => null)
-  // 兼容老版本直接返回数组的情况
+  // 接口可能返回数组，也可能返回分页对象
   const pageData = Array.isArray(data)
       ? { records: data, page, total: data.length, size, totalPages: 1 }
       : (data || {})
@@ -1273,7 +1273,7 @@ function resolveUploadUrl(path) {
   return clean.startsWith('http') ? clean : '/uploads/' + clean
 }
 
-/** 群头像入参兼容：既能传群对象（{name, avatar}），也能直接传群名字符串 */
+/** 群头像入参归一化：既能传群对象（{name, avatar}），也能直接传群名字符串 */
 function normalizeGroup(item) {
   if (!item) return { name: '', avatar: null }
   if (typeof item === 'string') return { name: item, avatar: null }

@@ -294,7 +294,7 @@ async function fetchGroupPage({ page, size, keyword }) {
   const response = await api.get(`/group-chat/summary?${params.toString()}`)
   if (!response.ok) throw new Error('网络响应不正常')
   const data = await response.json()
-  // 兼容老版本直接返回数组的情况
+  // 接口可能返回数组，也可能返回分页对象
   const pageData = Array.isArray(data)
     ? { records: data, page, total: data.length, size, totalPages: 1 }
     : (data || {})
@@ -1649,7 +1649,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   background: #fff;
-  /* 空状态与聊天窗口一致：铺满整个聊天区，不再留出灰色外边距 */
+  /* 空状态与聊天窗口一致：铺满整个聊天区，不留灰色外边距 */
   margin: 0;
   border-radius: 0;
   box-shadow: none;

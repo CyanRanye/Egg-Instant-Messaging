@@ -58,7 +58,7 @@ public class AIController {
 
     /**
      * 业务层自验 JWT（fail-closed）
-     * 读 Authorization: Bearer 头，使用共享密钥本地验签（不再调用 im-auth）；
+     * 读 Authorization: Bearer 头，使用共享密钥本地验签（不依赖 im-auth）；
      * 若网关透传了 X-Username，要求与自验结果一致，不一致拒绝。
      * @return 验证通过返回用户名，否则返回 null
      */

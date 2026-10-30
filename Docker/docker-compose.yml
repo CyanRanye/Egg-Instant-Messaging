@@ -10,7 +10,7 @@
 # 文件存储:
 #   默认 STORAGE_TYPE=s3，上传文件写入 SeaweedFS 的 eim-uploads 桶；
 #   对外 URL 仍是 /uploads/**（由 im-business 回源）。
-#   如需回退本地盘，把 .env 中 STORAGE_TYPE 改为 local 即可。
+#   如需改用本地盘，把 .env 中 STORAGE_TYPE 设为 local 即可。
 #
 # 启动前:
 #   1. cp .env.example .env,填写 JWT_SECRET / INTERNAL_SECRET / RSA_PRIVATE_KEY,
@@ -95,10 +95,10 @@ services:
     restart: unless-stopped
     networks: [eim-net]
 
-  # S3 兼容对象存储：头像 / 聊天图片 / 朋友圈 / ZIP
+  # S3 协议对象存储：头像 / 聊天图片 / 朋友圈 / ZIP
   # 默认命令为 weed mini -dir=/data，S3 :8333 / Filer :8888 / Admin :12535
   seaweedfs:
-    # 生产建议固定版本；若该 tag 拉取失败，可临时改为 latest
+    # 生产建议固定版本；若该 tag 拉取失败，可临时改用 latest
     image: chrislusf/seaweedfs:4.51
     container_name: eim-seaweedfs
     environment:
@@ -231,7 +231,7 @@ services:
       MAIL_PASSWORD: ${MAIL_PASSWORD}
       AI_API_KEY: ${AI_API_KEY}
       BAIDU_AK: ${BAIDU_AK}
-      # 对象存储：默认使用 SeaweedFS；STORAGE_TYPE=local 可回退本地 uploads/
+      # 对象存储：默认使用 SeaweedFS；STORAGE_TYPE=local 时写本地 uploads/
       STORAGE_TYPE: ${STORAGE_TYPE:-s3}
       S3_ENDPOINT: ${S3_ENDPOINT:-http://seaweedfs:8333}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-eimadmin}
@@ -239,7 +239,7 @@ services:
       S3_BUCKET: ${S3_BUCKET:-eim-uploads}
       S3_REGION: ${S3_REGION:-us-east-1}
     volumes:
-      # 本地回退/历史文件目录；S3 模式下新文件不会写这里
+      # 本地盘目录（仅 STORAGE_TYPE=local 时写入，S3 模式下新文件不落这里）
       - im-uploads:/app/uploads
       # 日志仍只写本地 los/，挂卷便于宿主机直接查看且容器重建不丢
       - im-logs:/app/los
@@ -255,7 +255,7 @@ services:
     restart: unless-stopped
     networks: [eim-net]
 
-  # 网关：内网明文 8444，不再直接对外暴露（TLS 由 im-frontend 的 Nginx 承担）
+  # 网关：内网明文 8444，不直接对外暴露（TLS 由 im-frontend 的 Nginx 承担）
   im-gateway:
     build:
       context: ../im
@@ -284,7 +284,7 @@ services:
   # ---------------- 流媒体 / 前端 ----------------
   sfu-server:
     build:
-      # sfu-server 位于仓库根目录，与 im/ 平级（历史文档写作 im/sfu-server，已失效）
+      # sfu-server 位于仓库根目录，与 im/ 平级
       context: ../sfu-server
     container_name: eim-sfu-server
     environment:

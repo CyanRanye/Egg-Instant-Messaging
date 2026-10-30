@@ -8,7 +8,7 @@ export const DEFAULT_PAGE_SIZE = 20
 
 /**
  * 后端统一返回 PageResult：{ records, total, page, size, totalPages }。
- * 这里做一次归一化，顺带兼容老接口直接返回数组、以及 content/totalElements 风格的分页体。
+ * 这里做一次归一化，统一处理数组形式与 content/totalElements 风格的分页体。
  */
 function normalizePage(raw) {
     if (Array.isArray(raw)) {

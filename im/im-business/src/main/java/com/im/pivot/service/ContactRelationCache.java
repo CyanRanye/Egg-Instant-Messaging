@@ -14,7 +14,7 @@ import java.time.Duration;
 /**
  * 好友关系本地缓存。
  *
- * 私聊消息热路径原来每条消息执行 3 次 exists 查询（发送方、接收方、好友关系）。
+ * 私聊消息热路径若每条消息都执行 3 次 exists 查询（发送方、接收方、好友关系），开销过大。
  * 发送方已通过 JWT 认证，接收方存在性合并进好友关系查询；
  * 结果按 (from,to) 缓存，好友添加/删除/拉黑时主动失效，避免每条消息打 DB。
  *
@@ -67,7 +67,7 @@ public class ContactRelationCache {
 
     /**
      * 判断 from 是否可以把 to 作为好友发消息。
-     * 缓存命中时零 SQL；未命中时只查接收方存在性 + 好友关系（2 次），不再查发送方。
+     * 缓存命中时零 SQL；未命中时只查接收方存在性 + 好友关系（2 次），不查发送方。
      */
     public boolean isContact(String from, String to) {
         if (from == null || to == null || from.isBlank() || to.isBlank() || from.equals(to)) {

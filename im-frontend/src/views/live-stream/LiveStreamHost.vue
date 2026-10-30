@@ -172,7 +172,7 @@ function getAccessToken() { return _getAccessToken() }
 
 const WS_BASE_URL = computed(() => `wss://${window.location.hostname}:8443/wss/live-stream`)
 
-// 推流固定走 SFU（mediasoup）：观众经 SFU 订阅，不再为每位观众建立 P2P 连接
+// 推流固定走 SFU（mediasoup）：观众经 SFU 订阅，不为每位观众建立 P2P 连接
 
 /**
  * 推流 simulcast 各层配置（观众端清晰度挡位依赖它）
@@ -281,14 +281,14 @@ async function fetchAvatar(username) {
 let socket = null
 let connectionState = 0
 let localStream = null
-// 采集侧资源必须提到组件级：原先它们是 startStream() 的局部变量，
-// endStream() 根本拿不到，导致停止直播后屏幕采集、麦克风、AudioContext 残留。
+// 采集侧资源必须提到组件级，endStream() 才能取到并释放；
+// 否则停止直播后屏幕采集、麦克风、AudioContext 会残留。
 let captureStream = null      // 屏幕采集流（Electron 下同时承载系统声轨）
 let micCaptureStream = null   // 麦克风原始流
 let mixAudioContext = null    // 混音用的 AudioContext
 
 // ---- TRTC 推流（rtcMode === 'trtc' 时接管媒体面）----
-// 房间、聊天、心跳仍走原有 WSS；这里只换"把画面推出去"这一层。
+// 房间、聊天、心跳仍走 WSS；这里只换"把画面推出去"这一层。
 const rtcMode = ref(RtcMode.NATIVE)
 let hostRtc = null
 let hostRtcLoading = null
@@ -296,7 +296,7 @@ let hostRtcModule = null
 
 /**
  * 开播前可选的分辨率与帧率。
- * TRTC 模式下不再暴露码率调节：码率由 liveHostRtc 按内部表推导。
+ * TRTC 模式下不暴露码率调节：码率由 liveHostRtc 按内部表推导。
  */
 const RESOLUTION_OPTIONS = [
   { value: '1280x720', label: '720P', width: 1280, height: 720 },
@@ -572,7 +572,7 @@ async function startStream() {
     performanceStats.startTime = Date.now()
     startTimer()
 
-    // 推流码率在开播时锁定，开播后不再提供调整入口
+    // 推流码率在开播时锁定，开播后不提供调整入口
     manualBitrate = preBitrate.value * 1024
     manuallyClosed = false
     initWebSocket()
@@ -953,8 +953,8 @@ async function initSfuPublishing() {
       videoProducer = await produceTrack(sfu, sfuSendTransport, videoTrack, {
         kind: 'video',
         encodings,
-        // 单位 bps（不是 kbps）：原来写 1000 等于 1kbps，是把服务端 mediaCodecs 里
-        // 那个 kbps 单位的 x-google-start-bitrate 直接抄过来忘了换算
+        // 单位 bps（不是 kbps）：服务端 mediaCodecs 里 x-google-start-bitrate 的单位是 kbps，
+        // 直接抄过来会差三个数量级
         codecOptions: { videoGoogleStartBitrate: 2500000 },
         appData: { tiers, sourceWidth: srcWidth, sourceHeight: srcHeight }
       })
@@ -1439,7 +1439,7 @@ onUnmounted(() => {
   cursor: not-allowed;
 }
 
-/* 第二个按钮是次要操作（返回），改成描边幽灵按钮 */
+/* 第二个按钮是次要操作（返回），使用描边幽灵按钮 */
 .start-stream-btn + .start-stream-btn {
   background: var(--ls-panel);
   color: var(--ls-text-2);

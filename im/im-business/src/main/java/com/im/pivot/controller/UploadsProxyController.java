@@ -80,7 +80,7 @@ public class UploadsProxyController {
     }
 
     private MediaType resolveMediaType(String contentType, String key) {
-        // 迁移过来的旧对象可能没有 Content-Type，按扩展名兜底，避免图片被当成附件下载
+        // 存量对象可能没有 Content-Type，按扩展名兜底，避免图片被当成附件下载
         if (contentType == null || contentType.isBlank()
                 || MediaType.APPLICATION_OCTET_STREAM_VALUE.equalsIgnoreCase(contentType)) {
             contentType = StorageKeys.contentType(key);

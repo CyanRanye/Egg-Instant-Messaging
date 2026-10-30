@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 
 /**
- * 用一个本地 HTTP Server 模拟 S3 端点，验证上传不再依赖 mark/reset。
+ * 用一个本地 HTTP Server 模拟 S3 端点，验证上传不依赖 mark/reset。
  */
 class S3ObjectStorageServiceHttpTest {
 

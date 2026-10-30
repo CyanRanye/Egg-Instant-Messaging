@@ -283,7 +283,7 @@ async function fetchContactPage({ page, size }) {
   const resp = await api.post('/v1/contacts/list', body)
   if (!resp.ok) throw new Error('加载好友列表失败')
   const data = await resp.json().catch(() => null)
-  // 兼容老版本直接返回数组的情况
+  // 接口可能返回数组，也可能返回分页对象
   const pageData = Array.isArray(data)
     ? { records: data, page, total: data.length, size, totalPages: 1 }
     : (data || {})

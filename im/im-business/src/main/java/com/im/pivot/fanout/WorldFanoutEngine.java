@@ -45,7 +45,7 @@ import java.util.concurrent.atomic.AtomicLong;
 @Component
 public class WorldFanoutEngine {
 
-    /** 世界频道默认频道名，保留原有 register/broadcast 无频道参数方法的兼容语义 */
+    /** 世界频道默认频道名，供不带频道参数的 register/broadcast 使用 */
     public static final String WORLD_CHANNEL = "world";
 
     private static final int DEFAULT_BATCH_SIZE = 32;
@@ -96,7 +96,7 @@ public class WorldFanoutEngine {
         }
     }
 
-    /** 兼容世界频道：注册到 world 频道 */
+    /** 注册到世界频道 */
     public void register(WebSocketSession session) {
         register(session, WORLD_CHANNEL);
     }
@@ -121,7 +121,7 @@ public class WorldFanoutEngine {
         }
     }
 
-    /** 兼容世界频道：移除该连接的所有频道 */
+    /** 移除该连接的所有频道 */
     public void unregister(String sessionId) {
         unregisterAll(sessionId);
     }
@@ -149,12 +149,12 @@ public class WorldFanoutEngine {
         }
     }
 
-    /** 兼容世界频道：广播到 world */
+    /** 广播到世界频道 */
     public void broadcast(String payload) {
         broadcast(WORLD_CHANNEL, payload);
     }
 
-    /** 兼容世界频道：广播到 world */
+    /** 广播到世界频道 */
     public void broadcast(TextMessage message) {
         broadcast(WORLD_CHANNEL, message);
     }

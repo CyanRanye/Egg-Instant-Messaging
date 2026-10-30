@@ -43,7 +43,7 @@ public class EimTokenService {
 
     /**
      * 刷新时校验传入的 refreshToken 是否仍是服务端记录的最新一份
-     * @return true=匹配（可以续期），false=已登出/被踢/旧 token（拒绝续期）
+     * @return true=匹配（可以续期），false=已登出/被踢/token 已失效（拒绝续期）
      */
     public boolean isRefreshTokenValid(String username, String refreshToken) {
         String storedRefreshToken = (String) redisTemplate.opsForValue()

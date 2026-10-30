@@ -91,9 +91,9 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
 
     /**
      * 启动房间 TTL 续期任务。
-     * <p>不依赖前端心跳：早期实现只在收到 heartbeat 时续期，但前端直播页从未发送过该消息，
-     * 导致开播 600s 后 Redis 中的房间元数据必然过期，房间从 {@code get_live_rooms} 列表中消失
-     * 而主播实际仍在推流。改为服务端按主播 session 存活状态主动续期：
+     * <p>不依赖前端心跳：直播页不会发送 heartbeat 消息，若只在收到 heartbeat 时续期，
+     * 开播 600s 后 Redis 中的房间元数据必然过期，房间从 {@code get_live_rooms} 列表中消失
+     * 而主播实际仍在推流。因此由服务端按主播 session 存活状态主动续期：
      * 主播在线 → 定时续期；主播断开 → endRoom 立即删 key；
      * 节点崩溃 → 无人续期 → TTL 自然兜底清理，不产生脏房间。
      */
@@ -575,7 +575,7 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
             }
             // 通知 sfu-server 销毁该房间的媒体链路
             sfuInternalClient.closeRoom(roomId);
-            // 删除 Redis 元数据，保证房间列表不再出现该房间
+            // 删除 Redis 元数据，保证房间列表不出现该房间
             deleteRoomFromRedis(roomId);
         }
 
@@ -694,7 +694,7 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         }
 
         String sfuType = msg.getType().substring("sfu_".length());
-        // 兼容两种 payload 承载字段：新约定 payload，老结构 data
+        // payload 与 data 两种承载字段：优先取 payload
         Object payload = msg.getPayload() != null ? msg.getPayload() : msg.getData();
 
         sfuInternalClient.request(roomId, username, sfuType, payload).whenComplete((data, ex) -> {

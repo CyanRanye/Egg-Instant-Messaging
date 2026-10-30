@@ -49,7 +49,7 @@ public class GroupController {
             Pattern.compile("^\\.(jpg|jpeg|png|gif|webp|bmp)$", Pattern.CASE_INSENSITIVE);
 
     /**
-     * 群信息统一映射：附带头像与群介绍（介绍取新字段，兼容旧 description）。
+     * 群信息统一映射：附带头像与群介绍（介绍取 description 字段）。
      */
     private static Map<String, Object> toGroupInfo(Group group, boolean withOwnerFlag, String username) {
         Map<String, Object> groupInfo = new HashMap<>();
@@ -234,7 +234,7 @@ public class GroupController {
         group.setAvatar(objectKey);
         groupRepository.save(group);
 
-        // 旧头像允许删除失败：脏数据不该影响本次上传结果
+        // 原头像删除失败可忽略：脏数据不该影响本次上传结果
         if (oldKey != null && !oldKey.isBlank() && !oldKey.equals(objectKey)) {
             try {
                 storage.delete(StorageKeys.toKey(oldKey));

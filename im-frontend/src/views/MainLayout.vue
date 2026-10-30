@@ -279,9 +279,6 @@ function decodeJWT(token) {
   }
 }
 
-// 注意：不再在这里自定义 getDeviceId，改从 device-id.js 统一导入
-// （同名导入会遮蔽本地定义，因此本地实现已移除）
-
 async function checkAuth() {
   let token = getAccessToken()
   if (!token) {

@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
  *
  * <pre>
  * storage:
- *   type: local            # local: 继续写 uploads/ 本地目录；s3: 写 S3 兼容对象存储
+ *   type: local            # local: 继续写 uploads/ 本地目录；s3: 写 S3 协议对象存储
  *   s3:
  *     endpoint: http://seaweedfs:8333
  *     access-key: ...
@@ -31,7 +31,7 @@ import org.springframework.stereotype.Component;
 public class StorageProperties {
 
     /**
-     * 存储类型：local（默认，兼容原有本地磁盘行为）或 s3（SeaweedFS/RustFS/MinIO 等）。
+     * 存储类型：local（默认，写本地磁盘）或 s3（SeaweedFS/RustFS/MinIO 等）。
      */
     private String type = "local";
 

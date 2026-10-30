@@ -1,7 +1,7 @@
 #!/bin/sh
 # EIM NACOS 初始化脚本:等待 Nacos 就绪 -> 创建命名空间 cyanranye -> 发布三份配置
 # 由 docker-compose 中的 nacos-init 容器执行(curlimages/curl 镜像自带 sh/tr/curl)。
-# 注意:入口处已做 tr -d '\r' 处理,兼容 Windows 换行。
+# 注意:入口处已做 tr -d '\r' 处理,支持 Windows 换行。
 set -e
 
 BASE="http://nacos:8848"

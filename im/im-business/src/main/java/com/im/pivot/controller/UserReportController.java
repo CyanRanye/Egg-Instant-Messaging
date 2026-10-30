@@ -71,8 +71,6 @@ public class UserReportController {
         }
     }
 
-    // 已废弃：封禁检查移至 UserController.checkBan
-
     @GetMapping("/admin/all")
     @EncryptedApi
     public R<List<UserReport>> getAllReports(

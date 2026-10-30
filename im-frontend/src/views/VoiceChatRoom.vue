@@ -949,7 +949,7 @@ async function initVoiceConnection() {
   voiceStatus.value = '准备连接...'
   voiceSocket = socket
 
-  // 先解析模式：只有 trtc 模式才让 TRTC 接管媒体面，其余一切照旧
+  // 先解析模式：只有 trtc 模式才让 TRTC 接管媒体面，其余场景仍走 native 逻辑
   let config
   try {
     config = await loadRtcConfig({ scene: RtcScene.VOICE_ROOM, roomKey: currentRoom.value })
@@ -980,7 +980,7 @@ async function initVoiceConnection() {
 }
 
 function toggleMicrophone() {
-  // trtc 模式：媒体面交给 SDK，不再走 getUserMedia + 逐个 PeerConnection 重新协商那一套
+  // trtc 模式：媒体面交给 SDK 处理（setMic）
   if (rtcMode.value === RtcMode.TRTC) {
     const next = !isMicEnabled.value
     ;(async () => {

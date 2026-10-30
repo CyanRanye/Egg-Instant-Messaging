@@ -2,7 +2,7 @@
 # 说明: 容器化部署下主机名均使用 Docker 服务名;含 ${XX} 的值由 compose 环境变量注入。
 server:
   port: 8080
-  # 原配置为 127.0.0.1(仅本机网关可达);容器内必须改为 0.0.0.0 供网关跨容器访问
+  # 容器内需绑定 0.0.0.0 供网关跨容器访问（127.0.0.1 仅本机可达）
   address: 0.0.0.0
 
 # refreshToken HttpOnly Cookie 的 Secure 属性策略
@@ -89,7 +89,7 @@ logging:
 file:
   upload-dir: uploads/
 
-# 对象存储（S3 兼容：SeaweedFS / RustFS / MinIO 等）
+# 对象存储（S3 协议：SeaweedFS / RustFS / MinIO 等）
 # type=local: 继续写 uploads/ 本地目录
 # type=s3:    写对象存储；对外 URL 仍是 /uploads/**，由 im-business 从对象存储回源
 # Docker Compose 会默认注入 STORAGE_TYPE=s3 / S3_ENDPOINT / S3_ACCESS_KEY / S3_SECRET_KEY

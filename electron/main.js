@@ -110,7 +110,7 @@ function initStorage() {
         fs.writeFileSync(storagePath, JSON.stringify({}), 'utf-8')
         return
     }
-    // 主题功能已移除：清理历史遗留的 theme 字段
+    // 清理已移除的 theme 字段
     try {
         const storage = JSON.parse(fs.readFileSync(storagePath, 'utf-8'))
         if (Object.prototype.hasOwnProperty.call(storage, 'theme')) {

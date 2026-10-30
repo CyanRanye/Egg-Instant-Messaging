@@ -97,7 +97,7 @@ export async function refreshAccessTokenDetailed() {
 }
 
 /**
- * 刷新 Token（兼容旧签名）：只关心拿没拿到 token
+ * 刷新 Token（简化签名）：只关心是否拿到 token
  * @returns {Promise<string|null>} 新 accessToken，失败为 null
  */
 export async function refreshAccessToken() {
@@ -157,21 +157,20 @@ export async function bootstrapAuth() {
 }
 
 /**
- * 登出清理：清空内存 accessToken、历史 localStorage 残留，
+ * 登出清理：清空内存 accessToken 与 localStorage 残留键，
  * 默认并调用后端清除 HttpOnly refreshToken Cookie。
  *
  * @param {object} [options]
  * @param {boolean} [options.server=true] 是否通知后端登出。
  *   「被顶号 / 会话失效」这类被动终结必须传 { server: false }：
- *   此时本设备的 refreshToken 已是旧版本，后端登出不仅无意义，
- *   而且历史实现会按账号维度删除会话记录，把新设备的有效会话一并杀掉
+ *   此时本设备的 refreshToken 已在服务端失效，通知后端没有意义，
+ *   而且后端会按账号维度删除会话记录，把新设备的有效会话一并杀掉
  *   （表现：新设备 WebSocket 无限「会话已失效」）。
- *   后端已加「仅最新 refreshToken 可吊销」守卫，这里再省掉一次无谓请求。
  */
 export async function clearTokens(options = {}) {
     const { server = true } = options;
     accessToken = null;
-    // 清理旧架构遗留的 localStorage 键
+    // 清理失效的 localStorage 键
     try {
         localStorage.removeItem('accessToken');
         localStorage.removeItem('refreshToken');

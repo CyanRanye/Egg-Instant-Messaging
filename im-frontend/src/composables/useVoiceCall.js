@@ -3,8 +3,8 @@
 // ------------------------------------------------------------
 //
 // 连接管理要点：
-//   1. epoch（连接代际）守卫：任何一次重连都会让旧连接的回调全部失效，
-//      旧 onclose 不再能掐掉新连接，也不会再排新的重连定时器。
+//   1. epoch（连接代际）守卫：任何一次重连都会让上一次连接的回调全部失效，
+//      不会干扰新连接，也不会重复排重连定时器。
 //   2. 信令发送队列：socket 不在 OPEN 时先入队，连接恢复后 flush，
 //      避免 answer / ice_candidate 被静默丢弃。
 //   3. token 过期时先静默续期再握手，避免 fail-closed 之后的重连死循环。
@@ -96,7 +96,7 @@ let pendingOffer = null
 let pendingIce = []
 let lastLocalIceAt = 0
 
-// ---- TRTC 媒体面（rtcMode === 'trtc' 时接管；native 时下面原有的 P2P 逻辑照旧）----
+// ---- TRTC 媒体面（rtcMode === 'trtc' 时接管；native 时仍走 P2P 逻辑）----
 // 通话状态机、信令、计时、铃声全部保留，只把 RTCPeerConnection 这一层换掉。
 let rtcMode = RtcMode.NATIVE
 let callRtc = null
@@ -106,8 +106,8 @@ let callRtcLoading = null
  * 解析当前 RTC 模式
  *
  * 刻意不做永久缓存：loadRtcConfig 内部已有 60s 缓存，够省请求；
- * 而服务重启切换 mode 后，页面里的旧值不会自己失效——WS 自动重连并不会刷新页面，
- * 若永久缓存，重连成功的用户会一直用旧模式。
+ * 而服务重启切换 mode 后，页面里缓存的模式不会自己失效——WS 自动重连并不会刷新页面，
+ * 若永久缓存，重连成功的用户会一直用缓存的模式。
  *
  * 解析失败时保留上一次成功的值，不退回 native：
  * 网络抖动把 trtc 误判成 native 会导致双方媒体面不一致（信令通、但没声音）。
@@ -234,7 +234,7 @@ export function connectVoiceSocket() {
 }
 
 /**
- * 被其他窗口接管后不再自动重连，改为「用户切回本窗口时」重新抢占。
+ * 被其他窗口接管后不自动重连，而是在「用户切回本窗口时」重新抢占。
  * 这样多窗口不会互相踢成乒乓，同时用户回到哪个窗口，哪个窗口就持有连接。
  */
 function bindFocusRebind() {
@@ -455,7 +455,7 @@ function handleSignal(message) {
   const from = message.from
   const callId = message.callId || null
 
-  // 迟到信令防护：属于另一通电话的消息一律丢弃（旧实现没有 callId，无法区分）
+  // 迟到信令防护：不属于当前这通电话的消息一律丢弃
   if (callId && currentCallId && callId !== currentCallId) {
     if (message.type !== 'call_request') return
   }
@@ -964,7 +964,7 @@ export async function acceptIncomingCall() {
         onError: () => finishCall('语音连接失败', END_LINGER),
       })
       isMicMuted.value = false
-      // 后端只在 answer 非空时 markEstablished，这里保留契约但不再携带 SDP
+      // 后端只在 answer 非空时 markEstablished，这里保留契约但不携带 SDP
       sendSignal({
         type: 'call_response',
         target: peerUser.value,
