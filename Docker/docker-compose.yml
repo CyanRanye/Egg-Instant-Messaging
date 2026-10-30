@@ -3,9 +3,9 @@
 #
 # 组件:
 #   基础设施   MySQL 8 / Redis 7 / Nacos 2.4 / RocketMQ 5.3 / SeaweedFS(S3)
-#   后端微服务 im-auth :8081 / im-business :8080 / im-gateway :8443(HTTPS)
+#   后端微服务 im-auth :8081 / im-business :8080 / im-gateway :8444(内网明文)
 #   流媒体     sfu-server(mediasoup) WS:3350 + RTC UDP:40000-49999
-#   前端       im-frontend(Vue3 构建产物 + Nginx)
+#   入口       im-frontend(Vue3 构建产物 + Nginx：TLS 终结、前端托管、/wss 直达业务)
 #
 # 文件存储:
 #   默认 STORAGE_TYPE=s3，上传文件写入 SeaweedFS 的 eim-uploads 桶；
@@ -20,7 +20,7 @@
 #
 # 访问:
 #   前端页面       http://宿主机IP/
-#   应用网关       https://宿主机IP:8443  (自签证书,浏览器需手动信任)
+#   统一入口       https://宿主机IP:8443  (Nginx，自签证书浏览器需手动信任)
 #   Nacos 控制台   http://宿主机IP:8848/nacos (无鉴权,仅内网/本机使用)
 #   SeaweedFS S3   http://宿主机IP:8333 (桶 eim-uploads)
 #   SeaweedFS Admin http://127.0.0.1:12535 (用户名 admin,仅本机)
@@ -255,6 +255,7 @@ services:
     restart: unless-stopped
     networks: [eim-net]
 
+  # 网关：内网明文 8444，不再直接对外暴露（TLS 由 im-frontend 的 Nginx 承担）
   im-gateway:
     build:
       context: ../im
@@ -268,8 +269,8 @@ services:
       # keystore.p12 已打入 jar(classpath:cert/),此处为其密码与别名
       KEYSTORE_PASSWORD: ${KEYSTORE_PASSWORD:-123456}
       KEYSTORE_ALIAS: ${KEYSTORE_ALIAS:-mydomain}
-    ports:
-      - "8443:8443"
+    expose:
+      - "8444"
     depends_on:
       nacos-init:
         condition: service_completed_successfully
@@ -302,12 +303,16 @@ services:
     restart: unless-stopped
     networks: [eim-net]
 
+  # 统一入口：TLS 终结 + 前端静态托管 + /wss 直达业务 / /api 转发网关
   im-frontend:
     build:
       context: ../im-frontend
     container_name: eim-im-frontend
     ports:
-      - "80:80"
+      - "8443:8443"                 # HTTPS / WSS 唯一对外入口
+      - "80:80"                     # 仅做 301 跳转到 8443
+    volumes:
+      - ./ssl:/etc/nginx/ssl:ro     # server.crt / server.key（由网关 keystore.p12 导出）
     depends_on:
       im-gateway:
         condition: service_started

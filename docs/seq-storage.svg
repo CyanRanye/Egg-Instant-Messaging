@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 716" width="940" height="716" role="img" aria-labelledby="t d">
+<title id="t">文件存储链路 · SeaweedFS + 本地回退</title>
+<desc id="d">上传由业务节点写入对象存储，下载经 /uploads/** 回源；S3 不可用时自动回退本地磁盘</desc>
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M2 1L8 5L2 9" fill="none" stroke="#378ADD" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+</marker>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path d="M2 1L8 5L2 9" fill="none" stroke="#0F6E56" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+</marker>
+<style>
+@keyframes dash { to { stroke-dashoffset: -20; } }
+text { font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif }
+.life { stroke: #CBD5E1; stroke-width: 1.2; stroke-dasharray: 4 5 }
+.msg { stroke: #378ADD; stroke-width: 1.5; fill: none }
+.rsp { stroke: #0F6E56; stroke-width: 1.5; fill: none; stroke-dasharray: 6 4; animation: dash 1.6s linear infinite }
+.lbl { font-size: 11.5px; fill: #1E293B }
+.lbl-r { font-size: 11.5px; fill: #0F6E56 }
+.note { fill: #FEF9E7; stroke: #E5D9A8; stroke-width: 0.8 }
+.note-t { font-size: 11px; fill: #6B5B2E }
+.phase { fill: #EEF2F7; stroke: #D6DEE8; stroke-width: 0.8 }
+.phase-t { font-size: 11px; fill: #475569 }
+@media (prefers-reduced-motion: reduce) { .rsp { animation: none } }
+</style>
+</defs>
+
+<rect x="0" y="0" width="940" height="716" rx="16" fill="#F8FAFC"/>
+<rect x="0.5" y="0.5" width="939" height="715" rx="16" fill="none" stroke="#E2E8F0"/>
+<text x="36" y="42" font-size="17" font-weight="500" fill="#042C53">文件存储链路 · SeaweedFS + 本地回退</text>
+<text x="36" y="64" font-size="12" fill="#64748B">S3 模式与本地模式共用 /uploads/** 对外 URL</text>
+
+<g><rect x="39" y="86" width="156" height="46" rx="8" fill="#E6F1FB" stroke="#85B7EB" stroke-width="0.8"/>
+<text x="117" y="104" font-size="12.5" font-weight="500" fill="#042C53" text-anchor="middle" dominant-baseline="central">前端</text>
+</g>
+<line class="life" x1="117" y1="132" x2="117" y2="692"/>
+<g><rect x="274" y="86" width="156" height="46" rx="8" fill="#E6F1FB" stroke="#85B7EB" stroke-width="0.8"/>
+<text x="352" y="104" font-size="12.5" font-weight="500" fill="#042C53" text-anchor="middle" dominant-baseline="central">im-business</text>
+<text x="352" y="121" font-size="10.5" fill="#185FA5" text-anchor="middle" dominant-baseline="central">:8080</text>
+</g>
+<line class="life" x1="352" y1="132" x2="352" y2="692"/>
+<g><rect x="509" y="86" width="156" height="46" rx="8" fill="#E6F1FB" stroke="#85B7EB" stroke-width="0.8"/>
+<text x="587" y="104" font-size="12.5" font-weight="500" fill="#042C53" text-anchor="middle" dominant-baseline="central">SeaweedFS</text>
+<text x="587" y="121" font-size="10.5" fill="#185FA5" text-anchor="middle" dominant-baseline="central">S3 :8333</text>
+</g>
+<line class="life" x1="587" y1="132" x2="587" y2="692"/>
+<g><rect x="744" y="86" width="156" height="46" rx="8" fill="#E6F1FB" stroke="#85B7EB" stroke-width="0.8"/>
+<text x="822" y="104" font-size="12.5" font-weight="500" fill="#042C53" text-anchor="middle" dominant-baseline="central">本地磁盘</text>
+<text x="822" y="121" font-size="10.5" fill="#185FA5" text-anchor="middle" dominant-baseline="central">uploads/</text>
+</g>
+<line class="life" x1="822" y1="132" x2="822" y2="692"/>
+<rect class="phase" x="28" y="168" width="884" height="26" rx="5"/>
+<text class="phase-t" x="44" y="185" text-anchor="start">上传（storage.type = s3）</text>
+<line class="msg" x1="195" y1="224" x2="272" y2="224" marker-end="url(#a)"/>
+<text class="lbl" x="233" y="217" text-anchor="middle">POST /api/v1/files/upload-chat-image（multipart）</text>
+<path class="msg" d="M352 264 L386 264 L386 280 L355 280" marker-end="url(#a)"/>
+<text class="lbl" x="394" y="270" text-anchor="start">校验类型与大小 · 生成对象 key</text>
+<line class="msg" x1="430" y1="304" x2="507" y2="304" marker-end="url(#a)"/>
+<text class="lbl" x="468" y="297" text-anchor="middle">S3 PutObject（path-style）</text>
+<line class="rsp" x1="274" y1="344" x2="197" y2="344" marker-end="url(#ag)"/>
+<text class="lbl-r" x="235" y="337" text-anchor="middle">{ path: chat-images/img_xxx.png }</text>
+<rect class="phase" x="28" y="362" width="884" height="26" rx="5"/>
+<text class="phase-t" x="44" y="379" text-anchor="start">下载（浏览器 &lt;img&gt; 直接访问）</text>
+<line class="msg" x1="195" y1="418" x2="272" y2="418" marker-end="url(#a)"/>
+<text class="lbl" x="233" y="411" text-anchor="middle">GET /uploads/chat-images/img_xxx.png</text>
+<line class="msg" x1="430" y1="458" x2="507" y2="458" marker-end="url(#a)"/>
+<text class="lbl" x="468" y="451" text-anchor="middle">S3 GetObject 回源</text>
+<line class="rsp" x1="274" y1="498" x2="197" y2="498" marker-end="url(#ag)"/>
+<text class="lbl-r" x="235" y="491" text-anchor="middle">文件流（Content-Type 按扩展名推断）</text>
+<rect class="phase" x="28" y="516" width="884" height="26" rx="5"/>
+<text class="phase-t" x="44" y="533" text-anchor="start">降级（S3 启动健康检查失败）</text>
+<line class="msg" x1="430" y1="572" x2="742" y2="572" marker-end="url(#a)"/>
+<text class="lbl" x="586" y="565" text-anchor="middle">自动切换 LocalObjectStorageService，写上传目录</text>
+<rect class="note" x="47" y="590" width="845" height="26" rx="5"/>
+<text class="note-t" x="469" y="607" text-anchor="middle">对外 URL 不变；ZIP 下载走独立鉴权接口，不暴露公开路径</text>
+</svg>

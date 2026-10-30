@@ -1,8 +1,10 @@
 # EIM 网关服务配置(Nacos 命名空间: cyanranye / DataId: im-gateway.yml / Group: DEFAULT_GROUP)
 server:
-  port: 8443
+  # TLS 由 im-frontend 的 Nginx 终结（容器对外 8443），网关仅在内网提供明文 HTTP
+  port: 8444
+  address: 0.0.0.0
   ssl:
-    enabled: true
+    enabled: false
     key-store: classpath:cert/keystore.p12
     key-store-type: PKCS12
     key-store-password: ${KEYSTORE_PASSWORD}
