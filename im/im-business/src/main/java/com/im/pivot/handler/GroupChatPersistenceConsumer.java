@@ -137,7 +137,8 @@ public class GroupChatPersistenceConsumer {
 
     /** 一条待落库的群消息（解析结果 + 扩散所需的原始字段） */
     private record Pending(ChatGroupMessage entity, String sender, String content,
-                           String imagePath, String clientId, String ipRegion) {
+                           String imagePath, String clientId, String ipRegion,
+                           int msgType, Integer voiceDuration) {
     }
 
     private void handleBatch(List<MessageExt> messages) {
@@ -209,16 +210,29 @@ public class GroupChatPersistenceConsumer {
         String content = msgMap.get("content") == null ? null : String.valueOf(msgMap.get("content"));
         String imagePath = msgMap.get("imagePath") == null ? null : String.valueOf(msgMap.get("imagePath"));
         String ipRegion = (String) msgMap.get("ipRegion");
+        // 老载荷没有 msgType：有媒体路径就是图片，否则文本
+        int msgType = toInt(msgMap.get("msgType"), 0);
+        if (msgType == 0) {
+            msgType = (imagePath != null && !imagePath.isBlank())
+                    ? ChatGroupMessage.TYPE_IMAGE : ChatGroupMessage.TYPE_TEXT;
+        }
+        Integer voiceDuration = msgType == ChatGroupMessage.TYPE_VOICE
+                ? toInt(msgMap.get("voiceDuration"), 0) : null;
+        if (voiceDuration != null && voiceDuration <= 0) {
+            voiceDuration = 1;
+        }
 
         ChatGroupMessage entity = new ChatGroupMessage();
         entity.setSenderId(senderId);
         entity.setGroupId(groupId);
         entity.setContent(content);
         entity.setImagePath(imagePath);
+        entity.setMsgType(msgType);
+        entity.setVoiceDuration(voiceDuration);
         entity.setClientId(clientId);
         entity.setSentTime(LocalDateTime.now());
 
-        return new Pending(entity, sender, content, imagePath, clientId, ipRegion);
+        return new Pending(entity, sender, content, imagePath, clientId, ipRegion, msgType, voiceDuration);
     }
 
     private Map<String, ChatGroupMessage> loadExisting(List<Pending> pendings) {
@@ -280,6 +294,12 @@ public class GroupChatPersistenceConsumer {
         payload.put("groupId", saved.getGroupId());
         payload.put("content", pending.content());
         payload.put("imagePath", pending.imagePath());
+        // 扩散帧带上类型与时长：接收端凭这两个字段渲染语音气泡，
+        // 不再靠"路径后缀猜类型"，老数据也能落到 resolveMsgType 的兜底分支
+        payload.put("msgType", saved.resolveMsgType());
+        if (saved.getVoiceDuration() != null) {
+            payload.put("voiceDuration", saved.getVoiceDuration());
+        }
         payload.put("sentTime", saved.getSentTime().toString());
         payload.put("clientId", pending.clientId());
         payload.put("ipRegion", pending.ipRegion());
@@ -342,6 +362,13 @@ public class GroupChatPersistenceConsumer {
         if (value == null) return null;
         if (value instanceof Number) return ((Number) value).longValue();
         try { return Long.valueOf(value.toString()); } catch (NumberFormatException e) { return null; }
+    }
+
+    /** 取整数，缺失或非法时返回默认值 */
+    private int toInt(Object value, int defaultValue) {
+        if (value == null) return defaultValue;
+        if (value instanceof Number) return ((Number) value).intValue();
+        try { return Integer.parseInt(value.toString().trim()); } catch (NumberFormatException e) { return defaultValue; }
     }
 
     @PreDestroy

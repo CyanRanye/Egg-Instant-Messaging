@@ -6,6 +6,7 @@ import com.im.pivot.fanout.WorldFanoutEngine;
 import com.im.pivot.model.WsErrorCode;
 import com.im.pivot.monitor.WsChannelMonitor;
 import com.im.pivot.monitor.SessionRegistry;
+import com.im.pivot.entity.ChatGroupMessage;
 import com.im.pivot.entity.Group;
 import com.im.pivot.mq.MqBusyException;
 import com.im.pivot.mq.MqChannel;
@@ -42,6 +43,10 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
 
     /** 反压拒绝后建议客户端等待的毫秒数 */
     private static final int BUSY_RETRY_AFTER_MS = 500;
+    /** 语音消息时长上限（与私聊/微信一致） */
+    private static final int VOICE_MAX_SECONDS = 60;
+    /** 语音在对象存储中的 key 前缀（对外 /uploads/chat-mp3/…） */
+    private static final String VOICE_PATH_PREFIX = "chat-mp3/";
 
     // 存储用户当前所在的群聊: key是sessionId，value是群ID
     private final Map<String, Long> userCurrentGroup = new ConcurrentHashMap<>();
@@ -146,6 +151,38 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
         String imagePath = (String) payload.get("imagePath");
         // 前端传来的 senderId
         Long senderId = toLong(payload.get("senderId"));
+        Object clientId = payload.get("clientId");
+
+        Integer msgType = toInt(payload.get("msgType"));
+        Integer voiceDuration = toInt(payload.get("voiceDuration"));
+        // 兼容未带 msgType 的老客户端：有媒体路径就是图片，否则纯文本
+        if (msgType == null) {
+            msgType = (imagePath != null && !imagePath.isBlank())
+                    ? ChatGroupMessage.TYPE_IMAGE : ChatGroupMessage.TYPE_TEXT;
+        }
+        if (msgType == ChatGroupMessage.TYPE_VOICE) {
+            // 语音只允许走统一上传通道落下的 chat-mp3/ 前缀，
+            // 否则客户端可以塞任意 key，让全群成员去 /uploads/** 拉别的东西
+            String voicePath = imagePath == null ? "" : imagePath.trim();
+            if (!voicePath.startsWith(VOICE_PATH_PREFIX) || !voicePath.toLowerCase().endsWith(".mp3")) {
+                sendError(session, clientId, WsErrorCode.BAD_REQUEST, "语音文件路径不合法", null);
+                return;
+            }
+            imagePath = voicePath;
+            // 语音消息不带文本；时长服务端兜底钳制
+            content = "";
+            voiceDuration = voiceDuration == null ? 0 : voiceDuration;
+            voiceDuration = Math.max(1, Math.min(VOICE_MAX_SECONDS, voiceDuration));
+        } else if (msgType == ChatGroupMessage.TYPE_IMAGE) {
+            if (imagePath == null || imagePath.isBlank()) {
+                sendError(session, clientId, WsErrorCode.BAD_REQUEST, "图片路径不能为空", null);
+                return;
+            }
+            voiceDuration = null;
+        } else {
+            msgType = ChatGroupMessage.TYPE_TEXT;
+            voiceDuration = null;
+        }
 
         if ((content == null || content.trim().isEmpty()) && (imagePath == null || imagePath.trim().isEmpty())) {
             sendJson(session, Map.of(
@@ -165,13 +202,14 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
 
         // 持久化与扩散转交 GROUP_CHAT -> GROUP_FANOUT 异步链路:
         // GroupChatPersistenceConsumer 幂等落库后广播,发送线程不阻塞写库,实现削峰与解耦
-        Object clientId = payload.get("clientId");
         Map<String, Object> mqMsg = new HashMap<>();
         mqMsg.put("groupId", currentGroupId);
         mqMsg.put("senderId", senderId);
         mqMsg.put("sender", username);
         mqMsg.put("content", content);
         mqMsg.put("imagePath", imagePath);
+        mqMsg.put("msgType", msgType);
+        mqMsg.put("voiceDuration", voiceDuration);
         mqMsg.put("clientId", clientId);
         mqMsg.put("ipRegion", ipRegionService.getByIp((String) session.getAttributes().get("ip")));
 
@@ -260,5 +298,13 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
         if (value == null) return null;
         if (value instanceof Number) return ((Number) value).longValue();
         try { return Long.valueOf(value.toString()); } catch (NumberFormatException e) { return null; }
+    }
+
+    private Integer toInt(Object value) {
+        if (value == null) return null;
+        if (value instanceof Number) return ((Number) value).intValue();
+        String text = value.toString().trim();
+        if (text.isEmpty()) return null;
+        try { return Integer.valueOf(text); } catch (NumberFormatException e) { return null; }
     }
 }

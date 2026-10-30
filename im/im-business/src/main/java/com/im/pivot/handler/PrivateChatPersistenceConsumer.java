@@ -3,6 +3,7 @@ package com.im.pivot.handler;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.config.NodeIdentity;
 import com.im.pivot.config.RocketMQConfig;
+import com.im.pivot.entity.PrivateMessage;
 import com.im.pivot.model.PrivateChatMqMessage;
 import com.im.pivot.service.ConversationUnreadService;
 import com.im.pivot.service.MsgDedupService;
@@ -366,9 +367,23 @@ public class PrivateChatPersistenceConsumer {
         payload.put("receiver", message.getReceiver());
         payload.put("content", message.getContent());
         payload.put("tp", message.getTp() == null ? "" : message.getTp());
+        payload.put("msgType", resolveMsgType(message));
+        if (message.getVoiceDuration() != null) {
+            payload.put("voiceDuration", message.getVoiceDuration());
+        }
         payload.put("time", message.getSentTime());
         payload.put("ipRegion", message.getIpRegion());
         return objectMapper.writeValueAsString(payload);
+    }
+
+    /** 下行帧的类型：优先用载荷里的，老载荷按 tp 推导，与落库口径保持一致 */
+    private int resolveMsgType(PrivateChatMqMessage message) {
+        Integer msgType = message.getMsgType();
+        if (msgType != null) {
+            return msgType;
+        }
+        return (message.getTp() != null && !message.getTp().isBlank())
+                ? PrivateMessage.TYPE_IMAGE : PrivateMessage.TYPE_TEXT;
     }
 
     @PreDestroy

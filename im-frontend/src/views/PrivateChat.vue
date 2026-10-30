@@ -186,6 +186,23 @@
                   </div>
                 </template>
                 <template v-else>
+                  <div
+                    v-if="msg.voiceUrl"
+                    class="pc-voice-msg"
+                    :class="{ sent: msg.type === 'sent', playing: playingVoiceId === msg.id }"
+                    :style="voiceBubbleStyle(msg)"
+                    @click.stop="toggleVoicePlay(msg)"
+                    :title="playingVoiceId === msg.id ? '点击暂停' : '点击播放'"
+                  >
+                    <i
+                      class="pc-voice-msg-icon"
+                      :class="playingVoiceId === msg.id ? 'fas fa-pause' : 'fas fa-play'"
+                    ></i>
+                    <span class="pc-voice-msg-bars">
+                      <span v-for="n in 3" :key="n" class="pc-voice-msg-bar"></span>
+                    </span>
+                    <span class="pc-voice-msg-duration">{{ msg.voiceDuration || 1 }}″</span>
+                  </div>
                   <div v-if="msg.imageUrl" class="pc-image-container">
                     <a :href="msg.imageUrl" target="_blank" rel="noopener noreferrer">
                       <img
@@ -248,16 +265,15 @@
               ref="messageInputRef"
             ></textarea>
             <button
-              v-if="isSpeechSupported"
+              v-if="voiceSupported"
               class="pc-voice-btn"
-              :class="{ 'pc-voice-active': isVoiceRecording }"
-              @mousedown.prevent="startVoiceRecognition"
-              @mouseup="stopVoiceRecognition"
-              @mouseleave="stopVoiceRecognition"
-              @touchstart.prevent="startVoiceRecognition"
-              @touchend="stopVoiceRecognition"
-              @touchcancel="stopVoiceRecognition"
-              :title="isVoiceRecording ? '松手停止识别' : '长按开始语音输入'"
+              :class="{ 'pc-voice-active': isRecording }"
+              @pointerdown.prevent="onMicPointerDown"
+              @pointerup.prevent="onMicPointerUp"
+              @pointermove="onMicPointerMove"
+              @pointercancel="onMicPointerCancel"
+              @contextmenu.prevent
+              :title="isRecording ? (willCancelVoice ? '松开取消' : '松手发送') : '按住说话'"
             >
               <i class="fas fa-microphone"></i>
             </button>
@@ -271,21 +287,32 @@
             </button>
           </div>
           <transition name="pc-voice-fade">
-            <div v-if="isVoiceRecording" class="pc-voice-overlay">
+            <div v-if="isRecording || isEncodingVoice" class="pc-voice-overlay">
               <div class="pc-voice-wave">
-                <span v-for="n in 20" :key="n" class="pc-wave-bar" :style="{ animationDelay: (n * 0.08) + 's' }"></span>
+                <span
+                  v-for="n in 20"
+                  :key="n"
+                  class="pc-wave-bar"
+                  :class="{ 'is-live': isRecording }"
+                  :style="isRecording ? liveBarStyle(n) : { animationDelay: (n * 0.05) + 's' }"
+                ></span>
               </div>
               <div class="pc-voice-text">
-                <template v-if="interimText">
-                  <span class="pc-voice-final">{{ interimText.final }}</span>
-                  <span class="pc-voice-interim">{{ interimText.interim }}</span>
-                </template>
-                <span v-else class="pc-voice-hint">
-                  <i class="fas fa-microphone"></i>
-                  正在聆听...
+                <span v-if="isEncodingVoice" class="pc-voice-hint">
+                  <i class="fas fa-spinner fa-spin"></i>
+                  正在发送语音…
+                </span>
+                <span v-else class="pc-voice-hint pc-voice-timer">
+                  <i class="fas fa-circle pc-rec-dot"></i>
+                  {{ voiceElapsedText }} / 1:00
                 </span>
               </div>
-              <div class="pc-voice-tip">松手结束录音</div>
+              <div class="pc-voice-progress" :class="{ urgent: voiceProgressPercent > 83 }">
+                <div class="pc-voice-progress-bar" :style="{ width: voiceProgressPercent + '%' }"></div>
+              </div>
+              <div class="pc-voice-tip" :class="{ cancel: willCancelVoice }">
+                {{ willCancelVoice ? '松开手指，取消发送' : '上滑取消 · 松手发送' }}
+              </div>
             </div>
           </transition>
           <input
@@ -314,6 +341,7 @@ import { api } from '@/js/common/api-client.js'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
 import { useMessagePopupStore } from '@/stores/messagePopup.js'
+import { useVoiceRecorder, isVoiceRecordSupported, MAX_VOICE_SECONDS } from '@/composables/useVoiceRecorder.js'
 import { useScrollPagedList, watchDebounced, DEFAULT_PAGE_SIZE } from '@/js/common/use-scroll-paged-list.js'
 import { attachHeartbeat } from '../utils/wsHeartbeat'
 import { buildWsUrl } from '../js/common/ws-url.js'
@@ -335,77 +363,192 @@ const chatMessagesRef = ref(null)
 const fileInputRef = ref(null)
 const messageInputRef = ref(null)
 
-const isVoiceRecording = ref(false)
-const isSpeechSupported = ref(!!(window.SpeechRecognition || window.webkitSpeechRecognition))
-const interimText = ref({ final: '', interim: '' })
-let recognition = null
+// ---- 语音消息：按住说话 → 浏览器内编码 mp3 → 统一上传 → WS 发送 ----
+const voiceSupported = isVoiceRecordSupported()
 
-function startVoiceRecognition() {
-  if (isVoiceRecording.value) return
+const { recording: isRecording, encoding: isEncodingVoice, elapsed: voiceElapsed, level: voiceLevel,
+  start: startVoiceRecording, stop: stopVoiceRecording, cancel: cancelVoiceRecording,
+  dispose: disposeVoiceRecorder } = useVoiceRecorder({
+  maxSeconds: MAX_VOICE_SECONDS,
+  // 到 60 秒强制切断：由这里直接走"停止并发送"，和微信一致
+  onAutoStop: () => { finishVoiceRecording({ auto: true }) }
+})
 
-  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
-  if (!SpeechRecognition) {
-    showError('当前浏览器不支持语音识别功能')
+const willCancelVoice = ref(false)
+const voiceElapsedText = computed(() => {
+  const total = Math.min(MAX_VOICE_SECONDS, Math.floor(voiceElapsed.value))
+  return `0:${String(total).padStart(2, '0')}`
+})
+const voiceProgressPercent = computed(() =>
+  Math.min(100, (voiceElapsed.value / MAX_VOICE_SECONDS) * 100))
+
+/** 波形柱：实时音量驱动，越响越高 */
+function liveBarStyle(index) {
+  const variations = [0.45, 0.75, 1, 0.6, 0.9, 0.5, 0.85, 0.65]
+  const factor = variations[index % variations.length]
+  const height = 5 + Math.round(30 * voiceLevel.value * factor) + Math.round(3 * factor)
+  return { height: `${height}px`, opacity: 0.5 + voiceLevel.value * 0.5 }
+}
+
+let voicePointerStartY = 0
+let voicePointerId = null
+/** 手指/鼠标是否还按在麦克风上（getUserMedia 是异步的，可能松手比授权更快） */
+let micPressActive = false
+
+/** 录音期间保持按住状态：指针移出按钮后仍能收到 up 事件 */
+function onMicPointerDown(event) {
+  if (isRecording.value || isEncodingVoice.value || !currentContact.value) return
+  voicePointerStartY = event.clientY
+  voicePointerId = event.pointerId
+  micPressActive = true
+  willCancelVoice.value = false
+  try {
+    event.currentTarget.setPointerCapture?.(event.pointerId)
+  } catch (e) { /* 部分浏览器不支持，忽略 */ }
+
+  startVoiceRecording().then(() => {
+    // 授权弹窗还没点完就松手了：直接丢弃，避免"录音永不停止"
+    if (!micPressActive) cancelVoiceRecording()
+  }).catch((error) => {
+    micPressActive = false
+    willCancelVoice.value = false
+    showError(error.message || '无法开始录音')
+  })
+}
+
+function onMicPointerMove(event) {
+  if (!isRecording.value) return
+  if (voicePointerId != null && event.pointerId !== voicePointerId) return
+  // 上滑超过 60px 视为取消（微信的交互）
+  willCancelVoice.value = voicePointerStartY - event.clientY > 60
+}
+
+async function onMicPointerUp(event) {
+  if (voicePointerId != null && event.pointerId !== voicePointerId) return
+  voicePointerId = null
+  micPressActive = false
+  if (!isRecording.value) return
+  if (willCancelVoice.value) {
+    willCancelVoice.value = false
+    cancelVoiceRecording()
+    return
+  }
+  await finishVoiceRecording({})
+}
+
+function onMicPointerCancel() {
+  voicePointerId = null
+  micPressActive = false
+  willCancelVoice.value = false
+  if (isRecording.value) cancelVoiceRecording()
+}
+
+/**
+ * 停止录音 → 编码 mp3 → 上传 chat-mp3/ → 发 WS。
+ * auto=true 表示是 60 秒上限触发的，此时不再等用户松手。
+ */
+async function finishVoiceRecording({ auto = false } = {}) {
+  if (!currentContact.value) return
+  let result = null
+  try {
+    result = await stopVoiceRecording()
+  } catch (error) {
+    showError(error.message || '语音处理失败')
+    return
+  } finally {
+    willCancelVoice.value = false
+    if (auto) voicePointerId = null
+  }
+  if (!result || !result.blob) {
+    if (result && result.tooShort) showError('说话时间太短')
     return
   }
 
-  interimText.value = { final: '', interim: '' }
-  recognition = new SpeechRecognition()
-  recognition.lang = 'zh-CN'
-  recognition.continuous = true
-  recognition.interimResults = true
-
-  recognition.onresult = (event) => {
-    let interimTranscript = ''
-    let finalTranscript = ''
-    for (let i = event.resultIndex; i < event.results.length; i++) {
-      const transcript = event.results[i][0].transcript
-      if (event.results[i].isFinal) {
-        finalTranscript += transcript
-      } else {
-        interimTranscript += transcript
-      }
-    }
-    if (finalTranscript) {
-      messageText.value += finalTranscript
-    }
-    interimText.value = {
-      final: messageText.value,
-      interim: interimTranscript
-    }
-  }
-
-  recognition.onerror = (event) => {
-    console.error('语音识别错误:', event.error)
-    isVoiceRecording.value = false
-    interimText.value = { final: '', interim: '' }
-    if (event.error === 'not-allowed') {
-      showError('请允许使用麦克风权限')
-    } else if (event.error === 'no-speech') {
-      showError('未检测到语音输入')
-    }
-  }
-
-  recognition.onend = () => {
-    isVoiceRecording.value = false
-  }
-
+  const duration = Math.max(1, Math.min(MAX_VOICE_SECONDS, result.duration))
   try {
-    recognition.start()
-    isVoiceRecording.value = true
-  } catch (e) {
-    console.error('启动语音识别失败:', e)
-    showError('启动语音识别失败')
+    const uploaded = await uploadChatVoice(result.blob)
+    const messageId = Date.now()
+    const timestamp = new Date().toISOString()
+    const rawPayload = {
+      type: 'message',
+      receiver: currentContact.value,
+      senderId: currentUserId.value,
+      receiverId: currentContactId.value,
+      content: '',
+      tp: uploaded.path,
+      msgType: 3,
+      voiceDuration: duration,
+      id: messageId,
+      time: timestamp
+    }
+
+    sendSocketMessage(rawPayload)
+    addMessageToView(currentUser, '', timestamp, messageId, uploaded.path, '', {
+      rawPayload,
+      msgType: 3,
+      voiceDuration: duration
+    })
+    updateContactLastMessage(currentContact.value, '', timestamp, false, 3)
+    scrollToBottom()
+  } catch (error) {
+    console.error('语音上传失败:', error)
+    showError(error.message || '语音发送失败')
   }
 }
 
-function stopVoiceRecognition() {
-  if (recognition && isVoiceRecording.value) {
-    recognition.stop()
-    isVoiceRecording.value = false
-    interimText.value = { final: '', interim: '' }
-    nextTick(() => autoResize())
+async function uploadChatVoice(blob) {
+  const fileName = `voice_${Date.now()}.mp3`
+  const file = new File([blob], fileName, { type: 'audio/mpeg' })
+  const formData = new FormData()
+  formData.append('file', file)
+  const response = await api.post('/v1/files/upload-chat-voice', formData)
+  const result = await response.json().catch(() => ({}))
+  if (!response.ok || !result.success) {
+    throw new Error(result.error || '语音上传失败')
   }
+  return { path: sanitize(result.path) }
+}
+
+// ---- 语音播放：同一时刻只播一条 ----
+const playingVoiceId = ref(null)
+let voiceAudio = null
+
+function stopVoicePlayback() {
+  if (voiceAudio) {
+    voiceAudio.pause()
+    voiceAudio = null
+  }
+  playingVoiceId.value = null
+}
+
+function toggleVoicePlay(msg) {
+  if (!msg || !msg.voiceUrl) return
+  if (playingVoiceId.value === msg.id) {
+    stopVoicePlayback()
+    return
+  }
+  stopVoicePlayback()
+
+  const audio = new Audio(msg.voiceUrl)
+  voiceAudio = audio
+  playingVoiceId.value = msg.id
+  audio.onended = () => {
+    if (playingVoiceId.value === msg.id) stopVoicePlayback()
+  }
+  audio.onerror = () => {
+    if (playingVoiceId.value === msg.id) stopVoicePlayback()
+    showError('语音播放失败，可能已过期')
+  }
+  audio.play().catch(() => {
+    stopVoicePlayback()
+    showError('语音播放失败，可能已过期')
+  })
+}
+
+/** 气泡宽度按时长增长，和微信一致 */
+function voiceBubbleStyle(msg) {
+  const seconds = Math.max(1, Math.min(MAX_VOICE_SECONDS, Number(msg.voiceDuration) || 1))
+  return { width: `${Math.min(230, 62 + seconds * 3)}px` }
 }
 
 const avatarCache = reactive({})
@@ -730,7 +873,12 @@ function shouldInsertDateDivider(messagesList, msgDate) {
   return !isSameDay(new Date(lastMsg.timestamp), new Date(msgDate))
 }
 
-function addMessageToView(sender, content, time, messageId, tp, ipRegion, prepend = false, rawPayload = null) {
+/**
+ * 上屏一条消息。
+ * 第 7 个参数是选项对象：{ prepend, rawPayload, msgType, voiceDuration }
+ */
+function addMessageToView(sender, content, time, messageId, tp, ipRegion, opts = {}) {
+  const { prepend = false, rawPayload = null, msgType = 0, voiceDuration = 0 } = opts || {}
   const msgDate = new Date(time)
   const isCurrentUser = sender === currentUser
 
@@ -742,6 +890,8 @@ function addMessageToView(sender, content, time, messageId, tp, ipRegion, prepen
     content: sanitize(content || ''),
     imageUrl: null,
     imageLoading: false,
+    voiceUrl: null,
+    voiceDuration: 0,
     time: formatTime(time),
     recalled: false,
     ipRegion: ipRegion || '',
@@ -756,10 +906,18 @@ function addMessageToView(sender, content, time, messageId, tp, ipRegion, prepen
 
   if (tp && typeof tp === 'string' && tp.trim() !== '') {
     const cleanTp = sanitize(tp)
-    msgObj.imageUrl = cleanTp.startsWith('http')
+    const mediaUrl = cleanTp.startsWith('http')
       ? cleanTp.replace(/^http:/, 'https:')
       : `${API_BASE_URL}/uploads/${cleanTp.replace(/^\/+/, '')}`
-    msgObj.imageLoading = true
+    // 语音消息：msgType 缺失时（老数据）按 .mp3 后缀兜底
+    const isVoice = Number(msgType) === 3 || /\.mp3$/i.test(cleanTp.split('?')[0])
+    if (isVoice) {
+      msgObj.voiceUrl = mediaUrl
+      msgObj.voiceDuration = Math.max(1, Math.min(MAX_VOICE_SECONDS, Number(voiceDuration) || 1))
+    } else {
+      msgObj.imageUrl = mediaUrl
+      msgObj.imageLoading = true
+    }
   }
 
   if (prepend) {
@@ -851,11 +1009,12 @@ function initWebSocket() {
               message.time || new Date().toISOString(),
               message.id || Date.now(),
               message.tp,
-              message.ipRegion
+              message.ipRegion,
+              { msgType: message.msgType, voiceDuration: message.voiceDuration }
             )
             scrollToBottom()
             if (message.sender !== currentUser) {
-              updateContactLastMessage(message.sender, message.content, message.time, message.replay === true)
+              updateContactLastMessage(message.sender, message.content, message.time, message.replay === true, message.msgType)
               // replay = 重连历史回放：只渲染与清未读，不响提示音（否则
               // 每次进入私聊页都会把 200 条补发逐条响一遍）
               if (!message.replay) {
@@ -864,7 +1023,7 @@ function initWebSocket() {
               }
             }
           } else if (message.receiver === currentUser) {
-            updateContactLastMessage(message.sender, message.content, message.time, message.replay === true)
+            updateContactLastMessage(message.sender, message.content, message.time, message.replay === true, message.msgType)
             if (!message.replay) {
               playMessageSound()
               triggerMessagePopup(message)
@@ -954,7 +1113,7 @@ function initWebSocket() {
 
     const displayContent = message.content
       ? (message.content.length > 50 ? message.content.substring(0, 50) + '...' : message.content)
-      : '[图片消息]'
+      : (Number(message.msgType) === 3 ? '[语音]' : '[图片]')
 
     popupStore.showPopup({
       sender: message.sender,
@@ -1023,7 +1182,7 @@ function sendMessage() {
 
   sendSocketMessage(rawPayload)
 
-  addMessageToView(currentUser, content, timestamp, messageId, undefined, '', false, rawPayload)
+  addMessageToView(currentUser, content, timestamp, messageId, undefined, '', { rawPayload })
   updateContactLastMessage(currentContact.value, content, timestamp)
   messageText.value = ''
   scrollToBottom()
@@ -1137,7 +1296,8 @@ async function handleFileSelect(e) {
 
       sendSocketMessage(rawPayload)
 
-      addMessageToView(currentUser, '', timestamp, messageId, response.path, '', false, rawPayload)
+      addMessageToView(currentUser, '', timestamp, messageId, response.path, '',
+        { rawPayload, msgType: 2 })
       scrollToBottom()
     } else {
       showError(response.message || '图片上传失败')
@@ -1282,7 +1442,9 @@ async function loadConversationSummaries() {
     if (!response.ok) return
     const summaries = await response.json()
     for (const [username, item] of Object.entries(summaries || {})) {
-      const text = item.tp ? '[图片]' : (item.content || '')
+      const text = Number(item.msgType) === 3
+        ? '[语音]'
+        : (item.tp ? '[图片]' : (item.content || ''))
       contactSummaries.set(username, {
         lastMessage: item.mine ? `我: ${text}` : text,
         lastMessageTime: formatTime(item.time)
@@ -1295,10 +1457,10 @@ async function loadConversationSummaries() {
   }
 }
 
-function updateContactLastMessage(username, content, time, replay = false) {
+function updateContactLastMessage(username, content, time, replay = false, msgType = 0) {
   const contact = contacts.value.find(c => c.username === username)
   if (contact) {
-    contact.lastMessage = content || '[图片]'
+    contact.lastMessage = content || (Number(msgType) === 3 ? '[语音]' : '[图片]')
     contact.lastMessageTime = formatTime(time)
     // replay = 重连历史回放：只刷新预览，不计未读——未读数以服务端为准
     if (!replay && currentContact.value !== username) {
@@ -1309,6 +1471,9 @@ function updateContactLastMessage(username, content, time, replay = false) {
 }
 
 async function selectContact(contact) {
+  // 切换会话时正在录的音直接丢弃，避免录到一半发到新会话
+  if (isRecording.value) cancelVoiceRecording()
+  stopVoicePlayback()
   currentContact.value = contact.username
   currentContactId.value = contact.id || null
   currentContactOnline.value = contact.online
@@ -1393,7 +1558,8 @@ async function loadChatHistory(contact) {
         msg.sentTime,
         msg.id,
         msg.tp,
-        msg.ipRegion
+        msg.ipRegion,
+        { msgType: msg.msgType, voiceDuration: msg.voiceDuration }
       )
     })
 
@@ -1447,7 +1613,7 @@ async function loadOlderMessages() {
           msg.id,
           msg.tp,
           msg.ipRegion,
-          true
+          { prepend: true, msgType: msg.msgType, voiceDuration: msg.voiceDuration }
         )
       }
       const lastMsg = msgs[msgs.length - 1]
@@ -1494,7 +1660,8 @@ async function loadNewerMessages() {
           msg.sentTime,
           msg.id,
           msg.tp,
-          msg.ipRegion
+          msg.ipRegion,
+          { msgType: msg.msgType, voiceDuration: msg.voiceDuration }
         )
       })
       const lastMsg = sorted[sorted.length - 1]
@@ -1645,6 +1812,9 @@ onUnmounted(() => {
   clearTimeout(typingTimeout)
   popupStore.inPrivateChat = false
   if (socket) socket.close(1000)
+  // 释放麦克风与播放器，避免离开页面后还在占用设备
+  disposeVoiceRecorder()
+  stopVoicePlayback()
   setTimeout(() => {
     popupStore.resumePopupWebSocket()
   }, 500)
@@ -2629,13 +2799,34 @@ onUnmounted(() => {
   width: 100%;
 }
 
-.pc-voice-final {
-  color: #1a1a1a;
-  font-weight: 500;
+.pc-rec-dot {
+  font-size: 7px;
+  color: #ea4335;
+  animation: pcVoicePulse 1.2s ease-in-out infinite;
 }
 
-.pc-voice-interim {
-  color: #9aa0a6;
+.pc-voice-timer {
+  color: #1a1a1a;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-voice-progress {
+  width: 100%;
+  height: 4px;
+  background: #eef1f5;
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.pc-voice-progress-bar {
+  height: 100%;
+  background: linear-gradient(90deg, #1a73e8, #4285f4);
+  transition: width 0.1s linear;
+}
+
+.pc-voice-progress.urgent .pc-voice-progress-bar {
+  background: linear-gradient(90deg, #ea4335, #ff7043);
 }
 
 .pc-voice-hint {
@@ -2652,6 +2843,75 @@ onUnmounted(() => {
   background: #f0f2f5;
   padding: 3px 12px;
   border-radius: 10px;
+  transition: all 0.15s;
+}
+
+.pc-voice-tip.cancel {
+  color: #fff;
+  background: #ea4335;
+}
+
+/* 录音中：波形柱由实时音量驱动，关掉 CSS 动画 */
+.pc-wave-bar.is-live {
+  animation: none;
+  transition: height 0.08s linear;
+}
+
+/* ---- 语音消息气泡 ---- */
+.pc-voice-msg {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 62px;
+  padding: 2px 0;
+  cursor: pointer;
+  user-select: none;
+}
+
+.pc-voice-msg.sent {
+  flex-direction: row-reverse;
+}
+
+.pc-voice-msg-icon {
+  font-size: 0.82rem;
+  opacity: 0.9;
+  flex-shrink: 0;
+}
+
+.pc-voice-msg-bars {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1;
+  height: 16px;
+}
+
+.pc-voice-msg-bar {
+  width: 2px;
+  height: 4px;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: 0.55;
+}
+
+.pc-voice-msg.playing .pc-voice-msg-bar {
+  animation: pcVoiceMsgBar 0.9s ease-in-out infinite;
+}
+
+.pc-voice-msg.playing .pc-voice-msg-bar:nth-child(1) { animation-delay: 0s; }
+.pc-voice-msg.playing .pc-voice-msg-bar:nth-child(2) { animation-delay: 0.15s; }
+.pc-voice-msg.playing .pc-voice-msg-bar:nth-child(3) { animation-delay: 0.3s; }
+
+@keyframes pcVoiceMsgBar {
+  0%, 100% { height: 4px; opacity: 0.45; }
+  50% { height: 15px; opacity: 1; }
+}
+
+.pc-voice-msg-duration {
+  font-size: 0.72rem;
+  opacity: 0.85;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .pc-voice-fade-enter-active,

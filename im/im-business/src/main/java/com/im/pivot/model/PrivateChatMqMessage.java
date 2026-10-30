@@ -18,8 +18,13 @@ public class PrivateChatMqMessage {
     private String sender;
     private String receiver;
     private String content;
+    /** 媒体附件路径：图片 chat-images/…，语音 chat-mp3/…；纯文本为 null */
     private String tp;
     private String sentTime;
     private long sentTimeEpochMillis;
     private String ipRegion;
+    /** 消息类型：1-文本 2-图片 3-语音 */
+    private Integer msgType;
+    /** 语音时长（秒），仅语音消息有值 */
+    private Integer voiceDuration;
 }

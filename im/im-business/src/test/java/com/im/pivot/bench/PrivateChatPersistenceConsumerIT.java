@@ -172,6 +172,8 @@ class PrivateChatPersistenceConsumerIT {
                 null,
                 LocalDateTime.now().toString(),
                 System.currentTimeMillis(),
+                null,
+                1,
                 null
         );
         String body = objectMapper.writeValueAsString(message);

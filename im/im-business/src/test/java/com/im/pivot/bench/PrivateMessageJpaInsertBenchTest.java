@@ -213,6 +213,8 @@ class PrivateMessageJpaInsertBenchTest {
                 null,
                 LocalDateTime.now().toString(),
                 System.currentTimeMillis(),
+                null,
+                1,
                 null
         );
     }

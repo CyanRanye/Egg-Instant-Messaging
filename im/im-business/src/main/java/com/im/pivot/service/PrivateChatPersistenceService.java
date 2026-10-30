@@ -1,5 +1,6 @@
 package com.im.pivot.service;
 
+import com.im.pivot.entity.PrivateMessage;
 import com.im.pivot.model.PrivateChatMqMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,8 +28,8 @@ public class PrivateChatPersistenceService {
 
     private static final String INSERT_IGNORE_SQL = """
             INSERT IGNORE INTO private_messages
-                (id, sender_id, receiver_id, content, sent_time, tp, client_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                (id, sender_id, receiver_id, content, sent_time, tp, client_id, msg_type, voice_duration)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """;
 
     private final JdbcTemplate jdbcTemplate;
@@ -44,6 +45,12 @@ public class PrivateChatPersistenceService {
 
         List<Object[]> args = new ArrayList<>(messages.size());
         for (PrivateChatMqMessage message : messages) {
+            Integer msgType = message.getMsgType();
+            if (msgType == null) {
+                // 老载荷（升级瞬间仍在 MQ 里的消息）没有 msgType，按 tp 推导
+                msgType = (message.getTp() != null && !message.getTp().isBlank())
+                        ? PrivateMessage.TYPE_IMAGE : PrivateMessage.TYPE_TEXT;
+            }
             args.add(new Object[]{
                     message.getId(),
                     message.getSenderId(),
@@ -51,7 +58,9 @@ public class PrivateChatPersistenceService {
                     message.getContent() == null ? "" : message.getContent(),
                     toDbTime(message.getSentTime()),
                     blankToNull(message.getTp()),
-                    blankToNull(message.getClientId())
+                    blankToNull(message.getClientId()),
+                    msgType,
+                    msgType == PrivateMessage.TYPE_VOICE ? message.getVoiceDuration() : null
             });
         }
         return jdbcTemplate.batchUpdate(INSERT_IGNORE_SQL, args);

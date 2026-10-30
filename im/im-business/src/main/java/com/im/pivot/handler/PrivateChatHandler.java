@@ -63,6 +63,11 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
 
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
 
+    /** 语音消息时长上限（对齐微信的 60 秒） */
+    private static final int VOICE_MAX_SECONDS = 60;
+    /** 语音在对象存储中的 key 前缀（对外 /uploads/chat-mp3/…） */
+    private static final String VOICE_PATH_PREFIX = "chat-mp3/";
+
     /** 反压拒绝后建议客户端等待的毫秒数，作为 error 帧里的 retryAfterMs 下发 */
     private static final int BUSY_RETRY_AFTER_MS = 500;
     /** 消费端未就绪时建议等待更久，避免客户端立刻形成重试风暴 */
@@ -144,6 +149,37 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
         Object clientIdObj = payload.get("tempId") != null ? payload.get("tempId") : payload.get("id");
         String clientId = clientIdObj == null ? null : String.valueOf(clientIdObj);
 
+        Integer msgType = toInt(payload.get("msgType"));
+        Integer voiceDuration = toInt(payload.get("voiceDuration"));
+        // 兼容未带 msgType 的老客户端：有媒体路径就是图片，否则纯文本
+        if (msgType == null) {
+            msgType = (tp != null && !tp.isBlank())
+                    ? PrivateMessage.TYPE_IMAGE : PrivateMessage.TYPE_TEXT;
+        }
+        if (msgType == PrivateMessage.TYPE_VOICE) {
+            // 语音路径只允许走统一上传通道落下的 chat-mp3/ 前缀，
+            // 否则客户端可以塞任意 key 让接收方去 /uploads/** 拉别的东西
+            String voicePath = tp == null ? "" : tp.trim();
+            if (!voicePath.startsWith(VOICE_PATH_PREFIX) || !voicePath.toLowerCase().endsWith(".mp3")) {
+                sendError(session, clientIdObj, WsErrorCode.BAD_REQUEST, "语音文件路径不合法", null);
+                return;
+            }
+            tp = voicePath;
+            // 语音消息不携带文本；时长服务端兜底钳制，防止客户端上报 9999 秒
+            content = "";
+            voiceDuration = voiceDuration == null ? 0 : voiceDuration;
+            voiceDuration = Math.max(1, Math.min(VOICE_MAX_SECONDS, voiceDuration));
+        } else if (msgType == PrivateMessage.TYPE_IMAGE) {
+            if (tp == null || tp.isBlank()) {
+                sendError(session, clientIdObj, WsErrorCode.BAD_REQUEST, "图片路径不能为空", null);
+                return;
+            }
+            voiceDuration = null;
+        } else {
+            msgType = PrivateMessage.TYPE_TEXT;
+            voiceDuration = null;
+        }
+
         if (receiver == null || senderId == null || receiverId == null) {
             sendError(session, clientIdObj, WsErrorCode.BAD_REQUEST, "缺少必要参数", null);
             return;
@@ -178,7 +214,9 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
                 tp,
                 sentTime,
                 System.currentTimeMillis(),
-                ipRegion
+                ipRegion,
+                msgType,
+                voiceDuration
         );
 
         // 序列化放在抢许可之前：序列化失败不该白占一个在途名额
@@ -478,5 +516,13 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
         if (value == null) return null;
         if (value instanceof Number) return ((Number) value).longValue();
         try { return Long.valueOf(value.toString()); } catch (NumberFormatException e) { return null; }
+    }
+
+    private Integer toInt(Object value) {
+        if (value == null) return null;
+        if (value instanceof Number) return ((Number) value).intValue();
+        String text = value.toString().trim();
+        if (text.isEmpty()) return null;
+        try { return Integer.valueOf(text); } catch (NumberFormatException e) { return null; }
     }
 }

@@ -87,9 +87,10 @@ public interface PrivateMessageRepository extends JpaRepository<PrivateMessage, 
                    pm.sender_id AS senderId,
                    pm.content AS content,
                    pm.tp AS tp,
-                   pm.sent_time AS sentTime
+                   pm.sent_time AS sentTime,
+                   pm.msg_type AS msgType
             FROM (
-                SELECT pm1.id, pm1.sender_id, pm1.receiver_id, pm1.content, pm1.tp, pm1.sent_time,
+                SELECT pm1.id, pm1.sender_id, pm1.receiver_id, pm1.content, pm1.tp, pm1.msg_type, pm1.sent_time,
                        ROW_NUMBER() OVER (
                            PARTITION BY IF(pm1.sender_id = :userId, pm1.receiver_id, pm1.sender_id)
                            ORDER BY pm1.sent_time DESC, pm1.id DESC

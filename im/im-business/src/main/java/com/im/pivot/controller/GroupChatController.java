@@ -253,6 +253,9 @@ public class GroupChatController {
         map.put("groupName", groupName);
         map.put("content", msg.getContent());
         map.put("imagePath", msg.getImagePath());
+        // 存量图片行没有 msg_type，按 image_path 兜底，前端只认这个字段
+        map.put("msgType", msg.resolveMsgType());
+        map.put("voiceDuration", msg.getVoiceDuration() != null ? msg.getVoiceDuration() : 0);
         map.put("sentTime", msg.getSentTime().toString());
         // 历史消息显示发送者当前 IP 属地（登录时记录在 Redis，无需改库）
         map.put("ipRegion", ipRegionService.getByUsername(usernameCache.get(msg.getSenderId())));

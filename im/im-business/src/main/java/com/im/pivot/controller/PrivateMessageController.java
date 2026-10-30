@@ -197,8 +197,16 @@ public class PrivateMessageController {
         Map<String, Map<String, Object>> summaries = new HashMap<>();
         for (Object[] row : messageRepository.findLatestPerConversation(userId)) {
             Map<String, Object> item = new HashMap<>();
+            String tp = row[3] != null ? String.valueOf(row[3]) : "";
             item.put("content", row[2] != null ? row[2] : "");
-            item.put("tp", row[3] != null ? row[3] : "");
+            item.put("tp", tp);
+            // 存量行 msg_type 恒为 1，这里同样按 tp 兜底，保证会话列表 "[语音]"/"[图片]" 预览正确
+            Integer storedType = row[5] != null ? ((Number) row[5]).intValue() : null;
+            int msgType = (storedType != null && storedType != PrivateMessage.TYPE_TEXT)
+                    ? storedType
+                    : (tp.isEmpty() ? PrivateMessage.TYPE_TEXT
+                        : (PrivateMessage.isVoicePath(tp) ? PrivateMessage.TYPE_VOICE : PrivateMessage.TYPE_IMAGE));
+            item.put("msgType", msgType);
             item.put("time", row[4] != null ? row[4].toString() : "");
             item.put("mine", userId.equals(((Number) row[1]).longValue()));
             summaries.put(String.valueOf(row[0]), item);
@@ -246,6 +254,9 @@ public class PrivateMessageController {
         map.put("receiver", usernameCache.getOrDefault(msg.getReceiverId(), "未知用户"));
         map.put("content", msg.getContent());
         map.put("tp", msg.getTp() != null ? msg.getTp() : "");
+        // 存量图片行没有 msg_type，按 tp 兜底，前端只认这个字段
+        map.put("msgType", msg.resolveMsgType());
+        map.put("voiceDuration", msg.getVoiceDuration() != null ? msg.getVoiceDuration() : 0);
         map.put("sentTime", msg.getSentTime());
         // 历史消息显示发送者当前 IP 属地
         map.put("ipRegion", ipRegionService.getByUsername(usernameCache.get(msg.getSenderId())));

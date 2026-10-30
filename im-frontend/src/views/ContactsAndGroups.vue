@@ -255,6 +255,9 @@
                   <button class="cag-btn primary" @click="openGroupChat(group.id)">
                     <i class="fas fa-comment"></i> 聊天
                   </button>
+                  <button class="cag-btn ghost" @click="openViewMembers(group.id)">
+                    <i class="fas fa-users"></i> 查看群成员
+                  </button>
                   <button class="cag-btn ghost danger-text" @click="showLeaveOrDisband(group)">
                     <i class="fas fa-sign-out-alt"></i> {{ group.isOwner ? '解散' : '退出' }}
                   </button>
@@ -804,14 +807,20 @@
         </div>
       </div>
 
-      <!-- 管理成员弹窗 -->
+      <!-- 群成员弹窗：群主=管理（可踢人），普通成员=只看 -->
       <div v-if="showMembersModal" class="cag-modal" @click="onModalOverlayClick($event, 'members')">
         <div class="cag-modal-content">
           <div class="cag-modal-header">
-            <h2><i class="fas fa-user-cog"></i> 管理群成员</h2>
+            <h2>
+              <i :class="membersMode === 'manage' ? 'fas fa-user-cog' : 'fas fa-users'"></i>
+              {{ membersMode === 'manage' ? '管理群成员' : '查看群成员' }}
+            </h2>
             <button class="cag-modal-close" @click="showMembersModal = false">
               <i class="fas fa-times"></i>
             </button>
+          </div>
+          <div v-if="membersTotal > 0" class="cag-members-summary">
+            共 <strong>{{ membersTotal }}</strong> 位成员 · 点击头像查看资料
           </div>
           <div class="cag-modal-body">
             <div v-if="isLoadingMembers" class="cag-empty sm">
@@ -822,16 +831,40 @@
               <i class="fas fa-users-slash"></i>
               <p>没有成员</p>
             </div>
-            <div v-else class="cag-member-list">
+            <div v-else class="cag-member-list" @scroll="onMembersScroll">
               <div v-for="member in groupMembers" :key="member.username" class="cag-member-item">
-                <div class="cag-member-info">
-                  <span class="cag-member-name">{{ member.username }}</span>
-                  <span v-if="member.isOwner" class="cag-tag owner">群主</span>
+                <div
+                  class="cag-member-main"
+                  @click="viewMemberProfile(member.username)"
+                  title="查看该用户的个人资料"
+                >
+                  <div class="cag-avatar sm" :style="getAvatarStyle(member.username)">
+                    <template v-if="!avatarCache[member.username]">
+                      {{ getAvatarLetter(member.username) }}
+                    </template>
+                  </div>
+                  <div class="cag-member-info">
+                    <span class="cag-member-name">{{ member.username }}</span>
+                    <span v-if="member.isOwner" class="cag-tag owner">群主</span>
+                    <span v-if="member.isSelf" class="cag-tag self">我</span>
+                  </div>
+                  <i class="fas fa-chevron-right cag-member-arrow"></i>
                 </div>
-                <button v-if="!member.isOwner" class="cag-btn ghost danger-text sm" @click="kickMember(member.username)">
+                <button
+                  v-if="membersMode === 'manage' && !member.isOwner && !member.isSelf"
+                  class="cag-btn ghost danger-text sm"
+                  @click.stop="kickMember(member.username)"
+                >
                   <i class="fas fa-user-minus"></i> 踢出
                 </button>
               </div>
+              <div v-if="membersLoadingMore" class="cag-list-more-hint">
+                <i class="fas fa-spinner fa-spin"></i> 加载更多...
+              </div>
+              <div v-else-if="membersHasMore" class="cag-list-more-hint">
+                向下滚动加载更多
+              </div>
+              <div v-else class="cag-list-more-hint">已显示全部 {{ membersTotal }} 位成员</div>
             </div>
           </div>
           <div class="cag-modal-footer">
@@ -1114,9 +1147,40 @@ const groupSearchPage = ref(1)
 const groupSearchTotalPages = ref(1)
 const groupSearchTotal = ref(0)
 const GROUP_SEARCH_SIZE = 20
-const groupMembers = ref([])
+/**
+ * 群成员：分页拉取（后端 /groups/{id}/members 支持 page/size/keyword）。
+ * 用滚动分页而不是一次拉全量：大群一次返回上千个用户名，
+ * 再叠加逐条头像请求，弹窗会明显卡一下。
+ */
+async function fetchMembersPage({ page, size }) {
+  const groupId = currentManageGroupId.value
+  const response = await api.get(`/groups/${groupId}/members?page=${page}&size=${size}`)
+  if (!response.ok) throw new Error('获取群成员失败')
+  const data = await response.json()
+  const pageData = Array.isArray(data)
+      ? { records: data, page, total: data.length, size, totalPages: 1 }
+      : (data || {})
+  return { ...pageData, records: pageData.records || [] }
+}
 
-/** 我加入的群聊：分页拉取（后端 /groups/my-groups 支持 page/size/keyword） */
+const {
+  items: groupMembers,
+  loading: isLoadingMembers,
+  loadingMore: membersLoadingMore,
+  hasMore: membersHasMore,
+  total: membersTotal,
+  reload: reloadMembers,
+  loadMore: loadMoreMembers,
+  onScroll: onMembersScroll
+} = useScrollPagedList({
+  fetchPage: fetchMembersPage,
+  keyOf: member => member.username,
+  afterLoad: ({ items }) => items.forEach(member => fetchAvatar(member.username)),
+  onError: () => showMessage('<i class="fas fa-exclamation-circle"></i> 加载成员失败', false)
+})
+
+const isLoadingMyRequests = ref(false)
+const isLoadingPendingRequests = ref(false)
 async function fetchMyGroupsPage({ page, size }) {
   const response = await api.get(`/groups/my-groups?page=${page}&size=${size}`)
   if (!response.ok) throw new Error('获取群聊失败')
@@ -1168,9 +1232,8 @@ const {
   onError: () => showMessage('<i class="fas fa-exclamation-circle"></i> 加载管理的群聊失败', false)
 })
 
-const isLoadingMyRequests = ref(false)
-const isLoadingPendingRequests = ref(false)
-const isLoadingMembers = ref(false)
+/** 群成员弹窗模式：manage=群主管理（可踢人），view=普通成员只看 */
+const membersMode = ref('view')
 
 const showJoinGroupModal = ref(false)
 const isSearchingGroups = ref(false)
@@ -2025,25 +2088,27 @@ async function handleJoinRequest(requestId, accept) {
   }
 }
 
+/** 群主：管理群成员（可踢人） */
 async function openManageMembers(groupId) {
   currentManageGroupId.value = groupId
+  membersMode.value = 'manage'
   showMembersModal.value = true
-  await loadGroupMembers(groupId)
+  await reloadMembers()
 }
 
-async function loadGroupMembers(groupId) {
-  isLoadingMembers.value = true
-  groupMembers.value = []
-  try {
-    const response = await api.get('/groups/' + groupId + '/members')
-    if (!response.ok) throw new Error('获取群成员失败')
-    const data = await response.json()
-    groupMembers.value = data || []
-  } catch (error) {
-    showMessage('<i class="fas fa-exclamation-circle"></i> 加载成员失败: ' + error.message, false)
-  } finally {
-    isLoadingMembers.value = false
-  }
+/** 普通成员：查看群成员（只读） */
+async function openViewMembers(groupId) {
+  currentManageGroupId.value = groupId
+  membersMode.value = 'view'
+  showMembersModal.value = true
+  await reloadMembers()
+}
+
+/** 点击成员 → 跳到个人中心看该用户资料 */
+function viewMemberProfile(username) {
+  if (!username) return
+  showMembersModal.value = false
+  navigateTo('profile', { user: username })
 }
 
 async function kickMember(username) {
@@ -2051,7 +2116,8 @@ async function kickMember(username) {
     const response = await api.post('/groups/' + currentManageGroupId.value + '/kick', { username })
     if (!response.ok) throw new Error('踢出成员失败')
     showMessage('<i class="fas fa-check-circle"></i> 已成功踢出成员 ' + username, true)
-    loadGroupMembers(currentManageGroupId.value)
+    // 踢人后列表长度变了，重新拉第一页
+    await reloadMembers()
     loadManagedGroups()
     loadMyGroups()
   } catch (error) {
@@ -2627,6 +2693,13 @@ onMounted(() => {
   font-size: 17px;
 }
 
+/* 列表行内用的小头像 */
+.cag-avatar.sm {
+  width: 34px;
+  height: 34px;
+  font-size: 14px;
+}
+
 .cag-avatar.muted {
   opacity: 0.55;
   filter: grayscale(1);
@@ -2941,6 +3014,12 @@ onMounted(() => {
 .cag-tag.owner {
   background: #fef7e0;
   color: #b06000;
+}
+
+/* "我" 标签：区分自己与其他成员 */
+.cag-tag.self {
+  background: #e8f0fe;
+  color: #1a73e8;
 }
 
 .cag-tag.full {
@@ -3540,17 +3619,34 @@ textarea.cag-form-input {
   overflow-y: auto;
 }
 
+.cag-members-summary {
+  padding: 8px 16px 0;
+  font-size: 12px;
+  color: var(--cag-text-2);
+}
+
 .cag-member-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 9px 10px;
+  gap: 8px;
+  padding: 6px 10px;
   border-radius: 8px;
   transition: var(--cag-transition);
 }
 
 .cag-member-item:hover {
   background: var(--cag-hover);
+}
+
+/* 头像 + 名字整体可点：跳个人中心 */
+.cag-member-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
 }
 
 .cag-member-info {
@@ -3566,6 +3662,18 @@ textarea.cag-form-input {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.cag-member-arrow {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--cag-text-3, #9aa0a6);
+  opacity: 0;
+  transition: var(--cag-transition);
+}
+
+.cag-member-main:hover .cag-member-arrow {
+  opacity: 1;
 }
 
 /* 确认弹窗 */

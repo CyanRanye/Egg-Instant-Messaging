@@ -463,12 +463,27 @@ public class GroupController {
         return R.ok(Collections.singletonMap("message", "已取消加入申请"));
     }
 
-    // 获取群成员
+    /**
+     * 获取群成员（分页）。
+     *
+     * <p>成员存在 ql.members 这个逗号分隔的字符串里，大群一次全量返回会把
+     * 整串用户名 + 前端随之而来的 N 次头像请求全部打在打开弹窗这一瞬间，
+     * 所以这里在内存里排好序后做窗口切片，只吐当前页。</p>
+     *
+     * @param page    页码，从 1 开始
+     * @param size    每页条数，上限 MAX_PAGE_SIZE
+     * @param keyword 用户名关键字，可为空
+     * @return PageResult{ records, total, page, size, totalPages }；
+     *         record: { username, isOwner, isSelf }
+     */
     @GetMapping("/{groupId}/members")
     @EncryptedApi
-    public R<List<Map<String, Object>>> getGroupMembers(
+    public R<PageResult<Map<String, Object>>> getGroupMembers(
             @RequestHeader("X-Username") String username,
-            @PathVariable Long groupId) {
+            @PathVariable Long groupId,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String keyword) {
 
         Optional<Group> groupOpt = groupRepository.findById(groupId);
         if (!groupOpt.isPresent()) {
@@ -477,21 +492,55 @@ public class GroupController {
 
         Group group = groupOpt.get();
 
-        // 修改这里
-        List<String> members = Arrays.asList(group.getMembers().split(","));
-        if (!members.contains(username)) {
+        List<String> rawMembers = Arrays.stream(group.getMembers().split(","))
+                .map(String::trim)
+                .filter(member -> !member.isEmpty())
+                .distinct()
+                .collect(Collectors.toList());
+        if (!rawMembers.contains(username)) {
             return R.forbidden("您不是该群成员");
         }
 
-        List<Map<String, Object>> memberList = members.stream()
+        // 群主固定置顶，其余保持加入顺序（members 字符串本身就是入群顺序）
+        String owner = group.getOwner();
+        List<String> ordered = new ArrayList<>();
+        if (rawMembers.contains(owner)) {
+            ordered.add(owner);
+        }
+        for (String member : rawMembers) {
+            if (!member.equals(owner)) {
+                ordered.add(member);
+            }
+        }
+
+        String safeKeyword = normalizeKeyword(keyword);
+        List<String> filtered;
+        if (safeKeyword == null) {
+            filtered = ordered;
+        } else {
+            String lower = safeKeyword.toLowerCase();
+            filtered = ordered.stream()
+                    .filter(member -> member.toLowerCase().contains(lower))
+                    .collect(Collectors.toList());
+        }
+
+        int pageIndex = Math.max(page, 1);
+        int pageSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
+        long total = filtered.size();
+        int totalPages = (int) Math.ceil((double) total / pageSize);
+        int from = Math.min((pageIndex - 1) * pageSize, filtered.size());
+        int to = Math.min(from + pageSize, filtered.size());
+
+        List<Map<String, Object>> memberList = filtered.subList(from, to).stream()
                 .map(member -> {
                     Map<String, Object> memberInfo = new HashMap<>();
                     memberInfo.put("username", member);
-                    memberInfo.put("isOwner", member.equals(group.getOwner()));
+                    memberInfo.put("isOwner", member.equals(owner));
+                    memberInfo.put("isSelf", member.equals(username));
                     return memberInfo;
                 }).collect(Collectors.toList());
 
-        return R.ok(memberList);
+        return R.ok(new PageResult<>(memberList, total, pageIndex, pageSize, totalPages));
     }
 
     // 踢出群成员

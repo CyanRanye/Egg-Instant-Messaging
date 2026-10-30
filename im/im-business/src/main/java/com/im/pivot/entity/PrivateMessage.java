@@ -21,6 +21,13 @@ import java.time.LocalDateTime;
         @Index(name = "idx_private_msg_sent_time", columnList = "sent_time")
 })
 public class PrivateMessage {
+    /** 文本消息 */
+    public static final int TYPE_TEXT = 1;
+    /** 图片消息 */
+    public static final int TYPE_IMAGE = 2;
+    /** 语音消息 */
+    public static final int TYPE_VOICE = 3;
+
     // 由服务端 Snowflake 预生成（不使用数据库 AUTO_INCREMENT）
     // Snowflake 超过 JS Number 安全整数范围，序列化为字符串，避免前端精度丢失
     @JsonSerialize(using = ToStringSerializer.class)
@@ -34,10 +41,19 @@ public class PrivateMessage {
     private Long receiverId;
 
     @Column(columnDefinition = "TEXT")
-    private String content; // 纯文本消息内容
+    private String content; // 文本消息内容；图片/语音消息为空串
 
+    /** 媒体附件路径：图片 chat-images/xxx.jpg，语音 chat-mp3/xxx.mp3（对外 /uploads/{tp}） */
     @Column(name = "tp", length = 255)
     private String tp;
+
+    /** 消息类型：1-文本 2-图片 3-语音 */
+    @Column(name = "msg_type")
+    private Integer msgType = TYPE_TEXT;
+
+    /** 语音时长（秒），仅语音消息有效 */
+    @Column(name = "voice_duration")
+    private Integer voiceDuration;
 
     @Column(name = "sent_time", nullable = false)
     private LocalDateTime sentTime = LocalDateTime.now();
@@ -56,21 +72,53 @@ public class PrivateMessage {
                 "id=" + id +
                 ", senderId=" + senderId +
                 ", receiverId=" + receiverId +
+                ", msgType=" + msgType +
                 ", content='" + (content != null ? "[text]" : "null") + '\'' +
-                ", tp='" + (tp != null ? "[file-path]" : "null") + '\'' +
+                ", tp='" + (tp != null ? "[media-path]" : "null") + '\'' +
+                ", voiceDuration=" + voiceDuration +
                 ", sentTime=" + sentTime +
                 '}';
     }
 
+    /**
+     * 存量数据兼容：改造前的表没有 msg_type，图片消息只靠 tp 非空表达。
+     * 加列后这些行是默认值 1，读取时必须结合 tp 判断，否则历史图片会被当成空文本。
+     */
+    public int resolveMsgType() {
+        if (msgType != null && msgType != TYPE_TEXT) {
+            return msgType;
+        }
+        if (tp == null || tp.isBlank()) {
+            return TYPE_TEXT;
+        }
+        return isVoicePath(tp) ? TYPE_VOICE : TYPE_IMAGE;
+    }
+
+    public static boolean isVoicePath(String path) {
+        if (path == null) {
+            return false;
+        }
+        String lower = path.toLowerCase();
+        return lower.endsWith(".mp3") || lower.startsWith("chat-mp3/");
+    }
+
+    public boolean isVoiceMessage() {
+        return resolveMsgType() == TYPE_VOICE;
+    }
+
     public boolean isImageMessage() {
-        return tp != null && !tp.isEmpty();
+        return resolveMsgType() == TYPE_IMAGE;
     }
 
     public boolean isTextMessage() {
-        return content != null && !content.isEmpty();
+        return resolveMsgType() == TYPE_TEXT && content != null && !content.isEmpty();
+    }
+
+    public String getMediaUrl(String baseUrl) {
+        return (tp != null && !tp.isBlank()) ? baseUrl + "/uploads/" + tp : null;
     }
 
     public String getImageUrl(String baseUrl) {
-        return (tp != null) ? baseUrl + "/uploads/" + tp : null;
+        return isImageMessage() ? getMediaUrl(baseUrl) : null;
     }
 }
