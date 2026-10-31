@@ -50,8 +50,14 @@
               </tr>
               <tr v-for="report in displayReports" :key="report.id">
                 <td>{{ report.id }}</td>
-                <td>{{ report.reporterUsername }}</td>
-                <td>{{ report.reportedUsername }}</td>
+                <td>
+                  <div class="adm-user-name">{{ report.reporterNickname || report.reporterUsername }}</div>
+                  <div class="adm-user-account">账户号：{{ report.reporterUsername }}</div>
+                </td>
+                <td>
+                  <div class="adm-user-name">{{ report.reportedNickname || report.reportedUsername }}</div>
+                  <div class="adm-user-account">账户号：{{ report.reportedUsername }}</div>
+                </td>
                 <td>{{ formatDateTime(report.reportTime) }}</td>
                 <td>
                   <span class="adm-tag" :class="statusClass(report.approvalStatus)">
@@ -91,11 +97,11 @@
           <div class="adm-grid-2">
             <div class="adm-form-group">
               <label>举报人</label>
-              <input class="adm-input" type="text" :value="modalData.reporterUsername" readonly>
+              <input class="adm-input" type="text" :value="modalData.reporterNickname || modalData.reporterUsername" readonly>
             </div>
             <div class="adm-form-group">
               <label>被举报人</label>
-              <input class="adm-input" type="text" :value="modalData.reportedUsername" readonly>
+              <input class="adm-input" type="text" :value="modalData.reportedNickname || modalData.reportedUsername" readonly>
             </div>
           </div>
 
@@ -217,7 +223,9 @@ const statusOptions = [
 
 const modalData = reactive({
   reporterUsername: '',
+  reporterNickname: '',
   reportedUsername: '',
+  reportedNickname: '',
   reportTime: '',
   reportReason: '',
   approver: '',
@@ -234,6 +242,8 @@ const displayReports = computed(() => {
     list = list.filter(r =>
       (r.reporterUsername || '').toLowerCase().includes(term) ||
       (r.reportedUsername || '').toLowerCase().includes(term) ||
+      (r.reporterNickname || '').toLowerCase().includes(term) ||
+      (r.reportedNickname || '').toLowerCase().includes(term) ||
       (r.reportReason || '').toLowerCase().includes(term)
     )
   }
@@ -329,7 +339,9 @@ async function loadReports() {
 
 function resetModalData() {
   modalData.reporterUsername = ''
+  modalData.reporterNickname = ''
   modalData.reportedUsername = ''
+  modalData.reportedNickname = ''
   modalData.reportTime = ''
   modalData.reportReason = ''
   modalData.approver = ''
@@ -349,7 +361,9 @@ function viewReport(report) {
   viewedReport.value = report
 
   modalData.reporterUsername = report.reporterUsername
+  modalData.reporterNickname = report.reporterNickname || ''
   modalData.reportedUsername = report.reportedUsername
+  modalData.reportedNickname = report.reportedNickname || ''
   modalData.reportTime = formatDateTime(report.reportTime)
   modalData.reportReason = report.reportReason
   modalData.approver = report.approver || ''
@@ -372,7 +386,9 @@ function prepareProcess(report) {
   currentReportId.value = report.id
 
   modalData.reporterUsername = report.reporterUsername
+  modalData.reporterNickname = report.reporterNickname || ''
   modalData.reportedUsername = report.reportedUsername
+  modalData.reportedNickname = report.reportedNickname || ''
   modalData.reportTime = formatDateTime(report.reportTime)
   modalData.reportReason = report.reportReason
   modalData.approver = report.approver || ''

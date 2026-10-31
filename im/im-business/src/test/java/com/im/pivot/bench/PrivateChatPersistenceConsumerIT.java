@@ -167,6 +167,7 @@ class PrivateChatPersistenceConsumerIT {
                 senderId,
                 receiverId,
                 "bench-sender",
+                "bench-sender",
                 "bench-receiver",
                 "phase2-it-message",
                 null,

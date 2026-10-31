@@ -2,6 +2,7 @@ package com.im.pivot.controller;
 
 import com.im.common.crypto.EncryptedApi;
 import com.im.pivot.service.FeedbackService;
+import com.im.pivot.service.NicknameService;
 import com.im.pivot.entity.Feedback;
 import com.im.common.result.R;
 import lombok.RequiredArgsConstructor;
@@ -17,6 +18,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class FeedbackController {
     private final FeedbackService feedbackService;
+    private final NicknameService nicknameService;
 
     @PostMapping("/submit")
     @EncryptedApi
@@ -32,6 +34,7 @@ public class FeedbackController {
     public R<List<Feedback>> getMyFeedbacks(
             @RequestHeader("X-Username") String username) {
         List<Feedback> feedbacks = feedbackService.getFeedbacksByUser(username);
+        fillNickname(feedbacks);
         return R.ok(feedbacks);
     }
 
@@ -65,6 +68,7 @@ public class FeedbackController {
     @GetMapping("/user/accepted")
     public R<List<Feedback>> getAcceptedFeedbacks() {
         List<Feedback> acceptedFeedbacks = feedbackService.getAcceptedFeedbacks();
+        fillNickname(acceptedFeedbacks);
         return R.ok(acceptedFeedbacks);
     }
 
@@ -73,6 +77,7 @@ public class FeedbackController {
     public R<List<Feedback>> getAllFeedbacks(
             @RequestHeader("X-Username") String username) {
         List<Feedback> feedbacks = feedbackService.getAllFeedbacks();
+        fillNickname(feedbacks);
         return R.ok(feedbacks);
     }
 
@@ -96,6 +101,18 @@ public class FeedbackController {
             }
         } catch (IllegalArgumentException e) {
             return R.badRequest(e.getMessage());
+        }
+    }
+
+    /** 回填提交人昵称：反馈表只存账户号，昵称按当前值展示，改名后历史反馈也跟着变 */
+    private void fillNickname(List<Feedback> feedbacks) {
+        if (feedbacks == null) {
+            return;
+        }
+        for (Feedback feedback : feedbacks) {
+            if (feedback != null) {
+                feedback.setNickname(nicknameService.of(feedback.getUsername()));
+            }
         }
     }
 

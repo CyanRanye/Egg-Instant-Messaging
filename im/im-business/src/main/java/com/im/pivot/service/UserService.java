@@ -9,6 +9,7 @@ import com.im.pivot.handler.GlobalExceptionHandler.AccountLockedException;
 import com.im.pivot.Listener.UserEntityListener;
 import com.im.pivot.repository.UserContactRepository;
 import com.im.pivot.repository.UserRepository;
+import com.im.pivot.util.NicknameRules;
 import com.im.pivot.util.UserTitle;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -43,6 +44,7 @@ public class UserService {
     private final AuthClient authClient;
     private final OnlineUserService onlineUserService;
     private final EimTokenService eimTokenService;
+    private final NicknameService nicknameService;
     private final RedisTemplate<String, Object> redisTemplate;
 
     // 登录失败锁定相关常量
@@ -62,14 +64,18 @@ public class UserService {
      */
     public User registerUser(User user) {
         if (userRepository.existsByUsername(user.getUsername())) {
-            throw new IllegalArgumentException("用户名已存在");
+            throw new IllegalArgumentException("账户号已存在");
         }
+        // 注册成功后昵称自动跟随账户号；前端若同时提交了昵称则沿用（支持中文/emoji，按 36 个字符截断）
+        user.setNickname(NicknameRules.normalizeOrDefault(user.getNickname(), user.getUsername()));
         String encodedPassword = passwordEncoder.encode(user.getPassword());
         user.setPassword(encodedPassword);
         if (userRepository.count() == 0) {
             user.setIsSuperAdmin(true);
         }
-        return userRepository.save(user);
+        User saved = userRepository.save(user);
+        nicknameService.put(saved.getUsername(), saved.getDisplayName());
+        return saved;
     }
 
     /**
@@ -381,6 +387,7 @@ public class UserService {
             }
             Map<String, Object> userInfo = new HashMap<>();
             userInfo.put("username", user.getUsername());
+            userInfo.put("nickname", user.getDisplayName());
             userInfo.put("avatar", user.getAvatar());
             userInfo.put("gender", user.getGender());
             userInfo.put("age", user.getAge());

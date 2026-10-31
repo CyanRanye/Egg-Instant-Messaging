@@ -388,6 +388,9 @@ public class PrivateChatPersistenceConsumer {
         payload.put("senderId", message.getSenderId());
         payload.put("receiverId", message.getReceiverId());
         payload.put("sender", message.getSender());
+        // 展示用昵称；sender 仍是账户号，前端靠它判断消息归属与投递
+        payload.put("senderNickname", message.getSenderNickname() != null
+                ? message.getSenderNickname() : message.getSender());
         payload.put("receiver", message.getReceiver());
         payload.put("content", message.getContent());
         payload.put("tp", message.getTp() == null ? "" : message.getTp());

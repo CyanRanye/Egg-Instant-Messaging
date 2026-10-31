@@ -32,7 +32,7 @@ public class EmailAuthController {
     public R<Map<String, Object>> sendVerifyCode(@RequestBody Map<String, String> request) {
         String username = request.get("username");
         if (username == null || username.trim().isEmpty()) {
-            return R.badRequest("用户名不能为空");
+            return R.badRequest("账户号不能为空");
         }
         Map<String, Object> response = new HashMap<>();
         try {
@@ -55,7 +55,7 @@ public class EmailAuthController {
         String code = request.get("code");
 
         if (username == null || username.trim().isEmpty()) {
-            return R.badRequest("用户名不能为空");
+            return R.badRequest("账户号不能为空");
         }
         if (code == null || code.trim().isEmpty()) {
             return R.badRequest("验证码不能为空");

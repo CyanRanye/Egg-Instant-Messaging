@@ -1,6 +1,7 @@
 package com.im.pivot.handler;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.im.pivot.service.NicknameService;
 import com.im.pivot.service.RedisMessagePublisher;
 import com.im.pivot.service.RedisMessageSubscriber;
 import com.im.pivot.monitor.WsChannelMonitor;
@@ -40,6 +41,7 @@ public class LocationShareHandler extends TextWebSocketHandler implements WsChan
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final RedisMessagePublisher redisMessagePublisher;
     private final RedisMessageSubscriber redisMessageSubscriber;
+    private final NicknameService nicknameService;
 
     // 存储所有活跃的WebSocket会话
     private final Map<String, WebSocketSession> activeSessions = new ConcurrentHashMap<>();
@@ -57,9 +59,11 @@ public class LocationShareHandler extends TextWebSocketHandler implements WsChan
             Thread.ofVirtual().name("location-share-", 0).factory());
 
     public LocationShareHandler(RedisMessagePublisher redisMessagePublisher,
-                                 RedisMessageSubscriber redisMessageSubscriber) {
+                                 RedisMessageSubscriber redisMessageSubscriber,
+                                 NicknameService nicknameService) {
         this.redisMessagePublisher = redisMessagePublisher;
         this.redisMessageSubscriber = redisMessageSubscriber;
+        this.nicknameService = nicknameService;
         // 启动定时位置更新任务，只更新共享中的用户
         scheduler.scheduleAtFixedRate(this::updateSharedLocations, SHARE_UPDATE_INTERVAL, SHARE_UPDATE_INTERVAL, TimeUnit.MILLISECONDS);
     }
@@ -206,10 +210,11 @@ public class LocationShareHandler extends TextWebSocketHandler implements WsChan
         Map<String, Object> requestMsg = new HashMap<>();
         requestMsg.put("type", "share_request");
         requestMsg.put("fromUser", fromUser);
+        requestMsg.put("fromUserNickname", nicknameService.of(fromUser));
         requestMsg.put("time", System.currentTimeMillis());
 
         sendToUser(toUser, requestMsg);
-        sendMessage(activeSessions.get(fromUser), createSystemMessage("位置共享请求已发送给 " + toUser));
+        sendMessage(activeSessions.get(fromUser), createSystemMessage("位置共享请求已发送给 " + nicknameService.of(toUser)));
     }
 
     private void handleShareResponse(String respondingUser, Map<String, Object> payload) {
@@ -253,9 +258,10 @@ public class LocationShareHandler extends TextWebSocketHandler implements WsChan
             Map<String, Object> rejectMsg = new HashMap<>();
             rejectMsg.put("type", "share_rejected");
             rejectMsg.put("fromUser", respondingUser);
+            rejectMsg.put("fromUserNickname", nicknameService.of(respondingUser));
             sendToUser(fromUser, rejectMsg);
 
-            sendToUser(respondingUser, createSystemMessage("已拒绝 " + fromUser + " 的位置共享请求"));
+            sendToUser(respondingUser, createSystemMessage("已拒绝 " + nicknameService.of(fromUser) + " 的位置共享请求"));
         }
     }
 
@@ -314,6 +320,7 @@ public class LocationShareHandler extends TextWebSocketHandler implements WsChan
         Map<String, Object> locationMsg = new HashMap<>();
         locationMsg.put("type", "location_update");
         locationMsg.put("fromUser", fromUser);
+        locationMsg.put("fromUserNickname", nicknameService.of(fromUser));
         locationMsg.put("latitude", location.getLatitude());
         locationMsg.put("longitude", location.getLongitude());
         locationMsg.put("address", location.getAddress());

@@ -164,7 +164,7 @@ export const useMessagePopupStore = defineStore('messagePopup', () => {
         const state = await window.electronAPI.getWindowState()
         if (!state.visible) {
           window.electronAPI.showTrayNotification({
-            title: data.senderUsername || data.sender,
+            title: data.sender || data.senderUsername,
             body: data.content || '[图片消息]'
           })
         } else if (state.minimized) {
@@ -311,12 +311,16 @@ export const useMessagePopupStore = defineStore('messagePopup', () => {
         if (message.sender === currentUser) return
 
         let avatar = null
+        let nickname = message.senderNickname || ''
         try {
           const response = await api.get(`/profile/by-username?username=${encodeURIComponent(message.sender)}`)
           if (response.ok) {
             const profile = await response.json()
             if (profile.avatar) {
               avatar = buildAvatarUrl(profile.avatar)
+            }
+            if (profile.nickname) {
+              nickname = profile.nickname
             }
           }
         } catch (e) {
@@ -328,7 +332,8 @@ export const useMessagePopupStore = defineStore('messagePopup', () => {
           : '[图片消息]'
 
         showPopup({
-          sender: message.sender,
+          // sender 用于展示（昵称优先），senderUsername 是账户号，点击跳转仍用它
+          sender: nickname || message.sender,
           senderUsername: message.sender,
           avatar: avatar,
           content: displayContent,

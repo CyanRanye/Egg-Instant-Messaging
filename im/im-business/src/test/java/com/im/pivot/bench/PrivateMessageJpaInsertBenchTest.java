@@ -208,6 +208,7 @@ class PrivateMessageJpaInsertBenchTest {
                 (long) (1 + Math.random() * 100_000),
                 (long) (1 + Math.random() * 100_000),
                 "bench-sender",
+                "bench-sender",
                 "bench-receiver",
                 CONTENT,
                 null,

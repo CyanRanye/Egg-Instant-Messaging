@@ -121,13 +121,13 @@
                     <div class="cag-avatar-wrap">
                       <div class="cag-avatar" :style="getAvatarStyle(contact.username)">
                         <template v-if="!avatarCache[contact.username]">
-                          {{ getAvatarLetter(contact.username) }}
+                          {{ getAvatarLetter(contact) }}
                         </template>
                       </div>
                       <span class="cag-status-dot" :class="contact.online ? 'online' : 'offline'"></span>
                     </div>
                     <div class="cag-contact-info">
-                      <span class="cag-contact-name">{{ contact.username }}</span>
+                      <span class="cag-contact-name">{{ contact.nickname || contact.username }}</span>
                       <span class="cag-contact-status">{{ contact.online ? '在线' : '离线' }}</span>
                     </div>
                     <div class="cag-contact-actions">
@@ -168,12 +168,12 @@
                 <div class="cag-avatar-wrap">
                   <div class="cag-avatar" :style="getAvatarStyle(request.fromUser)">
                     <template v-if="!avatarCache[request.fromUser]">
-                      {{ getAvatarLetter(request.fromUser) }}
+                      {{ getAvatarLetter(request.fromNickname || request.fromUser) }}
                     </template>
                   </div>
                 </div>
                 <div class="cag-request-info">
-                  <span class="cag-request-name">{{ request.fromUser }}</span>
+                  <span class="cag-request-name">{{ request.fromNickname || request.fromUser }}</span>
                   <span class="cag-request-text">请求添加你为好友</span>
                   <span class="cag-request-time">{{ formatTime(request.createdAt) }}</span>
                 </div>
@@ -200,13 +200,13 @@
                 <div class="cag-avatar-wrap">
                   <div class="cag-avatar muted" :style="getAvatarStyle(user.username)">
                     <template v-if="!avatarCache[user.username]">
-                      {{ getAvatarLetter(user.username) }}
+                      {{ getAvatarLetter(user) }}
                     </template>
                   </div>
                   <span class="cag-status-dot offline"></span>
                 </div>
                 <div class="cag-contact-info">
-                  <span class="cag-contact-name">{{ user.username }}</span>
+                  <span class="cag-contact-name">{{ user.nickname || user.username }}</span>
                   <span class="cag-contact-status">已拉黑</span>
                 </div>
                 <div class="cag-contact-actions">
@@ -245,7 +245,7 @@
                     </div>
                     <div class="cag-group-meta">
                       <span><i class="fas fa-users"></i> {{ group.totalMembers }} 人</span>
-                      <span><i class="fas fa-user"></i> {{ group.owner }}</span>
+                      <span><i class="fas fa-user"></i> {{ group.ownerNickname || group.owner }}</span>
                       <span><i class="fas fa-clock"></i> {{ formatDate(group.createdAt) }}</span>
                     </div>
                   </div>
@@ -352,7 +352,7 @@
                 </div>
                 <div class="cag-request-info">
                   <span class="cag-request-name">{{ request.groupName }}</span>
-                  <span class="cag-request-text">群主：{{ request.groupOwner }}</span>
+                  <span class="cag-request-text">群主：{{ request.groupOwnerNickname || request.groupOwner }}</span>
                   <span class="cag-request-time">申请时间：{{ formatDate(request.createdAt) }}</span>
                 </div>
                 <div class="cag-request-actions">
@@ -379,13 +379,13 @@
                 <div class="cag-avatar-wrap">
                   <div class="cag-avatar" :style="getAvatarStyle(request.applicant)">
                     <template v-if="!avatarCache[request.applicant]">
-                      {{ getAvatarLetter(request.applicant) }}
+                      {{ getAvatarLetter(request.applicantNickname || request.applicant) }}
                     </template>
                   </div>
                 </div>
                 <div class="cag-request-info">
                   <span class="cag-request-name">
-                    <strong>{{ request.applicant }}</strong> 申请加入 <strong>{{ request.groupName }}</strong>
+                    <strong>{{ request.applicantNickname || request.applicant }}</strong> 申请加入 <strong>{{ request.groupName }}</strong>
                   </span>
                   <span class="cag-request-time">申请时间：{{ formatDate(request.createdAt) }}</span>
                 </div>
@@ -419,7 +419,7 @@
               <input
                   type="text"
                   v-model="addFriendSearchInput"
-                  placeholder="输入用户名搜索您想添加的好友"
+                  placeholder="输入账户号或昵称搜索您想添加的好友"
                   @keydown="handleAddFriendSearchKeydown"
                   @input="handleAddFriendSearchInput"
               >
@@ -442,7 +442,7 @@
               <div v-else-if="recommendedUsers.length === 0" class="cag-empty sm">
                 <i class="fas fa-user-friends"></i>
                 <p>暂无推荐用户</p>
-                <span class="cag-empty-hint">试试直接搜索用户名</span>
+                <span class="cag-empty-hint">试试直接搜索账户号或昵称</span>
               </div>
               <template v-else>
                 <div class="cag-results-header">
@@ -457,13 +457,13 @@
                       <div class="cag-avatar-wrap">
                         <div class="cag-avatar xl" :style="getAvatarStyle(user.username)">
                           <template v-if="!avatarCache[user.username]">
-                            {{ getAvatarLetter(user.username) }}
+                            {{ getAvatarLetter(user) }}
                           </template>
                         </div>
                         <span class="cag-status-dot" :class="user.online ? 'online' : 'offline'"></span>
                       </div>
                       <div class="cag-entity-card-info">
-                        <div class="cag-entity-card-name">{{ user.username }}</div>
+                        <div class="cag-entity-card-name">{{ user.nickname || user.username }}</div>
                         <div class="cag-entity-card-desc">{{ user.bio || (user.online ? '在线' : '离线') }}</div>
                         <div class="cag-entity-card-meta">
                           <span v-if="user.region"><i class="fas fa-map-marker-alt"></i> {{ user.region }}</span>
@@ -511,13 +511,13 @@
                       <div class="cag-avatar-wrap">
                         <div class="cag-avatar xl" :style="getAvatarStyle(user.username)">
                           <template v-if="!avatarCache[user.username]">
-                            {{ getAvatarLetter(user.username) }}
+                            {{ getAvatarLetter(user) }}
                           </template>
                         </div>
                         <span class="cag-status-dot" :class="user.online ? 'online' : 'offline'"></span>
                       </div>
                       <div class="cag-entity-card-info">
-                        <div class="cag-entity-card-name">{{ user.username }}</div>
+                        <div class="cag-entity-card-name">{{ user.nickname || user.username }}</div>
                         <div class="cag-entity-card-desc">{{ user.online ? '在线' : '离线' }}</div>
                       </div>
                     </div>
@@ -525,6 +525,12 @@
                       <button v-if="user.isCurrentUser" class="cag-btn ghost sm" disabled>当前用户</button>
                       <button v-else-if="user.isFriend" class="cag-btn ghost sm" disabled>
                         <i class="fas fa-check"></i> 已是好友
+                      </button>
+                      <button v-else-if="user.requestPending" class="cag-btn ghost sm" disabled title="好友请求已发出，等待对方确认">
+                        <i class="fas fa-clock"></i> 已申请
+                      </button>
+                      <button v-else-if="user.requestedMe" class="cag-btn ghost sm" disabled title="对方已向您发出好友请求，请到好友通知里处理">
+                        <i class="fas fa-envelope-open-text"></i> 待你确认
                       </button>
                       <button v-else class="cag-btn primary sm" @click="sendFriendRequest(user.username)">
                         <i class="fas fa-user-plus"></i> 添加
@@ -602,7 +608,7 @@
                       </div>
                       <div class="cag-group-meta">
                         <span><i class="fas fa-users"></i> {{ group.totalMembers }} 人</span>
-                        <span><i class="fas fa-user"></i> {{ group.owner }}</span>
+                        <span><i class="fas fa-user"></i> {{ group.ownerNickname || group.owner }}</span>
                       </div>
                     </div>
                   </div>
@@ -712,13 +718,13 @@
                         <div class="cag-avatar-wrap">
                           <div class="cag-avatar xl" :style="getAvatarStyle(contact.username)">
                             <template v-if="!avatarCache[contact.username]">
-                              {{ getAvatarLetter(contact.username) }}
+                              {{ getAvatarLetter(contact) }}
                             </template>
                           </div>
                           <span class="cag-status-dot" :class="contact.online ? 'online' : 'offline'"></span>
                         </div>
                         <div class="cag-entity-card-info">
-                          <div class="cag-entity-card-name">{{ contact.username }}</div>
+                          <div class="cag-entity-card-name">{{ contact.nickname || contact.username }}</div>
                           <div class="cag-entity-card-desc">{{ contact.online ? '在线' : '离线' }}</div>
                         </div>
                       </div>
@@ -840,11 +846,11 @@
                 >
                   <div class="cag-avatar sm" :style="getAvatarStyle(member.username)">
                     <template v-if="!avatarCache[member.username]">
-                      {{ getAvatarLetter(member.username) }}
+                      {{ getAvatarLetter(member) }}
                     </template>
                   </div>
                   <div class="cag-member-info">
-                    <span class="cag-member-name">{{ member.username }}</span>
+                    <span class="cag-member-name">{{ member.nickname || member.username }}</span>
                     <span v-if="member.isOwner" class="cag-tag owner">群主</span>
                     <span v-if="member.isSelf" class="cag-tag self">我</span>
                   </div>
@@ -1072,6 +1078,8 @@ const blacklistUsers = ref([])
 const searchResults = ref([])
 const collapsedGroups = ref([])
 const avatarCache = reactive({})
+/** 账户号 -> 昵称：只在拿不到接口返回的昵称字段时兜底（如群成员操作回调） */
+const contactNicknames = reactive({})
 
 /** 好友列表分页拉取：后端 /v1/contacts/list 支持 page/size/keyword */
 async function fetchContactPage({ page, size }) {
@@ -1291,14 +1299,19 @@ const filteredGroupedContacts = computed(() => {
 
   if (friendSearch.value.trim()) {
     const term = friendSearch.value.trim().toLowerCase()
-    filtered = filtered.filter(c => c.username && c.username.toLowerCase().includes(term))
+    // 昵称与账户号都能命中，用户不必记得对方账户号
+    filtered = filtered.filter(c =>
+      (c.nickname && c.nickname.toLowerCase().includes(term)) ||
+      (c.username && c.username.toLowerCase().includes(term)))
   }
 
-  filtered = [...filtered].sort((a, b) => (a.username || '').localeCompare(b.username || ''))
+  filtered = [...filtered].sort((a, b) =>
+    String(a.nickname || a.username || '').localeCompare(String(b.nickname || b.username || '')))
 
   const groups = {}
   filtered.forEach(contact => {
-    const firstChar = (contact.username || '#')[0].toUpperCase()
+    // 字母索引按展示名首字，与列表里看到的名称保持一致
+    const firstChar = Array.from(contact.nickname || contact.username || '#')[0].toUpperCase()
     const key = /[A-Z]/.test(firstChar) ? firstChar : '#'
     if (!groups[key]) groups[key] = []
     groups[key].push(contact)
@@ -1313,8 +1326,18 @@ const filteredGroupedContacts = computed(() => {
       .map(key => ({ key, contacts: groups[key] }))
 })
 
-function getAvatarLetter(username) {
-  return (username || '?').charAt(0).toUpperCase()
+/**
+ * 头像占位字：昵称首字优先。参数既可以是联系人/用户对象，也可以是账户号。
+ * 按 Unicode 码点取首字，emoji 昵称不会被截成半个字符。
+ */
+function getAvatarLetter(target) {
+  let name = ''
+  if (target && typeof target === 'object') {
+    name = target.nickname || target.username || ''
+  } else if (typeof target === 'string') {
+    name = contactNicknames[target] || target
+  }
+  return Array.from(name || '?')[0].toUpperCase()
 }
 
 function getAvatarStyle(username) {
@@ -1382,6 +1405,8 @@ async function fetchAvatar(username) {
     const response = await api.get('/profile/by-username?username=' + encodeURIComponent(username))
     if (response.ok) {
       const profile = await response.json()
+      // 顺带缓存昵称，供只拿到账户号的地方（如群成员操作）展示
+      if (profile.nickname) contactNicknames[username] = profile.nickname
       const url = profile.avatar ? '/uploads/' + profile.avatar : null
       avatarCache[username] = url
       return url

@@ -136,7 +136,7 @@ public class GroupChatPersistenceConsumer {
     // ==================== 批量处理 ====================
 
     /** 一条待落库的群消息（解析结果 + 扩散所需的原始字段） */
-    private record Pending(ChatGroupMessage entity, String sender, String content,
+    private record Pending(ChatGroupMessage entity, String sender, String senderNickname, String content,
                            String imagePath, String clientId, String ipRegion,
                            int msgType, Integer voiceDuration) {
     }
@@ -207,6 +207,9 @@ public class GroupChatPersistenceConsumer {
 
         String clientId = msgMap.get("clientId") == null ? null : String.valueOf(msgMap.get("clientId"));
         String sender = msgMap.get("sender") == null ? null : String.valueOf(msgMap.get("sender"));
+        // 老载荷没有昵称，回退账户号，前端展示逻辑无需分支
+        String senderNickname = msgMap.get("senderNickname") == null
+                ? sender : String.valueOf(msgMap.get("senderNickname"));
         String content = msgMap.get("content") == null ? null : String.valueOf(msgMap.get("content"));
         String imagePath = msgMap.get("imagePath") == null ? null : String.valueOf(msgMap.get("imagePath"));
         String ipRegion = (String) msgMap.get("ipRegion");
@@ -232,7 +235,7 @@ public class GroupChatPersistenceConsumer {
         entity.setClientId(clientId);
         entity.setSentTime(LocalDateTime.now());
 
-        return new Pending(entity, sender, content, imagePath, clientId, ipRegion, msgType, voiceDuration);
+        return new Pending(entity, sender, senderNickname, content, imagePath, clientId, ipRegion, msgType, voiceDuration);
     }
 
     private Map<String, ChatGroupMessage> loadExisting(List<Pending> pendings) {
@@ -291,6 +294,8 @@ public class GroupChatPersistenceConsumer {
         payload.put("id", saved.getId());
         payload.put("senderId", saved.getSenderId());
         payload.put("sender", pending.sender());
+        payload.put("senderNickname", pending.senderNickname() == null
+                ? pending.sender() : pending.senderNickname());
         payload.put("groupId", saved.getGroupId());
         payload.put("content", pending.content());
         payload.put("imagePath", pending.imagePath());

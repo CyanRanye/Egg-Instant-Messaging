@@ -39,12 +39,12 @@
         >
           <div class="pc-contact-avatar" :style="getAvatarStyle(contact.username)">
             <template v-if="!avatarCache[contact.username]">
-              {{ getAvatarLetter(contact.username) }}
+              {{ getContactInitial(contact) }}
             </template>
           </div>
           <div class="pc-contact-body">
             <div class="pc-contact-row">
-              <span class="pc-contact-name">{{ contact.username }}</span>
+              <span class="pc-contact-name">{{ contact.nickname || contact.username }}</span>
               <span class="pc-contact-time">{{ contact.lastMessageTime || '' }}</span>
             </div>
             <div class="pc-contact-row">
@@ -123,11 +123,11 @@
           <div class="pc-chat-header-left">
             <div class="pc-contact-avatar pc-avatar-sm" :style="getAvatarStyle(currentContact)">
               <template v-if="!avatarCache[currentContact]">
-                {{ getAvatarLetter(currentContact) }}
+                {{ getContactInitial(currentContact) }}
               </template>
             </div>
             <div class="pc-chat-header-info">
-              <div class="pc-chat-header-name">{{ currentContact }}</div>
+              <div class="pc-chat-header-name">{{ contactName(currentContact) }}</div>
               <div class="pc-chat-header-status">
                 <span class="pc-status-dot" :class="currentContactOnline ? 'online' : 'offline'"></span>
                 {{ currentContactOnline ? '在线' : '离线' }}
@@ -164,7 +164,7 @@
               <div class="pc-avatar-spacer">
                 <div class="pc-contact-avatar pc-avatar-xs" :style="getAvatarStyle(msg.type === 'sent' ? currentUser : (msg.sender || currentContact))">
                   <template v-if="!avatarCache[msg.type === 'sent' ? currentUser : (msg.sender || currentContact)]">
-                    {{ getAvatarLetter(msg.type === 'sent' ? currentUser : (msg.sender || currentContact)) }}
+                    {{ getContactInitial(msg.type === 'sent' ? currentUser : (msg.sender || currentContact)) }}
                   </template>
                 </div>
               </div>
@@ -577,6 +577,11 @@ function voiceBubbleStyle(msg) {
 }
 
 const avatarCache = reactive({})
+/**
+ * 账户号 -> 昵称。会话/消息里始终用账户号做定位键，
+ * 展示时统一走 contactName() 取昵称，取不到才回退账户号。
+ */
+const contactNicknames = reactive({})
 const unreadCounts = reactive({})
 const hasAnyUnread = computed(() => Object.values(unreadCounts).some(count => count > 0))
 /** 已撤回消息 ID 集合：撤回事件可能先于原消息到达，用于屏蔽后到的原消息 */
@@ -818,8 +823,18 @@ const sortedContacts = computed(() => {
   return list
 })
 
-function getAvatarLetter(username) {
-  return username ? username.charAt(0).toUpperCase() : ''
+/** 会话展示名：昵称优先，缺失时回退账户号 */
+function contactName(username) {
+  if (!username) return ''
+  return contactNicknames[username] || username
+}
+
+/** 头像占位字：支持传联系人对象或账户号，用昵称首字，emoji 不会被截成半个字符 */
+function getContactInitial(contactOrUsername) {
+  const name = typeof contactOrUsername === 'string'
+    ? contactName(contactOrUsername)
+    : ((contactOrUsername && (contactOrUsername.nickname || contactOrUsername.username)) || '')
+  return name ? Array.from(name)[0].toUpperCase() : ''
 }
 
 function getAvatarStyle(username) {
@@ -835,6 +850,8 @@ async function fetchUserAvatar(username) {
     const response = await api.get(`/profile/by-username?username=${encodeURIComponent(username)}`)
     if (response.ok) {
       const profile = await response.json()
+      // 顺带缓存昵称，联系人列表/会话标题统一用它展示
+      if (profile.nickname) contactNicknames[username] = profile.nickname
       const url = profile.avatar ? `${API_BASE_URL}/uploads/${profile.avatar}` : null
       avatarCache[username] = url
       return url
@@ -1014,6 +1031,10 @@ function initWebSocket() {
         tp: sanitize(rawMessage.tp),
         messageId: sanitize(String(rawMessage.messageId || ''))
       }
+      // 消息自带发送者昵称，顺手更新本地昵称表，列表与会话标题立刻同步
+      if (message.sender && message.senderNickname) {
+        contactNicknames[message.sender] = sanitize(message.senderNickname)
+      }
 
       switch (message.type) {
         case 'message': {
@@ -1079,7 +1100,7 @@ function initWebSocket() {
             if (idx > -1) {
               const isSelf = message.sender === currentUser
               messages.value[idx].recalled = true
-              messages.value[idx].recalledText = isSelf ? '你撤回了一条消息' : `${message.sender} 撤回了一条消息`
+              messages.value[idx].recalledText = isSelf ? '你撤回了一条消息' : `${contactName(message.sender)} 撤回了一条消息`
             }
           }
           break
@@ -1141,7 +1162,8 @@ function initWebSocket() {
       : (Number(message.msgType) === 3 ? '[语音]' : '[图片]')
 
     popupStore.showPopup({
-      sender: message.sender,
+      // sender 只用于展示（昵称优先），senderUsername 是账户号，点击跳转仍靠它
+      sender: message.senderNickname || contactName(message.sender),
       senderUsername: message.sender,
       avatar: avatar,
       content: displayContent,
@@ -1382,9 +1404,13 @@ async function uploadChatImage(file) {
 
 /** 联系人对象映射：接口只返回 username/online，其余展示字段本地补 */
 function mapContact(contact) {
+  const username = sanitize(contact.username)
+  // 昵称缺失时后端已回退账户号，这里再兜一层
+  if (contact.nickname) contactNicknames[username] = sanitize(contact.nickname)
   return {
     ...contact,
-    username: sanitize(contact.username),
+    username,
+    nickname: sanitize(contact.nickname || contact.username || username),
     lastMessage: '',
     lastMessageTime: ''
   }

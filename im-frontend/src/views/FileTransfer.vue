@@ -42,11 +42,11 @@
             :style="getAvatarStyle(contact.username)"
           >
             <template v-if="!avatarCache[contact.username]">
-              {{ getAvatarLetter(contact.username) }}
+              {{ getAvatarLetter(contact) }}
             </template>
           </div>
           <div class="contact-info">
-            <div class="contact-name">{{ contact.username }}</div>
+            <div class="contact-name">{{ contact.nickname || contact.username }}</div>
             <div class="contact-status" :class="contact.online ? 'online' : 'offline'">
               {{ contact.online ? '在线' : '离线' }}
             </div>
@@ -325,7 +325,9 @@ watchDebounced(contactSearch, () => { reloadContacts() }, 300)
 const filteredContacts = computed(() => {
   if (!contactSearch.value.trim()) return allContacts.value
   const term = contactSearch.value.trim().toLowerCase()
-  return allContacts.value.filter(c => c.username.toLowerCase().includes(term))
+  return allContacts.value.filter(c =>
+    (c.nickname || '').toLowerCase().includes(term) ||
+    (c.username || '').toLowerCase().includes(term))
 })
 
 const currentFiles = computed(() => {
@@ -347,8 +349,11 @@ const emptyText = computed(() => {
   return texts[activeFileTab.value] || '没有文件'
 })
 
-function getAvatarLetter(username) {
-  return (username || '?').charAt(0).toUpperCase()
+function getAvatarLetter(target) {
+  const name = (target && typeof target === 'object')
+    ? (target.nickname || target.username || '')
+    : (target || '')
+  return Array.from(name || '?')[0].toUpperCase()
 }
 
 function getAvatarStyle(username) {

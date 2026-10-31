@@ -8,6 +8,7 @@ import com.im.pivot.service.RedisMessageSubscriber;
 import com.im.pivot.service.UserNodeRegistry;
 import com.im.pivot.service.VoiceCallRegistry;
 import com.im.pivot.service.DndService;
+import com.im.pivot.service.NicknameService;
 import com.im.pivot.monitor.WsChannelMonitor;
 import com.im.pivot.monitor.SessionRegistry;
 import jakarta.annotation.PostConstruct;
@@ -60,6 +61,7 @@ public class VoiceChatHandler extends TextWebSocketHandler implements WsChannelM
     private final UserNodeRegistry userNodeRegistry;
     private final VoiceCallRegistry voiceCallRegistry;
     private final DndService dndService;
+    private final NicknameService nicknameService;
 
     /** 仅本节点的连接；跨节点由 Redis 在线表 + 用户级投递通道解决 */
     private static final Map<String, WebSocketSession> userSessions = new ConcurrentHashMap<>();
@@ -403,6 +405,8 @@ public class VoiceChatHandler extends TextWebSocketHandler implements WsChannelM
         ObjectNode message = objectMapper.createObjectNode();
         message.put("type", type);
         message.put("from", from);
+        // 来电/邀请横幅展示昵称；from 仍是账户号，用于回拨与信令路由
+        message.put("fromNickname", nicknameService.of(from));
         if (callId != null && !callId.isBlank()) {
             message.put("callId", callId);
         }

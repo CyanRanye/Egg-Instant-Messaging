@@ -20,6 +20,8 @@ public class LiveStreamMessage {
     private String type;
     private String roomId;
     private String username;
+    /** 展示用昵称（账户号仍是 username），前端优先显示它 */
+    private String nickname;
     private String message;
     private Object data;
     private String title;

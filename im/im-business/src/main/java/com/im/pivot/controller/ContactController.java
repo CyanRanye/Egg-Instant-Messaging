@@ -20,6 +20,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.util.HtmlUtils;
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
 import javax.validation.Valid;
@@ -133,18 +134,20 @@ public class ContactController {
 
         // 只对本页联系人做在线状态 / 用户行查询
         Map<String, Boolean> onlineStatusMap = onlineUserService.batchCheckOnline(pageUsernames);
-        Set<String> existingUsers = pageUsernames.isEmpty()
-                ? Collections.emptySet()
+        // 账户号 -> 展示昵称：联系人列表左侧显示昵称，username 仍作为后续接口的定位键
+        Map<String, String> displayNameMap = pageUsernames.isEmpty()
+                ? Collections.emptyMap()
                 : userRepository.findByUsernameIn(pageUsernames).stream()
-                        .map(User::getUsername)
-                        .collect(Collectors.toSet());
+                        .collect(Collectors.toMap(User::getUsername, User::getDisplayName, (a, b) -> a));
 
         List<Map<String, Object>> result = new ArrayList<>();
         for (String contactName : pageUsernames) {
             // 联系人关系还在但用户已注销时跳过，避免前端渲染出空行
-            if (!existingUsers.contains(contactName)) continue;
+            String displayName = displayNameMap.get(contactName);
+            if (displayName == null) continue;
             Map<String, Object> map = new HashMap<>(4);
             map.put("username", escapeHtml(contactName));
+            map.put("nickname", escapeHtml(displayName));
             map.put("online", onlineStatusMap.getOrDefault(contactName, false));
             result.add(map);
         }
@@ -161,11 +164,19 @@ public class ContactController {
         List<FriendRequest> requests = friendRequestRepository
                 .findByToUserAndStatus(username, FriendRequest.Status.PENDING);
 
+        // 批量取昵称，避免每条请求单独回源
+        List<String> fromUsers = requests.stream().map(FriendRequest::getFromUser).collect(Collectors.toList());
+        Map<String, String> fromNicknameMap = fromUsers.isEmpty()
+                ? Collections.emptyMap()
+                : userRepository.findByUsernameIn(fromUsers).stream()
+                        .collect(Collectors.toMap(User::getUsername, User::getDisplayName, (a, b) -> a));
+
         List<Map<String, Object>> result = requests.stream()
                 .map(r -> {
                     Map<String, Object> map = new HashMap<>();
                     map.put("requestId", r.getId());
                     map.put("fromUser", escapeHtml(r.getFromUser()));
+                    map.put("fromNickname", escapeHtml(fromNicknameMap.getOrDefault(r.getFromUser(), r.getFromUser())));
                     map.put("createdAt", r.getCreatedAt());
                     return map;
                 })
@@ -211,7 +222,16 @@ public class ContactController {
                 .findByFromUserAndToUser(fromUsername, toUsername);
 
         if (existingRequest.isPresent()) {
-            return R.badRequest("已发送过好友请求");
+            FriendRequest existing = existingRequest.get();
+            if (existing.getStatus() == FriendRequest.Status.PENDING) {
+                return R.badRequest("已发送过好友请求");
+            }
+            // 历史请求已结束（曾被接受后互删好友，或曾被拒绝）：复用这条记录重新发起，
+            // 否则「删好友 → 再加回来」会永远卡在「已发送过好友请求」。
+            existing.setStatus(FriendRequest.Status.PENDING);
+            existing.setCreatedAt(LocalDateTime.now());
+            friendRequestRepository.save(existing);
+            return R.ok(escapeHtml("好友请求已发送"));
         }
 
         FriendRequest newRequest = new FriendRequest();
@@ -300,7 +320,10 @@ public class ContactController {
         }
     }
 
-    // 搜索用户（真分页：SQL 层排除当前联系人的分页查询，返回分页信息）
+    // 搜索用户
+    // 语义：按账户号或昵称模糊搜索全部用户，包含已是好友的人。
+    // 是否可添加由响应里的标记交给前端判断（已好友/已申请/待你确认），
+    // 后端不再把他们从结果里剔除 —— 搜一个人却搜不到，比看到「已是好友」更让人困惑。
     @PostMapping("/search")
     @EncryptedApi
     public R<PageResult<Map<String, Object>>> searchUsers(
@@ -321,20 +344,43 @@ public class ContactController {
 
         Set<String> currentContacts = new HashSet<>(userContactRepository.findContactUsernamesByUsername(safeUser));
 
-        Page<User> userPage = userRepository.searchUsersExcluding(
-                query, currentContacts, currentContacts.isEmpty(),
+        Page<User> userPage = userRepository.searchUsersByKeyword(
+                query == null ? "" : query,
                 PageRequest.of(page - 1, size, Sort.by(Sort.Direction.ASC, "username")));
 
+        List<String> pageUsernames = userPage.getContent().stream()
+                .map(User::getUsername)
+                .collect(Collectors.toList());
+
         // 从Redis批量查询在线状态
-        Map<String, Boolean> onlineStatusMap = onlineUserService.batchCheckOnline(
-                userPage.getContent().stream().map(User::getUsername).collect(Collectors.toList()));
+        Map<String, Boolean> onlineStatusMap = onlineUserService.batchCheckOnline(pageUsernames);
+
+        // 本页范围内批量查待处理的好友请求，避免逐条回库造成 N+1
+        Set<String> outgoingPending = new HashSet<>();
+        Set<String> incomingPending = new HashSet<>();
+        if (!pageUsernames.isEmpty()) {
+            friendRequestRepository
+                    .findByFromUserAndToUserInAndStatus(safeUser, pageUsernames, FriendRequest.Status.PENDING)
+                    .forEach(r -> outgoingPending.add(r.getToUser()));
+            friendRequestRepository
+                    .findByToUserAndFromUserInAndStatus(safeUser, pageUsernames, FriendRequest.Status.PENDING)
+                    .forEach(r -> incomingPending.add(r.getFromUser()));
+        }
 
         List<Map<String, Object>> result = userPage.getContent().stream()
                 .map(u -> {
+                    String name = u.getUsername();
+                    boolean isFriend = currentContacts.contains(name);
                     Map<String, Object> map = new HashMap<>();
-                    map.put("username", escapeHtml(u.getUsername()));
-                    map.put("online", onlineStatusMap.getOrDefault(u.getUsername(), false));
-                    map.put("isCurrentUser", u.getUsername().equals(safeUser));
+                    map.put("username", escapeHtml(name));
+                    map.put("nickname", escapeHtml(u.getDisplayName()));
+                    map.put("online", onlineStatusMap.getOrDefault(name, false));
+                    map.put("isCurrentUser", name.equals(safeUser));
+                    // isFriend=true 时前端把「添加」按钮置灰为「已是好友」
+                    map.put("isFriend", isFriend);
+                    // 我已发出、对方未处理；或对方已向我发出、等我处理
+                    map.put("requestPending", !isFriend && outgoingPending.contains(name));
+                    map.put("requestedMe", !isFriend && incomingPending.contains(name));
                     return map;
                 })
                 .collect(Collectors.toList());
@@ -431,6 +477,7 @@ public class ContactController {
                 .map(u -> {
                     Map<String, Object> map = new HashMap<>();
                     map.put("username", escapeHtml(u.getUsername()));
+                    map.put("nickname", escapeHtml(u.getDisplayName()));
                     map.put("avatar", escapeHtml(u.getAvatar()));
                     return map;
                 })

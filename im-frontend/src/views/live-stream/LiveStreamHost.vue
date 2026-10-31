@@ -94,10 +94,10 @@
               :style="getAvatarStyle(aud.username)"
             >
               <template v-if="!avatarCache[aud.username]">
-                {{ getAvatarLetter(aud.username) }}
+                {{ getAvatarLetter(aud.nickname || aud.username) }}
               </template>
             </div>
-            <div class="audience-name">{{ aud.username }}</div>
+            <div class="audience-name">{{ aud.nickname || aud.username }}</div>
           </div>
         </div>
         <div class="sidebar-footer">
@@ -120,11 +120,11 @@
               :style="getAvatarStyle(msg.username)"
             >
               <template v-if="!avatarCache[msg.username]">
-                {{ getAvatarLetter(msg.username) }}
+                {{ getAvatarLetter(msg.nickname || msg.username) }}
               </template>
             </div>
             <div class="message-content">
-              <div class="message-username" :class="{ host: msg.isHost }">{{ msg.username }}{{ msg.isHost ? ' (主播)' : '' }}</div>
+              <div class="message-username" :class="{ host: msg.isHost }">{{ msg.nickname || msg.username }}{{ msg.isHost ? ' (主播)' : '' }}</div>
               <div class="message-text">{{ msg.text }}</div>
             </div>
           </div>
@@ -809,7 +809,7 @@ function handleLiveMessage(message) {
         handleRoomCreated(message)
         break
       case 'audience_joined':
-        handleAudienceJoined(message.username)
+        handleAudienceJoined(message.username, message.nickname)
         break
       case 'audience_left':
         handleAudienceLeft(message.username)
@@ -1054,9 +1054,9 @@ async function monitorSfuNetworkQuality() {
   }
 }
 
-function handleAudienceJoined(username) {
+function handleAudienceJoined(username, nickname) {
   if (!audienceList.value.find(a => a.username === username)) {
-    audienceList.value.push({ username })
+    audienceList.value.push({ username, nickname })
     fetchAvatar(username)
   }
   viewerCount.value = audienceList.value.length

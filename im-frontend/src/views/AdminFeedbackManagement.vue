@@ -49,7 +49,10 @@
               </tr>
               <tr v-for="feedback in displayFeedbacks" :key="feedback.id">
                 <td>{{ feedback.id }}</td>
-                <td>{{ feedback.username }}</td>
+                <td>
+                  <div class="adm-user-name">{{ feedback.nickname || feedback.username }}</div>
+                  <div class="adm-user-account">账户号：{{ feedback.username }}</div>
+                </td>
                 <td>{{ formatDateTime(feedback.feedbackTime) }}</td>
                 <td>
                   <span class="adm-tag" :class="statusClass(feedback.isAccepted)">
@@ -95,7 +98,7 @@
           <div class="adm-grid-2">
             <div class="adm-form-group">
               <label>反馈用户</label>
-              <input class="adm-input" type="text" :value="modalData.username" readonly>
+              <input class="adm-input" type="text" :value="modalData.nickname || modalData.username" readonly>
             </div>
             <div class="adm-form-group">
               <label>提交时间</label>
@@ -188,6 +191,7 @@ const displayFeedbacks = computed(() => {
   if (term) {
     list = list.filter(f =>
       (f.username || '').toLowerCase().includes(term) ||
+      (f.nickname || '').toLowerCase().includes(term) ||
       (f.content || '').toLowerCase().includes(term)
     )
   }

@@ -79,10 +79,10 @@
                     :style="getAvatarStyle(room.host)"
                   >
                     <template v-if="!avatarCache[room.host]">
-                      {{ getAvatarLetter(room.host) }}
+                      {{ getAvatarLetter(room.hostNickname || room.host) }}
                     </template>
                   </div>
-                  {{ escapeHtml(room.host || '未知主播') }}
+                  {{ escapeHtml(room.hostNickname || room.host || '未知主播') }}
                 </div>
                 <div class="live-desc">{{ escapeHtml(room.description || '暂无描述') }}</div>
                 <div class="live-time">

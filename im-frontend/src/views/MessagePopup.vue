@@ -8,11 +8,11 @@
       <div class="message-popup">
         <div class="popup-avatar" :style="popup.avatar ? { backgroundImage: `url(${popup.avatar})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}">
           <template v-if="!popup.avatar">
-            {{ getAvatarLetter(popup.senderUsername || popup.sender) }}
+            {{ getAvatarLetter(popup.sender || popup.senderUsername) }}
           </template>
         </div>
         <div class="popup-content">
-          <div class="popup-username">{{ popup.senderUsername || popup.sender }}</div>
+          <div class="popup-username">{{ popup.sender || popup.senderUsername }}</div>
           <div class="popup-message">{{ popup.content || '[图片消息]' }}</div>
         </div>
       </div>
@@ -30,8 +30,9 @@ const popupStore = useMessagePopupStore()
 
 const popup = computed(() => popupStore.popupData)
 
-function getAvatarLetter(username) {
-  return username ? username.charAt(0).toUpperCase() : ''
+function getAvatarLetter(name) {
+  if (!name) return ''
+  return Array.from(String(name))[0].toUpperCase()
 }
 
 function handleClick() {

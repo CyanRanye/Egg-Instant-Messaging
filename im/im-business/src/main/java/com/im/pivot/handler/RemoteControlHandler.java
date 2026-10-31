@@ -3,6 +3,7 @@ package com.im.pivot.handler;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.im.pivot.service.NicknameService;
 import com.im.pivot.service.RedisMessagePublisher;
 import com.im.pivot.service.RedisMessageSubscriber;
 import com.im.pivot.monitor.WsChannelMonitor;
@@ -38,6 +39,7 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
     private static final Map<String, String> targetToController = new ConcurrentHashMap<>();
     private final RedisMessagePublisher redisMessagePublisher;
     private final RedisMessageSubscriber redisMessageSubscriber;
+    private final NicknameService nicknameService;
 
     @PostConstruct
     public void registerCrossNodeHandler() {
@@ -236,6 +238,7 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
         msg.put("type", type);
         if (from != null) {
             msg.put("from", from);
+            msg.put("fromNickname", nicknameService.of(from));
         }
         return msg;
     }

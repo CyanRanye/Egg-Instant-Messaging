@@ -140,6 +140,12 @@
               class="gc-message-wrapper"
               :class="msg.type"
             >
+              <!-- 昵称独占头像上方的一整行：不占气泡、也不挤歪头像与气泡的水平位置 -->
+              <div
+                v-if="msg.type === 'received'"
+                class="gc-sender-name"
+                :title="msg.senderNickname || msg.sender"
+              >{{ msg.senderNickname || msg.sender }}</div>
               <div class="gc-avatar-spacer">
                 <div
                   v-if="msg.avatarUrl"
@@ -152,7 +158,6 @@
               </div>
               <div v-if="msg.ipRegion" class="gc-message-ip-region">IP属地：{{ msg.ipRegion }}</div>
               <div class="gc-message-bubble" :class="{ sent: msg.type === 'sent', received: msg.type === 'received' }">
-                <div class="gc-message-sender">{{ msg.sender }}</div>
                 <div
                   v-if="msg.voiceUrl"
                   class="gc-voice-msg"
@@ -750,7 +755,7 @@ function showError(msg) {
  */
 function addMessageToView(sender, content, time, messageId, imagePath, ipRegion, opts = {}) {
   if (!sender) return
-  const { prepend = false, msgType = 0, voiceDuration = 0 } = opts || {}
+  const { prepend = false, msgType = 0, voiceDuration = 0, senderNickname = '' } = opts || {}
   const msgDate = new Date(time)
   const isCurrentUser = sender === currentUser
 
@@ -758,6 +763,8 @@ function addMessageToView(sender, content, time, messageId, imagePath, ipRegion,
     id: messageId || Date.now() + Math.random(),
     type: isCurrentUser ? 'sent' : 'received',
     sender: sanitize(sender),
+    // 展示名：昵称优先，缺失时回退账户号；sender 始终是账户号
+    senderNickname: sanitize(senderNickname || sender),
     content: sanitize(content || ''),
     imageUrl: null,
     imageLoading: false,
@@ -837,6 +844,7 @@ function initWebSocket() {
       const message = {
         ...data,
         sender: sanitize(data.sender),
+        senderNickname: sanitize(data.senderNickname || ''),
         content: sanitize(data.content),
         groupId: data.groupId,
         imagePath: sanitize(data.imagePath || '')
@@ -891,7 +899,11 @@ function initWebSocket() {
           message.id || Date.now(),
           message.imagePath,
           message.ipRegion,
-          { msgType: message.msgType, voiceDuration: message.voiceDuration }
+          {
+            msgType: message.msgType,
+            voiceDuration: message.voiceDuration,
+            senderNickname: message.senderNickname
+          }
         )
         if (isAtBottom) scrollToBottom()
         playMessageSound()
@@ -1335,7 +1347,7 @@ async function loadChatHistory() {
           msg.id,
           msg.imagePath,
           msg.ipRegion,
-          { msgType: msg.msgType, voiceDuration: msg.voiceDuration }
+          { msgType: msg.msgType, voiceDuration: msg.voiceDuration, senderNickname: msg.senderNickname }
         )
       })
     } else {
@@ -1382,7 +1394,7 @@ async function loadOlderMessages() {
           msg.id,
           msg.imagePath,
           msg.ipRegion,
-          { prepend: true, msgType: msg.msgType, voiceDuration: msg.voiceDuration }
+          { prepend: true, msgType: msg.msgType, voiceDuration: msg.voiceDuration, senderNickname: msg.senderNickname }
         )
       }
       const lastMsg = msgs[msgs.length - 1]
@@ -1433,7 +1445,7 @@ async function loadNewerMessages() {
           msg.id,
           msg.imagePath,
           msg.ipRegion,
-          { msgType: msg.msgType, voiceDuration: msg.voiceDuration }
+          { msgType: msg.msgType, voiceDuration: msg.voiceDuration, senderNickname: msg.senderNickname }
         )
       })
       newestMessageTime = new Date(msgs[msgs.length - 1].sentTime).toISOString()
@@ -2048,6 +2060,27 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
+.gc-sender-name {
+  /* order + 100% 宽度：即使 DOM 里排在头像之前，也老老实实独占一行，
+     这样头像、气泡的横向位置与改动前完全一致 */
+  order: -2;
+  flex: 0 0 100%;
+  width: 100%;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  font-weight: 600;
+  /* 沿用昵称原本在气泡里的蓝色，气泡外也保持一致 */
+  color: #1a73e8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+
+.gc-message-wrapper.sent .gc-sender-name {
+  text-align: right;
+}
+
 .gc-member-avatar {
   width: 34px;
   height: 34px;
@@ -2090,21 +2123,6 @@ onUnmounted(() => {
   border-bottom-left-radius: 4px;
 }
 
-.gc-message-sender {
-  font-size: 0.75rem;
-  font-weight: 600;
-  margin-bottom: 3px;
-}
-
-.gc-message-bubble.received .gc-message-sender {
-  color: #1a73e8;
-}
-
-.gc-message-bubble.sent .gc-message-sender {
-  color: rgba(255, 255, 255, 0.8);
-  display: none;
-}
-
 .gc-message-text {
   font-size: 0.93rem;
   line-height: 1.55;
@@ -2128,6 +2146,9 @@ onUnmounted(() => {
 }
 
 .gc-message-ip-region {
+  /* 独占一整行并提到最前：否则它占满 100% 宽会把气泡挤到第三行，
+     变成「头像 / IP属地 / 气泡」三行错位 */
+  order: -1;
   width: 100%;
   font-size: 0.62rem;
   opacity: 0.75;

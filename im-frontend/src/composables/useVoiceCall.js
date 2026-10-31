@@ -176,8 +176,18 @@ export function clearFlash() {
   flash.value = null
 }
 
-export function getAvatarLetter(username) {
-  return (username || '?').charAt(0).toUpperCase()
+/**
+ * 头像占位字：接受联系人对象或账户号，昵称优先，按 Unicode 码点取首字
+ * （emoji 昵称不会被截成半个字符）。
+ */
+export function getAvatarLetter(target) {
+  let name = ''
+  if (target && typeof target === 'object') {
+    name = target.nickname || target.username || ''
+  } else {
+    name = target || ''
+  }
+  return Array.from(name || '?')[0].toUpperCase()
 }
 
 export function getAvatarStyle(username) {

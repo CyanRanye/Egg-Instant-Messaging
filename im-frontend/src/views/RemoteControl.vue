@@ -46,11 +46,11 @@
                :style="getAvatarStyle(contact.username)"
             >
               <template v-if="!avatarCache[contact.username]">
-                {{ getAvatarLetter(contact.username) }}
+                {{ getAvatarLetter(contact) }}
               </template>
             </div>
             <div class="rc-contact-info">
-              <div class="rc-contact-name">{{ contact.username }}</div>
+              <div class="rc-contact-name">{{ contact.nickname || contact.username }}</div>
             </div>
             <button class="rc-btn rc-btn-primary rc-btn-sm"
                     @click.stop="requestRemoteControl(contact.username)">
@@ -233,6 +233,13 @@ const requestorName = ref('')
 const requestorAvatar = ref('?')
 
 const avatarCache = reactive({})
+/** 账户号 -> 昵称：提示文案里统一显示昵称，取不到再回退账户号 */
+const nicknameCache = reactive({})
+
+function nameOf(username) {
+  if (!username) return ''
+  return nicknameCache[username] || username
+}
 
 function getAvatarStyle(username) {
   if (avatarCache[username]) {
@@ -245,8 +252,11 @@ function getAvatarStyle(username) {
   return {}
 }
 
-function getAvatarLetter(username) {
-  return (username || '?').charAt(0).toUpperCase()
+function getAvatarLetter(target) {
+  const name = (target && typeof target === 'object')
+    ? (target.nickname || target.username || '')
+    : (target || '')
+  return Array.from(name || '?')[0].toUpperCase()
 }
 
 async function fetchAvatar(username) {
@@ -255,6 +265,7 @@ async function fetchAvatar(username) {
     const response = await api.get('/profile/by-username?username=' + encodeURIComponent(username))
     if (response.ok) {
       const profile = await response.json()
+      if (profile.nickname) nicknameCache[username] = profile.nickname
       const url = profile.avatar ? '/uploads/' + profile.avatar : null
       avatarCache[username] = url
       return url
@@ -377,8 +388,8 @@ async function init() {
       return
     }
     pendingController = from
-    requestorName.value = from + ' 请求远程控制你的屏幕'
-    requestorAvatar.value = from.charAt(0).toUpperCase()
+    requestorName.value = nameOf(from) + ' 请求远程控制你的屏幕'
+    requestorAvatar.value = getAvatarLetter(from)
     fetchAvatar(from)
     showRequestModal.value = true
   }
@@ -390,7 +401,7 @@ async function init() {
   }
 
   rcInstance.onControlRejected = (from) => {
-    showToast(from + ' 拒绝了你的控制请求', 'warning')
+    showToast(nameOf(from) + ' 拒绝了你的控制请求', 'warning')
     resetUI()
   }
 
@@ -470,10 +481,10 @@ function requestRemoteControl(username) {
   emptyStateHtml.value = `
     <i class="fas fa-spinner fa-spin"></i>
     <h2>正在请求控制...</h2>
-    <p>等待 <strong>${username}</strong> 接受控制请求</p>
+    <p>等待 <strong>${nameOf(username)}</strong> 接受控制请求</p>
     <p style="margin-top:16px;font-size:12px;color:var(--text-secondary);">按 ESC 可取消请求</p>
   `
-  statusText.value = '等待 ' + username + ' 接受控制请求...'
+  statusText.value = '等待 ' + nameOf(username) + ' 接受控制请求...'
   showStatusBar.value = true
 }
 
@@ -482,7 +493,7 @@ function acceptControl() {
   if (pendingController && rcInstance) {
     rcInstance.acceptControl(pendingController)
     showBanner.value = true
-    controllerInfo.value = pendingController + ' 正在控制你的屏幕'
+    controllerInfo.value = nameOf(pendingController) + ' 正在控制你的屏幕'
     showPreview.value = true
     nextTick(() => {
       if (localPreviewRef.value && rcInstance.localStream) {

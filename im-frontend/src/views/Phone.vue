@@ -52,11 +52,11 @@
               :style="getAvatarStyle(contact.username)"
             >
               <template v-if="!avatarCache[contact.username]">
-                {{ getAvatarLetter(contact.username) }}
+                {{ getAvatarLetter(contact) }}
               </template>
             </div>
             <div class="contact-info">
-              <div class="contact-name">{{ contact.username }}</div>
+              <div class="contact-name">{{ contact.nickname || contact.username }}</div>
               <div class="contact-status" :class="contact.online ? 'online' : 'offline'">
                 <span class="status-dot"></span>{{ contact.online ? '在线' : '离线' }}
               </div>
@@ -136,10 +136,10 @@
           :style="getAvatarStyle(selectedContact?.username)"
         >
           <template v-if="selectedContact && !avatarCache[selectedContact.username]">
-            {{ getAvatarLetter(selectedContact.username) }}
+            {{ getAvatarLetter(selectedContact) }}
           </template>
         </div>
-        <div class="incoming-call-name">{{ selectedContact?.username }}</div>
+        <div class="incoming-call-name">{{ selectedContact?.nickname || selectedContact?.username }}</div>
         <div class="incoming-call-tip">确定要呼叫该用户吗？</div>
         <div class="incoming-call-btns">
           <button class="incoming-call-btn accept ripple" @click="confirmCall">
@@ -247,7 +247,9 @@ watchDebounced(contactSearch, () => { reloadContacts() }, 300)
 const filteredContacts = computed(() => {
   if (!contactSearch.value.trim()) return contacts.value
   const term = contactSearch.value.trim().toLowerCase()
-  return contacts.value.filter((c) => (c.username || '').toLowerCase().includes(term))
+  return contacts.value.filter((c) =>
+    (c.nickname || '').toLowerCase().includes(term) ||
+    (c.username || '').toLowerCase().includes(term))
 })
 
 function setToastRef(id, el) {

@@ -50,11 +50,11 @@ public class PrivateMessageController {
         Pageable pageable = PageRequest.of(page, size);
 
         Page<PrivateMessage> messagePage = messageRepository.findConversationByPage(userId, contactId, pageable);
-        Map<Long, String> usernameCache = buildUsernameCache(messagePage.getContent());
+        Map<Long, User> userCache = buildUserCache(messagePage.getContent());
 
         Map<String, Object> response = new HashMap<>();
         response.put("content", messagePage.getContent().stream()
-                .map(msg -> convertToMap(msg, usernameCache)).collect(Collectors.toList()));
+                .map(msg -> convertToMap(msg, userCache)).collect(Collectors.toList()));
         response.put("totalElements", messagePage.getTotalElements());
         response.put("totalPages", messagePage.getTotalPages());
         response.put("currentPage", messagePage.getNumber());
@@ -90,11 +90,11 @@ public class PrivateMessageController {
                     userId, contactId, beforeTime, pageable).getContent();
         }
 
-        Map<Long, String> usernameCache = buildUsernameCache(olderMessages);
+        Map<Long, User> userCache = buildUserCache(olderMessages);
 
         Map<String, Object> response = new HashMap<>();
         response.put("content", olderMessages.stream()
-                .map(msg -> convertToMap(msg, usernameCache)).collect(Collectors.toList()));
+                .map(msg -> convertToMap(msg, userCache)).collect(Collectors.toList()));
         response.put("hasMore", olderMessages.size() == size);
 
         return R.ok(response);
@@ -112,10 +112,10 @@ public class PrivateMessageController {
         if (userId == null) return R.badRequest("用户不存在");
 
         List<PrivateMessage> messages = messageRepository.findConversationAfterTime(userId, contactId, afterTime);
-        Map<Long, String> usernameCache = buildUsernameCache(messages);
+        Map<Long, User> userCache = buildUserCache(messages);
 
         return R.ok(messages.stream()
-                .map(msg -> convertToMap(msg, usernameCache)).collect(Collectors.toList()));
+                .map(msg -> convertToMap(msg, userCache)).collect(Collectors.toList()));
     }
 
     // 获取对话消息总数
@@ -234,7 +234,7 @@ public class PrivateMessageController {
                 .map(User::getId).orElse(null);
     }
 
-    private Map<Long, String> buildUsernameCache(List<PrivateMessage> messages) {
+    private Map<Long, User> buildUserCache(List<PrivateMessage> messages) {
         if (messages.isEmpty()) return Collections.emptyMap();
         Set<Long> userIds = new HashSet<>();
         for (PrivateMessage msg : messages) {
@@ -242,16 +242,22 @@ public class PrivateMessageController {
             userIds.add(msg.getReceiverId());
         }
         return userRepository.findAllById(userIds)
-                .stream().collect(Collectors.toMap(User::getId, User::getUsername));
+                .stream().collect(Collectors.toMap(User::getId, u -> u, (a, b) -> a));
     }
 
-    private Map<String, Object> convertToMap(PrivateMessage msg, Map<Long, String> usernameCache) {
+    private Map<String, Object> convertToMap(PrivateMessage msg, Map<Long, User> userCache) {
         Map<String, Object> map = new HashMap<>();
+        User sender = userCache.get(msg.getSenderId());
+        User receiver = userCache.get(msg.getReceiverId());
+        String senderUsername = sender != null ? sender.getUsername() : "未知用户";
         map.put("id", String.valueOf(msg.getId()));
         map.put("senderId", msg.getSenderId());
         map.put("receiverId", msg.getReceiverId());
-        map.put("sender", usernameCache.getOrDefault(msg.getSenderId(), "未知用户"));
-        map.put("receiver", usernameCache.getOrDefault(msg.getReceiverId(), "未知用户"));
+        map.put("sender", senderUsername);
+        map.put("receiver", receiver != null ? receiver.getUsername() : "未知用户");
+        // 展示用昵称；账户号字段保持不变，前端仍用它定位会话
+        map.put("senderNickname", sender != null ? sender.getDisplayName() : "未知用户");
+        map.put("receiverNickname", receiver != null ? receiver.getDisplayName() : "未知用户");
         map.put("content", msg.getContent());
         map.put("tp", msg.getTp() != null ? msg.getTp() : "");
         // 存量图片行没有 msg_type，按 tp 兜底，前端只认这个字段
@@ -259,7 +265,7 @@ public class PrivateMessageController {
         map.put("voiceDuration", msg.getVoiceDuration() != null ? msg.getVoiceDuration() : 0);
         map.put("sentTime", msg.getSentTime());
         // 历史消息显示发送者当前 IP 属地
-        map.put("ipRegion", ipRegionService.getByUsername(usernameCache.get(msg.getSenderId())));
+        map.put("ipRegion", sender != null ? ipRegionService.getByUsername(senderUsername) : null);
         return map;
     }
 }

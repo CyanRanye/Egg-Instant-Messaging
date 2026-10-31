@@ -5,6 +5,7 @@ import com.im.pivot.client.AuthClient;
 import com.im.pivot.entity.User;
 import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.util.Gender;
+import com.im.pivot.util.NicknameRules;
 import com.im.pivot.util.UserTitle;
 import com.im.pivot.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -28,6 +29,7 @@ public class AdminUserService {
     private final OnlineUserService onlineUserService;
     private final IpRegionService ipRegionService;
     private final EimTokenService eimTokenService;
+    private final NicknameService nicknameService;
 
     @Value("${auth.internal-secret}")
     private String internalSecret;
@@ -84,6 +86,7 @@ public class AdminUserService {
         Map<String, Object> userMap = new HashMap<>();
         userMap.put("id", user.getId());
         userMap.put("username", user.getUsername());
+        userMap.put("nickname", user.getDisplayName());
         userMap.put("isSuperAdmin", user.getIsSuperAdmin());
         userMap.put("isOnline", onlineUserService.isUserOnline(user.getUsername()));
         userMap.put("age", user.getAge());
@@ -108,9 +111,13 @@ public class AdminUserService {
             throw new IllegalArgumentException("用户名已存在");
         }
         newUser.setIsSuperAdmin(null);
+        // 后台建号同样默认昵称跟随账户号
+        newUser.setNickname(NicknameRules.normalizeOrDefault(newUser.getNickname(), newUser.getUsername()));
         newUser.setPassword(passwordEncoder.encode(newUser.getPassword()));
 
-        return userRepository.save(newUser);
+        User saved = userRepository.save(newUser);
+        nicknameService.put(saved.getUsername(), saved.getDisplayName());
+        return saved;
     }
 
     // 删除用户
@@ -165,6 +172,11 @@ public class AdminUserService {
         if (updates.containsKey("email")) {
             user.setEmail((String) updates.get("email"));
         }
+        // 昵称允许后台修正；账户号 username 自始至终不开放修改
+        if (updates.containsKey("nickname")) {
+            Object raw = updates.get("nickname");
+            user.setNickname(NicknameRules.normalize(raw == null ? null : String.valueOf(raw)));
+        }
 
         // 如果有密码更新，则加密存储
         if (updates.containsKey("password")) {
@@ -174,7 +186,9 @@ public class AdminUserService {
             }
         }
 
-        return userRepository.save(user);
+        User saved = userRepository.save(user);
+        nicknameService.invalidate(saved.getUsername(), saved.getId());
+        return saved;
     }
     // 设置/取消超级管理员权限
     public User setAdminStatus(Long userId, Boolean isSuperAdmin) {

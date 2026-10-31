@@ -60,11 +60,11 @@
             <img
               class="moments-avatar"
               :src="getAvatarUrl(post)"
-              :alt="post.username"
+              :alt="post.nickname || post.username"
               @click="viewUserProfile(post.username)"
             >
             <div class="moments-user-info">
-              <span class="moments-username" @click="viewUserProfile(post.username)">{{ post.username }}</span>
+              <span class="moments-username" @click="viewUserProfile(post.username)">{{ post.nickname || post.username }}</span>
             </div>
           </div>
 
@@ -137,9 +137,9 @@
 
           <div class="moments-comments" :class="{ expanded: expandedComments[post.id] }" :id="'comments-' + post.id">
             <div v-for="(comment, cIdx) in post.comments" :key="cIdx" class="moments-comment">
-              <div class="initials-avatar" @click="viewUserProfile(comment.username)">{{ getInitial(comment.username) }}</div>
+              <div class="initials-avatar" @click="viewUserProfile(comment.username)">{{ getInitial(comment.nickname || comment.username) }}</div>
               <div class="moments-comment-content">
-                <span class="moments-comment-username" @click="viewUserProfile(comment.username)">{{ comment.username }}</span>
+                <span class="moments-comment-username" @click="viewUserProfile(comment.username)">{{ comment.nickname || comment.username }}</span>
                 <span class="moments-comment-text">{{ comment.content }}</span>
               </div>
             </div>
@@ -215,9 +215,9 @@
         </div>
         <div class="moments-modal-body" v-if="viewingPost">
           <div class="moments-post-header">
-            <img class="moments-avatar" :src="getAvatarUrl(viewingPost)" :alt="viewingPost.username">
+            <img class="moments-avatar" :src="getAvatarUrl(viewingPost)" :alt="viewingPost.nickname || viewingPost.username">
             <div class="moments-user-info">
-              <span class="moments-username">{{ viewingPost.username }}</span>
+              <span class="moments-username">{{ viewingPost.nickname || viewingPost.username }}</span>
               <span class="moments-post-date">{{ formatPostDate(viewingPost.createdAt) }}</span>
             </div>
           </div>
@@ -234,9 +234,9 @@
           <div class="moments-comments in-modal">
             <div v-if="viewingPost.comments && viewingPost.comments.length > 0">
               <div v-for="(comment, cIdx) in viewingPost.comments" :key="cIdx" class="moments-comment">
-                <div class="initials-avatar" @click="viewUserProfile(comment.username)">{{ getInitial(comment.username) }}</div>
+                <div class="initials-avatar" @click="viewUserProfile(comment.username)">{{ getInitial(comment.nickname || comment.username) }}</div>
                 <div class="moments-comment-content">
-                  <span class="moments-comment-username" @click="viewUserProfile(comment.username)">{{ comment.username }}</span>
+                  <span class="moments-comment-username" @click="viewUserProfile(comment.username)">{{ comment.nickname || comment.username }}</span>
                   <span class="moments-comment-text">{{ comment.content }}</span>
                 </div>
               </div>
@@ -375,8 +375,10 @@ function formatPostDate(dateString) {
   return postDate.toLocaleDateString('zh-CN', options)
 }
 
-function getInitial(username) {
-  return username ? username.charAt(0).toUpperCase() : '?'
+function getInitial(name) {
+  if (!name) return '?'
+  // 按 Unicode 码点取首字，emoji 昵称不会变成半个字符
+  return Array.from(String(name))[0].toUpperCase()
 }
 
 function getAvatarUrl(post) {

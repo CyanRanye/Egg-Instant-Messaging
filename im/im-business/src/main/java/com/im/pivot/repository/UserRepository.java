@@ -6,7 +6,6 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
-import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -20,15 +19,15 @@ public interface UserRepository extends JpaRepository<User, Long> {
     Optional<User> findByEmail(String email);
     boolean existsByEmail(String email);
     List<User> findByUsernameIn(List<String> usernames);
-    // 用户搜索（真分页）：模糊匹配用户名，并在 SQL 层排除已是联系人的用户
+    // 用户搜索（真分页）：模糊匹配账户号或昵称。
+    // 昵称是唯一对用户可见的名字，只匹配账户号会让「搜昵称搜不到人」。
+    // 不在这里排除已是好友的用户 —— 是否好友改由接口返回 isFriend 标记，前端据此禁用「添加」按钮。
+    // COALESCE(NULLIF(...)) 兜住脏数据：昵称被写成空串时会退回匹配账户号，否则空串 LIKE 永远不命中。
     @Query(value = "SELECT u FROM User u WHERE LOWER(u.username) LIKE CONCAT('%', LOWER(:query), '%') " +
-            "AND (:excludeEmpty = true OR u.username NOT IN :excludeUsernames)",
+            "OR LOWER(COALESCE(NULLIF(u.nickname, ''), u.username)) LIKE CONCAT('%', LOWER(:query), '%')",
             countQuery = "SELECT COUNT(u) FROM User u WHERE LOWER(u.username) LIKE CONCAT('%', LOWER(:query), '%') " +
-                    "AND (:excludeEmpty = true OR u.username NOT IN :excludeUsernames)")
-    Page<User> searchUsersExcluding(@Param("query") String query,
-                                    @Param("excludeUsernames") Collection<String> excludeUsernames,
-                                    @Param("excludeEmpty") boolean excludeEmpty,
-                                    Pageable pageable);
+                    "OR LOWER(COALESCE(NULLIF(u.nickname, ''), u.username)) LIKE CONCAT('%', LOWER(:query), '%')")
+    Page<User> searchUsersByKeyword(@Param("query") String query, Pageable pageable);
     long countByIsSuperAdmin(Boolean isSuperAdmin);
 
     @Query("SELECT u.age, COUNT(u) FROM User u WHERE u.age IS NOT NULL GROUP BY u.age")

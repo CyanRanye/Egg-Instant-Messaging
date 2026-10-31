@@ -44,7 +44,7 @@
           <span class="status-dot"></span>
         </div>
         <div class="user-meta">
-          <div class="username">{{ username }}</div>
+          <div class="username" :title="`账户号：${username}`">{{ nickname || username }}</div>
           <div class="time-display">
             <span>{{ dateText }} {{ timeText }}</span>
           </div>
@@ -177,6 +177,8 @@ const { connectVoiceSocket, disconnectVoiceSocket, hangUp: hangUpVoiceCall } = u
 const router = useRouter()
 
 const username = ref('')
+/** 展示用昵称：为空时回退账户号（username 本身不再直接展示） */
+const nickname = ref(userStore.nickname || '')
 const avatarSrc = ref(userStore.defaultAvatar)
 const dateText = ref('')
 const timeText = ref('')
@@ -351,6 +353,9 @@ async function displayUserInfo() {
     const response = await api.get('/profile')
     if (response.ok) {
       const profile = await response.json()
+      // 昵称用于侧边栏展示，同时写入 store 供其他页面复用
+      nickname.value = profile.nickname || profile.username || ''
+      userStore.setNickname(nickname.value)
       if (profile.avatar) {
         const avatarUrl = `https://${window.location.hostname}:8443/uploads/${profile.avatar}`
         const img = new Image()

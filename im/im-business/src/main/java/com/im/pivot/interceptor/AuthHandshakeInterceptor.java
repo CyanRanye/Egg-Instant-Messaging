@@ -3,6 +3,7 @@ package com.im.pivot.interceptor;
 import com.im.common.jwt.JwtVerifier;
 import com.im.pivot.service.EimTokenService;
 import com.im.pivot.service.IpBlacklistCache;
+import com.im.pivot.service.NicknameService;
 import com.im.pivot.util.IpUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,6 +28,7 @@ public class AuthHandshakeInterceptor implements HandshakeInterceptor {
     private final JwtVerifier jwtVerifier;
     private final EimTokenService eimTokenService;
     private final IpBlacklistCache ipBlacklistCache;
+    private final NicknameService nicknameService;
 
     /**
      * 握手前拦截 —— 业务层自验 JWT，不信任 X-Username 头
@@ -67,6 +69,9 @@ public class AuthHandshakeInterceptor implements HandshakeInterceptor {
             return false;
         }
         attributes.put("username", username);
+        // 顺手预热昵称缓存：握手成功后紧接着就会有消息往来，先把它放进本地缓存，
+        // 首帧消息就不必再回源查库。昵称只用于展示，账户号仍是会话的唯一标识。
+        attributes.put("nickname", nicknameService.of(username));
 
         // 会话吊销校验：验签只能证明「签名有效且未过期」，证明不了「令牌还有效」。
         // 登出、被顶号、服务重启清理 token 后，accessToken 最长还有 30 分钟有效期，

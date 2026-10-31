@@ -7,6 +7,7 @@ import com.im.pivot.fanout.WorldFanoutEngine;
 import com.im.pivot.model.LiveStreamMessage;
 import com.im.pivot.monitor.WsChannelMonitor;
 import com.im.pivot.monitor.SessionRegistry;
+import com.im.pivot.service.NicknameService;
 import com.im.pivot.service.RedisMessagePublisher;
 import com.im.pivot.service.RedisMessageSubscriber;
 import com.im.pivot.service.SensitiveWordService;
@@ -43,6 +44,7 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
     private final SfuInternalClient sfuInternalClient;
     private final WorldFanoutEngine fanoutEngine;
     private final SensitiveWordService sensitiveWordService;
+    private final NicknameService nicknameService;
 
     private static String roomChannel(String roomId) {
         return "live:" + roomId;
@@ -291,6 +293,7 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         broadcastMsg.setType("chat_message");
         broadcastMsg.setRoomId(roomId);
         broadcastMsg.setUsername(username);
+        broadcastMsg.setNickname(nicknameService.of(username));
         broadcastMsg.setMessage(filteredMessage);
 
         // 关键修改：正确设置isHost字段
@@ -401,6 +404,7 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
             LiveStreamMessage notification = new LiveStreamMessage();
             notification.setType("audience_joined");
             notification.setUsername(username);
+            notification.setNickname(nicknameService.of(username));
             sendJson(hostSession, notification.toJson());
         }
 
@@ -535,6 +539,7 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
                     LiveStreamMessage notification = new LiveStreamMessage();
                     notification.setType("audience_left");
                     notification.setUsername(username);
+                    notification.setNickname(nicknameService.of(username));
                     sendJson(hostSession, notification.toJson());
                 }
 
@@ -666,7 +671,10 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
             if (local != null) {
                 info.viewers = local.viewers;
             }
-            result.add(info.toMap());
+            Map<String, Object> roomMap = info.toMap();
+            // 主播展示名：昵称优先，账户号仍用于房间归属与信令路由
+            roomMap.put("hostNickname", nicknameService.of(info.host));
+            result.add(roomMap);
         }
         return result;
     }

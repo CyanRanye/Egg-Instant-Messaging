@@ -359,7 +359,8 @@ onMounted(async () => {
     const response = await api.get('/profile')
     if (response.ok) {
       const profile = await response.json()
-      username.value = profile.username
+      // 顶部展示昵称；页面内部仍用账户号做数据比对
+      username.value = profile.nickname || profile.username
     }
   } catch (error) {
     console.error('获取用户信息失败:', error)

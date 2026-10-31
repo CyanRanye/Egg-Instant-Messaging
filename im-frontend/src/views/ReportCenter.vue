@@ -91,7 +91,7 @@
               type="text"
               class="report-center-input"
               required
-              placeholder="请输入被举报用户名"
+              placeholder="请输入被举报账户号"
             />
           </div>
           <div class="report-center-form-group">
@@ -124,7 +124,10 @@ import { ref, computed, onMounted } from 'vue'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
 
+/** 顶部展示用（昵称优先） */
 const username = ref('')
+/** 账户号：用于「不能举报自己」等逻辑判断，与展示名严格分离 */
+const myUsername = ref('')
 const reports = ref([])
 const showModal = ref(false)
 const reportedUser = ref('')
@@ -222,7 +225,7 @@ async function submitReport() {
     return
   }
 
-  if (user === username.value) {
+  if (user === myUsername.value) {
     showToast('不能举报自己')
     return
   }
@@ -278,12 +281,15 @@ async function withdrawReport(reportId) {
 
 onMounted(async () => {
   username.value = getCurrentUsername()
+  myUsername.value = username.value
 
   try {
     const response = await api.get('/profile')
     if (response.ok) {
       const profile = await response.json()
-      username.value = profile.username
+      // 顶部展示昵称；页面内部仍用账户号做数据比对
+      myUsername.value = profile.username || myUsername.value
+      username.value = profile.nickname || profile.username
     }
   } catch (error) {
     console.error('获取用户信息失败:', error)

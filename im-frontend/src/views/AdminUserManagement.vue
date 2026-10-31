@@ -15,7 +15,7 @@
             class="adm-input"
             type="text"
             v-model="searchQuery"
-            placeholder="输入 ID 或用户名搜索..."
+            placeholder="输入 ID、账户号或昵称搜索..."
             autocomplete="off"
             @input="handleSearch"
           >
@@ -44,7 +44,7 @@
                   class="adm-sortable"
                   :class="sortClass('username')"
                   @click="toggleSort('username')"
-                >用户名</th>
+                >昵称 / 账户号</th>
                 <th>状态</th>
                 <th
                   class="adm-sortable"
@@ -67,7 +67,10 @@
               </tr>
               <tr v-for="employee in displayEmployees" :key="employee.id">
                 <td>{{ employee.id }}</td>
-                <td>{{ employee.username }}</td>
+                <td>
+                  <div class="adm-user-name">{{ employee.nickname || employee.username }}</div>
+                  <div class="adm-user-account">账户号：{{ employee.username }}</div>
+                </td>
                 <td>
                   <span class="adm-dot" :class="employee.isOnline ? 'online' : 'offline'"></span>
                   {{ employee.isOnline ? '在线' : '离线' }}
@@ -118,8 +121,13 @@
         <form @submit.prevent="saveEmployee">
           <div class="adm-modal-body">
             <div class="adm-form-group">
-              <label>用户名</label>
+              <label>账户号（登录用，创建后不可修改）</label>
               <input class="adm-input" type="text" v-model="form.username" :readonly="isEditing" required>
+            </div>
+            <div class="adm-form-group">
+              <label>昵称（展示用，可随时修改）</label>
+              <input class="adm-input" type="text" v-model="form.nickname" maxlength="36" placeholder="留空则默认与账户号一致">
+              <small class="adm-form-hint">最多 36 个字符，不限语言</small>
             </div>
             <div class="adm-form-group">
               <label>密码设置</label>
@@ -220,6 +228,7 @@ const sortDirection = ref('asc')
 
 const form = ref({
   username: '',
+  nickname: '',
   password: '',
   age: '',
   region: '',
@@ -237,7 +246,8 @@ const filteredEmployees = computed(() => {
 
   return employees.value.filter(e =>
     String(e.id).includes(term) ||
-    (e.username || '').toLowerCase().includes(term)
+    (e.username || '').toLowerCase().includes(term) ||
+    (e.nickname || '').toLowerCase().includes(term)
   )
 })
 
@@ -254,8 +264,8 @@ const displayEmployees = computed(() => {
         valB = b.id
         break
       case 'username':
-        valA = (a.username || '').toLowerCase()
-        valB = (b.username || '').toLowerCase()
+        valA = (a.nickname || a.username || '').toLowerCase()
+        valB = (b.nickname || b.username || '').toLowerCase()
         break
       case 'level':
         valA = a.level
@@ -353,6 +363,7 @@ function clearSearch() {
 function resetForm() {
   form.value = {
     username: '',
+    nickname: '',
     password: '',
     age: '',
     region: '',
@@ -375,6 +386,7 @@ function openEditModal(employee) {
   editingId.value = employee.id
   form.value = {
     username: employee.username || '',
+    nickname: employee.nickname || employee.username || '',
     password: '',
     age: employee.age ?? '',
     region: employee.region || '',
@@ -393,6 +405,7 @@ function closeFormModal() {
 async function saveEmployee() {
   if (formSubmitting.value) return
 
+  const nickname = String(form.value.nickname || '').trim()
   const payload = {
     username: form.value.username,
     age: form.value.age ? parseInt(form.value.age) : null,
@@ -401,6 +414,10 @@ async function saveEmployee() {
     phone: form.value.phone || null,
     email: form.value.email || null,
     bio: form.value.bio || null
+  }
+  // 编辑时昵称留空表示不改；新增时后端会自动跟随账户号
+  if (nickname) {
+    payload.nickname = nickname
   }
 
   if (!isEditing.value) {

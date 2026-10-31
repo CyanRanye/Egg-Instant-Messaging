@@ -175,8 +175,6 @@
   <img src="docs/architecture.svg" alt="EIM 系统架构" width="880">
 </p>
 
-> 蓝色链路为客户端请求与业务调用，灰色为数据与基础组件；流动虚线表示请求与消息流向。图片为自适应矢量图（SVG），放大不失真。
-
 <details>
 <summary>查看可编辑的 Mermaid 源码</summary>
 
@@ -934,8 +932,6 @@ flowchart LR
 ## 六、数据库设计
 
 数据库为 MySQL 8.0,库名 `im`,建表脚本见 [`数据库表文件/im.sql`](数据库表文件/im.sql)。
-
-> 建表脚本只包含 EIM 自身的表。EC 项目专用的 `ec_users` / `ec_update_announcements` / `post_comments` / `sq_videos` / `tz` 不在其中；若存量库中保留了这些表，可执行 [`数据库表文件/drop_ec_tables.sql`](数据库表文件/drop_ec_tables.sql）清理，`users` / `friend_requests` / `user_contacts` 等共享表会保留。
 
 > 说明：所有表统一使用 **InnoDB** 引擎与 **utf8mb4_0900_ai_ci** 字符集，**禁止任何物理外键**,核心表之间采用逻辑外键 + 应用层校验，方便 IM 高频写入场景；索引覆盖了高频查询路径的复合索引，尽量避免全表扫描
 >

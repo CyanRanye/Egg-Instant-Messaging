@@ -9,6 +9,7 @@ import com.im.pivot.repository.MomentsPostRepository;
 import com.im.pivot.entity.User;
 import com.im.pivot.repository.UserContactRepository;
 import com.im.pivot.repository.UserRepository;
+import com.im.pivot.service.NicknameService;
 import com.im.pivot.storage.ObjectStorageService;
 import com.im.pivot.storage.StorageKeys;
 import lombok.RequiredArgsConstructor;
@@ -31,6 +32,7 @@ public class MomentsController {
     private final MomentsPostRepository momentsPostRepository;
     private final UserContactRepository userContactRepository;
     private final ObjectMapper objectMapper;
+    private final NicknameService nicknameService;
     private final ObjectStorageService storage;
 
     // 朋友圈图片在对象存储中的 key 前缀（对外仍是 /uploads/pyq/...）
@@ -91,6 +93,7 @@ public class MomentsController {
             Map<String, Object> postMap = new HashMap<>();
             postMap.put("id", post.getId());
             postMap.put("username", post.getUsername());
+            postMap.put("nickname", nicknameService.of(post.getUsername()));
             postMap.put("avatar", post.getAvatar());
 
             // 根据参数决定返回原始内容还是处理后的内容
@@ -119,6 +122,13 @@ public class MomentsController {
                         if (comment.containsKey("content") && !isContentSafe(comment.get("content"))) {
                             comment.put("content", Encode.forHtml(comment.get("content")));
                         }
+                    }
+                }
+                // 评论昵称：老评论里没有存昵称，按账户号回填当前昵称，保证改名后评论区同步
+                for (Map<String, String> comment : comments) {
+                    String commenter = comment.get("username");
+                    if (commenter != null && !commenter.isEmpty()) {
+                        comment.put("nickname", nicknameService.of(commenter));
                     }
                 }
 
@@ -252,6 +262,8 @@ public class MomentsController {
 
             Map<String, String> newComment = new HashMap<>();
             newComment.put("username", username);
+            // 昵称随评论一起快照，读取时仍会按账户号回填最新昵称
+            newComment.put("nickname", nicknameService.of(username));
             newComment.put("content", processContentForStorage(commentContent, isSafeContent));
             newComment.put("time", LocalDateTime.now().toString());
             newComment.put("isSafeContent", String.valueOf(isSafeContent));

@@ -3,6 +3,7 @@ package com.im.pivot.controller;
 import com.im.common.crypto.EncryptedApi;
 import com.im.pivot.repository.UserReportRepository;
 import com.im.pivot.repository.UserRepository;
+import com.im.pivot.service.NicknameService;
 import com.im.pivot.service.UserReportService;
 import com.im.pivot.entity.UserReport;
 import com.im.pivot.entity.User;
@@ -24,6 +25,7 @@ public class UserReportController {
     private final UserReportService userReportService;
     private final UserReportRepository userReportRepository;
     private final UserRepository userRepository;
+    private final NicknameService nicknameService;
 
     @PostMapping("/submit")
     @EncryptedApi
@@ -33,12 +35,12 @@ public class UserReportController {
         String reportReason = (String) requestBody.get("reportReason");
 
         if (reportedUsername == null || reportedUsername.trim().isEmpty()) {
-            return R.badRequest("被举报用户名不能为空");
+            return R.badRequest("被举报账户号不能为空");
         }
 
         Optional<User> userOpt = userRepository.findByUsername(reportedUsername);
         if (userOpt.isEmpty()) {
-            return R.badRequest("被举报用户不存在");
+            return R.badRequest("被举报账户不存在");
         }
 
         UserReport report = new UserReport();
@@ -56,6 +58,7 @@ public class UserReportController {
     public R<List<UserReport>> getMyReports(
             @RequestHeader("X-Username") String username) {
         List<UserReport> reports = userReportService.getReportsByReporter(username);
+        fillNickname(reports);
         return R.ok(reports);
     }
 
@@ -76,6 +79,7 @@ public class UserReportController {
     public R<List<UserReport>> getAllReports(
             @RequestHeader("X-Username") String username) {
         List<UserReport> reports = userReportService.getAllReports();
+        fillNickname(reports);
         return R.ok(reports);
     }
 
@@ -84,7 +88,31 @@ public class UserReportController {
     public R<List<UserReport>> getPendingReports(
             @RequestHeader("X-Username") String username) {
         List<UserReport> reports = userReportService.getPendingReports();
+        fillNickname(reports);
         return R.ok(reports);
+    }
+
+    /**
+     * 回填举报人/被举报人昵称（不落库），账户号字段保持不变。
+     * 被举报人只有 userId，昵称走本地缓存查询。
+     */
+    private void fillNickname(List<UserReport> reports) {
+        if (reports == null) {
+            return;
+        }
+        for (UserReport report : reports) {
+            if (report == null) {
+                continue;
+            }
+            report.setReporterNickname(nicknameService.of(report.getReporterUsername()));
+            String reportedNickname = nicknameService.ofUserId(report.getReportedUserId());
+            report.setReportedNickname(reportedNickname != null ? reportedNickname : "");
+            // 表里只有被举报人 ID，管理端要展示账户号，这里一次性反查补齐
+            if (report.getReportedUserId() != null) {
+                report.setReportedUsername(userRepository.findById(report.getReportedUserId())
+                        .map(User::getUsername).orElse(""));
+            }
+        }
     }
 
     @PostMapping("/admin/process/{id}")

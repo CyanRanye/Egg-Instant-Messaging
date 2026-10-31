@@ -130,11 +130,11 @@
               :style="getAvatarStyle(msg.username)"
             >
               <template v-if="!avatarCache[msg.username]">
-                {{ getAvatarLetter(msg.username) }}
+                {{ getAvatarLetter(msg.nickname || msg.username) }}
               </template>
             </div>
             <div class="message-content">
-              <div class="message-username" :class="{ 'host-message': msg.isHost }">{{ msg.username }}{{ msg.isHost ? ' (主播)' : '' }}</div>
+              <div class="message-username" :class="{ 'host-message': msg.isHost }">{{ msg.nickname || msg.username }}{{ msg.isHost ? ' (主播)' : '' }}</div>
               <div class="message-text">{{ msg.text }}</div>
             </div>
           </div>

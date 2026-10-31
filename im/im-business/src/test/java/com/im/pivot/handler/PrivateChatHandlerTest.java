@@ -8,6 +8,7 @@ import com.im.pivot.repository.PrivateMessageRepository;
 import com.im.pivot.repository.UserRepository;
 import com.im.pivot.service.ContactRelationCache;
 import com.im.pivot.service.IpRegionService;
+import com.im.pivot.service.NicknameService;
 import com.im.pivot.service.PendingRecallService;
 import com.im.pivot.service.PrivateChatDeliveryPublisher;
 import com.im.pivot.service.PrivateMessageService;
@@ -65,7 +66,8 @@ class PrivateChatHandlerTest {
                 mock(PendingRecallService.class),
                 mock(MqSendGate.class),
                 mock(IpRegionService.class),
-                mock(SensitiveWordService.class));
+                mock(SensitiveWordService.class),
+                mock(NicknameService.class));
     }
 
     private WebSocketSession session() {

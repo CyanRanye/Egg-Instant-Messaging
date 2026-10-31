@@ -76,7 +76,7 @@
           <template v-if="mode === 'login'">
             <form class="auth-form" @submit.prevent="handleLogin">
               <div class="field">
-                <label class="field-label" for="loginUsername">账号</label>
+                <label class="field-label" for="loginUsername">账户号</label>
                 <div class="control">
                   <i class="fas fa-user lead"></i>
                   <input
@@ -85,7 +85,7 @@
                     class="input"
                     type="text"
                     v-model="username"
-                    placeholder="请输入用户名或邮箱"
+                    placeholder="请输入账户号或邮箱"
                     autocomplete="username"
                     required
                     @input="filterInput"
@@ -164,7 +164,7 @@
           <template v-else-if="mode === 'register'">
             <form class="auth-form" @submit.prevent="handleRegister">
               <div class="field">
-                <label class="field-label" for="regUsername">用户名</label>
+                <label class="field-label" for="regUsername">账户号</label>
                 <div class="control">
                   <i class="fas fa-user lead"></i>
                   <input
@@ -173,10 +173,26 @@
                     class="input"
                     type="text"
                     v-model="username"
-                    placeholder="请输入用户名"
+                    placeholder="字母、数字、下划线，注册后不可修改"
                     autocomplete="username"
                     required
                     @input="onUsernameInput"
+                  >
+                </div>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="regNickname">昵称</label>
+                <div class="control">
+                  <i class="fas fa-id-badge lead"></i>
+                  <input
+                    id="regNickname"
+                    class="input"
+                    type="text"
+                    v-model="regNickname"
+                    :placeholder="`最多 36 个字符${nicknameCount ? '（' + nicknameCount + '/36）' : ''}`"
+                    autocomplete="nickname"
+                    maxlength="36"
                   >
                 </div>
               </div>
@@ -259,7 +275,7 @@
           <template v-else-if="mode === 'email'">
             <form class="auth-form" @submit.prevent="handleEmailLogin">
               <div class="field">
-                <label class="field-label" for="emailUsername">用户名</label>
+                <label class="field-label" for="emailUsername">账户号</label>
                 <div class="control">
                   <i class="fas fa-user lead"></i>
                   <input
@@ -268,7 +284,7 @@
                     class="input"
                     type="text"
                     v-model="username"
-                    placeholder="请输入用户名"
+                    placeholder="请输入账户号"
                     autocomplete="username"
                     required
                     @input="filterInput"
@@ -329,7 +345,7 @@
           <template v-else>
             <form class="auth-form" @submit.prevent="handleAdminLogin">
               <div class="field">
-                <label class="field-label" for="adminUsername">管理员账号</label>
+                <label class="field-label" for="adminUsername">管理员账户号</label>
                 <div class="control">
                   <i class="fas fa-user-shield lead"></i>
                   <input
@@ -338,7 +354,7 @@
                     class="input"
                     type="text"
                     v-model="username"
-                    placeholder="请输入授权用户名"
+                    placeholder="请输入授权账户号"
                     autocomplete="username"
                     required
                     @input="filterInput"
@@ -417,6 +433,9 @@ const mode = ref('login')
 
 // 响应式状态
 const username = ref('')
+/** 注册时的昵称（可留空，后端会默认跟随账户号）；不限语言，最多 36 个字符 */
+const regNickname = ref('')
+const nicknameCount = computed(() => Array.from(String(regNickname.value || '')).length)
 const password = ref('')
 const confirmPassword = ref('')
 const verifyCode = ref('')
@@ -628,7 +647,7 @@ function getGreeting() {
   subtitle.value = s
 }
 
-// 输入过滤（登录用户名/邮箱）
+// 输入过滤（登录账户号/邮箱）
 function filterInput() {
   username.value = username.value
       .replace(/[\u4e00-\u9fa5]/g, '')
@@ -648,7 +667,7 @@ function validateInput(input) {
   const hasChinese = /[\u4e00-\u9fa5]/.test(input)
   const sqlKeywords = /\b(select|insert|update|delete|drop|alter|create|exec|union|where|and|or|not|null|having|group by|order by|from|into|values|set|table|database|schema|procedure|function|trigger|view|index|constraint|foreign key|primary key)\b/gi
 
-  if (hasChinese) return { valid: false, message: "用户名或密码不能包含中文" }
+  if (hasChinese) return { valid: false, message: "账户号或密码不能包含中文" }
   if (forbiddenChars.test(input)) return { valid: false, message: "包含非法字符（如：' \" ; < >等）" }
   if (sqlKeywords.test(input)) return { valid: false, message: "检测到可疑关键词" }
   return { valid: true }
@@ -785,7 +804,7 @@ async function handleLogin() {
     const verifyResponse = await api.post('/users/verifyCredentials', { username: username.value, password: password.value })
     if (!verifyResponse.ok) {
       const errorMsg = await verifyResponse.text()
-      throw new Error(errorMsg || '用户名或密码错误')
+      throw new Error(errorMsg || '账户号或密码错误')
     }
 
     // 检查登录状态
@@ -871,7 +890,7 @@ function startCountdown(seconds) {
 async function sendVerifyCode() {
   const uname = username.value.trim()
   if (!uname) {
-    showError('请先输入用户名')
+    showError('请先输入账户号')
     return
   }
 
@@ -920,7 +939,7 @@ async function handleEmailLogin() {
   const code = verifyCode.value.trim()
 
   if (!uname) {
-    showError('请输入用户名')
+    showError('请输入账户号')
     return
   }
   if (!code || code.length < 6) {
@@ -1027,7 +1046,7 @@ function validateUsername(username) {
     const chineseRegex = /[\u4e00-\u9fa5]/
     const allowedChars = /^[a-zA-Z0-9_]+$/
     if (chineseRegex.test(username) || !allowedChars.test(username)) {
-      return { valid: false, message: '用户名不能包含中文，只能使用字母、数字和下划线' }
+      return { valid: false, message: '账户号不能包含中文，只能使用字母、数字和下划线' }
     }
     return { valid: true, message: '' }
   } catch (error) {
@@ -1085,15 +1104,24 @@ async function handleRegister() {
 
     isLoading.value = true
 
+    // 昵称不做 SQL 关键字过滤（"Orange" 这类正常昵称会被误伤），
+    // 只做去空白与长度校验，XSS 由渲染层的文本转义兜底
+    const nicknameValue = String(regNickname.value || '').trim()
+    if (Array.from(nicknameValue).length > 36) {
+      showError('昵称最多 36 个字符')
+      return
+    }
+
     const response = await api.post('/users/register', {
       username: sanitizedUsername,
-      password: sanitizedPassword
+      password: sanitizedPassword,
+      nickname: nicknameValue || null
     })
     const data = await response.json()
 
     if (response.ok && data) {
       showSuccess('注册成功！正在切换到登录...')
-      // 预填用户名，丝滑切回登录模式
+      // 预填账户号，丝滑切回登录模式
       username.value = sanitizedUsername
       password.value = ''
       confirmPassword.value = ''
@@ -1121,7 +1149,7 @@ onMounted(() => {
   document.body.style.overflow = 'hidden'
   document.body.style.background = '#eff8ff'
 
-  // 恢复记住的用户名
+  // 恢复记住的账户号
   async function loadRememberedUsername() {
     let rememberedUsername = localStorage.getItem('rememberedUsername')
     if (!rememberedUsername && window.electronAPI && window.electronAPI.getLoginData) {

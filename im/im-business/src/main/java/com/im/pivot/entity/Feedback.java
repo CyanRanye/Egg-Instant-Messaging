@@ -29,4 +29,10 @@ public class Feedback {
 
     @Column(name = "admin_comment", length = 1000)
     private String adminComment;
+
+    /**
+     * 提交人昵称（仅用于展示，不落库）。列表接口回填，前端优先显示它。
+     */
+    @Transient
+    private String nickname;
 }

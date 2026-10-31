@@ -6,6 +6,7 @@ import com.im.pivot.service.RedisMessageSubscriber;
 import com.im.pivot.service.UserNodeRegistry;
 import com.im.pivot.service.VoiceCallRegistry;
 import com.im.pivot.service.DndService;
+import com.im.pivot.service.NicknameService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -44,7 +45,8 @@ class VoiceChatHandlerTest {
         // SessionRegistry.get() 依赖静态实例，测试里先初始化
         new SessionRegistry();
         when(dndService.isDnd(org.mockito.ArgumentMatchers.anyString())).thenReturn(false);
-        handler = new VoiceChatHandler(publisher, subscriber, nodeRegistry, callRegistry, dndService);
+        handler = new VoiceChatHandler(publisher, subscriber, nodeRegistry, callRegistry, dndService,
+                mock(NicknameService.class));
     }
 
     private WebSocketSession session(String username, String sessionId) {

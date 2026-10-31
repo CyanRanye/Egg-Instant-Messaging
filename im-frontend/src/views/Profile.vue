@@ -1,21 +1,6 @@
 <template>
   <div class="pr-container">
     <div class="pr-content">
-      <div class="pr-search-bar">
-        <div class="pr-search-input-wrapper">
-          <i class="fas fa-search pr-search-icon"></i>
-          <input
-            type="text"
-            v-model="searchKeyword"
-            placeholder="搜索用户以查看资料..."
-            @keydown.enter="searchUser"
-          >
-          <button class="pr-search-btn" @click="searchUser" :disabled="!searchKeyword.trim()">
-            搜索
-          </button>
-        </div>
-      </div>
-
       <div class="pr-stats-row">
         <div class="pr-stat-card">
           <div class="pr-stat-icon" style="background: linear-gradient(135deg, #6366f1, #8b5cf6);">
@@ -59,7 +44,8 @@
                   </div>
                 </div>
                 <div class="pr-user-title">
-                  <h2 class="pr-user-name">{{ profileData.username || '用户' }}</h2>
+                  <h2 class="pr-user-name">{{ profileData.nickname || profileData.username || '用户' }}</h2>
+                  <div class="pr-user-account">账户号：{{ profileData.username }}</div>
                   <div class="pr-user-tags">
                     <span class="pr-tag pr-tag-gender" :class="genderTagClass">
                       <i :class="genderIconClass"></i> {{ genderDisplayText }}
@@ -91,6 +77,19 @@
               <i class="fas fa-user-edit"></i> 编辑资料
             </h3>
             <form @submit.prevent="handleSaveProfile">
+              <div class="pr-form-group">
+                <label>昵称</label>
+                <input
+                  type="text"
+                  v-model="formData.nickname"
+                  maxlength="36"
+                  placeholder="给自己取一个好听的名字吧~"
+                >
+                <div class="pr-field-hint">
+                  最多 36 个字符（{{ nicknameLengthValue }}/36），不限语言；账户号注册后不可修改
+                </div>
+                <div class="pr-field-error" v-if="nicknameError">{{ nicknameError }}</div>
+              </div>
               <div class="pr-form-row">
                 <div class="pr-form-group">
                   <label>性别</label>
@@ -271,7 +270,7 @@
       <div class="pr-modal-dialog pr-modal-lg">
         <div class="pr-modal-header">
           <h3>
-            <i class="fas fa-user"></i> {{ viewingUser.username || '用户资料' }}
+            <i class="fas fa-user"></i> {{ viewingUser.nickname || viewingUser.username || '用户资料' }}
           </h3>
           <button class="pr-modal-close" @click="closeUserProfile">
             <i class="fas fa-times"></i>
@@ -386,6 +385,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted, watch, inject } from 'vue'
 import { api } from '@/js/common/api-client.js'
+import { useUserStore } from '@/stores/user.js'
 
 const API_BASE_URL = computed(() => {
   if (typeof window !== 'undefined') {
@@ -393,6 +393,8 @@ const API_BASE_URL = computed(() => {
   }
   return ''
 })
+
+const userStore = useUserStore()
 
 let xssAttempts = 0
 const MAX_XSS_ATTEMPTS = 3
@@ -410,6 +412,7 @@ const avatarInputRef = ref(null)
 const workInputRef = ref(null)
 const profileData = reactive({
   username: '',
+  nickname: '',
   avatar: '',
   gender: 'SECRET',
   age: null,
@@ -426,6 +429,7 @@ const profileData = reactive({
 })
 const works = ref([])
 const formData = reactive({
+  nickname: '',
   gender: 'SECRET',
   age: null,
   phone: '',
@@ -433,6 +437,9 @@ const formData = reactive({
   email: '',
   bio: ''
 })
+const nicknameError = ref('')
+/** 昵称已用字符数（按 Unicode 码点，emoji 算 1 个，与服务端一致） */
+const nicknameLengthValue = computed(() => Array.from(String(formData.nickname || '')).length)
 const searchKeyword = ref('')
 const profileTargetUser = inject('profileTargetUser', null)
 const avatarSrc = ref('default_avatar.png')
@@ -468,6 +475,7 @@ const LEVEL_TITLES = [
 const showUserProfile = ref(false)
 const viewingUser = reactive({
   username: '',
+  nickname: '',
   avatar: '',
   gender: 'SECRET',
   age: null,
@@ -664,6 +672,7 @@ function getWorkUrl(path) {
 }
 
 function syncFormFromProfile() {
+  formData.nickname = profileData.nickname || profileData.username || ''
   formData.gender = profileData.gender || 'SECRET'
   formData.age = profileData.age || null
   formData.phone = profileData.phone || ''
@@ -673,7 +682,8 @@ function syncFormFromProfile() {
 }
 
 function updateProfileUIData(data) {
-  profileData.username = data.username || '用户'
+  profileData.username = data.username || ''
+  profileData.nickname = data.nickname || data.username || ''
   profileData.avatar = data.avatar || ''
   profileData.gender = data.gender || 'SECRET'
   profileData.age = data.age || null
@@ -728,7 +738,7 @@ async function checkAccountBanStatus(username) {
 async function searchUser() {
   const keyword = searchKeyword.value.trim()
   if (!keyword) {
-    showToast('请输入要搜索的用户名', 'error')
+    showToast('请输入要搜索的账户号', 'error')
     return
   }
   if (isPotentialXSS(keyword)) {
@@ -745,7 +755,8 @@ async function searchUser() {
     if (data.message === '用户不存在') {
       showToast('用户不存在', 'error')
     } else {
-      viewingUser.username = data.user.username || '用户'
+      viewingUser.username = data.user.username || ''
+      viewingUser.nickname = data.user.nickname || data.user.username || '用户'
       viewingUser.avatar = data.user.avatar || ''
       viewingUser.gender = data.user.gender || 'SECRET'
       viewingUser.age = data.user.age || null
@@ -792,7 +803,18 @@ function closeUserProfile() {
 async function handleSaveProfile() {
   phoneError.value = ''
   emailError.value = ''
+  nicknameError.value = ''
   profileMessage.value = ''
+
+  const nickname = String(formData.nickname || '').trim()
+  if (!nickname) {
+    nicknameError.value = '昵称不能为空'
+    return
+  }
+  if (Array.from(nickname).length > 36) {
+    nicknameError.value = '昵称最多 36 个字符'
+    return
+  }
 
   const phone = formData.phone.trim()
   if (phone && !/^1[3-9]\d{9}$/.test(phone)) {
@@ -810,6 +832,7 @@ async function handleSaveProfile() {
   }
 
   const updates = {
+    nickname,
     age: formData.age ? parseInt(formData.age) : null,
     region: formData.region,
     bio: formData.bio,
@@ -832,6 +855,8 @@ async function handleSaveProfile() {
     profileMessage.value = data.message || '资料更新成功'
     setTimeout(() => { profileMessage.value = '' }, 3000)
     showToast(data.message || '资料更新成功', 'success')
+    // 昵称改了要立刻反映到全局展示名（侧边栏、聊天页读的是 store）
+    userStore.setNickname(nickname)
     await loadMyProfile()
   } catch (error) {
     showToast(error.message, 'error')

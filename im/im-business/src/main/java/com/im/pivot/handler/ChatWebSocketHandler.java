@@ -3,6 +3,7 @@ package com.im.pivot.handler;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.fanout.WorldFanoutEngine;
 import com.im.pivot.service.IpRegionService;
+import com.im.pivot.service.NicknameService;
 import com.im.pivot.monitor.WsChannelMonitor;
 import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.service.RedisMessagePublisher;
@@ -36,6 +37,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler implements WsChan
     private final SensitiveWordService sensitiveWordService;
     private final IpRegionService ipRegionService;
     private final WorldFanoutEngine fanoutEngine;
+    private final NicknameService nicknameService;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm:ss");
 
@@ -70,6 +72,8 @@ public class ChatWebSocketHandler extends TextWebSocketHandler implements WsChan
             Map<String, Object> messageMap = new HashMap<>();
             messageMap.put("type", "message");
             messageMap.put("sender", username);
+            // 展示名：昵称优先，缺失时回退账户号；sender 仍用于区分"是不是自己发的"
+            messageMap.put("senderNickname", resolveNickname(session, username));
             messageMap.put("content", sanitized);
             messageMap.put("ipRegion", ipRegionService.getByIp(clientIp));
             messageMap.put("time", LocalDateTime.now().format(TIME_FORMATTER));
@@ -89,6 +93,16 @@ public class ChatWebSocketHandler extends TextWebSocketHandler implements WsChan
     // 获取用户名
     private String getUsernameFromSession(WebSocketSession session) {
         return (String) session.getAttributes().get("username");
+    }
+
+    /**
+     * 取当前展示昵称。
+     *
+     * <p>走 {@link NicknameService} 的本地缓存（TTL 60s）：每帧消息只是一次内存查找，
+     * 用户改名后最多 60 秒自动生效，不必重新握手；账户号不受影响，连接可继续使用。</p>
+     */
+    private String resolveNickname(WebSocketSession session, String username) {
+        return nicknameService.of(username);
     }
 
     // XSS过滤方法

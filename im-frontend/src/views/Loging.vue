@@ -168,6 +168,11 @@ async function fetchUserAvatar() {
     const response = await api.get('/profile')
     if (response.ok) {
       const profile = await response.json()
+      // 欢迎语展示昵称（账户号只用于登录态），并写入 store 供其他页面复用
+      if (profile.nickname) {
+        username.value = profile.nickname
+        userStore.setNickname(profile.nickname)
+      }
       if (profile.avatar) {
         const url = `https://${window.location.hostname}:8443/uploads/${profile.avatar}`
         avatarUrl.value = url

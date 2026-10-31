@@ -38,7 +38,7 @@
           <h3>
             <i class="fas fa-comment"></i> 优质反馈
             <span class="adopted-feedbacks-badge adopted-feedbacks-badge-user">
-              <i class="fas fa-user"></i> {{ feedback.username }}
+              <i class="fas fa-user"></i> {{ feedback.nickname || feedback.username }}
             </span>
           </h3>
           <p>{{ feedback.content }}</p>

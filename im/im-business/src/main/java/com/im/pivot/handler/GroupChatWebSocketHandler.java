@@ -13,6 +13,7 @@ import com.im.pivot.mq.MqChannel;
 import com.im.pivot.mq.MqSendGate;
 import com.im.pivot.repository.GroupRepository;
 import com.im.pivot.service.IpRegionService;
+import com.im.pivot.service.NicknameService;
 import com.im.pivot.service.SensitiveWordService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -40,6 +41,7 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
     private final IpRegionService ipRegionService;
     private final SensitiveWordService sensitiveWordService;
     private final WorldFanoutEngine fanoutEngine;
+    private final NicknameService nicknameService;
 
     /** 反压拒绝后建议客户端等待的毫秒数 */
     private static final int BUSY_RETRY_AFTER_MS = 500;
@@ -206,6 +208,8 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
         mqMsg.put("groupId", currentGroupId);
         mqMsg.put("senderId", senderId);
         mqMsg.put("sender", username);
+        // 展示用昵称，随消息一起进 MQ，扩散时无需再查库；账户号仍是消息归属依据
+        mqMsg.put("senderNickname", resolveNickname(session, username));
         mqMsg.put("content", content);
         mqMsg.put("imagePath", imagePath);
         mqMsg.put("msgType", msgType);
@@ -291,6 +295,14 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
         synchronized (session) {
             session.sendMessage(new TextMessage(json));
         }
+    }
+
+    /**
+     * 取会话展示昵称：走昵称服务的本地缓存（TTL 60s），
+     * 用户改名后无需重连，下一条群消息就会带上新昵称。
+     */
+    private String resolveNickname(WebSocketSession session, String username) {
+        return nicknameService.of(username);
     }
 
     /** Jackson 反序列化 JSON number 可能得到 Integer，统一转 Long */

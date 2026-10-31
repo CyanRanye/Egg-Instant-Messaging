@@ -2,8 +2,11 @@ package com.im.pivot.controller;
 
 import com.im.common.crypto.EncryptedApi;
 import com.im.pivot.entity.GroupJoinRequest;
+import com.im.pivot.entity.User;
 import com.im.pivot.repository.GroupJoinRequestRepository;
 import com.im.pivot.repository.GroupRepository;
+import com.im.pivot.repository.UserRepository;
+import com.im.pivot.service.NicknameService;
 import com.im.pivot.entity.Group;
 import com.im.pivot.storage.ObjectStorageService;
 import com.im.pivot.storage.StorageKeys;
@@ -31,6 +34,8 @@ import java.util.stream.Collectors;
 public class GroupController {
     private final GroupRepository groupRepository;
     private final GroupJoinRequestRepository joinRequestRepository;
+    private final UserRepository userRepository;
+    private final NicknameService nicknameService;
     private final ObjectStorageService storage;
 
     // 最大群聊成员数
@@ -51,11 +56,13 @@ public class GroupController {
     /**
      * 群信息统一映射：附带头像与群介绍（介绍取 description 字段）。
      */
-    private static Map<String, Object> toGroupInfo(Group group, boolean withOwnerFlag, String username) {
+    private Map<String, Object> toGroupInfo(Group group, boolean withOwnerFlag, String username) {
         Map<String, Object> groupInfo = new HashMap<>();
         groupInfo.put("id", group.getId());
         groupInfo.put("name", group.getName());
         groupInfo.put("owner", group.getOwner());
+        // 群主展示名：群主账户号不变，昵称可改，前端优先显示昵称
+        groupInfo.put("ownerNickname", nicknameService.of(group.getOwner()));
         groupInfo.put("totalMembers", group.getTotalMembers());
         groupInfo.put("avatar", group.getAvatar());
         groupInfo.put("description", group.getDescription());
@@ -364,6 +371,7 @@ public class GroupController {
                     requestInfo.put("groupId", req.getGroupId());
                     requestInfo.put("groupName", req.getGroupName());
                     requestInfo.put("groupOwner", req.getGroupOwner());
+                    requestInfo.put("groupOwnerNickname", nicknameService.of(req.getGroupOwner()));
                     // 带上群头像，列表中可直接展示真实头像
                     requestInfo.put("groupAvatar", groupRepository.findById(req.getGroupId())
                             .map(Group::getAvatar).orElse(null));
@@ -389,6 +397,7 @@ public class GroupController {
                     requestInfo.put("groupId", req.getGroupId());
                     requestInfo.put("groupName", req.getGroupName());
                     requestInfo.put("applicant", req.getApplicant());
+                    requestInfo.put("applicantNickname", nicknameService.of(req.getApplicant()));
                     requestInfo.put("createdAt", req.getCreatedAt());
                     return requestInfo;
                 }).collect(Collectors.toList());
@@ -514,13 +523,21 @@ public class GroupController {
         }
 
         String safeKeyword = normalizeKeyword(keyword);
+        // 群成员展示名：一次取回全部成员昵称，供关键字匹配与展示共用
+        Map<String, String> displayNameMap = rawMembers.isEmpty()
+                ? Collections.emptyMap()
+                : userRepository.findByUsernameIn(rawMembers).stream()
+                        .collect(Collectors.toMap(User::getUsername, User::getDisplayName, (a, b) -> a));
+
         List<String> filtered;
         if (safeKeyword == null) {
             filtered = ordered;
         } else {
             String lower = safeKeyword.toLowerCase();
+            // 支持按昵称或账户号任意一种搜索
             filtered = ordered.stream()
-                    .filter(member -> member.toLowerCase().contains(lower))
+                    .filter(member -> member.toLowerCase().contains(lower)
+                            || displayNameMap.getOrDefault(member, member).toLowerCase().contains(lower))
                     .collect(Collectors.toList());
         }
 
@@ -535,6 +552,7 @@ public class GroupController {
                 .map(member -> {
                     Map<String, Object> memberInfo = new HashMap<>();
                     memberInfo.put("username", member);
+                    memberInfo.put("nickname", displayNameMap.getOrDefault(member, member));
                     memberInfo.put("isOwner", member.equals(owner));
                     memberInfo.put("isSelf", member.equals(username));
                     return memberInfo;

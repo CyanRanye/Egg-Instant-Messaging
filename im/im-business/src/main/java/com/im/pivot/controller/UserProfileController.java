@@ -5,9 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.common.crypto.EncryptedApi;
 import com.im.pivot.repository.UserRepository;
 import com.im.pivot.entity.User;
+import com.im.pivot.service.NicknameService;
 import com.im.pivot.storage.ObjectStorageService;
 import com.im.pivot.storage.StorageKeys;
 import com.im.pivot.util.Gender;
+import com.im.pivot.util.NicknameRules;
 import com.im.pivot.util.UserTitle;
 import com.im.pivot.service.IpRegionService;
 import com.im.common.result.R;
@@ -28,6 +30,7 @@ public class UserProfileController {
     private final UserRepository userRepository;
     private final IpRegionService ipRegionService;
     private final ObjectStorageService storage;
+    private final NicknameService nicknameService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     /**
@@ -48,6 +51,7 @@ public class UserProfileController {
         Map<String, Object> profile = new HashMap<>();
         profile.put("id", user.getId());
         profile.put("username", user.getUsername());
+        profile.put("nickname", user.getDisplayName());
         profile.put("avatar", user.getAvatar());
         profile.put("age", user.getAge());
         profile.put("region", user.getRegion());
@@ -89,6 +93,7 @@ public class UserProfileController {
         Map<String, Object> profile = new HashMap<>();
         profile.put("id", user.getId());
         profile.put("username", user.getUsername());
+        profile.put("nickname", user.getDisplayName());
         profile.put("avatar", user.getAvatar());
         profile.put("age", user.getAge());
         profile.put("region", user.getRegion());
@@ -149,6 +154,14 @@ public class UserProfileController {
                 // 保持原性别不变
             }
         }
+        // 昵称：可随时修改，最多 36 个字符、不限语言；账户号 username 不在此处开放修改
+        if (updates.containsKey("nickname")) {
+            try {
+                user.setNickname(NicknameRules.normalize((String) updates.get("nickname")));
+            } catch (IllegalArgumentException e) {
+                return R.badRequest(e.getMessage());
+            }
+        }
         if (updates.containsKey("phone")) {
             String phone = (String) updates.get("phone");
             if (phone == null || phone.isEmpty() || isValidPhone(phone)) {
@@ -169,8 +182,48 @@ public class UserProfileController {
         }
 
         userRepository.save(user);
+        // 本节点立即生效，其他节点最多 NicknameService.TTL_SECONDS 秒后跟上
+        nicknameService.invalidate(user.getUsername(), user.getId());
 
         return R.ok(Collections.singletonMap("message", "个人资料更新成功"));
+    }
+
+    /**
+     * 修改用户昵称。
+     *
+     * <p>只改展示名，不触碰账户号：Redis 在线键、好友关系、历史消息归属都仍以账户号为准，
+     * 因此「改名」不再引起消息错乱。</p>
+     */
+    @PostMapping("/nickname")
+    @EncryptedApi
+    public R<Map<String, Object>> updateNickname(
+            @RequestHeader("X-Username") String username,
+            @RequestBody Map<String, String> request) {
+
+        Optional<User> userOpt = userRepository.findByUsername(username);
+        if (!userOpt.isPresent()) {
+            return R.notFound("用户不存在");
+        }
+
+        String nickname;
+        try {
+            nickname = NicknameRules.normalize(request.get("nickname"));
+        } catch (IllegalArgumentException e) {
+            return R.badRequest(e.getMessage());
+        }
+
+        User user = userOpt.get();
+        user.setNickname(nickname);
+        userRepository.save(user);
+        nicknameService.invalidate(user.getUsername(), user.getId());
+        nicknameService.put(user.getUsername(), nickname);
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("message", "昵称修改成功");
+        // 账户号保持不变，前端用它继续做所有接口的定位
+        response.put("username", user.getUsername());
+        response.put("nickname", nickname);
+        return R.ok(response);
     }
 
     private boolean isValidPhone(String phone) {

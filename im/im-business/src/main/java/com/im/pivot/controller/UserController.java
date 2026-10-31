@@ -52,7 +52,7 @@ public class UserController {
                 return R.ok();
             }
         }
-        return R.unauthorized("用户名或密码错误");
+        return R.unauthorized("账户号或密码错误");
     }
 
     // 心跳接口
@@ -138,6 +138,7 @@ public class UserController {
             response.put("isBanned", Boolean.TRUE.equals(user.getIsBanned()));
             response.put("userId", user.getId());
             response.put("username", user.getUsername());
+            response.put("nickname", user.getDisplayName());
         } else {
             response.put("isBanned", false);
             response.put("message", "用户不存在");
@@ -196,7 +197,7 @@ public class UserController {
             responseBody.put("deviceId", deviceId);
             return R.ok(responseBody);
         } else {
-            return R.unauthorized("用户名或密码错误");
+            return R.unauthorized("账户号或密码错误");
         }
     }
 
@@ -278,6 +279,7 @@ public class UserController {
         User user = userOpt.get();
         Map<String, Object> userInfo = new HashMap<>();
         userInfo.put("username", user.getUsername());
+        userInfo.put("nickname", user.getDisplayName());
         userInfo.put("avatar", user.getAvatar());
         userInfo.put("gender", user.getGender());
         userInfo.put("age", user.getAge());

@@ -19,8 +19,21 @@ public class User {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    /**
+     * 账户号：登录、在线状态、消息投递的唯一依据，注册后不可修改。
+     */
     @Column(unique = true, nullable = false, length = 50)
     private String username;
+
+    /**
+     * 用户昵称：对外展示名称，可随时修改，最多 {@value com.im.pivot.util.NicknameRules#MAX_LENGTH} 个字符，
+     * 不限语言（中文、emoji、其他语种均可）。为空时回退为账户号展示。
+     *
+     * <p>不再使用 username 承担展示职责，正是为了让「改名」不再牵动
+     * Redis 在线键、好友关系、历史消息归属等以账户号为锚点的基础设施。</p>
+     */
+    @Column(length = 36)
+    private String nickname;
 
     @Column(nullable = false)
     private String password;
@@ -67,4 +80,14 @@ public class User {
 
     @Column(name = "is_banned", nullable = false)
     private Boolean isBanned = false; // 是否被封禁
+
+    /**
+     * 对外展示名：优先昵称，昵称缺失（历史数据/未初始化）时回退账户号。
+     *
+     * <p>序列化时会额外输出 {@code displayName} 字段，前端可直接使用；
+     * 业务逻辑请勿把它当作账号标识，账号标识始终是 {@link #username}。</p>
+     */
+    public String getDisplayName() {
+        return nickname == null || nickname.isBlank() ? username : nickname;
+    }
 }

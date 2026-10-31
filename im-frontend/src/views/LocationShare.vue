@@ -37,12 +37,12 @@
               :style="getAvatarStyle(friend.username)"
             >
               <template v-if="!avatarCache[friend.username]">
-                {{ getAvatarLetter(friend.username) }}
+                {{ getAvatarLetter(friend) }}
               </template>
             </div>
             <div class="friend-info">
               <div class="friend-name-row">
-                <div class="friend-name">{{ friend.username }}</div>
+                <div class="friend-name">{{ friend.nickname || friend.username }}</div>
                 <span v-if="currentShareWith === friend.username" class="sharing-tag">共享中</span>
               </div>
               <div class="friend-status">
@@ -135,6 +135,9 @@ let map = null
 let socket = null
 let currentUser = ''
 
+// 必须在使用前声明：fetchFriendPage / watchDebounced 在 setup 阶段就会读取 searchTerm
+const searchTerm = ref('')
+
 /** 分页拉取好友（后端 /v1/contacts/list 支持 page/size/keyword） */
 async function fetchFriendPage({ page, size }) {
   const body = { page, size }
@@ -177,7 +180,6 @@ let myLocationMarker = null
 const selectedFriend = ref(null)
 let hasLocation = false
 let updateTimer = null
-const searchTerm = ref('')
 const statusMessage = ref('正在连接位置共享服务...')
 const statusType = ref('')
 const locationInfoVisible = ref(false)
@@ -208,13 +210,20 @@ function decodeTokenUsername(token) {
 }
 
 const filteredFriends = computed(() => {
-  if (!searchTerm.value.trim()) return friends.value
   const term = searchTerm.value.trim().toLowerCase()
-  return friends.value.filter(f => f.username.toLowerCase().includes(term))
+  if (!term) return friends.value
+  // 后端已按 keyword 分页过滤，这里再做一层兜底：账户号与昵称都参与匹配
+  return friends.value.filter(f =>
+    String(f.username || '').toLowerCase().includes(term) ||
+    String(f.nickname || '').toLowerCase().includes(term)
+  )
 })
 
-function getAvatarLetter(username) {
-  return username.charAt(0).toUpperCase()
+function getAvatarLetter(target) {
+  const name = (target && typeof target === 'object')
+    ? (target.nickname || target.username || '')
+    : (target || '')
+  return Array.from(name || '?')[0].toUpperCase()
 }
 
 function getAvatarStyle(username) {

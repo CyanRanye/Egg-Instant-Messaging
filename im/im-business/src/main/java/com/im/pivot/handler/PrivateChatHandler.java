@@ -16,6 +16,7 @@ import com.im.pivot.repository.PrivateMessageRepository;
 import com.im.pivot.repository.UserRepository;
 import com.im.pivot.service.ContactRelationCache;
 import com.im.pivot.service.IpRegionService;
+import com.im.pivot.service.NicknameService;
 import com.im.pivot.service.PendingRecallService;
 import com.im.pivot.service.PrivateChatDeliveryPublisher;
 import com.im.pivot.service.PrivateMessageService;
@@ -60,6 +61,7 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
     private final MqSendGate mqSendGate;
     private final IpRegionService ipRegionService;
     private final SensitiveWordService sensitiveWordService;
+    private final NicknameService nicknameService;
 
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
 
@@ -209,6 +211,7 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
                 senderId,
                 receiverId,
                 sender,
+                resolveNickname(session, sender),
                 receiver,
                 content != null ? content : "",
                 tp,
@@ -344,6 +347,7 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
         // 与消息里的 id 对不上，撤回事件会被静默忽略
         recallMessage.put("messageId", String.valueOf(messageId));
         recallMessage.put("sender", sender);
+        recallMessage.put("senderNickname", resolveNickname(session, sender));
         String recallJson = objectMapper.writeValueAsString(recallMessage);
 
         try {
@@ -368,6 +372,14 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
         } catch (Exception e) {
             log.debug("正在输入通知投递失败: receiver={}, error={}", receiver, e.getMessage());
         }
+    }
+
+    /**
+     * 取会话展示昵称：走昵称服务的本地缓存（TTL 60s），
+     * 用户改名后无需重连，后续消息会自动带上新昵称。
+     */
+    private String resolveNickname(WebSocketSession session, String username) {
+        return nicknameService.of(username);
     }
 
     private boolean isValidContact(String user1, String user2) {

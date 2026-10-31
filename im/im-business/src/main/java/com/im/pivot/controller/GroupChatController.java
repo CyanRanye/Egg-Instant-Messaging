@@ -74,9 +74,11 @@ public class GroupChatController {
             }
         }
 
-        // 批量查询所有涉及的用户名
-        Map<Long, String> usernameCache = userRepository.findAllById(allSenderIds)
-                .stream().collect(Collectors.toMap(User::getId, User::getUsername));
+        // 批量查询所有涉及的用户名与昵称（昵称仅用于展示，账户号仍是消息归属依据）
+        Map<Long, User> userCache = userRepository.findAllById(allSenderIds)
+                .stream().collect(Collectors.toMap(User::getId, u -> u));
+        Map<Long, String> usernameCache = userCache.entrySet().stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().getUsername()));
 
         List<Map<String, Object>> records = groups.stream().map(group -> {
             Map<String, Object> groupInfo = new HashMap<>();
@@ -93,6 +95,8 @@ public class GroupChatController {
                 groupInfo.put("lastMessage", latest.getContent());
                 groupInfo.put("lastMessageTime", latest.getSentTime());
                 groupInfo.put("lastSender", usernameCache.getOrDefault(latest.getSenderId(), "未知用户"));
+                User lastSender = userCache.get(latest.getSenderId());
+                groupInfo.put("lastSenderNickname", lastSender != null ? lastSender.getDisplayName() : "未知用户");
             } else {
                 groupInfo.put("lastMessage", "暂无消息");
                 groupInfo.put("lastMessageTime", group.getCreatedAt());
@@ -128,11 +132,11 @@ public class GroupChatController {
         Page<ChatGroupMessage> messagePage = messageRepository.findConversationByPage(groupId, pageable);
 
         List<ChatGroupMessage> messages = messagePage.getContent();
-        Map<Long, String> usernameCache = buildUsernameCache(messages);
+        Map<Long, User> userCache = buildUserCache(messages);
 
         String finalGroupName = groupName;
         List<Map<String, Object>> content = messages.stream()
-                .map(msg -> convertToMap(msg, usernameCache, finalGroupName))
+                .map(msg -> convertToMap(msg, userCache, finalGroupName))
                 .collect(Collectors.toList());
 
         Map<String, Object> response = new HashMap<>();
@@ -176,11 +180,11 @@ public class GroupChatController {
                     groupId, beforeTime, pageable).getContent();
         }
 
-        Map<Long, String> usernameCache = buildUsernameCache(olderMessages);
+        Map<Long, User> userCache = buildUserCache(olderMessages);
 
         Map<String, Object> response = new HashMap<>();
         response.put("content", olderMessages.stream()
-                .map(msg -> convertToMap(msg, usernameCache, groupName)).collect(Collectors.toList()));
+                .map(msg -> convertToMap(msg, userCache, groupName)).collect(Collectors.toList()));
         response.put("hasMore", olderMessages.size() == size);
 
         return R.ok(response);
@@ -202,11 +206,11 @@ public class GroupChatController {
 
         List<ChatGroupMessage> messages = messageRepository.findConversationAfterTime(groupId, afterTime);
 
-        Map<Long, String> usernameCache = buildUsernameCache(messages);
+        Map<Long, User> userCache = buildUserCache(messages);
 
         Map<String, Object> response = new HashMap<>();
         response.put("content", messages.stream()
-                .map(msg -> convertToMap(msg, usernameCache, groupName)).collect(Collectors.toList()));
+                .map(msg -> convertToMap(msg, userCache, groupName)).collect(Collectors.toList()));
         response.put("hasMore", false);
 
         return R.ok(response);
@@ -231,25 +235,29 @@ public class GroupChatController {
     // ---- 批量查询辅助方法 ----
 
     /**
-     * 从消息列表中收集所有唯一的 senderId，批量查询用户名
-     * 将 N 次单查降为 1 次 IN 查询
+     * 从消息列表中收集所有唯一的 senderId，批量查询用户
+     * 将 N 次单查降为 1 次 IN 查询；同一份缓存同时提供账户号与昵称
      */
-    private Map<Long, String> buildUsernameCache(List<ChatGroupMessage> messages) {
+    private Map<Long, User> buildUserCache(List<ChatGroupMessage> messages) {
         if (messages.isEmpty()) return Collections.emptyMap();
         Set<Long> senderIds = messages.stream()
                 .map(ChatGroupMessage::getSenderId)
                 .collect(Collectors.toSet());
         return userRepository.findAllById(senderIds)
-                .stream().collect(Collectors.toMap(User::getId, User::getUsername));
+                .stream().collect(Collectors.toMap(User::getId, u -> u, (a, b) -> a));
     }
 
-    // 消息实体转Map（带用户名缓存，避免N+1）
-    private Map<String, Object> convertToMap(ChatGroupMessage msg, Map<Long, String> usernameCache, String groupName) {
+    // 消息实体转Map（带用户缓存，避免N+1）
+    private Map<String, Object> convertToMap(ChatGroupMessage msg, Map<Long, User> userCache, String groupName) {
         Map<String, Object> map = new HashMap<>();
+        User sender = userCache.get(msg.getSenderId());
+        String senderUsername = sender != null ? sender.getUsername() : "未知用户";
         map.put("id", msg.getId());
         map.put("senderId", msg.getSenderId());
         map.put("groupId", msg.getGroupId());
-        map.put("sender", usernameCache.getOrDefault(msg.getSenderId(), "未知用户"));
+        map.put("sender", senderUsername);
+        // 展示用昵称：账户号仍是前端投递/去重的依据
+        map.put("senderNickname", sender != null ? sender.getDisplayName() : "未知用户");
         map.put("groupName", groupName);
         map.put("content", msg.getContent());
         map.put("imagePath", msg.getImagePath());
@@ -258,7 +266,7 @@ public class GroupChatController {
         map.put("voiceDuration", msg.getVoiceDuration() != null ? msg.getVoiceDuration() : 0);
         map.put("sentTime", msg.getSentTime().toString());
         // 历史消息显示发送者当前 IP 属地（登录时记录在 Redis，无需改库）
-        map.put("ipRegion", ipRegionService.getByUsername(usernameCache.get(msg.getSenderId())));
+        map.put("ipRegion", sender != null ? ipRegionService.getByUsername(senderUsername) : null);
         return map;
     }
 }

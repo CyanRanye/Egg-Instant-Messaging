@@ -16,6 +16,8 @@ public class PrivateChatMqMessage {
     private Long senderId;
     private Long receiverId;
     private String sender;
+    /** 发送者昵称（展示用）；消费端直接透传给接收方，避免逐条回源查库，为空时前端回退账户号 */
+    private String senderNickname;
     private String receiver;
     private String content;
     /** 媒体附件路径：图片 chat-images/…，语音 chat-mp3/…；纯文本为 null */

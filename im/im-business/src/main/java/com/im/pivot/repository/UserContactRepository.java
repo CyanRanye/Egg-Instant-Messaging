@@ -26,11 +26,20 @@ public interface UserContactRepository extends JpaRepository<UserContact, Long> 
             countQuery = "SELECT COUNT(u) FROM UserContact u WHERE u.username = ?1")
     Page<String> findContactUsernamesByUsername(String username, Pageable pageable);
 
-    /** 联系人列表分页 + 关键字过滤（关键字为空时请改用上面的无参版本） */
-    @Query(value = "SELECT u.contactUsername FROM UserContact u WHERE u.username = ?1 " +
-            "AND LOWER(u.contactUsername) LIKE CONCAT('%', LOWER(?2), '%')",
-            countQuery = "SELECT COUNT(u) FROM UserContact u WHERE u.username = ?1 " +
-                    "AND LOWER(u.contactUsername) LIKE CONCAT('%', LOWER(?2), '%')")
+    /**
+     * 联系人列表分页 + 关键字过滤（关键字为空时请改用上面的无参版本）。
+     *
+     * <p>关键字同时匹配账户号与昵称：展示给用户的是昵称，如果只按账户号搜，
+     * 用户输入好友昵称就会搜不到人（账户号又不可改、且多数人不会去记）。</p>
+     */
+    @Query(value = "SELECT c.contactUsername FROM UserContact c WHERE c.username = ?1 " +
+            "AND (LOWER(c.contactUsername) LIKE CONCAT('%', LOWER(?2), '%') " +
+            "     OR c.contactUsername IN (SELECT u.username FROM User u " +
+            "         WHERE LOWER(COALESCE(u.nickname, u.username)) LIKE CONCAT('%', LOWER(?2), '%')))",
+            countQuery = "SELECT COUNT(c) FROM UserContact c WHERE c.username = ?1 " +
+                    "AND (LOWER(c.contactUsername) LIKE CONCAT('%', LOWER(?2), '%') " +
+                    "     OR c.contactUsername IN (SELECT u.username FROM User u " +
+                    "         WHERE LOWER(COALESCE(u.nickname, u.username)) LIKE CONCAT('%', LOWER(?2), '%')))")
     Page<String> searchContactUsernamesByUsername(String username, String keyword, Pageable pageable);
 
     @Transactional

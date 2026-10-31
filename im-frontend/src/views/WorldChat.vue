@@ -119,7 +119,9 @@ function addMessage(rawMessage) {
     } else if (isCurrentUser) {
       messageContent = content
     } else {
-      messageContent = `<strong>${sanitizeText(parsed.sender)}:</strong> ${content}`
+      // 优先显示昵称；服务端老版本没有 senderNickname 时回退账户号
+      const senderLabel = parsed.senderNickname || parsed.sender
+      messageContent = `<strong>${sanitizeText(senderLabel)}:</strong> ${content}`
     }
     messages.value.push({
       type: isSystem ? 'system' : (isCurrentUser ? 'sent' : 'received'),
