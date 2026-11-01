@@ -15,27 +15,47 @@ import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
-import java.io.IOException;
+
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 匿名聊天 WebSocket 信令处理器
- * 独立模块，负责匿名用户之间的匹配、消息转发、断开连接等
+ * 独立模块，负责匿名用户之间的排队、匹配、消息转发、断开连接等。
+ *
+ * <p>必须作为 Spring 单例 Bean 使用：跨节点消息处理器与扫描结果回调都在
+ * {@link PostConstruct} 中注册，若手工 {@code new} 出来则注册不会执行。</p>
+ *
+ * <p>每个连接使用独立的匿名用户 ID（而不是 WebSocket sessionId），保证跨节点唯一。
+ * 匹配池、排队队列、匹配关系全部由 {@link MatchService} 在 Redis 中维护。</p>
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class AnonymousChatHandler extends TextWebSocketHandler implements WsChannelMonitor {
+    private static final String HANDLER_TYPE = "anonymous_chat";
+    private static final String ANONYMOUS_ID_ATTR = "anonymousId";
+
+    /** 前端轮询排队状态的控制帧 */
+    private static final String QUEUE_STATUS_COMMAND = "__QUEUE_STATUS__";
+    private static final String QUEUE_POSITION_PREFIX = "QUEUE_POSITION:";
+    private static final String QUEUE_FULL = "QUEUE_FULL";
+    private static final String POOL_ENTERED = "POOL_ENTERED";
+    private static final String MATCH_TIMEOUT = "MATCH_TIMEOUT";
+    /** 跨节点关闭指令：对方节点收到后先下发帧，再关闭连接 */
+    private static final String CLOSE_PREFIX = "__CLOSE__:";
+
     private final MatchService matchService;
     private final RedisMessagePublisher redisMessagePublisher;
     private final RedisMessageSubscriber redisMessageSubscriber;
     private final IpRegionService ipRegionService;
     private final SensitiveWordService sensitiveWordService;
+    /** 本节点的匿名用户：匿名ID -> session */
     private final Map<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
     /** 国内省级行政区（简称，含港澳台）；不在此集合内视为海外用户 */
     private static final Set<String> DOMESTIC_REGIONS = Set.of(
@@ -47,17 +67,20 @@ public class AnonymousChatHandler extends TextWebSocketHandler implements WsChan
 
     @PostConstruct
     public void registerCrossNodeHandler() {
-        redisMessageSubscriber.registerHandler("anonymous_chat", (msg, raw) -> {
+        // 扫描结果（匹配成功 / 超时踢出）由匹配服务异步回调，跨节点用户通过 Redis 下发
+        matchService.setScanResultConsumer(this::handleScanOutcome);
+        redisMessageSubscriber.registerHandler(HANDLER_TYPE, (msg, raw) -> {
             String targetUser = msg.getTargetUser();
             String payload = msg.getMessagePayload();
             if (targetUser == null || payload == null) return;
+            if (payload.startsWith(CLOSE_PREFIX)) {
+                deliverAndClose(targetUser, payload.substring(CLOSE_PREFIX.length()));
+                return;
+            }
+            // 只有持有该匿名用户的节点才真正下发；其它节点忽略
             WebSocketSession session = sessions.get(targetUser);
             if (session != null && session.isOpen()) {
-                try {
-                    synchronized (session) {
-                        session.sendMessage(new TextMessage(payload));
-                    }
-                } catch (IOException ignored) {}
+                sendLocal(session, payload);
             }
         });
     }
@@ -65,8 +88,10 @@ public class AnonymousChatHandler extends TextWebSocketHandler implements WsChan
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
         SessionRegistry.get().register(channel(), session);
-        String userId = session.getId();
+        String userId = UUID.randomUUID().toString();
+        session.getAttributes().put(ANONYMOUS_ID_ATTR, userId);
         sessions.put(userId, session);
+        matchService.trackLocal(userId);
 
         // 解析用户属地与地区匹配期望（?expectRegion=广东，URL 编码）
         String region = ipRegionService.getByIp((String) session.getAttributes().get("ip"));
@@ -77,40 +102,41 @@ public class AnonymousChatHandler extends TextWebSocketHandler implements WsChan
             expectRegion = null;
         }
 
-        // 加入匹配池
-        String matchedUserId = matchService.addToMatchingPool(userId, region, expectRegion);
-
-        if (matchedUserId != null) {
-            // 双方 IP 属地（握手时已存入 session attributes；匹配池为 JVM 内存，双方必在同节点）
-            WebSocketSession matchedSession = sessions.get(matchedUserId);
-            String matchedRegion = matchedSession != null
-                    ? ipRegionService.getByIp((String) matchedSession.getAttributes().get("ip"))
-                    : null;
-
-            // 先发属地（先于 MATCHED 到达，前端在匹配成功提示中展示对方属地）
-            if (matchedRegion != null && !matchedRegion.isBlank()) {
-                sendMessage(userId, "PARTNER_REGION:" + matchedRegion);
-            }
-            if (region != null && !region.isBlank()) {
-                sendMessage(matchedUserId, "PARTNER_REGION:" + region);
-            }
-
-            // 通知双方匹配成功
-            sendMessage(userId, "MATCHED");
-            sendMessage(matchedUserId, "MATCHED");
-        } else {
-            sendMessage(userId, "WAITING");
+        // 新用户先进入排队队列，再由队列按 FIFO 补入匹配池
+        MatchService.EnqueueResult result = matchService.enqueueAndStatus(userId, region, expectRegion);
+        if (result.queueFull()) {
+            sendMessage(userId, QUEUE_FULL);
+            closeSession(session, "queue_full");
+            return;
         }
+        sendStatus(userId, result.status());
     }
 
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) throws Exception {
-        String userId = session.getId();
-        String matchedUserId = matchService.getMatchedUser(userId);
+        String userId = anonymousId(session);
+        if (userId == null) return;
+        String payload = message.getPayload();
 
-        if (matchedUserId != null && sessions.containsKey(matchedUserId)) {
-            // 敏感词过滤后再转发给对方
-            String content = message.getPayload() == null ? "" : sensitiveWordService.filter(message.getPayload());
+        // 排队状态轮询：前端每 6 秒发一次，避免全量推送位置变化
+        if (QUEUE_STATUS_COMMAND.equals(payload)) {
+            MatchService.QueueStatus status = matchService.queueStatus(userId);
+            if (status == null) {
+                // Redis 抖动：保持当前状态，下一次轮询再判断，避免误踢用户
+                return;
+            }
+            if (status.state() == MatchService.QueueState.ABSENT) {
+                closeWithTimeout(userId);
+            } else {
+                sendStatus(userId, status);
+            }
+            return;
+        }
+
+        String matchedUserId = matchService.getMatchedUser(userId);
+        if (matchedUserId != null) {
+            // 敏感词过滤后再转发给对方（对方可能在其它节点）
+            String content = payload == null ? "" : sensitiveWordService.filter(payload);
             sendMessage(matchedUserId, "MESSAGE:" + content);
         }
     }
@@ -118,29 +144,144 @@ public class AnonymousChatHandler extends TextWebSocketHandler implements WsChan
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws Exception {
         SessionRegistry.get().unregister(channel(), session);
-        String userId = session.getId();
+        String userId = anonymousId(session);
+        if (userId == null) return;
         sessions.remove(userId);
+        matchService.untrackLocal(userId);
+        matchService.removeAlive(userId);
 
-        // 处理断开连接
+        // 已匹配：清理关系并通知对方；未匹配：退池/退队并触发补位扫描
         String matchedUserId = matchService.getMatchedUser(userId);
         if (matchedUserId != null) {
             matchService.disconnectUser(userId);
-            if (sessions.containsKey(matchedUserId)) {
-                sendMessage(matchedUserId, "PARTNER_DISCONNECTED");
-            }
+            sendMessage(matchedUserId, "PARTNER_DISCONNECTED");
         } else {
-            matchService.removeFromMatchingPool(userId);
+            matchService.leaveAndMaintain(userId);
         }
     }
 
-    private void sendMessage(String userId, String message) throws IOException {
-        // 本地发送
-        WebSocketSession session = sessions.get(userId);
-        if (session != null && session.isOpen()) {
-            session.sendMessage(new TextMessage(message));
+    /**
+     * 根据当前状态下发对应帧。
+     */
+    private void sendStatus(String userId, MatchService.QueueStatus status) {
+        if (status == null) {
+            return;
         }
-        // 跨节点转发
-        redisMessagePublisher.publishToUser("anonymous_chat", userId, message);
+        switch (status.state()) {
+            case QUEUED -> sendMessage(userId, QUEUE_POSITION_PREFIX + status.ahead());
+            case POOL -> sendMessage(userId, POOL_ENTERED);
+            case MATCHED -> {
+                MatchService.PairEntry pair = matchService.getPair(userId);
+                if (pair != null) {
+                    if (pair.region() != null && !pair.region().isBlank()) {
+                        sendMessage(userId, "PARTNER_REGION:" + pair.region());
+                    }
+                    sendMessage(userId, "MATCHED");
+                }
+            }
+            default -> {
+                // ABSENT 由轮询分支关闭连接，这里不主动处理
+            }
+        }
+    }
+
+    /**
+     * 处理匹配服务的异步扫描结果。
+     */
+    private void handleScanOutcome(MatchService.ScanOutcome outcome) {
+        for (MatchService.ScanPair pair : outcome.pairs()) {
+            if (pair.bRegion() != null && !pair.bRegion().isBlank()) {
+                sendMessage(pair.aId(), "PARTNER_REGION:" + pair.bRegion());
+            }
+            if (pair.aRegion() != null && !pair.aRegion().isBlank()) {
+                sendMessage(pair.bId(), "PARTNER_REGION:" + pair.aRegion());
+            }
+            sendMessage(pair.aId(), "MATCHED");
+            sendMessage(pair.bId(), "MATCHED");
+        }
+        for (String expiredUserId : outcome.expired()) {
+            closeWithTimeout(expiredUserId);
+        }
+    }
+
+    /**
+     * 池内超时：提示后关闭连接；不在本节点的用户经 Redis 通知其所在节点关闭。
+     */
+    private void closeWithTimeout(String userId) {
+        WebSocketSession session = sessions.get(userId);
+        if (session != null) {
+            sendMessage(userId, MATCH_TIMEOUT);
+            closeSession(session, "match_timeout");
+            return;
+        }
+        redisMessagePublisher.publishToUser(HANDLER_TYPE, userId, CLOSE_PREFIX + MATCH_TIMEOUT);
+    }
+
+    /**
+     * 本节点收到跨节点关闭指令后：下发最后一帧并关闭连接。
+     */
+    private void deliverAndClose(String userId, String frame) {
+        WebSocketSession session = sessions.get(userId);
+        if (session == null) {
+            return;
+        }
+        sendLocal(session, frame);
+        closeSession(session, "match_timeout");
+    }
+
+    /**
+     * 向匿名用户发送一帧：本节点在线则直接下发，否则经 Redis 投递给持有该连接的节点。
+     */
+    private void sendMessage(String userId, String message) {
+        WebSocketSession session = sessions.get(userId);
+        if (session != null) {
+            if (session.isOpen()) {
+                sendLocal(session, message);
+            }
+            return;
+        }
+        try {
+            redisMessagePublisher.publishToUser(HANDLER_TYPE, userId, message);
+        } catch (Exception e) {
+            log.warn("[匿名匹配] 跨节点投递失败: userId={}, error={}", userId, e.getMessage());
+        }
+    }
+
+    /**
+     * 仅本节点下发，不再转发，避免 Redis 消息回环。
+     */
+    private void sendLocal(WebSocketSession session, String message) {
+        try {
+            synchronized (session) {
+                if (session.isOpen()) {
+                    session.sendMessage(new TextMessage(message));
+                }
+            }
+        } catch (Exception e) {
+            log.warn("[匿名匹配] 本节点的消息下发失败: sessionId={}, error={}",
+                    session.getId(), e.getMessage());
+        }
+    }
+
+    /**
+     * 关闭连接（先发完最后一帧再关）。
+     */
+    private void closeSession(WebSocketSession session, String reason) {
+        try {
+            synchronized (session) {
+                if (session.isOpen()) {
+                    session.close(CloseStatus.NORMAL.withReason(reason));
+                }
+            }
+        } catch (Exception e) {
+            log.debug("[匿名匹配] 关闭连接失败: sessionId={}, error={}", session.getId(), e.getMessage());
+        }
+    }
+
+    /** 从 session attributes 取匿名用户 ID */
+    private String anonymousId(WebSocketSession session) {
+        Object value = session.getAttributes().get(ANONYMOUS_ID_ATTR);
+        return value == null ? null : value.toString();
     }
 
     /** 从握手 URL query 中解析 expectRegion（URL 解码）；未携带返回 null */

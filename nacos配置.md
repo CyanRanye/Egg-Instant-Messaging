@@ -281,8 +281,8 @@ file:
 # 启动时自动检查对象存储连接；连接失败会降级为本地存储，并在控制台打印当前生效的 type
 # 容器化部署请使用 Docker/deploy/nacos-config/im.yml（endpoint 为 seaweedfs:8333）
 # Nacos 中的 dataId 为 im（不带 .yml 后缀，对应 spring.config.import: nacos:im）
-# 注意: access-key/secret-key 必须与 SeaweedFS 启动时的
-#       AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY 完全一致
+# 注意: access-key/secret-key 必须与 SeaweedFS 启动时的AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY 完全一致
+
 storage:
   type: s3
   s3:
@@ -349,6 +349,31 @@ im:
   sfu:
     url: ws://127.0.0.1:3350
     token: eim-dev-sfu-token
+  # 全局 Redis 启动清理开关（RedisCacheCleaner）：
+  # true = 启动时清理在线状态/Token/匿名匹配等本项目缓存（适合开发环境）
+  # false = 不做任何启动清理（适合生产环境，避免滚动重启误清活跃数据）
+  cache:
+    clean-on-startup: true
+  # 匿名匹配
+  anonymous:
+    match:
+      # 全局匹配池容量（所有业务节点共享）
+      pool-capacity: 3000
+      # 全局排队队列上限
+      queue-capacity: 200
+      # 池内最长等待时间（秒），超时直接退出匹配并关闭连接
+      pool-max-wait-seconds: 300
+      # 池人数连续不变多久后主动扫描（秒）
+      idle-scan-seconds: 60
+      # 单次贪心扫描最多配对多少对
+      scan-max-pairs: 500
+      # 匹配关系 TTL（秒），略长于前端 3 分钟聊天
+      pair-ttl-seconds: 240
+      # 匿名连接存活标记 TTL 与超时清理周期（秒）
+      alive-ttl-seconds: 90
+      evict-interval-seconds: 10
+      # 主动扫描分布式锁 TTL（秒）
+      scan-lock-seconds: 15
   # MQ 发送反压：每个通道独立配额，在途消息达到上限立即快速失败
   # 许可数经验公式：目标 tps × 发送 p99(秒) × 2
   mq:

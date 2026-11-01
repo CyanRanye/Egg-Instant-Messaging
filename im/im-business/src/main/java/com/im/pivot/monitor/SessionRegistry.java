@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 各端点 handler 在握手建立/关闭时调用 {@link #register}/{@link #unregister}，
  * 本中心按 channel + sessionId 统一登记，得到不受账号去重、业务状态影响的真实连接数
  * 直播通道额外维护角色（host/audience）用于细分主播与观众
- * 通过静态持有 {@link #get()} 获取，便于手工 new 的 handler（如匿名聊天）访问
+ * 通过静态持有 {@link #get()} 获取，handler 无需注入即可访问
  */
 @Component
 public class SessionRegistry {

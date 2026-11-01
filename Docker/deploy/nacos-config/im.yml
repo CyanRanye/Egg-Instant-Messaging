@@ -169,6 +169,33 @@ im:
     # 否则 sfu-server 会在握手阶段拒绝本服务的连接。
     token: eim-dev-sfu-token
 
+  # 全局 Redis 启动清理开关(RedisCacheCleaner):
+  # true = 启动时清理在线状态/Token/匿名匹配等本项目缓存(适合开发/演示环境)
+  # false = 不做任何启动清理(生产环境建议设为 false,避免滚动重启误清活跃数据)
+  cache:
+    clean-on-startup: ${CLEAN_ON_STARTUP:true}
+
+  # 匿名匹配(灵魂匹配): 全局池 + FIFO 排队队列
+  anonymous:
+    match:
+      # 全局匹配池容量(所有业务节点共享)
+      pool-capacity: 3000
+      # 全局排队队列上限; 满后拒绝新用户并提示"当前匹配玩法过于火爆,请稍后尝试匹配"
+      queue-capacity: 200
+      # 池内最长等待时间(秒), 超时直接退出匹配并关闭连接
+      pool-max-wait-seconds: 300
+      # 池人数连续不变多久后主动扫描(秒)
+      idle-scan-seconds: 60
+      # 单次贪心扫描最多配对多少对
+      scan-max-pairs: 500
+      # 匹配关系 TTL(秒), 略长于前端 3 分钟聊天
+      pair-ttl-seconds: 240
+      # 匿名连接存活标记 TTL / 超时与僵尸队列清理周期(秒)
+      alive-ttl-seconds: 90
+      evict-interval-seconds: 10
+      # 主动扫描分布式锁 TTL(秒)
+      scan-lock-seconds: 15
+
   # MQ 发送反压: 每个通道独立配额,在途消息达到上限立即快速失败
   # 运行指标见 GET /api/monitor/mq(在途量 / 成功率 / 拒绝率 / 发送 p99)。
   # 许可数经验公式: 目标 tps × 发送 p99(秒) × 2。

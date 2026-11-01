@@ -1,4 +1,4 @@
-# EIM 即时通讯平台
+<h1 align="center">EIM 即时通讯平台</h1>
 
 <p align="center">
   <img src="https://img.shields.io/badge/License-MIT-3DA639?logo=opensourceinitiative&logoColor=white" alt="License">
@@ -83,7 +83,7 @@
 | 私聊 | 文字 / 图片消息，支持撤回、正在输入提示、未读计数；异步落库、多连接投递、一键清除未读 |
 | 群聊 | 建群、入群申请审批、群成员管理、群消息广播；服务端批量落库（500 条/事务）并按群分组批量扇出 |
 | 世界大厅 | 全局公开聊天频道 |
-| 匿名匹配 | 随机匹配陌生人匿名聊天（基于 Redis 跨节点匹配) |
+| 匿名匹配 | 全局匹配池（默认 3000）+ 排队队列（默认 200）的陌生人匿名聊天，池满排队并显示前方人数 |
 | 临时聊天室 | 按房间号加入的临时会话 |
 | 敏感词过滤 | 私聊/群聊/世界大厅/匿名匹配/临时聊天室全文本通道在后端统一敏感词打码 |
 
@@ -240,7 +240,7 @@ flowchart TB
 - **群聊**:发送 → `GROUP_CHAT` 批量落库（500 条/事务)→ 32 条合批的 `GROUP_FANOUT` → 消费端按群分组批量投递到 `group:{id}` 频道 → 本节点在线群成员；MQ 线程只入队，不写 socket。
 - **世界频道**:上行 → `WorldFanoutEngine` 的 `world` 频道本地扇出 + Redis `websocket:cross-node:world_chat` 跨节点广播。**不保留历史**:新连接不补发历史消息，也不提供历史查询接口。
 - **直播 / 临时聊天室**:使用 `live:{roomId}`、`lts:lobby`、`lts:room:{name}` 频道隔离，一条房间消息只投递给订阅该房间的连接。
-- **匿名匹配**:基于 Redis 发布 / 订阅 + 节点身份（`NodeIdentity`）实现跨节点匹配。
+- **匿名匹配**:新用户先进入全局排队队列（FIFO），队列按容量补入全局匹配池（容量默认 3000、队列默认 200，均由 Nacos 热更新）；池内入池/退池/断开/超时都会触发一次贪心扫描，池人数连续 1 分钟不变时主动扫描（Redis 锁保证多节点同一时刻只扫一次），单次最多配对 500 对；前端每 6 秒轮询一次排队位置，池内等待超过 5 分钟直接退出并提示“匹配超时，请重新匹配”。所有状态存 Redis（`im:anonymous:match:pool` / `queue` / `pair:*`），匹配通知与聊天消息经 `websocket:cross-node:anonymous_chat` 跨节点投递；启动清理由全局开关 `im.cache.clean-on-startup` 控制（`RedisCacheCleaner` 开启时会一并清理本功能全部状态，生产建议关闭）。
 - **实时音视频**:直播媒体流经 `sfu-server` 中转，主播 simulcast 三层推流，观众按带宽选层；语音通话为 WebRTC P2P,仅 SDP / ICE 信令经 WebSocket 转发。
 
 ### WebSocket 端点

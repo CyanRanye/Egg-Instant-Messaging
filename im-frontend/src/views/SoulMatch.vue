@@ -81,7 +81,7 @@
           <h3 class="so-search-title">正在寻找聊天伙伴</h3>
           <p class="so-search-sub">
             <i class="fas fa-spinner fa-spin spin-icon"></i>
-            已进入匹配队列 · 已等待 {{ waitText }}
+            {{ searchSubText }}
           </p>
           <br>
           <button class="so-ghost" @click="cancelMatch">
@@ -203,6 +203,12 @@ const RING_LENGTH = 2 * Math.PI * 15.5
 let socket = null
 let timerInterval = null
 let waitInterval = null
+let queuePollInterval = null
+
+/** 排队状态轮询间隔：前端每 6 秒主动查询一次自己的排位 */
+const QUEUE_POLL_MS = 6000
+/** 排队状态控制帧，需与后端 AnonymousChatHandler 保持一致 */
+const QUEUE_STATUS_COMMAND = '__QUEUE_STATUS__'
 
 const messagesRef = ref(null)
 const messageText = ref('')
@@ -217,6 +223,8 @@ const partnerRegion = ref('')
 const matchMode = ref('random') // random | region
 const expectRegion = ref('')
 const isOverseas = ref(false)
+/** null 表示已在匹配池中；数字表示排队中前方还有多少人 */
+const queueAhead = ref(null)
 
 const formattedTime = computed(() => {
   const minutes = Math.floor(timeLeft.value / 60)
@@ -241,6 +249,14 @@ const waitText = computed(() => {
   return `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`
 })
 
+/** 匹配中的状态提示：排队时展示前方人数，进入匹配池后展示匹配中 */
+const searchSubText = computed(() => {
+  if (queueAhead.value !== null) {
+    return `前方还有 ${queueAhead.value} 人正在排队 · 已等待 ${waitText.value}`
+  }
+  return `已进入匹配池 · 已等待 ${waitText.value}`
+})
+
 const matchButtonLabel = computed(() => {
   if (matchMode.value === 'region') {
     return expectRegion.value ? `匹配${expectRegion.value}用户` : '请选择地区'
@@ -260,6 +276,21 @@ function stopWaitTimer() {
   clearInterval(waitInterval)
   waitInterval = null
   waitSeconds.value = 0
+}
+
+/** 每 6 秒查询一次排队排位；匹配成功后停止 */
+function startQueuePoll() {
+  stopQueuePoll()
+  queuePollInterval = setInterval(() => {
+    if (socket && socket.readyState === WebSocket.OPEN && matchState.value === 'searching') {
+      socket.send(QUEUE_STATUS_COMMAND)
+    }
+  }, QUEUE_POLL_MS)
+}
+
+function stopQueuePoll() {
+  clearInterval(queuePollInterval)
+  queuePollInterval = null
 }
 
 function showToast(message) {
@@ -322,7 +353,9 @@ function startMatch() {
 
   socket.onopen = () => {
     matchState.value = 'searching'
+    queueAhead.value = null
     startWaitTimer()
+    startQueuePoll()
   }
 
   socket.onmessage = (event) => {
@@ -338,20 +371,35 @@ function startMatch() {
     } else if (message.startsWith('MESSAGE:')) {
       const msgContent = message.substring(8)
       addMessage(msgContent, 'received')
+    } else if (message.startsWith('QUEUE_POSITION:')) {
+      queueAhead.value = Number(message.substring(15)) || 0
+    } else if (message === 'POOL_ENTERED') {
+      queueAhead.value = null
+    } else if (message === 'QUEUE_FULL') {
+      showToast('当前匹配玩法过于火爆，请稍后尝试匹配')
+      stopQueuePoll()
+    } else if (message === 'MATCH_TIMEOUT') {
+      showToast('匹配超时，请重新匹配')
+      stopQueuePoll()
     }
-    // 'WAITING' 表示已进入匹配队列，UI 保持 searching 状态即可
+    // 'WAITING' 为旧协议，保持兼容但不再使用
   }
 
   socket.onclose = () => {
+    stopQueuePoll()
     resetUI()
   }
 }
 
 function handleMatched() {
+  // 轮询恢复 / 重复下发时保持幂等，避免重置聊天界面
+  if (matchState.value === 'chatting') return
   matchState.value = 'chatting'
   canSend.value = true
   messageText.value = ''
+  queueAhead.value = null
   stopWaitTimer()
+  stopQueuePoll()
 
   const regionText = partnerRegion.value ? `，对方来自：${partnerRegion.value}` : ''
   addMessage(`已成功匹配${regionText}，现在可以开始聊天了！`, 'status-matched')
@@ -367,6 +415,10 @@ function handlePartnerDisconnected() {
   setTimeout(() => {
     resetChatUI()
     matchState.value = 'idle'
+    if (socket) {
+      socket.close()
+      socket = null
+    }
   }, 2500)
 }
 
@@ -412,7 +464,9 @@ function resetChatUI() {
   messages.value = []
   messageText.value = ''
   partnerRegion.value = ''
+  queueAhead.value = null
   stopWaitTimer()
+  stopQueuePoll()
 }
 
 function resetUI() {
@@ -436,6 +490,7 @@ onMounted(() => {
 onUnmounted(() => {
   clearInterval(timerInterval)
   clearInterval(waitInterval)
+  stopQueuePoll()
   if (socket) {
     socket.close()
     socket = null

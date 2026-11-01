@@ -1,13 +1,8 @@
 package com.im.pivot.config;
 
 import com.im.pivot.handler.*;
-import com.im.pivot.service.IpRegionService;
 import com.im.pivot.service.OnlineUserService;
 import com.im.pivot.service.UserKickService;
-import com.im.pivot.service.MatchService;
-import com.im.pivot.service.RedisMessagePublisher;
-import com.im.pivot.service.RedisMessageSubscriber;
-import com.im.pivot.service.SensitiveWordService;
 import com.im.pivot.interceptor.AuthHandshakeInterceptor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -39,17 +34,13 @@ public class WebSocketConfig implements WebSocketConfigurer {
     private final GroupChatWebSocketHandler groupChatHandler;
     private final ChatWebSocketHandler chatHandler;
     private final PrivateChatHandler privateChatHandler;
-    private final MatchService matchService;
+    private final AnonymousChatHandler anonymousChatHandler;
     private final TemporaryChatHandler temporaryChatHandler;
     private final VoiceChatHandler voiceChatHandler;
     private final LocationShareHandler locationShareHandler;
     private final LiveStreamHandler liveStreamHandler;
     private final RemoteControlHandler remoteControlHandler;
-    private final RedisMessagePublisher redisMessagePublisher;
-    private final RedisMessageSubscriber redisMessageSubscriber;
-    private final SensitiveWordService sensitiveWordService;
     private final AuthHandshakeInterceptor authHandshakeInterceptor;
-    private final IpRegionService ipRegionService;
     private final OnlineUserService onlineUserService;
 
     /**
@@ -69,8 +60,7 @@ public class WebSocketConfig implements WebSocketConfigurer {
         registry.addHandler(withHeartbeat(groupChatHandler), "/wss/group-chat")
                 .setAllowedOriginPatterns("https://*:5173")
                 .addInterceptors(authHandshakeInterceptor);
-        // 聊天匹配配置
-        AnonymousChatHandler anonymousChatHandler = new AnonymousChatHandler(matchService, redisMessagePublisher, redisMessageSubscriber, ipRegionService, sensitiveWordService);
+        // 聊天匹配配置：使用单例 Bean，保证跨节点消息处理器已注册、所有连接共享同一份会话表
         registry.addHandler(withHeartbeat(anonymousChatHandler), "/wss/anonymous-chat")
                 .setAllowedOriginPatterns("https://*:5173")
                 .addInterceptors(authHandshakeInterceptor);

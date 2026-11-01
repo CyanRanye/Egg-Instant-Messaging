@@ -231,6 +231,8 @@ services:
       MAIL_PASSWORD: ${MAIL_PASSWORD}
       AI_API_KEY: ${AI_API_KEY}
       BAIDU_AK: ${BAIDU_AK}
+      # 全局 Redis 启动清理(RedisCacheCleaner)：演示环境默认开启；生产建议 false
+      CLEAN_ON_STARTUP: ${CLEAN_ON_STARTUP:-true}
       # 对象存储：默认使用 SeaweedFS；STORAGE_TYPE=local 时写本地 uploads/
       STORAGE_TYPE: ${STORAGE_TYPE:-s3}
       S3_ENDPOINT: ${S3_ENDPOINT:-http://seaweedfs:8333}

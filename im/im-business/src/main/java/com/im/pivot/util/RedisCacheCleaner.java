@@ -2,6 +2,7 @@ package com.im.pivot.util;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.event.EventListener;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -10,7 +11,7 @@ import java.util.Set;
 
 /**
  * Redis 缓存清理器
- * 在系统启动完成和关闭时，清理Redis中的所有缓存数据
+ * 由全局开关 {@code im.cache.clean-on-startup} 控制是否在系统启动完成时清理缓存：
  */
 @Slf4j
 @Component
@@ -39,13 +40,24 @@ public class RedisCacheCleaner {
     private static final String EIM_REFRESH_PREFIX = "eim:refresh:";
     // 登录失败计数 Key（重启后清除，重置账号锁定状态）
     private static final String LOGIN_FAIL_PREFIX = "login:fail:";
+    // 匿名匹配：池 / 排队队列 / 匹配关系 / 存活标记 / 状态与锁
+    private static final String ANONYMOUS_MATCH_PREFIX = "im:anonymous:match:";
+
+    /** 全局 Redis 启动清理开关：开发环境 true，生产环境建议 false */
+    @Value("${im.cache.clean-on-startup:true}")
+    private boolean cleanOnStartup;
+
     private final RedisTemplate<String, Object> redisTemplate;
 
     /**
-     * 应用启动完成后清理Redis缓存
+     * 应用启动完成后按全局开关清理Redis缓存
      */
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationReady() {
+        if (!cleanOnStartup) {
+            log.info("========== Redis 启动清理开关已关闭，跳过缓存清理 ==========");
+            return;
+        }
         log.info("========== 系统启动完成，清理Redis缓存 ==========");
         cleanRedisCache();
         log.info("========== Redis缓存清理完成 ==========");
@@ -74,6 +86,8 @@ public class RedisCacheCleaner {
             cleanTokenCaches();
             // 清理登录失败计数缓存
             cleanByPrefix(LOGIN_FAIL_PREFIX, "登录失败计数");
+            // 清理匿名匹配全部状态（池 / 队列 / 匹配关系 / 存活标记 / 锁）
+            cleanByPrefix(ANONYMOUS_MATCH_PREFIX, "匿名匹配");
         } catch (Exception e) {
             log.error("清理Redis缓存时发生异常: {}", e.getMessage(), e);
         }
