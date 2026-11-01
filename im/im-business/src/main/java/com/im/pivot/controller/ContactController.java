@@ -134,20 +134,23 @@ public class ContactController {
 
         // 只对本页联系人做在线状态 / 用户行查询
         Map<String, Boolean> onlineStatusMap = onlineUserService.batchCheckOnline(pageUsernames);
-        // 账户号 -> 展示昵称：联系人列表左侧显示昵称，username 仍作为后续接口的定位键
-        Map<String, String> displayNameMap = pageUsernames.isEmpty()
+        // 账户号 -> 用户行：昵称给左侧列表展示，头像给广场好友列表用，
+        // username 仍作为后续接口的定位键
+        Map<String, User> contactUserMap = pageUsernames.isEmpty()
                 ? Collections.emptyMap()
                 : userRepository.findByUsernameIn(pageUsernames).stream()
-                        .collect(Collectors.toMap(User::getUsername, User::getDisplayName, (a, b) -> a));
+                        .collect(Collectors.toMap(User::getUsername, u -> u, (a, b) -> a));
 
         List<Map<String, Object>> result = new ArrayList<>();
         for (String contactName : pageUsernames) {
             // 联系人关系还在但用户已注销时跳过，避免前端渲染出空行
-            String displayName = displayNameMap.get(contactName);
-            if (displayName == null) continue;
-            Map<String, Object> map = new HashMap<>(4);
+            User contactUser = contactUserMap.get(contactName);
+            if (contactUser == null) continue;
+            Map<String, Object> map = new HashMap<>(6);
             map.put("username", escapeHtml(contactName));
-            map.put("nickname", escapeHtml(displayName));
+            map.put("nickname", escapeHtml(contactUser.getDisplayName()));
+            map.put("avatar", escapeHtml(contactUser.getAvatar() == null
+                    ? "default_avatar.png" : contactUser.getAvatar()));
             map.put("online", onlineStatusMap.getOrDefault(contactName, false));
             result.add(map);
         }

@@ -96,23 +96,50 @@ CREATE TABLE `conversation_unread`  (
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '私聊会话未读计数';
 
 -- ----------------------------
--- Table structure for pyq_posts
+-- Table structure for plaza_comments
 -- ----------------------------
-DROP TABLE IF EXISTS `pyq_posts`;
-CREATE TABLE `pyq_posts`  (
-  `id` bigint(20) NOT NULL AUTO_INCREMENT,
-  `user_id` bigint(20) NOT NULL,
-  `username` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
-  `avatar` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL,
-  `content` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci,
-  `images` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci,
-  `likes` int(11) DEFAULT 0,
-  `comments` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci,
-  `created_at` datetime(0) DEFAULT CURRENT_TIMESTAMP,
+DROP TABLE IF EXISTS `plaza_comments`;
+CREATE TABLE `plaza_comments`  (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT COMMENT '留言ID',
+  `post_id` bigint(20) NOT NULL COMMENT '所属广场帖子ID',
+  `user_id` bigint(20) NOT NULL COMMENT '留言用户ID',
+  `username` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '留言账户号（定位键）',
+  `nickname` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '留言时昵称快照',
+  `avatar` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '留言时头像快照',
+  `content` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '留言内容',
+  `ip_region` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '留言时IP属地',
+  `created_at` datetime(0) NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '留言时间',
   PRIMARY KEY (`id`) USING BTREE,
+  INDEX `idx_post_id_created_at`(`post_id`, `created_at`) USING BTREE,
+  INDEX `idx_username`(`username`) USING BTREE,
+  INDEX `idx_user_id`(`user_id`) USING BTREE
+) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic COMMENT = '广场帖子留言表';
+
+-- ----------------------------
+-- Table structure for plaza_posts
+-- ----------------------------
+DROP TABLE IF EXISTS `plaza_posts`;
+CREATE TABLE `plaza_posts`  (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT COMMENT '帖子ID',
+  `user_id` bigint(20) NOT NULL COMMENT '发帖用户ID',
+  `username` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '发帖账户号（定位键）',
+  `nickname` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '发帖时昵称快照',
+  `avatar` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '发帖时头像快照',
+  `content` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci COMMENT '正文',
+  `images` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci COMMENT '图片对象key，逗号分隔，最多9张',
+  `voice` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '语音对象key，仅1条，与图片互斥',
+  `voice_duration` int(11) NOT NULL DEFAULT 0 COMMENT '语音时长（秒）',
+  `visibility` tinyint(4) NOT NULL DEFAULT 1 COMMENT '可见范围：1-公开 2-仅限好友 3-私密',
+  `ip_region` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '发布时IP属地',
+  `comment_count` int(11) NOT NULL DEFAULT 0 COMMENT '留言数（冗余计数，避免列表逐条统计）',
+  `created_at` datetime(0) NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '发布时间',
+  `updated_at` datetime(0) DEFAULT NULL COMMENT '编辑时间',
+  PRIMARY KEY (`id`) USING BTREE,
+  INDEX `idx_visibility_created_at`(`visibility`, `created_at`) USING BTREE,
   INDEX `idx_username_created_at`(`username`, `created_at`) USING BTREE,
   INDEX `idx_user_id`(`user_id`) USING BTREE
-) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
+) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic COMMENT = '广场帖子表';
+
 
 -- ----------------------------
 -- Table structure for ql

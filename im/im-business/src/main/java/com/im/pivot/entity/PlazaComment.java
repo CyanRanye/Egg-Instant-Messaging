@@ -1,40 +1,47 @@
 package com.im.pivot.entity;
 
-import lombok.Data;
 import jakarta.persistence.*;
+import lombok.Data;
+
 import java.time.LocalDateTime;
 
 /**
- * 朋友圈实体类
+ * 广场帖子留言实体
  */
 @Entity
-@Table(name = "pyq_posts")
+@Table(name = "plaza_comments")
 @Data
-public class MomentsPost {
+public class PlazaComment {
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    /** 所属广场帖子 ID */
+    @Column(name = "post_id", nullable = false)
+    private Long postId;
+
     @Column(name = "user_id", nullable = false)
     private Long userId;
 
+    /** 留言账户号：定位键 */
     @Column(nullable = false, length = 50)
     private String username;
 
+    /** 留言时昵称快照 */
+    @Column(length = 50)
+    private String nickname;
+
+    /** 留言时头像快照 */
     @Column(length = 255)
     private String avatar;
 
-    @Column(columnDefinition = "TEXT")
+    @Column(columnDefinition = "TEXT", nullable = false)
     private String content;
 
-    @Column(columnDefinition = "TEXT")
-    private String images;
-
-    @Column(nullable = false)
-    private Integer likes = 0;
-
-    @Column(columnDefinition = "TEXT")
-    private String comments;
+    /** 留言时 IP 属地 */
+    @Column(name = "ip_region", length = 64)
+    private String ipRegion;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt = LocalDateTime.now();

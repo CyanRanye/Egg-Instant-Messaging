@@ -159,7 +159,7 @@ import LiveStream from '@/views/LiveStream.vue'
 import RemoteControl from '@/views/RemoteControl.vue'
 import VoiceChatRoom from '@/views/VoiceChatRoom.vue'
 import LocationShare from '@/views/LocationShare.vue'
-import Moments from '@/views/Moments.vue'
+import Plaza from '@/views/Plaza.vue'
 import SoulMatch from '@/views/SoulMatch.vue'
 import Profile from '@/views/Profile.vue'
 import AIChat from '@/views/AIChat.vue'
@@ -234,7 +234,7 @@ const serviceList = [
   { key: 'private-chat', group: 'chat', type: 'vue', component: PrivateChat, icon: 'fas fa-comment', label: '好友聊天' },
   { key: 'group-chat', group: 'chat', type: 'vue', component: GroupChat, icon: 'fas fa-comments', label: '多人群聊' },
   { key: 'contacts', group: 'chat', type: 'vue', component: ContactsAndGroups, icon: 'fas fa-address-book', label: '通讯录与群组' },
-  { key: 'moments', group: 'chat', type: 'vue', component: Moments, icon: 'fas fa-camera', label: '好友动态' },
+  { key: 'plaza', group: 'chat', type: 'vue', component: Plaza, icon: 'fas fa-compass', label: '广场' },
   { key: 'nim', group: 'chat', type: 'vue', component: SoulMatch, icon: 'fas fa-random', label: '灵魂匹配' },
   { key: 'phone', group: 'media', type: 'vue', component: Phone, icon: 'fas fa-phone', label: '语音通话' },
   { key: 'voice-chat-room', group: 'media', type: 'vue', component: VoiceChatRoom, icon: 'fas fa-microphone', label: '语音聊天室' },

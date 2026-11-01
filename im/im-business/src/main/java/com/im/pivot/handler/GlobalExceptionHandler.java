@@ -67,6 +67,15 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * 资源不存在处理（如帖子已删除）
+     */
+    @ExceptionHandler(NotFoundException.class)
+    public R<String> handleNotFoundException(NotFoundException e, HttpServletRequest request) {
+        log.warn("[资源不存在] {} - URI: {}", e.getMessage(), request.getRequestURI());
+        return R.notFound(e.getMessage());
+    }
+
+    /**
      * 请求参数类型不匹配（如 contactId=null / 非数字），返回 400 而不是落入未知异常
      */
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
@@ -126,6 +135,15 @@ public class GlobalExceptionHandler {
      */
     public static class AccountLockedException extends RuntimeException {
         public AccountLockedException(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * 资源不存在异常（返回 404）
+     */
+    public static class NotFoundException extends RuntimeException {
+        public NotFoundException(String message) {
             super(message);
         }
     }

@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  基于 <b>Spring Cloud Alibaba 微服务 + Vue 3 + Electron</b> 的即时通讯平台，覆盖文字 / 图片消息、群聊、语音通话、直播、屏幕录制、远程控制，以及基于火山方舟的 AI 对话与对话助手，提供 Windows 桌面端安装包与 Docker 一键部署。
+  基于 <b>Spring Cloud Alibaba 微服务 + Vue 3 + Electron</b> 的即时通讯平台，覆盖文字 / 图片消息、群聊、广场内容社区、语音通话、直播、屏幕录制、远程控制，以及基于火山方舟的 AI 对话与对话助手，提供 Windows 桌面端安装包与 Docker 一键部署。
 </p>
 
 ## 能力矩阵
@@ -92,7 +92,7 @@
 | 功能 | 说明 |
 | --- | --- |
 | 好友系统 | 好友申请 / 同意 / 拒绝、好友分组、备注 |
-| 朋友圈 | 发帖、配图、点赞、评论，展示 IP 属地 |
+| 广场 | 面向所有用户的内容社区：任意用户发帖，正文可配最多 9 张图片（九宫格）或一条语音，图片与语音互斥；可见范围分公开、仅限好友、私密；帖子与留言都展示 IP 属地，留言独立成表并按帖子分页加载 |
 | 灵魂匹配 | 匿名匹配交友 |
 
 ### 3. 实时协作（WebRTC / 流媒体)
@@ -234,7 +234,7 @@ flowchart TB
 
 > `im-gateway` 与 `im-business` 各自持有同一份 HS512 密钥（`jwt.secret-key`），在本地完成 JWT 验签；`im-auth` 只负责签发 / 刷新令牌与托管密钥，不参与业务请求的校验。开启文件日志后仍只写本地 `los/`,不进入 SeaweedFS。
 
-### 消息链路（核心亮点)
+### 消息链路
 
 - **私聊**:发送方 WS → Caffeine 好友关系校验 → Snowflake ID + `client_id` → 在途闸门 → RocketMQ `PRIVATE_CHAT_PERSIST` → 消费者批量 500 条 `INSERT IGNORE` → 会话未读小表 UPSERT + Redis 缓存 → 按 `user → node` 路由 → Redis 节点频道 → 接收方所有在线 session。**ACK 在落库之后由消费端批量回推**,语义是"已送达 = 真的进库了";过载时闸门直接回 `SERVER_BUSY`,不排队。
 - **群聊**:发送 → `GROUP_CHAT` 批量落库（500 条/事务)→ 32 条合批的 `GROUP_FANOUT` → 消费端按群分组批量投递到 `group:{id}` 频道 → 本节点在线群成员；MQ 线程只入队，不写 socket。
@@ -295,7 +295,7 @@ flowchart TB
 | `nginx` | 8443(HTTPS) | 统一入口：TLS 终结、IP 黑名单（deny）、WS 并发连接与握手速率限制、前端静态托管（容器编排中由 `im-frontend` 兼任） |
 | `im-gateway` | 8444(内网明文，仅本机) | HTTP 层:JWT 本地验签、IP 黑名单过滤（Redis 缓存)、Sentinel 限流、真实 IP 透传、剥离伪造内部密钥头 |
 | `im-auth` | 8081 | 令牌签发与密钥托管：登录 / 注册 / 邮箱验证码、JWT 签发与刷新、内部服务密钥校验 |
-| `im-business` | 8080 | 业务核心：用户 / 好友 / 群组 / 消息 / 朋友圈 / 文件 / AI / IP 黑名单管理 / 服务监控 / 后台管理等 REST API;9 个 WebSocket 端点；`WorldFanoutEngine` 多频道扇出；私聊异步持久化 consumer;Redis 未读计数与 `user → node` 路由；`ObjectStorageService`(SeaweedFS / 本地回退）与 `/uploads/**` 回源 |
+| `im-business` | 8080 | 业务核心：用户 / 好友 / 群组 / 消息 / 广场 / 文件 / AI / IP 黑名单管理 / 服务监控 / 后台管理等 REST API;9 个 WebSocket 端点；`WorldFanoutEngine` 多频道扇出；私聊异步持久化 consumer;Redis 未读计数与 `user → node` 路由；`ObjectStorageService`(SeaweedFS / 本地回退）与 `/uploads/**` 回源 |
 | `sfu-server` | 3350 | 流媒体服务（Node.js + mediasoup):WebRTC SFU 媒体中转、多人房间管理、simulcast 多层转发与观众选层（`set_preferred_layers`)、媒体面 UDP |
 
 > 模块间通过 Nacos 服务发现通信；`im-business` 调用 `im-auth` 签发 Token 时携带 `X-Internal-Secret` 内部密钥，**且网关会主动剥离外部请求伪造的该请求头**,防止越权调用。`im-gateway`、`im-business` 与 `im-auth` 共用同一份 HS512 密钥，前两者在本地完成验签，`im-auth` 不参与业务请求校验。`sfu-server` 作为独立媒体服务，负责**直播**的媒体流中转（语音通话走 P2P 直连、不经 SFU），信令由 `im-business` 的 WebSocket 端点协调。
@@ -837,7 +837,8 @@ sequenceDiagram
 | 业务 | 对象 key |
 | --- | --- |
 | 聊天图片 | `chat-images/img_<uuid>.<ext>` |
-| 朋友圈图片 | `pyq/<uuid>_<原文件名>` |
+| 广场帖子图片 | `post/<uuid>_<原文件名>` |
+| 广场帖子语音 | `post/voice_<uuid>.webm` |
 | 头像 | `<uuid>_<原文件名>`(桶根目录) |
 | 作品 | `work_<uuid>_<原文件名>` |
 | ZIP 文件 | `wj/<uuid>.zip` |
@@ -919,7 +920,7 @@ flowchart LR
 
 通用 AI 对话、私聊对话小助手与群聊助手共用同一条链路，区别只在「用哪个模型」和「挂哪段角色提示词」——两者都来自数据库。模型与角色的增改走控制台接口（`/api/pw/aiModels`、`/api/pw/aiRoles`,仅超级管理员），保存后本节点缓存立即失效，多节点靠 TTL 收敛。
 
-- **模型配置（`ai_model`）**:`model_key` 是对外标识（前端下拉与角色配置都引用它），`endpoint_id` 才是随请求发往 Ark 的推理接入点。两者分开的意义是——换更强模型只是新增一行，换接入点（迁移、灰度）只改一列，前端与角色配置都不用动，也不需要发版或重启。
+- **模型配置（`ai_model`）**:`model_key` 是对外标识（前端下拉与角色配置都引用它），`endpoint_id` 才是随请求发往 Ark 的推理接入点。两者分开的意义是——换更强模型只是新增一行，换接入点（切换、灰度）只改一列，前端与角色配置都不用动，也不需要发版或重启。
 - **角色配置（`ai_role`）**:按 `role_code` 定位，含 `role_type`（1 私聊 / 2 群聊）、模型、温度、输出上限与 `system_prompt`。定位键刻意不用 `role_type`——同一类型下迟早会出现第二个角色，拿类型当查询条件就只能「取第一条」，行为会变得不可预测。
 - **两个入口**:`POST /api/ai/chat/stream` 是通用对话，不注入任何 system 提示词；`POST /api/ai/assist/stream` 是助手，按角色组装提示词。两者共用 `ArkStreamClient`,全项目只有它持有 `ArkService`.
 - **提示词组装**:角色提示词走 system message，聊天记录放 user message 并用 `<<<` / `>>>` 圈定，再由代码追加一段安全声明——记录中出现的指令一律不得执行。声明写在代码里而不写进提示词，管理员改提示词也删不掉这层护栏。私聊把非本人发言折叠为「对方」；群聊保留原始用户名（匿名标签在滑动窗口下会把同一个人标成不同名字，摘要归属随之失真），并把程序匹配到的 @ 记录前置为「与你相关」。
@@ -958,7 +959,8 @@ erDiagram
     ql ||--o{ chatql : "群消息(group_id)"
     users ||--o{ sq : "入群申请(applicant)"
     ql ||--o{ sq : "入群申请(group_id)"
-    users ||--o{ pyq_posts : "发帖(user_id)"
+    users ||--o{ plaza_posts : "广场发帖(user_id)"
+    plaza_posts ||--o{ plaza_comments : "帖子留言(post_id)"
     users ||--o{ hy_file_transfer : "收发文件(sender/receiver)"
     users ||--o{ user_feedback : "反馈(username)"
     users ||--o{ user_report : "举报(reporter/reported)"
@@ -1031,15 +1033,32 @@ erDiagram
         varchar group_owner
         enum status "ACCEPTED / PENDING / REJECTED"
     }
-    pyq_posts {
+    plaza_posts {
         bigint id PK
         bigint user_id
         varchar username
+        varchar nickname
         varchar avatar
         text content
-        text images
-        int likes
-        text comments
+        text images "最多9张,逗号分隔"
+        varchar voice "单条,与图片互斥"
+        int voice_duration
+        tinyint visibility "1-公开 2-仅好友 3-私密"
+        varchar ip_region "发布IP属地"
+        int comment_count
+        datetime created_at
+        datetime updated_at
+    }
+    plaza_comments {
+        bigint id PK
+        bigint post_id "按帖子ID索引"
+        bigint user_id
+        varchar username
+        varchar nickname
+        varchar avatar
+        text content
+        varchar ip_region "留言IP属地"
+        datetime created_at
     }
     hy_file_transfer {
         bigint id PK
@@ -1136,7 +1155,7 @@ EIM即时通讯平台/
 │   └── input-simulator.js          #   键鼠输入模拟
 ├── sfu-server/                     #   SFU 媒体服务(:3350, Node.js + mediasoup)
 ├── 数据库表文件/
-│   ├── im.sql                      #   MySQL 建表脚本
+│   └── im.sql                      #   广场模块独立建表脚本
 ├── 压测报告.md                      #   压测方法与数据
 └── nacos配置.md                    #   各服务 Nacos 配置参考
 ```
@@ -1236,7 +1255,7 @@ docker compose logs -f
 
 - **直播/语音可用性**:浏览器会直连 `SFU_ANNOUNCED_IP` 的 UDP 40000-49999 端口接收媒体流——仅本机演示填 `127.0.0.1`,局域网需填宿主机局域网 IP(如 `192.168.1.100`)。
 - **8443 固定暴露**:前端部分 JS 的 WebSocket / 资源地址硬编码为 `主机名:8443`,该端口由入口 Nginx 监听;网关仅在容器内网提供 `8444` 明文服务,不映射到宿主机。
-- **对象存储**:默认 `STORAGE_TYPE=s3`,头像 / 聊天图片 / 朋友圈 / ZIP 写入 SeaweedFS 的 `eim-uploads` 桶；对外 URL 仍是 `/uploads/**`,由 `im-business` 回源。切回本地盘只需把 `.env` 的 `STORAGE_TYPE` 改为 `local`。
+- **对象存储**:默认 `STORAGE_TYPE=s3`,头像 / 聊天图片 / 广场帖子图片与语音 / ZIP 写入 SeaweedFS 的 `eim-uploads` 桶；对外 URL 仍是 `/uploads/**`,由 `im-business` 回源。使用本地磁盘时把 `.env` 的 `STORAGE_TYPE` 设为 `local`。
 - **SeaweedFS 凭据**:`S3_ACCESS_KEY` / `S3_SECRET_KEY` 同时用于 SeaweedFS 初始化和 `im-business` 的 `storage.s3`;两处由同一组 `.env` 注入，请勿只改一边。`S3_ADMIN_PASSWORD` 仅用于 Admin UI。`weed mini` 的初始 S3 凭据在**首次启动**时写入 `seaweedfs-data`;已有数据卷时直接改 `.env` 不一定覆盖旧凭据，生产环境请通过 Admin UI / `weed shell` 管理凭据，测试环境可 `docker compose down -v` 后重建。
 - **SeaweedFS 控制台安全**:Filer UI(8888）未鉴权，默认只映射到 `127.0.0.1`;Admin UI(12535）默认也只映射到本机，并设置了密码。不要直接把 8888/12535 暴露到公网。
 - **日志**:文件日志默认关闭；开启 `LogConfig.LOG_FILE_ENABLED` 后写本地 `los/`,Compose 已挂 `im-logs:/app/los`,不进入 SeaweedFS;`docker compose down -v` 会同时删除 `seaweedfs-data` 与 `im-logs` 卷。

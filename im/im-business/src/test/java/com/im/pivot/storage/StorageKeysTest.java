@@ -31,8 +31,8 @@ class StorageKeysTest {
         assertFalse(StorageKeys.isValidKey(""));
         assertFalse(StorageKeys.isValidKey("/etc/passwd"));
         assertFalse(StorageKeys.isValidKey("../a.png"));
-        assertFalse(StorageKeys.isValidKey("pyq/../a.png"));
-        assertTrue(StorageKeys.isValidKey("pyq/a.png"));
+        assertFalse(StorageKeys.isValidKey("post/../a.png"));
+        assertTrue(StorageKeys.isValidKey("post/a.png"));
         assertTrue(StorageKeys.isValidKey("a.png"));
     }
 

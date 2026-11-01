@@ -37,14 +37,14 @@ public class WebConfig implements WebMvcConfigurer {
         // 文件类接口业务层 JWT 自验：文件上传/下载直接信任 X-Username 头（网关注入），
         // 直连业务端口可伪造，故业务层必须自验 Authorization（fail-closed）。
         // 覆盖：聊天图片上传、文件传输全接口（upload/my-files/shared-files/delete/zip-contents/download）、
-        // 头像/作品上传、朋友圈发帖（图片上传）；
+        // 头像/作品上传、广场发帖（图片/语音上传）；
         // 新增文件类接口时需同步登记路径。
         registry.addInterceptor(jwtAuthInterceptor)
                 .addPathPatterns(
                         "/api/v1/files/**",
                         "/api/profile/avatar",
                         "/api/profile/works/**",
-                        "/api/pyq/post",
+                        "/api/plaza/post/publish",
                         "/api/v1/monitor/**");
     }
 

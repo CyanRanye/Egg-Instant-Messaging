@@ -6,7 +6,7 @@ import java.io.IOException;
 import java.io.InputStream;
 
 /**
- * 对象存储抽象。key 使用与 /uploads 相同的相对路径（如 avatar.png、pyq/xxx.jpg），
+ * 对象存储抽象。key 使用与 /uploads 相同的相对路径（如 avatar.png、post/xxx.jpg），
  * 便于在 local 与 S3 存储之间切换而不改数据库和前端 URL。
  */
 public interface ObjectStorageService {
