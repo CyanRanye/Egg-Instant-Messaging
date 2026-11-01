@@ -30,6 +30,9 @@ public class AiRoleRegistry {
     private final AiRoleRepository repository;
     private final Cache<String, Optional<AiRole>> cache;
 
+    /**
+     * 构造角色注册表
+     */
     public AiRoleRegistry(AiRoleRepository repository,
                           @Value("${ai.role.cache.max-size:200}") long maxSize,
                           @Value("${ai.role.cache.ttl-seconds:60}") long ttlSeconds) {
@@ -39,17 +42,26 @@ public class AiRoleRegistry {
         this.cache = Caffeine.newBuilder()
                 .maximumSize(Math.max(1, maxSize))
                 .expireAfter(new com.github.benmanes.caffeine.cache.Expiry<String, Optional<AiRole>>() {
+                    /**
+                     * 新建缓存项后计算存活时间：命中实体走正向 TTL，空结果走较短的负向 TTL
+                     */
                     @Override
                     public long expireAfterCreate(String key, Optional<AiRole> value, long currentTime) {
                         return Duration.ofSeconds(value.isPresent() ? positiveTtl : negativeTtl).toNanos();
                     }
 
+                    /**
+                     * 缓存项更新后沿用新建时的 TTL 规则
+                     */
                     @Override
                     public long expireAfterUpdate(String key, Optional<AiRole> value,
                                                   long currentTime, long currentDuration) {
                         return expireAfterCreate(key, value, currentTime);
                     }
 
+                    /**
+                     * 读取后不续期，保持 TTL 语义
+                     */
                     @Override
                     public long expireAfterRead(String key, Optional<AiRole> value,
                                                 long currentDuration, long currentTime) {
@@ -71,7 +83,9 @@ public class AiRoleRegistry {
             return cache.get(roleCode.trim(), code -> repository.findByRoleCode(code)
                     .filter(role -> Integer.valueOf(AiRole.STATUS_ENABLED).equals(role.getStatus())));
         } catch (Exception e) {
-            // 缓存回源失败不阻断：降级为直接查库，宁可慢一点也不要整条链路不可用
+            /**
+             * 缓存回源失败不阻断：降级为直接查库，宁可慢一点也不要整条链路不可用
+             */
             log.warn("[AI角色] 缓存加载失败 code={}: {}", roleCode, e.getMessage());
             return repository.findByRoleCode(roleCode.trim())
                     .filter(role -> Integer.valueOf(AiRole.STATUS_ENABLED).equals(role.getStatus()));
@@ -85,6 +99,9 @@ public class AiRoleRegistry {
         }
     }
 
+    /**
+     * 清空全部角色缓存
+     */
     public void invalidateAll() {
         cache.invalidateAll();
     }

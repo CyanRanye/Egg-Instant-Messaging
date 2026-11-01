@@ -4,6 +4,7 @@ import com.im.pivot.entity.Feedback;
 import com.im.pivot.repository.FeedbackRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -14,8 +15,11 @@ import java.util.List;
 @RequiredArgsConstructor
 public class FeedbackService {
     private final FeedbackRepository feedbackRepository;
+    private final NicknameService nicknameService;
 
-    public Feedback createFeedback(Feedback feedback) {
+    /** 提交反馈：完成时间与初始状态归一化后落库 */
+    public Feedback submitFeedback(Feedback feedback, String username) {
+        feedback.setUsername(username);
         if (feedback.getContent() == null || feedback.getContent().trim().isEmpty()) {
             throw new IllegalArgumentException("反馈内容不能为空");
         }
@@ -26,37 +30,59 @@ public class FeedbackService {
         return feedbackRepository.save(feedback);
     }
 
-    public List<Feedback> getFeedbacksByUser(String username) {
-        return feedbackRepository.findByUsernameOrderByFeedbackTimeDesc(username);
+    /** 我的反馈列表（回填当前昵称） */
+    public List<Feedback> getMyFeedbacks(String username) {
+        return fillNickname(feedbackRepository.findByUsernameOrderByFeedbackTimeDesc(username));
     }
 
+    /** 修改自己的反馈内容；返回 false 表示反馈不存在或已被处理 */
     public boolean updateFeedback(Long id, String username, String content) {
         if (content == null || content.trim().isEmpty()) {
             throw new IllegalArgumentException("反馈内容不能为空");
         }
 
-        int updated = feedbackRepository.updateFeedback(id, username, content);
-        return updated > 0;
+        return feedbackRepository.updateFeedback(id, username, content) > 0;
     }
 
+    /** 删除自己的反馈；返回 false 表示反馈不存在或已被处理 */
     public boolean deleteFeedback(Long id, String username) {
-        int deleted = feedbackRepository.deleteFeedback(id, username);
-        return deleted > 0;
+        return feedbackRepository.deleteFeedback(id, username) > 0;
     }
 
+    /** 已采纳的反馈（对用户公开展示） */
+    public List<Feedback> getAcceptedFeedbacks() {
+        return fillNickname(feedbackRepository.findByIsAcceptedTrueOrderByFeedbackTimeDesc());
+    }
+
+    /** 管理端查看全部反馈 */
     public List<Feedback> getAllFeedbacks() {
-        return feedbackRepository.findAllByOrderByFeedbackTimeDesc();
+        return fillNickname(feedbackRepository.findAllByOrderByFeedbackTimeDesc());
     }
 
+    /** 管理端处理反馈；返回 false 表示反馈不存在或已被处理 */
     public boolean processFeedback(Long id, Boolean isAccepted, String adminComment) {
         if (isAccepted && (adminComment == null || adminComment.trim().isEmpty())) {
             throw new IllegalArgumentException("采纳反馈必须填写留言");
         }
 
-        int updated = feedbackRepository.processFeedback(id, isAccepted, adminComment);
-        return updated > 0;
+        return feedbackRepository.processFeedback(id, isAccepted, adminComment) > 0;
     }
-    public List<Feedback> getAcceptedFeedbacks() {
-        return feedbackRepository.findByIsAcceptedTrueOrderByFeedbackTimeDesc();
+
+    /** 管理端删除反馈 */
+    public void adminDeleteFeedback(Long id) {
+        feedbackRepository.deleteFeedback(id, "admin");
+    }
+
+    /** 回填提交人昵称：反馈表只存账户号，昵称按当前值展示，改名后历史反馈也跟着变 */
+    private List<Feedback> fillNickname(List<Feedback> feedbacks) {
+        if (feedbacks == null) {
+            return null;
+        }
+        for (Feedback feedback : feedbacks) {
+            if (feedback != null) {
+                feedback.setNickname(nicknameService.of(feedback.getUsername()));
+            }
+        }
+        return feedbacks;
     }
 }

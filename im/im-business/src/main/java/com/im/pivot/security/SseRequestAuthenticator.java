@@ -21,7 +21,6 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class SseRequestAuthenticator {
-
     private final JwtVerifier jwtVerifier;
 
     /**

@@ -1,7 +1,9 @@
 package com.im.pivot.service;
 
-import com.im.common.result.R;
 import com.im.pivot.entity.SensitiveWord;
+import com.im.pivot.handler.GlobalExceptionHandler.BusinessException;
+import com.im.pivot.handler.GlobalExceptionHandler.ConflictException;
+import com.im.pivot.handler.GlobalExceptionHandler.NotFoundException;
 import com.im.pivot.repository.SensitiveWordRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -10,6 +12,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
@@ -25,6 +28,7 @@ class SensitiveWordAdminServiceTest {
     private SensitiveWordRepository repository;
     private SensitiveWordService sensitiveWordService;
     private SensitiveWordRefreshPublisher publisher;
+    private AdminUserService adminUserService;
     private SensitiveWordAdminService service;
 
     @BeforeEach
@@ -32,7 +36,8 @@ class SensitiveWordAdminServiceTest {
         repository = mock(SensitiveWordRepository.class);
         sensitiveWordService = mock(SensitiveWordService.class);
         publisher = mock(SensitiveWordRefreshPublisher.class);
-        service = new SensitiveWordAdminService(repository, sensitiveWordService, publisher);
+        adminUserService = mock(AdminUserService.class);
+        service = new SensitiveWordAdminService(repository, sensitiveWordService, publisher, adminUserService);
     }
 
     @Test
@@ -40,10 +45,8 @@ class SensitiveWordAdminServiceTest {
         when(repository.existsByWord("新敏感词")).thenReturn(false);
         when(repository.save(any(SensitiveWord.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        R<SensitiveWord> result = service.add(body(" 新敏感词 ", "测试"));
+        SensitiveWord saved = service.add(body(" 新敏感词 ", "测试"));
 
-        assertThat(result.getCode()).isEqualTo(R.CREATED);
-        SensitiveWord saved = result.getData();
         assertThat(saved.getWord()).isEqualTo("新敏感词");
         assertThat(saved.getEnabled()).isTrue();
         verify(sensitiveWordService).reload();
@@ -54,26 +57,23 @@ class SensitiveWordAdminServiceTest {
     void addRejectsDuplicateWord() {
         when(repository.existsByWord("已有词")).thenReturn(true);
 
-        R<SensitiveWord> result = service.add(body("已有词", null));
-
-        assertThat(result.getCode()).isEqualTo(R.CONFLICT);
+        assertThatThrownBy(() -> service.add(body("已有词", null)))
+                .isInstanceOf(ConflictException.class);
         verify(repository, never()).save(any(SensitiveWord.class));
         verify(sensitiveWordService, never()).reload();
     }
 
     @Test
     void addRejectsBlankWord() {
-        R<SensitiveWord> result = service.add(body("   ", null));
-
-        assertThat(result.getCode()).isEqualTo(R.BAD_REQUEST);
+        assertThatThrownBy(() -> service.add(body("   ", null)))
+                .isInstanceOf(BusinessException.class);
         verify(repository, never()).save(any(SensitiveWord.class));
     }
 
     @Test
     void addRejectsOverlongWord() {
-        R<SensitiveWord> result = service.add(body("敏".repeat(65), null));
-
-        assertThat(result.getCode()).isEqualTo(R.BAD_REQUEST);
+        assertThatThrownBy(() -> service.add(body("敏".repeat(65), null)))
+                .isInstanceOf(BusinessException.class);
         verify(repository, never()).save(any(SensitiveWord.class));
     }
 
@@ -81,9 +81,8 @@ class SensitiveWordAdminServiceTest {
     void deleteRemovesRowThenRefreshesAndBroadcasts() {
         when(repository.existsById(1L)).thenReturn(true);
 
-        R<Void> result = service.delete(1L);
+        service.delete(1L);
 
-        assertThat(result.getCode()).isEqualTo(R.SUCCESS);
         verify(repository).deleteById(1L);
         verify(sensitiveWordService).reload();
         verify(publisher).publish(anyLong());
@@ -93,9 +92,8 @@ class SensitiveWordAdminServiceTest {
     void deleteReturnsNotFoundWhenRowMissing() {
         when(repository.existsById(1L)).thenReturn(false);
 
-        R<Void> result = service.delete(1L);
-
-        assertThat(result.getCode()).isEqualTo(R.NOT_FOUND);
+        assertThatThrownBy(() -> service.delete(1L))
+                .isInstanceOf(NotFoundException.class);
         verify(repository, never()).deleteById(1L);
         verify(publisher, never()).publish(anyLong());
     }
@@ -105,9 +103,8 @@ class SensitiveWordAdminServiceTest {
         when(repository.findById(1L)).thenReturn(Optional.of(entity(1L, true)));
         when(repository.countByEnabledTrue()).thenReturn(1L);
 
-        R<SensitiveWord> result = service.setEnabled(1L, false);
-
-        assertThat(result.getCode()).isEqualTo(R.BAD_REQUEST);
+        assertThatThrownBy(() -> service.setEnabled(1L, false))
+                .isInstanceOf(BusinessException.class);
         verify(repository, never()).save(any(SensitiveWord.class));
         verify(publisher, never()).publish(anyLong());
     }
@@ -119,10 +116,9 @@ class SensitiveWordAdminServiceTest {
         when(repository.countByEnabledTrue()).thenReturn(2L);
         when(repository.save(any(SensitiveWord.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        R<SensitiveWord> result = service.setEnabled(1L, false);
+        SensitiveWord saved = service.setEnabled(1L, false);
 
-        assertThat(result.getCode()).isEqualTo(R.SUCCESS);
-        assertThat(result.getData().getEnabled()).isFalse();
+        assertThat(saved.getEnabled()).isFalse();
         verify(sensitiveWordService).reload();
         verify(publisher).publish(anyLong());
     }

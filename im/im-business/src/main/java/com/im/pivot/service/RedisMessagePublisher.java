@@ -37,6 +37,9 @@ public class RedisMessagePublisher {
             Thread.ofVirtual().name("redis-world-broadcast-").factory(),
             new ThreadPoolExecutor.DiscardOldestPolicy());
 
+    /**
+     * 广播消息到所有节点
+     */
     public void publishBroadcast(String handlerType, String messagePayload) {
         publish(handlerType, null, null, messagePayload);
     }
@@ -58,14 +61,23 @@ public class RedisMessagePublisher {
         }
     }
 
+    /**
+     * 投递消息给指定用户
+     */
     public void publishToUser(String handlerType, String targetUser, String messagePayload) {
         publish(handlerType, targetUser, null, messagePayload);
     }
 
+    /**
+     * 投递消息给指定群
+     */
     public void publishToGroup(String handlerType, String targetGroup, String messagePayload) {
         publish(handlerType, null, targetGroup, messagePayload);
     }
 
+    /**
+     * 发布跨节点消息
+     */
     private void publish(String handlerType, String targetUser, String targetGroup, String messagePayload) {
         CrossNodeMessage msg = new CrossNodeMessage(
                 nodeIdentity.getNodeId(),
@@ -78,6 +90,9 @@ public class RedisMessagePublisher {
         redisTemplate.convertAndSend(channel, msg);
     }
 
+    /**
+     * 关闭广播线程池
+     */
     @PreDestroy
     public void shutdown() {
         broadcastExecutor.shutdownNow();

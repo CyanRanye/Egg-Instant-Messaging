@@ -41,7 +41,9 @@ public class PrivateChatDeliveryPublisher {
         }
         String nodeId = userNodeRegistry.lookup(targetUser);
         if (nodeId == null || nodeId.isBlank()) {
-            // 接收方离线：消息已落库，上线后走离线拉取
+            /**
+             * 接收方离线：消息已落库，上线后走离线拉取
+             */
             return;
         }
         publishToNode(nodeId, targetUser, payloads, unreadCount);
@@ -92,12 +94,17 @@ public class PrivateChatDeliveryPublisher {
         sendEvent(nodeId, event);
     }
 
+    /**
+     * 推送私聊事件
+     */
     private void sendEvent(String nodeId, Map<String, Object> event) {
         try {
             String json = objectMapper.writeValueAsString(event);
             redisTemplate.convertAndSend(NODE_CHANNEL_PREFIX + nodeId, json);
         } catch (Exception e) {
-            // 抛出让持久化消费者触发 MQ 重试，避免实时消息被静默丢弃
+            /**
+             * 抛出让持久化消费者触发 MQ 重试，避免实时消息被静默丢弃
+             */
             throw new IllegalStateException("私聊投递到节点失败: node=" + nodeId, e);
         }
     }

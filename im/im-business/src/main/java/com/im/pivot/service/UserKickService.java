@@ -24,6 +24,9 @@ public class UserKickService {
     private final RedisMessagePublisher publisher;
     private final RedisMessageSubscriber subscriber;
 
+    /**
+     * 订阅跨节点踢人事件
+     */
     @PostConstruct
     public void subscribeCrossNode() {
         subscriber.registerHandler(HANDLER_TYPE, (msg, raw) -> {
@@ -31,7 +34,9 @@ public class UserKickService {
             if (targetUser == null || targetUser.isBlank()) {
                 return;
             }
-            // 广播模式下每个节点都会收到，只有真正持有该账号连接的节点才会命中
+            /**
+             * 广播模式下每个节点都会收到，只有真正持有该账号连接的节点才会命中
+             */
             int kicked = sessionRegistry.kickUser(targetUser, REASON);
             if (kicked > 0) {
                 log.info("顶号：节点 {} 收到踢人事件，断开 {} 的 {} 条连接",
@@ -57,7 +62,9 @@ public class UserKickService {
         try {
             publisher.publishToUser(HANDLER_TYPE, username, newDeviceId == null ? "" : newDeviceId);
         } catch (Exception e) {
-            // 跨节点通知失败不影响本地已完成的踢人
+            /**
+             * 跨节点通知失败不影响本地已完成的踢人
+             */
             log.warn("顶号跨节点广播失败: username={}, error={}", username, e.getMessage());
         }
     }

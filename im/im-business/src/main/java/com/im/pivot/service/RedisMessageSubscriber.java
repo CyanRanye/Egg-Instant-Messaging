@@ -22,15 +22,24 @@ public class RedisMessageSubscriber implements MessageListener {
     private final NodeIdentity nodeIdentity;
     private final Map<String, BiConsumer<CrossNodeMessage, String>> handlers = new ConcurrentHashMap<>();
 
+    /**
+     * 构造跨节点消息订阅器
+     */
     public RedisMessageSubscriber(ObjectMapper objectMapper, NodeIdentity nodeIdentity) {
         this.objectMapper = objectMapper;
         this.nodeIdentity = nodeIdentity;
     }
 
+    /**
+     * 注册跨节点消息处理器
+     */
     public void registerHandler(String handlerType, BiConsumer<CrossNodeMessage, String> handler) {
         handlers.put(handlerType, handler);
     }
 
+    /**
+     * 接收并分发跨节点消息
+     */
     @Override
     public void onMessage(Message message, byte[] pattern) {
         try {
@@ -47,6 +56,9 @@ public class RedisMessageSubscriber implements MessageListener {
         }
     }
 
+    /**
+     * 跨节点消息日志辅助
+     */
     @PostConstruct
     public void log() {
         log.info("当前节点ID: {}", nodeIdentity.getNodeId());

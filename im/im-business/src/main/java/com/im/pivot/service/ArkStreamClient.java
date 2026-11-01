@@ -73,14 +73,22 @@ public class ArkStreamClient {
         return t;
     });
 
+    /**
+     * 构造 Ark 流式客户端
+     */
     public ArkStreamClient(AiModelRegistry modelRegistry) {
         this.modelRegistry = modelRegistry;
     }
 
+    /**
+     * 初始化 HTTP 客户端
+     */
     @PostConstruct
     public void init() {
         arkService = ArkService.builder().apiKey(apiKey).build();
-        // 启动时预热一次，便于在日志里立刻看出「模型表是不是空的 / 表是不是没建」
+        /**
+         * 启动时预热一次，便于在日志里立刻看出「模型表是不是空的 / 表是不是没建」
+         */
         int count = modelRegistry.enabledModels().size();
         if (count == 0) {
             log.warn("[ARK] 模型表为空或不可用：通用对话与助手都会返回「模型不可用」，"
@@ -151,7 +159,9 @@ public class ArkStreamClient {
                     .timeout(timeoutSeconds, TimeUnit.SECONDS)
                     .takeUntil(stopSignal);
 
-            // 看门狗：主线程卡在 hasNext() 时也能感知客户端断开
+            /**
+             * 看门狗：主线程卡在 hasNext() 时也能感知客户端断开
+             */
             ticker = watchdog.scheduleWithFixedDelay(() -> {
                 if (cancelled.getAsBoolean()) {
                     stopSignal.onNext(STOP_SIGNAL);
@@ -184,7 +194,9 @@ public class ArkStreamClient {
                 log.debug("[ARK] 流式输出被客户端中断，已释放上游订阅");
             }
         } catch (Exception e) {
-            // 客户端主动断开时上游会以异常形式终止，这不是错误，不必打扰用户
+            /**
+             * 客户端主动断开时上游会以异常形式终止，这不是错误，不必打扰用户
+             */
             if (cancelled.getAsBoolean()) {
                 log.debug("[ARK] 客户端断开导致流终止: {}", e.toString());
             } else {
@@ -195,7 +207,9 @@ public class ArkStreamClient {
             if (ticker != null) {
                 ticker.cancel(false);
             }
-            // 关键：无论正常结束还是异常，都通知 takeUntil 终止上游并 dispose 订阅
+            /**
+             * 关键：无论正常结束还是异常，都通知 takeUntil 终止上游并 dispose 订阅
+             */
             stopSignal.onNext(STOP_SIGNAL);
             stopSignal.onComplete();
         }

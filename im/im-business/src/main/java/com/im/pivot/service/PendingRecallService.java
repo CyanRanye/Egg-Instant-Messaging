@@ -23,6 +23,9 @@ public class PendingRecallService {
 
     private final StringRedisTemplate redisTemplate;
 
+    /**
+     * 登记待撤回消息
+     */
     public void mark(long messageId) {
         try {
             redisTemplate.opsForSet().add(KEY, String.valueOf(messageId));

@@ -31,6 +31,9 @@ public class ContactRelationCache {
     private final UserContactRepository userContactRepository;
     private final Cache<RelationKey, Boolean> cache;
 
+    /**
+     * 构造好友关系缓存
+     */
     public ContactRelationCache(
             UserRepository userRepository,
             UserContactRepository userContactRepository,
@@ -45,17 +48,26 @@ public class ContactRelationCache {
         this.cache = Caffeine.newBuilder()
                 .maximumSize(Math.max(1, maxSize))
                 .expireAfter(new Expiry<RelationKey, Boolean>() {
+                    /**
+                     * 新建缓存项后计算存活时间：好友关系走正向 TTL，非好友走较短的负向 TTL
+                     */
                     @Override
                     public long expireAfterCreate(RelationKey key, Boolean value, long currentTime) {
                         return Boolean.TRUE.equals(value) ? positiveTtlNanos : negativeTtlNanos;
                     }
 
+                    /**
+                     * 缓存项更新后沿用新建时的 TTL 规则
+                     */
                     @Override
                     public long expireAfterUpdate(RelationKey key, Boolean value,
                                                  long currentTime, long currentDuration) {
                         return expireAfterCreate(key, value, currentTime);
                     }
 
+                    /**
+                     * 读取后不续期，保持 TTL 语义
+                     */
                     @Override
                     public long expireAfterRead(RelationKey key, Boolean value,
                                                 long currentDuration, long currentTime) {
@@ -92,10 +104,16 @@ public class ContactRelationCache {
         cache.invalidate(new RelationKey(user2, user1));
     }
 
+    /**
+     * 清空全部好友关系缓存
+     */
     public void invalidateAll() {
         cache.invalidateAll();
     }
 
+    /**
+     * 好友关系缓存键（from → to）
+     */
     private record RelationKey(String from, String to) {
     }
 }

@@ -46,7 +46,9 @@ public class UserNodeRegistry {
     private final StringRedisTemplate redisTemplate;
     private final NodeIdentity nodeIdentity;
 
-    // ---------------- 私聊（默认命名空间） ----------------
+    /**
+     * ---------------- 私聊（默认命名空间） ----------------
+     */
 
     public void register(String username) {
         register(NAMESPACE_PRIVATE, username);
@@ -57,6 +59,9 @@ public class UserNodeRegistry {
         refresh(NAMESPACE_PRIVATE, username);
     }
 
+    /**
+     * 查询用户所在节点
+     */
     public String lookup(String username) {
         return lookup(NAMESPACE_PRIVATE, username);
     }
@@ -66,7 +71,9 @@ public class UserNodeRegistry {
         unregister(NAMESPACE_PRIVATE, username);
     }
 
-    // ---------------- 按命名空间操作 ----------------
+    /**
+     * ---------------- 按命名空间操作 ----------------
+     */
 
     public void register(String namespace, String username) {
         if (username == null || username.isBlank()) {
@@ -79,6 +86,9 @@ public class UserNodeRegistry {
         }
     }
 
+    /**
+     * 刷新用户节点归属
+     */
     public void refresh(String namespace, String username) {
         if (username == null || username.isBlank()) {
             return;
@@ -93,6 +103,9 @@ public class UserNodeRegistry {
         }
     }
 
+    /**
+     * 查询用户所在节点
+     */
     public String lookup(String namespace, String username) {
         if (username == null || username.isBlank()) {
             return null;
@@ -134,6 +147,9 @@ public class UserNodeRegistry {
         return result;
     }
 
+    /**
+     * 注销用户节点归属
+     */
     public void unregister(String namespace, String username) {
         if (username == null || username.isBlank()) {
             return;
@@ -145,6 +161,9 @@ public class UserNodeRegistry {
         }
     }
 
+    /**
+     * 构造节点归属 Redis 键
+     */
     private String key(String namespace, String username) {
         String ns = (namespace == null || namespace.isBlank()) ? NAMESPACE_PRIVATE : namespace;
         return "im:" + ns + ":user-node:" + username;

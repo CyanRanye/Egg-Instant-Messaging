@@ -76,6 +76,24 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * 资源冲突处理（如名称重复）
+     */
+    @ExceptionHandler(ConflictException.class)
+    public R<String> handleConflictException(ConflictException e, HttpServletRequest request) {
+        log.warn("[资源冲突] {} - URI: {}", e.getMessage(), request.getRequestURI());
+        return R.conflict(e.getMessage());
+    }
+
+    /**
+     * 服务端处理失败（保留业务给出的错误文案）
+     */
+    @ExceptionHandler(ServerErrorException.class)
+    public R<String> handleServerErrorException(ServerErrorException e, HttpServletRequest request) {
+        log.error("[服务异常] {} - URI: {}", e.getMessage(), request.getRequestURI());
+        return R.error(e.getMessage());
+    }
+
+    /**
      * 请求参数类型不匹配（如 contactId=null / 非数字），返回 400 而不是落入未知异常
      */
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
@@ -145,6 +163,28 @@ public class GlobalExceptionHandler {
     public static class NotFoundException extends RuntimeException {
         public NotFoundException(String message) {
             super(message);
+        }
+    }
+
+    /**
+     * 资源冲突异常（返回 409）
+     */
+    public static class ConflictException extends RuntimeException {
+        public ConflictException(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * 服务端处理失败异常（返回 500，保留业务文案）
+     */
+    public static class ServerErrorException extends RuntimeException {
+        public ServerErrorException(String message) {
+            super(message);
+        }
+
+        public ServerErrorException(String message, Throwable cause) {
+            super(message, cause);
         }
     }
 }

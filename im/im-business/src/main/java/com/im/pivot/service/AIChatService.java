@@ -50,8 +50,10 @@ public class AIChatService {
             return;
         }
 
-        // 不注入任何 system 提示词：通用对话页就是「裸模型对话」。
-        // 需要角色设定的场景走 ai_role 表（对话小助手），不要在这里偷偷加一句人设。
+        /**
+         * 不注入任何 system 提示词：通用对话页就是「裸模型对话」。
+         * 需要角色设定的场景走 ai_role 表（对话小助手），不要在这里偷偷加一句人设。
+         */
         List<ChatMessage> chatMessages = new ArrayList<>();
 
         if (history != null && !history.isEmpty()) {

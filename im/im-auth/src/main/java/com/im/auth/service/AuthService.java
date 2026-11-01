@@ -1,6 +1,7 @@
 package com.im.auth.service;
 
 import com.im.auth.util.JwtTokenUtil;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -18,6 +19,35 @@ import java.util.Map;
 public class AuthService {
     private final JwtTokenUtil jwtTokenUtil;
     private static final DateTimeFormatter DTF = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    /**
+     * 登出：清除 refreshToken HttpOnly Cookie（无鉴权，供前端登出时兜底调用）
+     */
+    public void logout(HttpServletResponse response) {
+        response.addHeader("Set-Cookie",
+                "refreshToken=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0");
+    }
+
+    /**
+     * 登录：校验账户号后签发一对 Token；账户号为空白时返回 null
+     */
+    public Map<String, String> login(Map<String, String> request) {
+        String username = request == null ? null : request.get("username");
+        if (username == null || username.trim().isEmpty()) {
+            return null;
+        }
+        return generateTokens(username);
+    }
+
+    /**
+     * 刷新JWT令牌
+     *
+     * @param authorization 携带 Bearer 前缀的刷新令牌
+     * @return 新的 Token 对；refreshToken 无效时返回 null
+     */
+    public Map<String, String> refresh(String authorization) {
+        return refreshToken(authorization.replace("Bearer ", ""));
+    }
 
     /**
      * 验证JWT令牌

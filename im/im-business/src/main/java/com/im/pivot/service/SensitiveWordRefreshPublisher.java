@@ -21,6 +21,9 @@ public class SensitiveWordRefreshPublisher {
     private final RedisTemplate<String, Object> redisTemplate;
     private final NodeIdentity nodeIdentity;
 
+    /**
+     * 广播敏感词刷新事件
+     */
     public void publish(long version) {
         String payload = version + ":" + nodeIdentity.getNodeId();
         try {

@@ -41,6 +41,9 @@ public class SensitiveWordService {
     private volatile int wordCount = DEFAULT_WORDS.size();
     private volatile int wordHash = DEFAULT_WORDS.hashCode();
 
+    /**
+     * 启动时加载敏感词
+     */
     @PostConstruct
     public void init() {
         reload();
@@ -77,6 +80,9 @@ public class SensitiveWordService {
      */
     @Scheduled(initialDelayString = "${sensitive-word.reload-interval-ms:300000}",
             fixedDelayString = "${sensitive-word.reload-interval-ms:300000}")
+    /**
+     * 与数据库对账并修正词表
+     */
     public void reconcile() {
         reload();
     }
@@ -98,6 +104,9 @@ public class SensitiveWordService {
         return List.copyOf(words);
     }
 
+    /**
+     * 构建 Aho-Corasick 过滤器
+     */
     private static AhoCorasickFilter buildFilter(List<String> words) {
         AhoCorasickFilter acFilter = new AhoCorasickFilter();
         acFilter.build(words);

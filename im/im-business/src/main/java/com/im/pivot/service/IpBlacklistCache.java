@@ -33,6 +33,9 @@ public class IpBlacklistCache {
     private final LoadingCache<String, Boolean> cache;
     private final ExecutorService loaderPool;
 
+    /**
+     * 构造黑名单校验缓存
+     */
     public IpBlacklistCache(
             StringRedisTemplate redisTemplate,
             @Value("${ip-blacklist.cache-ttl-seconds:30}") long ttlSeconds,
@@ -64,7 +67,9 @@ public class IpBlacklistCache {
         try {
             return Boolean.TRUE.equals(cache.get(ip));
         } catch (Exception e) {
-            // 回源失败：fail-open 放行；Caffeine 不会缓存 loader 抛出的结果，下次自动重试
+            /**
+             * 回源失败：fail-open 放行；Caffeine 不会缓存 loader 抛出的结果，下次自动重试
+             */
             log.warn("[IP黑名单] Redis 校验异常，已放行握手: ip={}, error={}", ip, e.getMessage());
             cache.invalidate(ip);
             return false;
@@ -88,8 +93,13 @@ public class IpBlacklistCache {
                 c.hitRate(), c.hitCount(), c.missCount(), c.loadCount(), cache.estimatedSize());
     }
 
+    /**
+     * 从 Redis 加载黑名单 IP
+     */
     private Boolean loadFromRedis(String ip) {
-        // 阻塞的 Redis 调用放到专用线程池，避免占用 Tomcat worker
+        /**
+         * 阻塞的 Redis 调用放到专用线程池，避免占用 Tomcat worker
+         */
         try {
             return Boolean.TRUE.equals(loaderPool.submit(
                     () -> redisTemplate.hasKey(IP_KEY_PREFIX + ip)).get(5, TimeUnit.SECONDS));
@@ -98,6 +108,9 @@ public class IpBlacklistCache {
         }
     }
 
+    /**
+     * 关闭缓存加载线程池
+     */
     @PreDestroy
     public void shutdown() {
         loaderPool.shutdownNow();

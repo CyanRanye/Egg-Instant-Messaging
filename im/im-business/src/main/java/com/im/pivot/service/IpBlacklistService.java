@@ -1,8 +1,10 @@
 package com.im.pivot.service;
 
 import com.im.common.result.PageResult;
-import com.im.common.result.R;
 import com.im.pivot.entity.IpBlacklist;
+import com.im.pivot.handler.GlobalExceptionHandler.BusinessException;
+import com.im.pivot.handler.GlobalExceptionHandler.ConflictException;
+import com.im.pivot.handler.GlobalExceptionHandler.ForbiddenException;
 import com.im.pivot.repository.IpBlacklistRepository;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
@@ -32,9 +34,48 @@ public class IpBlacklistService {
 
     private final IpBlacklistRepository repository;
     private final RedisTemplate<String, Object> redisTemplate;
+    private final AdminUserService adminUserService;
 
+    /**
+     * 构造黑名单 IP 的 Redis 键
+     */
     static String redisKey(String ip) {
         return KEY_PREFIX + ip;
+    }
+
+    /**
+     * 管理端分页查询黑名单 IP（含超级管理员校验）
+     */
+    public PageResult<IpBlacklist> page(String operator, int page, int size) {
+        requireSuperAdmin(operator);
+        return page(page, size);
+    }
+
+    /**
+     * 管理端新增黑名单 IP（含超级管理员校验）
+     */
+    @Transactional
+    public void add(String operator, IpBlacklist body) {
+        requireSuperAdmin(operator);
+        add(body.getIp(), body.getRemark());
+    }
+
+    /**
+     * 管理端删除黑名单 IP（含超级管理员校验）；返回是否原本存在
+     */
+    @Transactional
+    public boolean delete(String operator, String ip) {
+        requireSuperAdmin(operator);
+        return delete(ip);
+    }
+
+    /**
+     * 校验操作者必须具备超级管理员权限，否则抛出 403
+     */
+    private void requireSuperAdmin(String operator) {
+        if (!adminUserService.isSuperAdmin(operator)) {
+            throw new ForbiddenException("无权限访问");
+        }
     }
 
     /**
@@ -74,36 +115,33 @@ public class IpBlacklistService {
      * 新增黑名单 IP：写库 + 写入 Redis（已有则跳过）
      */
     @Transactional
-    public R<Void> add(String ip, String remark) {
+    public void add(String ip, String remark) {
         if (ip == null || ip.isBlank()) {
-            return R.badRequest("IP 不能为空");
+            throw new BusinessException("IP 不能为空");
         }
         ip = ip.trim();
         if (repository.existsByIp(ip)) {
-            return R.conflict("该 IP 已在黑名单中");
+            throw new ConflictException("该 IP 已在黑名单中");
         }
         IpBlacklist entity = new IpBlacklist();
         entity.setIp(ip);
         entity.setRemark(remark);
         repository.save(entity);
         redisTemplate.opsForValue().setIfAbsent(redisKey(ip), "1");
-        return R.created("已加入黑名单", null);
     }
 
     /**
-     * 删除黑名单 IP：删库 + 删除 Redis 缓存键（即时失效）
+     * 删除黑名单 IP：删库 + 删除 Redis 缓存键（即时失效）；返回是否原本存在
      */
     @Transactional
-    public R<Void> delete(String ip) {
+    public boolean delete(String ip) {
         if (ip == null || ip.isBlank()) {
-            return R.badRequest("IP 不能为空");
+            throw new BusinessException("IP 不能为空");
         }
         ip = ip.trim();
         boolean existed = repository.existsByIp(ip);
         repository.deleteByIp(ip);
         redisTemplate.delete(redisKey(ip));
-        return existed
-                ? R.ok("已移出黑名单", null)
-                : R.notFound("该 IP 不在黑名单中");
+        return existed;
     }
 }

@@ -29,11 +29,17 @@ public class FileDownloadController {
     private final ObjectStorageService storage;
     private final LocalObjectStorageService local;
 
+    /**
+     * 构造下载控制器
+     */
     public FileDownloadController(ObjectStorageService storage, LocalObjectStorageService local) {
         this.storage = storage;
         this.local = local;
     }
 
+    /**
+     * 下载桌面端安装包（对象存储优先，本地回退）
+     */
     @GetMapping("/api/download")
     public ResponseEntity<Resource> downloadFile() {
         StoredObject object = resolveObject();

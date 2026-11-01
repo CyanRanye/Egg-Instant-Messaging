@@ -55,17 +55,12 @@ public class PlazaService {
     private final IpRegionService ipRegionService;
     private final ObjectStorageService storage;
 
-    // ==================== 帖子 ====================
+    /**
+     * ==================== 帖子 ====================
+     */
 
     /**
-     * 帖子分页列表。
-     *
-     * <ul>
-     *   <li>square：全站 1-公开 帖子，任何人都能看</li>
-     *   <li>friends：好友聚合时间线（不传 targetUsername＝全部好友的 1/2 可见帖，按发布时间倒序；
-     *       传了 targetUsername 则只看该好友，需已成好友）</li>
-     *   <li>mine：自己的全部帖子（1/2/3）</li>
-     * </ul>
+     * 帖子分页列表
      */
     public PageResult<Map<String, Object>> listPosts(String viewer, PlazaDTO.PostsQuery query) {
         if (!userRepository.existsByUsername(viewer)) {
@@ -78,7 +73,9 @@ public class PlazaService {
         int size = normalizeSize(query == null ? null : query.size());
         String kw = toLikePattern(keyword);
 
-        // 时间倒序 + id 倒序兜底：同一秒发的帖也能稳定翻页
+        /**
+         * 时间倒序 + id 倒序兜底：同一秒发的帖也能稳定翻页
+         */
         PageRequest pageable = PageRequest.of(page - 1, size,
                 Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
 
@@ -89,7 +86,9 @@ public class PlazaService {
             case "friends" -> {
                 String target = query == null ? null : trimToNull(query.targetUsername());
                 if (target == null) {
-                    // 不指定好友＝好友聚合时间线：所有好友的公开 + 仅限好友帖子按发布时间倒序
+                    /**
+                     * 不指定好友＝好友聚合时间线：所有好友的公开 + 仅限好友帖子按发布时间倒序
+                     */
                     postPage = plazaPostRepository.searchFriendFeed(viewer, friendVisibilities(), kw, pageable);
                 } else {
                     if (!target.equals(viewer)
@@ -146,7 +145,9 @@ public class PlazaService {
         boolean hasImages = images != null && images.length > 0;
         boolean hasVoice = voice != null && !voice.isEmpty();
 
-        // 一条帖子要么图文、要么语音：混传会让九宫格与语音条在卡片里互相挤压
+        /**
+         * 一条帖子要么图文、要么语音：混传会让九宫格与语音条在卡片里互相挤压
+         */
         if (hasImages && hasVoice) {
             throw new BusinessException("图片和语音不能同时上传");
         }
@@ -199,7 +200,9 @@ public class PlazaService {
             cleanupKeys(imageKeys, voiceKey);
             throw new BusinessException("上传失败：" + e.getMessage());
         } catch (RuntimeException e) {
-            // 校验类异常也要把已落盘的对象清掉，避免留下无用文件
+            /**
+             * 校验类异常也要把已落盘的对象清掉，避免留下无用文件
+             */
             cleanupKeys(imageKeys, voiceKey);
             throw e;
         }
@@ -235,7 +238,9 @@ public class PlazaService {
         if (text.length() > MAX_CONTENT_LENGTH) {
             throw new BusinessException("正文不能超过" + MAX_CONTENT_LENGTH + "个字符");
         }
-        // 纯媒体帖允许清空正文，但不能把唯一的内容来源删掉
+        /**
+         * 纯媒体帖允许清空正文，但不能把唯一的内容来源删掉
+         */
         boolean hasMedia = (post.getImages() != null && !post.getImages().isBlank())
                 || (post.getVoice() != null && !post.getVoice().isBlank());
         if (text.isEmpty() && !hasMedia) {
@@ -258,7 +263,9 @@ public class PlazaService {
     public Map<String, Object> deletePost(String username, Long postId) {
         PlazaPost post = requireOwnPost(username, postId);
 
-        // 先删留言再删帖子，避免出现「帖子没了、留言还挂在表里」的孤儿数据
+        /**
+         * 先删留言再删帖子，避免出现「帖子没了、留言还挂在表里」的孤儿数据
+         */
         int removedComments = plazaCommentRepository.deleteByPostId(post.getId());
         plazaPostRepository.delete(post);
         cleanupKeys(parseImages(post.getImages()), post.getVoice());
@@ -271,7 +278,9 @@ public class PlazaService {
         return data;
     }
 
-    // ==================== 留言 ====================
+    /**
+     * ==================== 留言 ====================
+     */
 
     /** 留言分页（按时间正序，先发的在前） */
     public PageResult<Map<String, Object>> listComments(String viewer, PlazaDTO.CommentsQuery query) {
@@ -335,13 +344,18 @@ public class PlazaService {
         return toCommentVo(saved, user);
     }
 
-    // ==================== 内部：取数与视图 ====================
+    /**
+     * ==================== 内部：取数与视图 ====================
+     */
 
     private User requireUser(String username) {
         return userRepository.findByUsername(username)
                 .orElseThrow(() -> new NotFoundException("用户不存在"));
     }
 
+    /**
+     * 按 ID 取帖子，不存在时抛出 NotFoundException
+     */
     private PlazaPost requirePost(Long postId) {
         if (postId == null) {
             throw new BusinessException("缺少帖子ID");
@@ -350,6 +364,9 @@ public class PlazaService {
                 .orElseThrow(() -> new NotFoundException("帖子不存在或已删除"));
     }
 
+    /**
+     * 取帖子并校验为作者本人
+     */
     private PlazaPost requireOwnPost(String username, Long postId) {
         PlazaPost post = requirePost(postId);
         if (!post.getUsername().equals(username)) {
@@ -378,6 +395,9 @@ public class PlazaService {
         return vo;
     }
 
+    /**
+     * 留言实体转视图对象
+     */
     private Map<String, Object> toCommentVo(PlazaComment comment, User author) {
         Map<String, Object> vo = new LinkedHashMap<>();
         vo.put("id", comment.getId());
@@ -391,11 +411,17 @@ public class PlazaService {
         return vo;
     }
 
+    /**
+     * 读取用户展示昵称
+     */
     private String displayName(User user, String snapshot, String username) {
         String name = user != null ? user.getDisplayName() : snapshot;
         return name == null || name.isBlank() ? username : name;
     }
 
+    /**
+     * 读取用户头像，缺失时用默认头像
+     */
     private String displayAvatar(User user, String snapshot) {
         String avatar = user != null && user.getAvatar() != null && !user.getAvatar().isBlank()
                 ? user.getAvatar() : snapshot;
@@ -430,7 +456,9 @@ public class PlazaService {
         return false;
     }
 
-    // ==================== 内部：媒体与属地 ====================
+    /**
+     * ==================== 内部：媒体与属地 ====================
+     */
 
     private List<String> parseImages(String images) {
         if (images == null || images.isBlank()) {
@@ -442,6 +470,9 @@ public class PlazaService {
                 .collect(Collectors.toList());
     }
 
+    /**
+     * 批量清理对象存储文件
+     */
     private void cleanupKeys(List<String> keys, String voiceKey) {
         List<String> targets = new ArrayList<>(keys);
         if (voiceKey != null && !voiceKey.isBlank()) {
@@ -451,7 +482,9 @@ public class PlazaService {
             try {
                 storage.delete(key);
             } catch (Exception e) {
-                // 文件删不掉不影响业务结果，最多留一个孤儿对象
+                /**
+                 * 文件删不掉不影响业务结果，最多留一个孤儿对象
+                 */
                 log.warn("[广场] 清理对象存储文件失败 {}: {}", key, e.getMessage());
             }
         }
@@ -467,6 +500,9 @@ public class PlazaService {
         }
     }
 
+    /**
+     * 判断文件是否为音频
+     */
     private boolean isAudio(MultipartFile file) {
         String type = file.getContentType();
         if (type == null) {
@@ -475,6 +511,9 @@ public class PlazaService {
         return type.startsWith("audio/") || "video/webm".equals(type) || "application/octet-stream".equals(type);
     }
 
+    /**
+     * 按文件内容/扩展名取音频后缀
+     */
     private String audioExtension(String originalFilename) {
         String name = StorageKeys.safeName(originalFilename);
         int dot = name.lastIndexOf('.');
@@ -484,21 +523,31 @@ public class PlazaService {
                 return ext;
             }
         }
-        // 浏览器录音（MediaRecorder）默认产出 webm
+        /**
+         * 浏览器录音（MediaRecorder）默认产出 webm
+         */
         return ".webm";
     }
 
-    // ==================== 内部：参数归一化 ====================
+    /**
+     * ==================== 内部：参数归一化 ====================
+     */
 
     private List<Integer> allVisibilities() {
         return Arrays.asList(PlazaPost.VISIBILITY_PUBLIC, PlazaPost.VISIBILITY_FRIENDS,
                 PlazaPost.VISIBILITY_PRIVATE);
     }
 
+    /**
+     * 好友可见范围集合
+     */
     private List<Integer> friendVisibilities() {
         return Arrays.asList(PlazaPost.VISIBILITY_PUBLIC, PlazaPost.VISIBILITY_FRIENDS);
     }
 
+    /**
+     * 校正可见范围取值
+     */
     private int normalizeVisibility(Integer visibility) {
         if (visibility != null
                 && (visibility == PlazaPost.VISIBILITY_FRIENDS || visibility == PlazaPost.VISIBILITY_PRIVATE)) {
@@ -507,10 +556,16 @@ public class PlazaService {
         return PlazaPost.VISIBILITY_PUBLIC;
     }
 
+    /**
+     * 校正页码
+     */
     private int normalizePage(Integer page) {
         return page == null || page < 1 ? 1 : page;
     }
 
+    /**
+     * 校正每页条数
+     */
     private int normalizeSize(Integer size) {
         if (size == null || size < 1) {
             return DEFAULT_PAGE_SIZE;
@@ -531,6 +586,9 @@ public class PlazaService {
         return "%" + escaped + "%";
     }
 
+    /**
+     * 去除空白，空串返回 null
+     */
     private static String trimToNull(String value) {
         if (value == null) {
             return null;

@@ -34,6 +34,9 @@ public class AiModelRegistry {
     private final AiModelRepository repository;
     private final Cache<String, List<AiModel>> cache;
 
+    /**
+     * 构造模型注册表
+     */
     public AiModelRegistry(AiModelRepository repository,
                            @Value("${ai.model.cache.ttl-seconds:60}") long ttlSeconds) {
         this.repository = repository;
@@ -65,8 +68,10 @@ public class AiModelRegistry {
             return cached;
         }
         List<AiModel> loaded = load();
-        // 空列表不入缓存：建表脚本刚执行完 / 管理员刚加完模型时，
-        // 如果缓存了空结果，接下来 60 秒一直「没有可用模型」，会被当成新 bug。
+        /**
+         * 空列表不入缓存：建表脚本刚执行完 / 管理员刚加完模型时，
+         * 如果缓存了空结果，接下来 60 秒一直「没有可用模型」，会被当成新 bug。
+         */
         if (!loaded.isEmpty()) {
             cache.put(ALL_ENABLED, loaded);
         }
@@ -105,13 +110,18 @@ public class AiModelRegistry {
         cache.invalidateAll();
     }
 
+    /**
+     * 从数据库加载启用的模型清单并构建本地注册表
+     */
     private List<AiModel> load() {
         try {
             List<AiModel> list = repository
                     .findAllByStatusOrderBySortOrderAscIdAsc(AiModel.STATUS_ENABLED);
             return List.copyOf(list);
         } catch (Exception e) {
-            // 回源失败不要把异常抛给每次对话请求：降级为空列表，调用方会走「模型不可用」
+            /**
+             * 回源失败不要把异常抛给每次对话请求：降级为空列表，调用方会走「模型不可用」
+             */
             log.error("[AI模型] 加载模型表失败，本次返回空列表", e);
             return List.of();
         }

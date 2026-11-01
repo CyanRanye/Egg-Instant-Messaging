@@ -38,7 +38,9 @@ public class IpRegionService {
         try {
             redisTemplate.opsForValue().set(KEY_PREFIX + username, region, REGION_TTL);
         } catch (Exception e) {
-            // Redis 异常不影响主流程
+            /**
+             * Redis 异常不影响主流程
+             */
         }
     }
 

@@ -19,6 +19,9 @@ import java.nio.charset.StandardCharsets;
 public class SensitiveWordRefreshSubscriber implements MessageListener {
     private final SensitiveWordService sensitiveWordService;
 
+    /**
+     * 接收刷新事件并重建词表
+     */
     @Override
     public void onMessage(Message message, byte[] pattern) {
         String payload = message.getBody() == null

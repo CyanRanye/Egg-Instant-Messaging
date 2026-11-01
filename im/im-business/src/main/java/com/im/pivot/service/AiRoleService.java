@@ -1,8 +1,10 @@
 package com.im.pivot.service;
 
 import com.im.common.result.PageResult;
-import com.im.common.result.R;
 import com.im.pivot.entity.AiRole;
+import com.im.pivot.handler.GlobalExceptionHandler.BusinessException;
+import com.im.pivot.handler.GlobalExceptionHandler.ForbiddenException;
+import com.im.pivot.handler.GlobalExceptionHandler.NotFoundException;
 import com.im.pivot.repository.AiRoleRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -36,9 +38,11 @@ public class AiRoleService {
     private final AiRoleRepository repository;
     private final AiRoleRegistry registry;
     private final ArkStreamClient arkStreamClient;
+    private final AdminUserService adminUserService;
 
-    /** 分页（含停用角色） */
-    public PageResult<AiRole> page(int page, int size) {
+    /** 分页（含停用角色，仅超级管理员） */
+    public PageResult<AiRole> page(String operator, int page, int size) {
+        requireSuperAdmin(operator);
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), 100);
         Page<AiRole> result = repository.findAll(
@@ -47,15 +51,15 @@ public class AiRoleService {
                 result.getNumber(), result.getSize(), result.getTotalPages());
     }
 
-    /** 可用模型清单：标识 → 展示名，供管理端下拉选择 */
     /** 新增 */
-    public R<AiRole> create(AiRole body) {
+    public AiRole create(String operator, AiRole body) {
+        requireSuperAdmin(operator);
         if (body == null) {
-            return R.badRequest("参数不能为空");
+            throw new BusinessException("参数不能为空");
         }
         String error = validate(body, null);
         if (error != null) {
-            return R.badRequest(error);
+            throw new BusinessException(error);
         }
 
         AiRole entity = new AiRole();
@@ -65,21 +69,22 @@ public class AiRoleService {
         AiRole saved = repository.save(entity);
         registry.invalidate(saved.getRoleCode());
         log.info("[AI角色] 新增 id={}, code={}", saved.getId(), saved.getRoleCode());
-        return R.created("创建成功", saved);
+        return saved;
     }
 
     /** 编辑（roleCode 允许变更，唯一性会重新校验） */
-    public R<AiRole> update(Long id, AiRole body) {
+    public AiRole update(String operator, Long id, AiRole body) {
+        requireSuperAdmin(operator);
         if (body == null) {
-            return R.badRequest("参数不能为空");
+            throw new BusinessException("参数不能为空");
         }
         Optional<AiRole> existing = repository.findById(id);
         if (existing.isEmpty()) {
-            return R.notFound("角色不存在");
+            throw new NotFoundException("角色不存在");
         }
         String error = validate(body, id);
         if (error != null) {
-            return R.badRequest(error);
+            throw new BusinessException(error);
         }
 
         AiRole entity = existing.get();
@@ -91,40 +96,50 @@ public class AiRoleService {
         registry.invalidate(oldCode);
         registry.invalidate(saved.getRoleCode());
         log.info("[AI角色] 更新 id={}, code={}", saved.getId(), saved.getRoleCode());
-        return R.ok("保存成功", saved);
+        return saved;
     }
 
     /** 启用 / 停用；停用后用户侧立即不可用（缓存同步失效） */
-    public R<AiRole> setStatus(Long id, int status) {
+    public AiRole setStatus(String operator, Long id, int status) {
+        requireSuperAdmin(operator);
         if (status != AiRole.STATUS_ENABLED && status != AiRole.STATUS_DISABLED) {
-            return R.badRequest("状态值只能是 0 或 1");
+            throw new BusinessException("状态值只能是 0 或 1");
         }
         Optional<AiRole> existing = repository.findById(id);
         if (existing.isEmpty()) {
-            return R.notFound("角色不存在");
+            throw new NotFoundException("角色不存在");
         }
         AiRole entity = existing.get();
         entity.setStatus(status);
         entity.setUpdatedAt(LocalDateTime.now());
         AiRole saved = repository.save(entity);
         registry.invalidate(saved.getRoleCode());
-        return R.ok(status == AiRole.STATUS_ENABLED ? "已启用" : "已停用", saved);
+        return saved;
     }
 
     /** 删除；内置私聊小助手不允许删，避免前端调用点直接失效 */
-    public R<Void> delete(Long id) {
+    public void delete(String operator, Long id) {
+        requireSuperAdmin(operator);
         Optional<AiRole> existing = repository.findById(id);
         if (existing.isEmpty()) {
-            return R.notFound("角色不存在");
+            throw new NotFoundException("角色不存在");
         }
         AiRole entity = existing.get();
         if ("private_reply_helper".equals(entity.getRoleCode())) {
-            return R.badRequest("内置的对话小助手不可删除，如需下线请改为停用");
+            throw new BusinessException("内置的对话小助手不可删除，如需下线请改为停用");
         }
         repository.delete(entity);
         registry.invalidate(entity.getRoleCode());
         log.info("[AI角色] 删除 id={}, code={}", id, entity.getRoleCode());
-        return R.ok("删除成功", null);
+    }
+
+    /**
+     * 校验操作者必须具备超级管理员权限，否则抛出 403
+     */
+    private void requireSuperAdmin(String operator) {
+        if (!adminUserService.isSuperAdmin(operator)) {
+            throw new ForbiddenException("无权限访问");
+        }
     }
 
     /**
@@ -178,7 +193,9 @@ public class AiRoleService {
         target.setRoleCode(trim(body.getRoleCode()));
         target.setRoleName(trim(body.getRoleName()));
         target.setRoleType(body.getRoleType());
-        // 模型名统一存归一化写法，与 ArkStreamClient 的 key 保持一致
+        /**
+         * 模型名统一存归一化写法，与 ArkStreamClient 的 key 保持一致
+         */
         String modelName = AiModelRegistry.normalizeModelKey(body.getModelName());
         target.setModelName(modelName);
         target.setSystemPrompt(body.getSystemPrompt().trim());
@@ -187,6 +204,9 @@ public class AiRoleService {
         target.setStatus(body.getStatus() == null ? AiRole.STATUS_ENABLED : body.getStatus());
     }
 
+    /**
+     * 去除首尾空白，空串返回 null
+     */
     private String trim(String value) {
         if (value == null) {
             return null;

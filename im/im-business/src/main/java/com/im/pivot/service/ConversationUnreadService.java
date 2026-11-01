@@ -1,7 +1,10 @@
 package com.im.pivot.service;
 
 import com.im.pivot.entity.ConversationUnread;
+import com.im.pivot.entity.User;
+import com.im.pivot.handler.GlobalExceptionHandler.BusinessException;
 import com.im.pivot.repository.ConversationUnreadRepository;
+import com.im.pivot.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -35,6 +38,32 @@ import java.util.Map;
 public class ConversationUnreadService {
 
     private final ConversationUnreadRepository repository;
+    private final UserRepository userRepository;
+
+    /** 当前用户还有未读的会话列表，按未读数降序 */
+    public List<Map<String, Object>> listByUsername(String username) {
+        Long userId = resolveUserId(username);
+        if (userId == null) {
+            throw new BusinessException("用户不存在");
+        }
+        return listUnreadConversations(userId);
+    }
+
+    /** 当前用户总未读 */
+    public long totalByUsername(String username) {
+        Long userId = resolveUserId(username);
+        if (userId == null) {
+            throw new BusinessException("用户不存在");
+        }
+        return totalOf(userId);
+    }
+
+    /**
+     * 按账户号解析用户 ID
+     */
+    private Long resolveUserId(String username) {
+        return userRepository.findByUsername(username).map(User::getId).orElse(null);
+    }
 
     /** 一次未读增量：某接收者在某个会话上新增的未读数 */
     public record Delta(Long receiverId, Long senderId, long count) {

@@ -47,7 +47,9 @@ public class PrivateChatPersistenceService {
         for (PrivateChatMqMessage message : messages) {
             Integer msgType = message.getMsgType();
             if (msgType == null) {
-                // 老载荷（升级瞬间仍在 MQ 里的消息）没有 msgType，按 tp 推导
+                /**
+                 * 老载荷（升级瞬间仍在 MQ 里的消息）没有 msgType，按 tp 推导
+                 */
                 msgType = (message.getTp() != null && !message.getTp().isBlank())
                         ? PrivateMessage.TYPE_IMAGE : PrivateMessage.TYPE_TEXT;
             }
@@ -66,6 +68,9 @@ public class PrivateChatPersistenceService {
         return jdbcTemplate.batchUpdate(INSERT_IGNORE_SQL, args);
     }
 
+    /**
+     * 按消息 ID 删除持久化消息
+     */
     public int deleteById(long messageId) {
         return jdbcTemplate.update("DELETE FROM private_messages WHERE id = ?", messageId);
     }
@@ -84,6 +89,9 @@ public class PrivateChatPersistenceService {
         }
     }
 
+    /**
+     * 空串归一化为 null
+     */
     private String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value;
     }

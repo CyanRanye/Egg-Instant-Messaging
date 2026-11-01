@@ -45,6 +45,9 @@ public class DndService {
         }
     }
 
+    /**
+     * 读取勿扰状态，异常时按未开启处理
+     */
     public boolean isDnd(String username) {
         if (username == null || username.isBlank()) {
             return false;

@@ -19,7 +19,6 @@ import java.util.Map;
 @RequestMapping("/api/plaza")
 @RequiredArgsConstructor
 public class PlazaController {
-
     private final PlazaService plazaService;
 
     /**

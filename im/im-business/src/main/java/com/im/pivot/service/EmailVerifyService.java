@@ -44,7 +44,9 @@ public class EmailVerifyService {
     @Value("${auth.internal-secret}")
     private String internalSecret;
 
-    // 邮箱验证码Redis键前缀
+    /**
+     * 邮箱验证码Redis键前缀
+     */
     private static final String KEY_PREFIX = "email:verify:";
     private static final String DAILY_PREFIX = "email:daily:";
     private static final Random RANDOM = new Random();
@@ -127,6 +129,9 @@ public class EmailVerifyService {
                                </body>
                                </html>""";
 
+    /**
+     * 下发邮箱验证码
+     */
     public String sendVerifyCode(String username) {
         User user = userRepository.findByUsername(username)
                 .orElseThrow(() -> new IllegalArgumentException("用户不存在"));
@@ -193,6 +198,9 @@ public class EmailVerifyService {
         }
     }
 
+    /**
+     * 校验邮箱验证码并完成登录，返回 Token 与设备信息
+     */
     public Map<String, String> verifyCodeAndLogin(String username, String code) {
         User user = userRepository.findByUsername(username)
                 .orElseThrow(() -> new IllegalArgumentException("用户不存在"));
@@ -219,7 +227,9 @@ public class EmailVerifyService {
         stringRedisTemplate.delete(key);
         stringRedisTemplate.delete(KEY_PREFIX + "resend:" + email);
 
-        // 登录时刷新等级与头衔(等级由注册时间推算,老数据可能过期)
+        /**
+         * 登录时刷新等级与头衔(等级由注册时间推算,老数据可能过期)
+         */
         if (userService.refreshLevelAndTitle(user)) {
             userRepository.save(user);
         }
@@ -234,7 +244,9 @@ public class EmailVerifyService {
         Map<String, String> tokens = loginResult != null ? loginResult.getData() : null;
         if (tokens == null) throw new RuntimeException("认证服务未返回令牌");
 
-        // 存储最新 token 对，供刷新时比对（登出/被踢后失效）
+        /**
+         * 存储最新 token 对，供刷新时比对（登出/被踢后失效）
+         */
         eimTokenService.storeTokens(username, tokens.get("accessToken"), tokens.get("refreshToken"));
 
         String now = LocalDateTime.now().format(DTF);

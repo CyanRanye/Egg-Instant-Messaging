@@ -5,7 +5,6 @@ import com.im.common.result.PageResult;
 import com.im.common.result.R;
 import com.im.pivot.entity.AiRole;
 import com.im.pivot.service.AiRoleService;
-import com.im.pivot.service.AdminUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -13,7 +12,7 @@ import org.springframework.web.bind.annotation.*;
 /**
  * 管理端 AI 角色控制器。
  *
- * <p>只给管理控制台用，普通用户拿不到：每个接口先做超级管理员校验，
+ * <p>只给管理控制台用，普通用户拿不到：每个接口的超级管理员校验都在服务层完成，
  * 提示词属于「能决定 AI 输出什么」的配置，泄露给用户等于把护栏交出去。</p>
  */
 @RestController
@@ -21,7 +20,6 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 public class AiRoleController {
 
-    private final AdminUserService adminUserService;
     private final AiRoleService aiRoleService;
 
     /** 分页查询（含停用角色） */
@@ -31,24 +29,20 @@ public class AiRoleController {
             @RequestHeader("X-Username") String username,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
-        if (!adminUserService.isSuperAdmin(username)) {
-            return R.forbidden("无权限访问");
-        }
-        return R.ok(aiRoleService.page(page, size));
+        return R.ok(aiRoleService.page(username, page, size));
     }
 
-    // 模型下拉数据源在 AiModelController#list（/api/ai/models/list），
-    // 角色页与对话页共用，这里不再单独提供一份
+    /**
+     * 模型下拉数据源在 AiModelController#list（/api/ai/models/list），
+     * 角色页与对话页共用，这里不再单独提供一份
+     */
 
     /** 新增角色 */
     @EncryptedApi
     @PostMapping
     public R<AiRole> create(@RequestHeader("X-Username") String username,
                             @RequestBody AiRole body) {
-        if (!adminUserService.isSuperAdmin(username)) {
-            return R.forbidden("无权限访问");
-        }
-        return aiRoleService.create(body);
+        return R.created("创建成功", aiRoleService.create(username, body));
     }
 
     /** 编辑角色 */
@@ -57,10 +51,7 @@ public class AiRoleController {
     public R<AiRole> update(@RequestHeader("X-Username") String username,
                             @PathVariable Long id,
                             @RequestBody AiRole body) {
-        if (!adminUserService.isSuperAdmin(username)) {
-            return R.forbidden("无权限访问");
-        }
-        return aiRoleService.update(id, body);
+        return R.ok("保存成功", aiRoleService.update(username, id, body));
     }
 
     /** 启用 / 停用 */
@@ -69,10 +60,8 @@ public class AiRoleController {
     public R<AiRole> setStatus(@RequestHeader("X-Username") String username,
                                @PathVariable Long id,
                                @RequestParam int status) {
-        if (!adminUserService.isSuperAdmin(username)) {
-            return R.forbidden("无权限访问");
-        }
-        return aiRoleService.setStatus(id, status);
+        return R.ok(status == AiRole.STATUS_ENABLED ? "已启用" : "已停用",
+                aiRoleService.setStatus(username, id, status));
     }
 
     /** 删除 */
@@ -80,9 +69,7 @@ public class AiRoleController {
     @PostMapping("/delete/{id}")
     public R<Void> delete(@RequestHeader("X-Username") String username,
                           @PathVariable Long id) {
-        if (!adminUserService.isSuperAdmin(username)) {
-            return R.forbidden("无权限访问");
-        }
-        return aiRoleService.delete(id);
+        aiRoleService.delete(username, id);
+        return R.ok("删除成功", null);
     }
 }

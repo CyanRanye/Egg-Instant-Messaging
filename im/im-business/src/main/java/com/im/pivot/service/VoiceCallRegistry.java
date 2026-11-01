@@ -40,7 +40,9 @@ public class VoiceCallRegistry {
     private static final String CALL_PREFIX = "im:voice:call:";
     private static final String USER_CALL_PREFIX = "im:voice:user-call:";
 
-    // 返回：1 创建成功 / 0 被叫忙 / 2 主叫已在通话中
+    /**
+     * 返回：1 创建成功 / 0 被叫忙 / 2 主叫已在通话中
+     */
     private static final DefaultRedisScript<Long> CREATE_CALL = new DefaultRedisScript<>("""
             if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
             if redis.call('EXISTS', KEYS[2]) == 1 then return 2 end
@@ -50,7 +52,9 @@ public class VoiceCallRegistry {
             return 1
             """, Long.class);
 
-    // 只删除仍指向本次 callId 的索引，避免误删用户新发起的通话
+    /**
+     * 只删除仍指向本次 callId 的索引，避免误删用户新发起的通话
+     */
     private static final DefaultRedisScript<Long> END_CALL = new DefaultRedisScript<>("""
             if redis.call('GET', KEYS[1]) == ARGV[1] then redis.call('DEL', KEYS[1]) end
             if redis.call('GET', KEYS[2]) == ARGV[1] then redis.call('DEL', KEYS[2]) end
@@ -70,18 +74,30 @@ public class VoiceCallRegistry {
             long createdAt,
             long answeredAt
     ) {
+        /**
+         * 是否处于响铃（未接通）状态
+         */
         public boolean isRinging() {
             return STATE_RINGING.equals(state);
         }
 
+        /**
+         * 是否已接通
+         */
         public boolean isEstablished() {
             return STATE_ESTABLISHED.equals(state);
         }
 
+        /**
+         * 判断用户是否参与本次通话
+         */
         public boolean involves(String user) {
             return caller.equals(user) || callee.equals(user);
         }
 
+        /**
+         * 取通话对端：主叫返回被叫，被叫返回主叫，无关用户返回 null
+         */
         public String peerOf(String user) {
             if (caller.equals(user)) return callee;
             if (callee.equals(user)) return caller;
@@ -106,12 +122,17 @@ public class VoiceCallRegistry {
                     payload);
             return result == null ? 1 : result.intValue();
         } catch (Exception e) {
-            // Redis 故障时放行：单节点内的通话不应因为状态表不可用而完全不可用
+            /**
+             * Redis 故障时放行：单节点内的通话不应因为状态表不可用而完全不可用
+             */
             log.error("写入通话状态失败（放行本次呼叫）: callId={}, error={}", callId, e.getMessage());
             return 1;
         }
     }
 
+    /**
+     * 查询通话状态
+     */
     public Call get(String callId) {
         if (callId == null || callId.isBlank()) return null;
         try {
@@ -124,6 +145,9 @@ public class VoiceCallRegistry {
         }
     }
 
+    /**
+     * 查询用户当前通话 ID
+     */
     public String currentCallId(String username) {
         if (username == null || username.isBlank()) return null;
         try {
@@ -146,13 +170,18 @@ public class VoiceCallRegistry {
             return null;
         }
         if (!call.involves(username)) {
-            // 索引串了（极小概率），以通话对象为准
+            /**
+             * 索引串了（极小概率），以通话对象为准
+             */
             clearIndex(username, callId);
             return null;
         }
         return call;
     }
 
+    /**
+     * 标记通话已接通
+     */
     public void markEstablished(Call call) {
         if (call == null) return;
         Call updated = new Call(call.callId(), call.caller(), call.callee(),
@@ -166,6 +195,9 @@ public class VoiceCallRegistry {
         }
     }
 
+    /**
+     * 结束通话并清理状态
+     */
     public void end(Call call) {
         if (call == null) return;
         try {
@@ -191,6 +223,9 @@ public class VoiceCallRegistry {
         }
     }
 
+    /**
+     * 清理通话索引键
+     */
     private void clearIndex(String username, String callId) {
         try {
             redisTemplate.execute(END_CALL_INDEX_ONLY, List.of(userCallKey(username)), callId);
@@ -204,14 +239,23 @@ public class VoiceCallRegistry {
             return 0
             """, Long.class);
 
+    /**
+     * 构造通话 Redis 键
+     */
     private String callKey(String callId) {
         return CALL_PREFIX + callId;
     }
 
+    /**
+     * 构造用户当前通话 Redis 键
+     */
     private String userCallKey(String username) {
         return USER_CALL_PREFIX + username;
     }
 
+    /**
+     * 序列化通话状态
+     */
     private String toJson(Call call) {
         ObjectNode node = objectMapper.createObjectNode();
         node.put("callId", call.callId());
@@ -223,6 +267,9 @@ public class VoiceCallRegistry {
         return node.toString();
     }
 
+    /**
+     * 反序列化通话状态
+     */
     private Call fromJson(String raw) {
         try {
             JsonNode node = objectMapper.readTree(raw);

@@ -4,13 +4,22 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.common.result.R;
 import com.im.pivot.client.AuthClient;
+import com.im.pivot.dto.BanCheckRequest;
+import com.im.pivot.dto.LoginRequest;
 import com.im.pivot.entity.User;
 import com.im.pivot.handler.GlobalExceptionHandler.AccountLockedException;
+import com.im.pivot.handler.GlobalExceptionHandler.BusinessException;
+import com.im.pivot.handler.GlobalExceptionHandler.NotFoundException;
+import com.im.pivot.handler.GlobalExceptionHandler.ServerErrorException;
+import com.im.pivot.handler.GlobalExceptionHandler.UnauthorizedException;
 import com.im.pivot.Listener.UserEntityListener;
 import com.im.pivot.repository.UserContactRepository;
 import com.im.pivot.repository.UserRepository;
 import com.im.pivot.util.NicknameRules;
+import com.im.pivot.util.TokenCookieUtil;
 import com.im.pivot.util.UserTitle;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
@@ -31,6 +40,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -46,8 +56,14 @@ public class UserService {
     private final EimTokenService eimTokenService;
     private final NicknameService nicknameService;
     private final RedisTemplate<String, Object> redisTemplate;
+    private final HeartbeatService heartbeatService;
+    private final DndService dndService;
+    private final IpRegionService ipRegionService;
+    private final TokenCookieUtil tokenCookieUtil;
 
-    // 登录失败锁定相关常量
+    /**
+     * 登录失败锁定相关常量
+     */
     private static final String LOGIN_FAIL_PREFIX = "login:fail:";
     private static final long LOGIN_FAIL_TTL_MINUTES = 10;
     private static final int MAX_LOGIN_FAIL_COUNT = 5;
@@ -66,7 +82,9 @@ public class UserService {
         if (userRepository.existsByUsername(user.getUsername())) {
             throw new IllegalArgumentException("账户号已存在");
         }
-        // 注册成功后昵称自动跟随账户号；前端若同时提交了昵称则沿用（支持中文/emoji，按 36 个字符截断）
+        /**
+         * 注册成功后昵称自动跟随账户号；前端若同时提交了昵称则沿用（支持中文/emoji，按 36 个字符截断）
+         */
         user.setNickname(NicknameRules.normalizeOrDefault(user.getNickname(), user.getUsername()));
         String encodedPassword = passwordEncoder.encode(user.getPassword());
         user.setPassword(encodedPassword);
@@ -97,7 +115,9 @@ public class UserService {
     public void forceLogin(String username, String newDeviceId) {
         Optional<User> userOptional = userRepository.findByUsername(username);
         userOptional.ifPresent(user -> {
-            // 写入Redis（自动处理顶号检测）
+            /**
+             * 写入Redis（自动处理顶号检测）
+             */
             onlineUserService.userOnline(username, newDeviceId);
         });
     }
@@ -118,36 +138,50 @@ public class UserService {
         User user = userOptional.get();
         String username = user.getUsername();
 
-        // 账号已被锁定（失败次数达5次），任何登录尝试直接拒绝
+        /**
+         * 账号已被锁定（失败次数达5次），任何登录尝试直接拒绝
+         */
         if (isLoginLocked(username)) {
             throw new AccountLockedException("密码错误次数过多，账号已锁定，请在 " + LOGIN_FAIL_TTL_MINUTES + " 分钟后重试");
         }
 
         if (passwordEncoder.matches(password, user.getPassword())) {
-            // 登录成功，清除登录失败计数
+            /**
+             * 登录成功，清除登录失败计数
+             */
             clearLoginFailCount(username);
-            // 登录时刷新等级与头衔(等级由注册时间推算,老数据可能过期)
+            /**
+             * 登录时刷新等级与头衔(等级由注册时间推算,老数据可能过期)
+             */
             if (refreshLevelAndTitle(user)) {
                 userRepository.save(user);
             }
-            // 写入Redis（自动处理顶号检测，无需写DB）
+            /**
+             * 写入Redis（自动处理顶号检测，无需写DB）
+             */
             onlineUserService.userOnline(username, deviceId);
 
-            // 通过 Feign 调用 im-auth 生成 token
+            /**
+             * 通过 Feign 调用 im-auth 生成 token
+             */
             Map<String, String> authRequest = new HashMap<>();
             authRequest.put("username", username);
             R<Map<String, String>> loginResult = authClient.login(authRequest, internalSecret);
             Map<String, String> tokens = loginResult != null ? loginResult.getData() : null;
             if (tokens == null) return null;
 
-            // 存储最新 token 对，供刷新时比对（登出/被踢后失效）
+            /**
+             * 存储最新 token 对，供刷新时比对（登出/被踢后失效）
+             */
             eimTokenService.storeTokens(username, tokens.get("accessToken"), tokens.get("refreshToken"));
 
             tokens.put("deviceId", deviceId);
             return tokens;
         }
 
-        // 密码错误：失败计数 +1，达到5次时锁定账号
+        /**
+         * 密码错误：失败计数 +1，达到5次时锁定账号
+         */
         int failCount = incrementLoginFailCount(username);
         if (failCount >= MAX_LOGIN_FAIL_COUNT) {
             throw new AccountLockedException("密码错误次数过多，账号已锁定，请在 " + LOGIN_FAIL_TTL_MINUTES + " 分钟后重试");
@@ -183,6 +217,9 @@ public class UserService {
         redisTemplate.delete(loginFailKey(username));
     }
 
+    /**
+     * 构造登录失败计数 Redis 键
+     */
     private String loginFailKey(String username) {
         return LOGIN_FAIL_PREFIX + username;
     }
@@ -207,7 +244,9 @@ public class UserService {
             return;
         }
         onlineUserService.userOffline(username);
-        // 登出后 token 立即失效，无法再续期
+        /**
+         * 登出后 token 立即失效，无法再续期
+         */
         eimTokenService.invalidate(username);
     }
 
@@ -249,6 +288,9 @@ public class UserService {
         }
     }
 
+    /**
+     * 写入用户作品列表 JSON
+     */
     public void setWorksList(User user, List<Map<String, String>> worksList) {
         try {
             user.setWorks(OBJECT_MAPPER.writeValueAsString(worksList));
@@ -326,12 +368,16 @@ public class UserService {
     public Map<String, Object> recommendUsers(int page, String currentUsername, Long seed) {
         Map<String, Object> result = new HashMap<>();
 
-        // 查询当前用户的好友用户名集合，用于排除已添加的好友
+        /**
+         * 查询当前用户的好友用户名集合，用于排除已添加的好友
+         */
         Set<String> friendUsernames = currentUsername != null
                 ? new HashSet<>(userContactRepository.findContactUsernamesByUsername(currentUsername))
                 : Collections.emptySet();
 
-        // 分批拉取全量用户名（每批200条），只收集轻量字符串，避免 OOM
+        /**
+         * 分批拉取全量用户名（每批200条），只收集轻量字符串，避免 OOM
+         */
         List<String> allUsernames = new ArrayList<>();
         Pageable pageable = PageRequest.of(0, 200);
         Page<User> userPage;
@@ -352,12 +398,16 @@ public class UserService {
             return result;
         }
 
-        // 首次请求生成不可预测的种子
+        /**
+         * 首次请求生成不可预测的种子
+         */
         if (seed == null) {
             seed = new SecureRandom().nextLong();
         }
 
-        // 用种子创建确定性 Random，保证同一轮翻页 shuffle 顺序一致
+        /**
+         * 用种子创建确定性 Random，保证同一轮翻页 shuffle 顺序一致
+         */
         List<String> shuffled = new ArrayList<>(allUsernames);
         Collections.shuffle(shuffled, new Random(seed));
 
@@ -372,7 +422,9 @@ public class UserService {
             pageUsernames = shuffled.subList(start, end);
         }
 
-        // 只查询当前页所需的完整用户实体
+        /**
+         * 只查询当前页所需的完整用户实体
+         */
         List<User> pageUsers = userRepository.findByUsernameIn(pageUsernames);
         Map<String, User> userMap = new HashMap<>();
         for (User user : pageUsers) {
@@ -408,5 +460,262 @@ public class UserService {
         result.put("seed", seed);
         result.put("users", userList);
         return result;
+    }
+
+    /**
+     * ==================== 用户接口能力 ====================
+     */
+
+    /**
+     * 验证账户号/邮箱 + 密码（修改敏感信息前的前置校验）
+     */
+    public void verifyCredentials(User credentials) {
+        String credential = credentials.getUsername();
+        Optional<User> userOpt = userRepository.findByUsername(credential);
+        if (userOpt.isEmpty()) {
+            userOpt = userRepository.findByEmail(credential);
+        }
+        if (userOpt.isPresent()
+                && passwordEncoder.matches(credentials.getPassword(), userOpt.get().getPassword())) {
+            return;
+        }
+        throw new UnauthorizedException("账户号或密码错误");
+    }
+
+    /** 心跳：刷新 Redis 在线状态 TTL */
+    public void heartbeat(String username) {
+        heartbeatService.processHeartbeat(username);
+    }
+
+    /**
+     * 勿扰模式开关。
+     *
+     * <p>客户端在断开常驻连接之前先上报，服务端因此能区分「对方开启了勿扰」与「对方不在线」。</p>
+     */
+    public void setDnd(String username, Map<String, Object> request) {
+        Object raw = request == null ? null : request.get("enabled");
+        boolean enabled = Boolean.TRUE.equals(raw) || "true".equalsIgnoreCase(String.valueOf(raw));
+        dndService.set(username, enabled);
+    }
+
+    /** 检查登录状态（基于 Redis，支持用户名与邮箱） */
+    public Map<String, Object> checkLogin(Map<String, String> request) {
+        String credential = request.get("username");
+        String username = credential;
+
+        /**
+         * 如果输入的是邮箱，解析为用户名
+         */
+        Optional<User> userOpt = userRepository.findByUsername(credential);
+        if (userOpt.isEmpty()) {
+            userOpt = userRepository.findByEmail(credential);
+        }
+        if (userOpt.isPresent()) {
+            username = userOpt.get().getUsername();
+        }
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("isOnline", isUserOnline(username));
+        if (isUserOnline(username)) {
+            response.put("deviceId", getDeviceId(username));
+        }
+        return response;
+    }
+
+    /** 强制登录（顶号） */
+    public Map<String, Object> forceLogin(Map<String, String> request) {
+        String username = request.get("username");
+        String deviceId = request.get("deviceId");
+
+        forceLogin(username, deviceId);
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("message", "强制登录成功");
+        response.put("deviceId", deviceId);
+        return response;
+    }
+
+    /** 检查账号封禁状态（支持用户名或邮箱） */
+    public Map<String, Object> checkBan(BanCheckRequest request) {
+        String credential = request.getCredential();
+        if (credential == null || credential.trim().isEmpty()) {
+            throw new BusinessException("凭证不能为空");
+        }
+
+        Optional<User> userOpt = userRepository.findByUsername(credential);
+        if (userOpt.isEmpty()) {
+            userOpt = userRepository.findByEmail(credential);
+        }
+
+        Map<String, Object> response = new HashMap<>();
+        if (userOpt.isPresent()) {
+            User user = userOpt.get();
+            response.put("isBanned", Boolean.TRUE.equals(user.getIsBanned()));
+            response.put("userId", user.getId());
+            response.put("username", user.getUsername());
+            response.put("nickname", user.getDisplayName());
+        } else {
+            response.put("isBanned", false);
+            response.put("message", "用户不存在");
+        }
+        return response;
+    }
+
+    /** 注册（含 IP 属地记录） */
+    public Map<String, Object> register(User user, String clientIp) {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            User savedUser = registerUser(user);
+            /**
+             * 记录注册时的 IP 属地
+             */
+            ipRegionService.recordUserRegion(savedUser.getUsername(), clientIp);
+            response.put("message", "注册成功");
+            response.put("user", savedUser);
+            return response;
+        } catch (IllegalArgumentException e) {
+            /**
+             * 捕获用户名已存在的异常
+             */
+            throw new BusinessException(e.getMessage());
+        } catch (Exception e) {
+            throw new ServerErrorException("注册失败: " + e.getMessage(), e);
+        }
+    }
+
+    /** 账号密码登录（签发 token 并下发 HttpOnly Cookie） */
+    public Map<String, Object> login(LoginRequest loginRequest,
+                                     HttpServletRequest request,
+                                     HttpServletResponse response) {
+        /**
+         * 优先采用客户端上报的设备标识，与 /forceLogin 保持同一套语义。
+         * 若服务端每次登录都现生成 UUID，会与 forceLogin 用的客户端 ID 变成两套值。
+         */
+        String deviceId = loginRequest.getDeviceId();
+        if (deviceId == null || deviceId.isBlank()) {
+            deviceId = UUID.randomUUID().toString();
+        }
+
+        Map<String, String> tokens = loginUser(
+                loginRequest.getUsername(),
+                loginRequest.getPassword(),
+                deviceId
+        );
+        if (tokens == null) {
+            throw new UnauthorizedException("账户号或密码错误");
+        }
+
+        /**
+         * 记录登录时的 IP 属地（供资料页/管理后台展示）
+         */
+        ipRegionService.recordUserRegion(loginRequest.getUsername(),
+                com.im.pivot.util.IpUtils.getClientIp(request));
+        /**
+         * refreshToken 不下发到响应体，改存 HttpOnly Cookie（XSS 不可读）
+         */
+        tokenCookieUtil.setRefreshTokenCookie(response, request, tokens.get("refreshToken"));
+
+        Map<String, Object> responseBody = new HashMap<>();
+        responseBody.put("message", "登录成功");
+        responseBody.put("accessToken", tokens.get("accessToken"));
+        responseBody.put("deviceId", deviceId);
+        return responseBody;
+    }
+
+    /** 修改密码 */
+    public Map<String, Object> changePassword(String username, Map<String, String> request) {
+        String oldPassword = request.get("oldPassword");
+        String newPassword = request.get("newPassword");
+
+        User user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new NotFoundException("用户不存在"));
+
+        /**
+         * 验证旧密码
+         */
+        if (!passwordEncoder.matches(oldPassword, user.getPassword())) {
+            throw new UnauthorizedException("原密码不正确");
+        }
+
+        /**
+         * 验证新密码格式
+         */
+        if (!newPassword.matches("^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d).{8,}$")) {
+            throw new BusinessException("新密码必须包含大小写字母和数字，且长度至少8位");
+        }
+
+        /**
+         * 更新密码
+         */
+        user.setPassword(passwordEncoder.encode(newPassword));
+        userRepository.save(user);
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("message", "密码修改成功");
+        return response;
+    }
+
+    /** 登出（清除在线状态与会话记录，并清理 refreshToken Cookie） */
+    public Map<String, Object> logout(String username, String deviceId,
+                                      HttpServletRequest request, HttpServletResponse response) {
+        logoutUser(username, deviceId);
+        /**
+         * 清除 HttpOnly refreshToken Cookie
+         */
+        tokenCookieUtil.clearRefreshTokenCookie(response, request);
+
+        Map<String, Object> responseBody = new HashMap<>();
+        responseBody.put("message", "退出登录成功");
+        return responseBody;
+    }
+
+    /** 用户在线状态 */
+    public Map<String, Object> onlineStatus(String username) {
+        Map<String, Object> response = new HashMap<>();
+        response.put("isOnline", isUserOnline(username));
+        return response;
+    }
+
+    /** 按账户号查询用户公开资料 */
+    public Map<String, Object> searchUser(String username) {
+        User user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new NotFoundException("用户不存在"));
+
+        Map<String, Object> userInfo = new HashMap<>();
+        userInfo.put("username", user.getUsername());
+        userInfo.put("nickname", user.getDisplayName());
+        userInfo.put("avatar", user.getAvatar());
+        userInfo.put("gender", user.getGender());
+        userInfo.put("age", user.getAge());
+        userInfo.put("phone", user.getPhone());
+        userInfo.put("email", user.getEmail());
+        userInfo.put("level", user.getLevel());
+        userInfo.put("title", user.getTitle());
+        userInfo.put("titleName", user.getTitle() != null ? user.getTitle().getDisplayName()
+                : UserTitle.fromLevel(user.getLevel() == null ? 1 : user.getLevel()).getDisplayName());
+        userInfo.put("titleColor", user.getTitle() != null ? user.getTitle().getColor()
+                : UserTitle.fromLevel(user.getLevel() == null ? 1 : user.getLevel()).getColor());
+        userInfo.put("joinDate", user.getJoinDate());
+        userInfo.put("bio", user.getBio());
+        userInfo.put("region", user.getRegion());
+        /**
+         * IP 属地（最近登录时记录在 Redis）
+         */
+        userInfo.put("ipRegion", ipRegionService.getByUsername(username));
+        userInfo.put("works", getWorksList(user));
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("user", userInfo);
+        return response;
+    }
+
+    /** 随机推荐：补充用户总数，保持原响应结构 */
+    public Map<String, Object> recommendUsersForClient(int page, String currentUsername, Long seed) {
+        Map<String, Object> result = recommendUsers(page, currentUsername, seed);
+        Map<String, Object> response = new HashMap<>();
+        response.put("seed", result.get("seed"));
+        response.put("users", result.get("users"));
+        response.put("total", ((List<?>) result.get("users")).size());
+        return response;
     }
 }

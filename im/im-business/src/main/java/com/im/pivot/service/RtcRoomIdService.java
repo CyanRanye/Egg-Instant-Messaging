@@ -68,7 +68,9 @@ public class RtcRoomIdService {
         String idValue = String.valueOf(roomId);
         Boolean created = redis.opsForValue().setIfAbsent(idKey, idValue);
         if (Boolean.FALSE.equals(created)) {
-            // 并发抢占，以先写入者为准
+            /**
+             * 并发抢占，以先写入者为准
+             */
             String winner = redis.opsForValue().get(idKey);
             return winner == null ? roomId : Long.parseLong(winner);
         }

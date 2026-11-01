@@ -23,10 +23,7 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class UnreadCountService {
-
     private final ConversationUnreadService conversationUnreadService;
-
-    // ==================== 写 ====================
 
     /** 单会话未读 +1，返回该接收者的新总未读；落库失败返回 -1 */
     public long increment(Long receiverId, Long senderId) {
@@ -105,8 +102,9 @@ public class UnreadCountService {
         }
     }
 
-    // ==================== 读 ====================
-
+    /**
+     * 读取用户总未读（小表 SUM）
+     */
     public long getTotal(Long receiverId) {
         if (receiverId == null) {
             return 0;
@@ -119,6 +117,9 @@ public class UnreadCountService {
         return getTotal(receiverId);
     }
 
+    /**
+     * 读取单会话未读（Redis 优先，回源 DB）
+     */
     public long getConversation(Long receiverId, Long senderId) {
         if (receiverId == null || senderId == null) {
             return 0;

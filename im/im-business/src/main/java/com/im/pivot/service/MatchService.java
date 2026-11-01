@@ -29,8 +29,13 @@ public class MatchService {
     private final Map<String, Timer> userTimers = new ConcurrentHashMap<>();
     private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(1);
 
+    /**
+     * 构造匹配服务
+     */
     public MatchService() {
-        // 定期清理过期的匹配对
+        /**
+         * 定期清理过期的匹配对
+         */
         scheduler.scheduleAtFixedRate(this::cleanupExpiredPairs, 1, 1, TimeUnit.MINUTES);
     }
 
@@ -45,7 +50,9 @@ public class MatchService {
     public synchronized String addToMatchingPool(String userId, String region, String expectRegion) {
         boolean directed = expectRegion != null && !expectRegion.isBlank();
 
-        // 遍历随机匹配池（候选无期望，只需其属地满足本用户期望）
+        /**
+         * 遍历随机匹配池（候选无期望，只需其属地满足本用户期望）
+         */
         for (String candidate : matchingPool) {
             if (canMatch(expectRegion, region, null, userRegions.get(candidate))) {
                 matchingPool.remove(candidate);
@@ -54,7 +61,9 @@ public class MatchService {
                 return candidate;
             }
         }
-        // 遍历定向匹配池（双向条件）
+        /**
+         * 遍历定向匹配池（双向条件）
+         */
         for (Map.Entry<String, String> entry : directedPool.entrySet()) {
             String candidate = entry.getKey();
             if (canMatch(expectRegion, region, entry.getValue(), userRegions.get(candidate))) {
@@ -64,7 +73,9 @@ public class MatchService {
                 return candidate;
             }
         }
-        // 未匹配到，入池等待
+        /**
+         * 未匹配到，入池等待
+         */
         userRegions.put(userId, region);
         if (directed) {
             directedPool.put(userId, expectRegion);
@@ -83,6 +94,9 @@ public class MatchService {
         return true;
     }
 
+    /**
+     * 建立匹配关系
+     */
     private void createPair(String userId, String matchedUser) {
         matchedPairs.put(userId, matchedUser);
         matchedPairs.put(matchedUser, userId);
@@ -90,16 +104,25 @@ public class MatchService {
         scheduleExpiration(matchedUser);
     }
 
+    /**
+     * 从匹配池移除用户
+     */
     public void removeFromMatchingPool(String userId) {
         matchingPool.remove(userId);
         directedPool.remove(userId);
         userRegions.remove(userId);
     }
 
+    /**
+     * 查询当前匹配对象
+     */
     public String getMatchedUser(String userId) {
         return matchedPairs.get(userId);
     }
 
+    /**
+     * 断开匹配并清理状态
+     */
     public void disconnectUser(String userId) {
         String matchedUser = matchedPairs.get(userId);
         if (matchedUser != null) {
@@ -110,17 +133,26 @@ public class MatchService {
         }
     }
 
+    /**
+     * 安排匹配超时清理任务
+     */
     private void scheduleExpiration(String userId) {
         Timer timer = new Timer();
         timer.schedule(new TimerTask() {
+            /**
+             * 匹配超时后自动断开双方的匹配关系
+             */
             @Override
             public void run() {
                 disconnectUser(userId);
             }
-        }, 3 * 60 * 1000); // 3分钟
+        }, 3 * 60 * 1000); /** 3分钟 */
         userTimers.put(userId, timer);
     }
 
+    /**
+     * 取消匹配超时清理任务
+     */
     private void cancelTimer(String userId) {
         Timer timer = userTimers.get(userId);
         if (timer != null) {
@@ -129,8 +161,13 @@ public class MatchService {
         }
     }
 
+    /**
+     * 清理已超时的匹配关系
+     */
     private void cleanupExpiredPairs() {
-        // 清理无效的匹配对
+        /**
+         * 清理无效的匹配对
+         */
         matchedPairs.entrySet().removeIf(entry -> !matchedPairs.containsKey(entry.getValue()));
     }
 }

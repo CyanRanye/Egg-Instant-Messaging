@@ -80,7 +80,9 @@ public class AiPromptAssembler {
         List<AiAssistDTO.AssistMessage> window = takeWindow(request.messages(), request.windowSize(), group);
 
         String systemPrompt = role.getSystemPrompt() == null ? "" : role.getSystemPrompt().trim();
-        // 角色提示词里若已自带安全声明就不重复追加，避免同一段话出现两次
+        /**
+         * 角色提示词里若已自带安全声明就不重复追加，避免同一段话出现两次
+         */
         String systemContent = systemPrompt.contains("【安全声明】")
                 ? systemPrompt
                 : systemPrompt + SAFETY_CLAUSE;
@@ -116,7 +118,9 @@ public class AiPromptAssembler {
         int limit = normalizeWindow(windowSize, group);
         int budget = group ? GROUP_MAX_TOTAL_CHARS : PRIVATE_MAX_TOTAL_CHARS;
 
-        // 从后往前收集，凑够 limit 条再反转回来，天然实现「取最近 N 条，不足则全取」
+        /**
+         * 从后往前收集，凑够 limit 条再反转回来，天然实现「取最近 N 条，不足则全取」
+         */
         Deque<AiAssistDTO.AssistMessage> picked = new ArrayDeque<>(Math.min(limit, 64));
         for (int i = source.size() - 1; i >= 0 && picked.size() < limit; i--) {
             AiAssistDTO.AssistMessage msg = source.get(i);
@@ -124,7 +128,9 @@ public class AiPromptAssembler {
                 continue;
             }
             String content = truncate(msg.content().trim(), MAX_CHARS_PER_MESSAGE);
-            // 预算不够就停止往前取：宁可少给几条，也不要让单次请求失控
+            /**
+             * 预算不够就停止往前取：宁可少给几条，也不要让单次请求失控
+             */
             if (content.length() > budget) {
                 break;
             }
@@ -138,7 +144,9 @@ public class AiPromptAssembler {
     String buildUserContent(List<AiAssistDTO.AssistMessage> window, String question) {
         StringBuilder sb = new StringBuilder(256 + window.size() * 64);
         if (window.isEmpty()) {
-            // 空会话也要能问，例如「怎么开口跟新同事打招呼」
+            /**
+             * 空会话也要能问，例如「怎么开口跟新同事打招呼」
+             */
             sb.append("消息对话：暂无聊天记录（用户尚未和对方说过话）。\n");
         } else {
             sb.append("消息对话（最近 ").append(window.size())
@@ -221,6 +229,9 @@ public class AiPromptAssembler {
         return mentions;
     }
 
+    /**
+     * 把一行文本追加到消息缓冲区
+     */
     private void appendLine(StringBuilder sb, String speaker, AiAssistDTO.AssistMessage msg) {
         sb.append(speaker).append("：").append(msg.content());
         if (msg.time() != null && !msg.time().isBlank()) {
@@ -246,6 +257,9 @@ public class AiPromptAssembler {
         return trimmed.length() > 32 ? trimmed.substring(0, 32) : trimmed;
     }
 
+    /**
+     * 校正上下文窗口条数
+     */
     private int normalizeWindow(Integer windowSize, boolean group) {
         int max = group ? GROUP_MAX_WINDOW : PRIVATE_MAX_WINDOW;
         int defaultSize = group ? 100 : 10;
@@ -255,6 +269,9 @@ public class AiPromptAssembler {
         return Math.min(Math.max(windowSize, 1), max);
     }
 
+    /**
+     * 按字符上限截断文本
+     */
     private String truncate(String text, int max) {
         return text.length() <= max ? text : text.substring(0, max) + "…";
     }

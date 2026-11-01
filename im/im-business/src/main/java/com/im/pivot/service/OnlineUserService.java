@@ -67,23 +67,29 @@ public class OnlineUserService {
         boolean deviceChanged = alreadyOnline && deviceId != null && !deviceId.equals(oldDeviceId);
 
         if (deviceChanged) {
-            // 关键：旧设备的连接计数立即作废。
-            // 它的连接随后会被 UserKickService 踢掉并回调 markOffline，
-            // 若计数还在，就会把「新设备的 online 标记」误删（顶号第二次失效的根因）。
+            /**
+             * 关键：旧设备的连接计数立即作废。
+             * 它的连接随后会被 UserKickService 踢掉并回调 markOffline，
+             * 若计数还在，就会把「新设备的 online 标记」误删（顶号第二次失效的根因）。
+             */
             redisTemplate.delete(connKey(username, oldDeviceId));
-            // 注意：这里**不要**调用 eimTokenService.invalidate(username)。
-            // 该操作按账号维度删除 eim:refresh 记录，而调用方是在这之后才签发并
-            // storeTokens 的，中间存在 Feign 调用窗口 —— 窗口内该账号所有 WebSocket
-            // （包括新设备自己的）都会因「会话记录不存在」被握手校验拒绝；
-            // 若登录在 Feign 之后中断，记录更是永久丢失。
-            // 旧设备的令牌吊销由 storeTokens 的「整串比对轮换」语义天然完成：
-            // 记录被覆盖后，旧 refreshToken 不再匹配，isRefreshTokenValid 直接返回 false。
+            /**
+             * 注意：这里**不要**调用 eimTokenService.invalidate(username)。
+             * 该操作按账号维度删除 eim:refresh 记录，而调用方是在这之后才签发并
+             * storeTokens 的，中间存在 Feign 调用窗口 —— 窗口内该账号所有 WebSocket
+             * （包括新设备自己的）都会因「会话记录不存在」被握手校验拒绝；
+             * 若登录在 Feign 之后中断，记录更是永久丢失。
+             * 旧设备的令牌吊销由 storeTokens 的「整串比对轮换」语义天然完成：
+             * 记录被覆盖后，旧 refreshToken 不再匹配，isRefreshTokenValid 直接返回 false。
+             */
         }
 
         redisTemplate.opsForValue().set(onlineKey, deviceId, ONLINE_TTL_SECONDS, TimeUnit.SECONDS);
 
         if (deviceChanged) {
-            // 事件驱动顶号：本地摘连接 + 跨节点广播
+            /**
+             * 事件驱动顶号：本地摘连接 + 跨节点广播
+             */
             userKickService.kick(username, deviceId);
         }
         return alreadyOnline;
@@ -103,23 +109,29 @@ public class OnlineUserService {
         }
         boolean hasDevice = deviceId != null && !deviceId.isBlank();
         if (!hasDevice) {
-            // 无法归属设备的连接不参与计数，也不影响 online 键
-            // （online 由登录写入、登出/顶号删除，缺 did 不会把账号拖成离线）
+            /**
+             * 无法归属设备的连接不参与计数，也不影响 online 键
+             * （online 由登录写入、登出/顶号删除，缺 did 不会把账号拖成离线）
+             */
             log.warn("[在线状态] 连接缺少设备标识，跳过计数: username={}", username);
             return;
         }
 
         String currentDevice = getDeviceId(username);
 
-        // 兜底：当前连接属于被顶掉的旧设备 —— 覆盖「登录时踢人推送丢失 + 旧设备重连」的情况
+        /**
+         * 兜底：当前连接属于被顶掉的旧设备 —— 覆盖「登录时踢人推送丢失 + 旧设备重连」的情况
+         */
         if (currentDevice != null && !deviceId.equals(currentDevice)) {
             com.im.pivot.monitor.SessionRegistry.get()
                     .kickUser(username, UserKickService.REASON);
             return;
         }
 
-        // 无基线（典型场景：业务服务重启清理过 user:online，但客户端还握着有效 token 重连）。
-        // 此时必须补写 online 键，否则会出现「连得上、能发消息，但好友看到离线」。
+        /**
+         * 无基线（典型场景：业务服务重启清理过 user:online，但客户端还握着有效 token 重连）。
+         * 此时必须补写 online 键，否则会出现「连得上、能发消息，但好友看到离线」。
+         */
         if (currentDevice == null) {
             redisTemplate.opsForValue()
                     .set(onlineKey(username), deviceId, ONLINE_TTL_SECONDS, TimeUnit.SECONDS);
@@ -128,8 +140,10 @@ public class OnlineUserService {
         String connKey = connKey(username, deviceId);
         redisTemplate.opsForValue().increment(connKey);
         redisTemplate.expire(connKey, ONLINE_TTL_SECONDS, TimeUnit.SECONDS);
-        // 无论这是第几条连接都要续期 online：只靠「第一条」写入时，
-        // 计数一旦残留就再也写不回去，账号会长期卡在离线态。
+        /**
+         * 无论这是第几条连接都要续期 online：只靠「第一条」写入时，
+         * 计数一旦残留就再也写不回去，账号会长期卡在离线态。
+         */
         redisTemplate.expire(onlineKey(username), ONLINE_TTL_SECONDS, TimeUnit.SECONDS);
 
         userNodeRegistry.refresh(username);
@@ -149,20 +163,26 @@ public class OnlineUserService {
             return;
         }
         String connKey = connKey(username, deviceId);
-        // 只有确实计过数的连接才递减：连接建立时被拒（未认证 / 被顶号）就关闭的情况下，
-        // DECR 会把不存在的 key 建成 -1，并误删同一账号其他设备的在线标记。
+        /**
+         * 只有确实计过数的连接才递减：连接建立时被拒（未认证 / 被顶号）就关闭的情况下，
+         * DECR 会把不存在的 key 建成 -1，并误删同一账号其他设备的在线标记。
+         */
         if (!Boolean.TRUE.equals(redisTemplate.hasKey(connKey))) {
             return;
         }
         Long remaining = redisTemplate.opsForValue().decrement(connKey);
         if (remaining == null || remaining <= 0) {
             redisTemplate.delete(connKey);
-            // 关键：仅当断开的是「当前权威设备」的最后一条连接，才算账号离线
+            /**
+             * 关键：仅当断开的是「当前权威设备」的最后一条连接，才算账号离线
+             */
             if (deviceId.equals(getDeviceId(username))) {
                 redisTemplate.delete(onlineKey(username));
             }
         } else {
-            // 该设备仍有其他连接，续期避免计数在长连接期间过期
+            /**
+             * 该设备仍有其他连接，续期避免计数在长连接期间过期
+             */
             redisTemplate.expire(connKey, ONLINE_TTL_SECONDS, TimeUnit.SECONDS);
         }
     }
@@ -180,7 +200,9 @@ public class OnlineUserService {
             return HeartbeatResult.UNKNOWN;
         }
         if (deviceId == null || deviceId.isBlank()) {
-            // 未提供设备标识：退化为无判定行为，只续期
+            /**
+             * 未提供设备标识：退化为无判定行为，只续期
+             */
             redisTemplate.expire(onlineKey(username), ONLINE_TTL_SECONDS, TimeUnit.SECONDS);
             userNodeRegistry.refresh(username);
             return HeartbeatResult.UNKNOWN;
@@ -192,7 +214,9 @@ public class OnlineUserService {
         }
 
         if (currentDevice == null) {
-            // 无基线（如重启后清理过）：重新认领，避免长期卡在离线
+            /**
+             * 无基线（如重启后清理过）：重新认领，避免长期卡在离线
+             */
             redisTemplate.opsForValue()
                     .set(onlineKey(username), deviceId, ONLINE_TTL_SECONDS, TimeUnit.SECONDS);
         } else {
@@ -250,6 +274,9 @@ public class OnlineUserService {
         return result;
     }
 
+    /**
+     * 构造在线状态 Redis 键
+     */
     private static String onlineKey(String username) {
         return USER_ONLINE_PREFIX + username;
     }
