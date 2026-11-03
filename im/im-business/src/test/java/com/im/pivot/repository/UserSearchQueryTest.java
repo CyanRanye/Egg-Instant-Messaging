@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>重点验证两件事：
  * <ol>
- *   <li>昵称可以模糊匹配（含中文），不再只认账户号；</li>
+ *   <li>昵称可以模糊匹配（含中文），不只认账户号；</li>
  *   <li>昵称被写成空串时能回退匹配账户号（COALESCE(NULLIF(...)) 的兜底）。</li>
  * </ol>
  *
@@ -46,7 +46,7 @@ class UserSearchQueryTest {
         userRepository.save(me);
         userRepository.save(target);
 
-        // 把 target 加成 me 的好友：旧实现会在 SQL 层把他排除掉，现在应该照常返回
+        // 把 target 加成 me 的好友：好友同样出现在搜索结果里
         UserContact contact = new UserContact();
         contact.setUsername(me.getUsername());
         contact.setContactUsername(target.getUsername());

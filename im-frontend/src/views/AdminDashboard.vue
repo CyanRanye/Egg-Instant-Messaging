@@ -104,7 +104,7 @@ async function fetchDashboardData() {
   if (!token) return
 
   try {
-    const response = await api.get('/pw/users/dashboard')
+    const response = await api.get('/admin/users/dashboard')
     if (response.ok) {
       const data = await response.json()
       updateDashboard(data)

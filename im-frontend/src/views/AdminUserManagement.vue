@@ -333,7 +333,7 @@ function updateRefreshTime() {
 async function loadEmployees() {
   try {
     tableLoading.value = true
-    const response = await api.get('/pw/users')
+    const response = await api.get('/admin/users')
 
     if (!response.ok) {
       if (response.status === 401) {
@@ -437,9 +437,9 @@ async function saveEmployee() {
 
     let response
     if (isEditing.value) {
-      response = await api.post(`/pw/users/${editingId.value}`, payload)
+      response = await api.post(`/admin/users/${editingId.value}`, payload)
     } else {
-      response = await api.post('/pw/users/addEmployee', payload)
+      response = await api.post('/admin/users/addEmployee', payload)
     }
 
     if (!response.ok) {
@@ -481,7 +481,7 @@ async function deleteEmployee() {
 
   try {
     deleteSubmitting.value = true
-    const response = await api.post(`/pw/users/delete/${deletingId.value}`)
+    const response = await api.post(`/admin/users/delete/${deletingId.value}`)
 
     if (!response.ok) {
       const errorData = await response.json()
@@ -513,7 +513,7 @@ async function toggleAdmin(employee) {
 
   try {
     tableLoading.value = true
-    const response = await api.post(`/pw/users/${employee.id}/admin`, {
+    const response = await api.post(`/admin/users/${employee.id}/admin`, {
       isSuperAdmin: !employee.isSuperAdmin
     })
 

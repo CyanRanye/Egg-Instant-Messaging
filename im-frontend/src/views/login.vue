@@ -993,7 +993,7 @@ async function handleAdminLogin() {
   isLoading.value = true
 
   try {
-    const response = await api.post('/pw/users/adminLogin', { username: username.value, password: password.value })
+    const response = await api.post('/admin/users/login', { username: username.value, password: password.value })
     const data = await response.json()
 
     if (response.ok && data && data.accessToken) {
@@ -2158,7 +2158,7 @@ onUnmounted(() => {
     padding: 32px 24px;
   }
 
-  /* 窄屏整页滚动：表单块改为顶部对齐，避免上下留白把内容挤出视口 */
+  /* 窄屏整页滚动：表单块顶部对齐，避免上下留白把内容挤出视口 */
   .form-inner {
     margin: 0 auto;
   }

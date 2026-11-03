@@ -21,7 +21,7 @@ export function useAiAssist() {
   const text = ref('')
   const error = ref('')
 
-  // 当前在途请求；每次 ask 都会换成新的，旧请求在 finally 里自行退出
+  // 当前在途请求；每次 ask 新建一个，旧请求在 finally 里自行退出
   let controller = null
 
   /**

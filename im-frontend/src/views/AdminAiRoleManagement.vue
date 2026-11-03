@@ -246,7 +246,7 @@ async function loadModels() {
 async function loadPage(p) {
   loading.value = true
   try {
-    const res = await api.get(`/pw/aiRoles/page?page=${p}&size=${size}`)
+    const res = await api.get(`/admin/ai-roles/page?page=${p}&size=${size}`)
     if (!res.ok) {
       showToast(await readMessage(res, '加载失败'))
       return
@@ -307,8 +307,8 @@ async function save() {
       systemPrompt: f.systemPrompt
     }
     const res = editingId.value
-      ? await api.post(`/pw/aiRoles/${editingId.value}`, payload)
-      : await api.post('/pw/aiRoles', payload)
+      ? await api.post(`/admin/ai-roles/${editingId.value}`, payload)
+      : await api.post('/admin/ai-roles', payload)
 
     if (res.ok) {
       showToast(editingId.value ? '保存成功' : '创建成功')
@@ -329,7 +329,7 @@ async function toggle(item) {
   const next = item.status === 1 ? 0 : 1
   if (next === 0 && !window.confirm(`确认停用「${item.roleName}」？停用后用户侧将无法调用该助手。`)) return
   try {
-    const res = await api.post(`/pw/aiRoles/${item.id}/status?status=${next}`)
+    const res = await api.post(`/admin/ai-roles/${item.id}/status?status=${next}`)
     if (res.ok) {
       showToast(next === 1 ? '已启用' : '已停用')
       loadPage(page.value)
@@ -345,7 +345,7 @@ async function toggle(item) {
 async function remove(item) {
   if (!window.confirm(`确认删除「${item.roleName}」？删除后无法恢复。`)) return
   try {
-    const res = await api.post(`/pw/aiRoles/delete/${item.id}`)
+    const res = await api.post(`/admin/ai-roles/delete/${item.id}`)
     if (res.ok) {
       showToast('删除成功')
       loadPage(page.value)

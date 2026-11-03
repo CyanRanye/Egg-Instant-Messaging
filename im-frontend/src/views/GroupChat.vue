@@ -842,9 +842,9 @@ function addMessageToView(sender, content, time, messageId, imagePath, ipRegion,
     const mediaUrl = cleanPath.startsWith('http')
       ? cleanPath.replace(/^http:/, 'https:')
       : `${API_BASE_URL}/uploads/${cleanPath.replace(/^\/+/, '')}`
-    // 语音消息：msgType 缺失时（老数据）按 .mp3 后缀兜底
+    // 语音消息：msgType 缺失时按 .mp3 后缀兜底
     const isVoice = Number(msgType) === 3 || /\.mp3$/i.test(cleanPath.split('?')[0])
-    // 视频消息：只认 mp4，老数据同样按后缀兜底
+    // 视频消息：只认 mp4，msgType 缺失时同样按后缀兜底
     const isVideo = Number(msgType) === 4 || /\.mp4$/i.test(cleanPath.split('?')[0])
     if (isVoice) {
       msgObj.voiceUrl = mediaUrl

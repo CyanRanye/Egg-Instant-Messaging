@@ -177,8 +177,8 @@ async function refresh() {
   loading.value = true
   try {
     const [s, w] = await Promise.all([
-      api.get('/monitor/server'),
-      api.get('/monitor/ws')
+      api.get('/admin/monitor/server'),
+      api.get('/admin/monitor/ws')
     ])
     if (s.ok) server.value = await s.json()
     if (w.ok) ws.value = await w.json()

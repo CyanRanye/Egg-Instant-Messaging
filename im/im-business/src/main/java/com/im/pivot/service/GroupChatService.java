@@ -189,7 +189,7 @@ public class GroupChatService {
     }
 
     /**
-     * 获取更新的消息（下拉刷新）
+     * 获取增量消息（下拉刷新）
      */
     public Map<String, Object> getNewerMessages(String username, Long groupId, LocalDateTime afterTime) {
         Optional<Group> groupOpt = groupRepository.findById(groupId);

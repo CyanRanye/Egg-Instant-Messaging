@@ -207,13 +207,13 @@ public class GroupChatPersistenceConsumer {
 
         String clientId = msgMap.get("clientId") == null ? null : String.valueOf(msgMap.get("clientId"));
         String sender = msgMap.get("sender") == null ? null : String.valueOf(msgMap.get("sender"));
-        // 老载荷没有昵称，回退账户号，前端展示逻辑无需分支
+        // 载荷未带昵称时回退账户号，前端展示逻辑无需分支
         String senderNickname = msgMap.get("senderNickname") == null
                 ? sender : String.valueOf(msgMap.get("senderNickname"));
         String content = msgMap.get("content") == null ? null : String.valueOf(msgMap.get("content"));
         String imagePath = msgMap.get("imagePath") == null ? null : String.valueOf(msgMap.get("imagePath"));
         String ipRegion = (String) msgMap.get("ipRegion");
-        // 老载荷没有 msgType：有媒体路径就是图片，否则文本
+        // 载荷未带 msgType 时：有媒体路径就是图片，否则文本
         int msgType = toInt(msgMap.get("msgType"), 0);
         if (msgType == 0) {
             msgType = (imagePath != null && !imagePath.isBlank())
@@ -300,7 +300,7 @@ public class GroupChatPersistenceConsumer {
         payload.put("content", pending.content());
         payload.put("imagePath", pending.imagePath());
         // 扩散帧带上类型与时长：接收端凭这两个字段渲染语音气泡，
-        // 不再靠"路径后缀猜类型"，老数据也能落到 resolveMsgType 的兜底分支
+        // 按 resolveMsgType 下发类型，不靠路径后缀猜；缺字段的数据落到兜底分支
         payload.put("msgType", saved.resolveMsgType());
         if (saved.getVoiceDuration() != null) {
             payload.put("voiceDuration", saved.getVoiceDuration());

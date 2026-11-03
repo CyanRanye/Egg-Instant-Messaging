@@ -65,7 +65,7 @@ public class GroupChatController {
     }
 
     /**
-     * 获取更新的消息（下拉刷新）
+     * 获取增量消息（下拉刷新）
      */
     @GetMapping("/history/{groupId}/newer")
     @EncryptedApi

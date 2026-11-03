@@ -203,7 +203,7 @@ class WsVirtualThreadProbeTest {
         }
     }
 
-    /** 与生产相同的注册方式，但 handler 换成只记录线程的探针 */
+    /** 与生产相同的注册方式，handler 使用只记录线程的探针 */
     @Configuration
     @EnableWebSocket
     static class WsProbeConfig implements WebSocketConfigurer {

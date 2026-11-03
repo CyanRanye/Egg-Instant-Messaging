@@ -493,7 +493,7 @@ function onMicPointerCancel() {
 
 /**
  * 停止录音 → 编码 mp3 → 上传 chat-mp3/ → 发 WS。
- * auto=true 表示是 60 秒上限触发的，此时不再等用户松手。
+ * auto=true 表示是 60 秒上限触发的，此时不等用户松手。
  */
 async function finishVoiceRecording({ auto = false } = {}) {
   if (!currentContact.value) return
@@ -975,9 +975,9 @@ function addMessageToView(sender, content, time, messageId, tp, ipRegion, opts =
     const mediaUrl = cleanTp.startsWith('http')
       ? cleanTp.replace(/^http:/, 'https:')
       : `${API_BASE_URL}/uploads/${cleanTp.replace(/^\/+/, '')}`
-    // 语音消息：msgType 缺失时（老数据）按 .mp3 后缀兜底
+    // 语音消息：msgType 缺失时按 .mp3 后缀兜底
     const isVoice = Number(msgType) === 3 || /\.mp3$/i.test(cleanTp.split('?')[0])
-    // 视频消息：只认 mp4，老数据同样按后缀兜底
+    // 视频消息：只认 mp4，msgType 缺失时同样按后缀兜底
     const isVideo = Number(msgType) === 4 || /\.mp4$/i.test(cleanTp.split('?')[0])
     if (isVoice) {
       msgObj.voiceUrl = mediaUrl

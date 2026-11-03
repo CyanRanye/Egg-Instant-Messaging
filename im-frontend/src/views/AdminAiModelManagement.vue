@@ -180,7 +180,7 @@ async function readMessage(res, fallback) {
 async function loadPage(p) {
   loading.value = true
   try {
-    const res = await api.get(`/pw/aiModels/page?page=${p}&size=${size}`)
+    const res = await api.get(`/admin/ai-models/page?page=${p}&size=${size}`)
     if (!res.ok) {
       showToast(await readMessage(res, '加载失败'))
       return
@@ -232,8 +232,8 @@ async function save() {
       status: f.status
     }
     const res = editingId.value
-      ? await api.post(`/pw/aiModels/${editingId.value}`, payload)
-      : await api.post('/pw/aiModels', payload)
+      ? await api.post(`/admin/ai-models/${editingId.value}`, payload)
+      : await api.post('/admin/ai-models', payload)
 
     if (res.ok) {
       // 后端在「改名但仍有角色引用」时会把提醒放在 message 里，这里统一展示返回文案
@@ -256,7 +256,7 @@ async function toggle(item) {
   const next = item.status === 1 ? 0 : 1
   if (next === 0 && !window.confirm(`确认停用「${item.displayName}」？停用后用户侧将选不到该模型。`)) return
   try {
-    const res = await api.post(`/pw/aiModels/${item.id}/status?status=${next}`)
+    const res = await api.post(`/admin/ai-models/${item.id}/status?status=${next}`)
     if (res.ok) {
       showToast((await res.text()) || (next === 1 ? '已启用' : '已停用'))
       loadPage(page.value)
@@ -272,7 +272,7 @@ async function toggle(item) {
 async function remove(item) {
   if (!window.confirm(`确认删除「${item.displayName}」？被角色引用的模型无法删除。`)) return
   try {
-    const res = await api.post(`/pw/aiModels/delete/${item.id}`)
+    const res = await api.post(`/admin/ai-models/delete/${item.id}`)
     if (res.ok) {
       showToast('删除成功')
       loadPage(page.value)

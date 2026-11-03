@@ -117,7 +117,7 @@ public class ConversationUnreadService {
         return result;
     }
 
-    /** 清单个会话：改一行，替代原来按 30 条一批回写主表 */
+    /** 清单个会话：只改一行，避免按 30 条一批回写主表 */
     @Transactional
     public void clearConversation(Long receiverId, Long senderId) {
         if (receiverId == null || senderId == null) {

@@ -250,7 +250,7 @@ function handleSearch() {
 async function loadFeedbacks() {
   try {
     tableLoading.value = true
-    const response = await api.get('/feedback/admin/all')
+    const response = await api.get('/admin/feedback/all')
 
     if (!response.ok) {
       if (response.status === 401) {
@@ -341,7 +341,7 @@ async function processFeedback() {
 
     const isAccepted = modalData.processAction === 'accept'
 
-    const response = await api.post(`/feedback/admin/process/${currentFeedbackId.value}`, {
+    const response = await api.post(`/admin/feedback/process/${currentFeedbackId.value}`, {
       isAccepted: isAccepted,
       adminComment: modalData.adminComment.trim()
     })
@@ -366,7 +366,7 @@ async function confirmDelete(feedback) {
   if (!confirm('确定要删除这条反馈吗？删除后无法恢复。')) return
 
   try {
-    const response = await api.post(`/feedback/admin/delete/${feedback.id}`)
+    const response = await api.post(`/admin/feedback/delete/${feedback.id}`)
 
     if (!response.ok) {
       const errorData = await response.json()

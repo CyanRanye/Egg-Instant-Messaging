@@ -53,7 +53,7 @@ public class ChatGroupMessage {
     private LocalDateTime sentTime = LocalDateTime.now();
 
     /**
-     * 存量数据兼容：加列前的图片消息只靠 image_path 非空表达类型，
+     * 存量数据兼容：部分图片消息的 msg_type 为默认值 1，只靠 image_path 非空表达类型，
      * 加列后这些行是默认值 1，读取时必须结合路径判断，否则历史图片会被当成空文本。
      */
     public int resolveMsgType() {

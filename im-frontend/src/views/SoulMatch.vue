@@ -382,7 +382,7 @@ function startMatch() {
       showToast('匹配超时，请重新匹配')
       stopQueuePoll()
     }
-    // 'WAITING' 为旧协议，保持兼容但不再使用
+    // 'WAITING' 属于历史协议，仅保留兼容，不参与新流程
   }
 
   socket.onclose = () => {

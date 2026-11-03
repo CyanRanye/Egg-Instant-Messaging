@@ -49,7 +49,7 @@ public interface PrivateMessageRepository extends JpaRepository<PrivateMessage, 
             @Param("lastDisplayedId") Long lastDisplayedId,
             Pageable pageable);
 
-    // 查询比指定时间更新的消息（用于下拉加载新消息）
+    // 查询指定时间之后的消息（用于下拉加载新消息）
     @Query("SELECT m FROM PrivateMessage m WHERE " +
             "((m.senderId = :user1 AND m.receiverId = :user2) OR " +
             "(m.senderId = :user2 AND m.receiverId = :user1)) AND " +

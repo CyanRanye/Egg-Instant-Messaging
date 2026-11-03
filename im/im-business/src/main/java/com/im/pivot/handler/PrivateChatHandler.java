@@ -87,7 +87,7 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
         }
 
         // 同一用户允许存在多条私聊连接（页面 + 消息弹窗、多个标签页），投递时全部推送。
-        // 若只保留单个 session，后建的连接会把先建的挤掉，表现为聊天页不再收消息、
+        // 若只保留单个 session，后建的连接会挤掉先建的，表现为聊天页收不到消息、
         // 但弹窗仍在弹。
         Set<WebSocketSession> sessions = activeSessions.computeIfAbsent(
                 username, k -> ConcurrentHashMap.newKeySet());

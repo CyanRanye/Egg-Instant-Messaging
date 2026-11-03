@@ -197,7 +197,7 @@ im:
       scan-lock-seconds: 15
 
   # MQ 发送反压: 每个通道独立配额,在途消息达到上限立即快速失败
-  # 运行指标见 GET /api/monitor/mq(在途量 / 成功率 / 拒绝率 / 发送 p99)。
+  # 运行指标见 GET /api/admin/monitor/mq(在途量 / 成功率 / 拒绝率 / 发送 p99)。
   # 许可数经验公式: 目标 tps × 发送 p99(秒) × 2。
   # 注意 rocketmq.producer.send-message-timeout × (1 + retry-times-when-send-async-failed)
   # 是一条消息最长占用许可的时间,调大超时要同步调大 permits,否则会误拒。

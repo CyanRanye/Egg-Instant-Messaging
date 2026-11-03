@@ -276,10 +276,10 @@ flowchart TB
 
 | 接口 | 说明 |
 | --- | --- |
-| `GET /api/monitor/server` | 服务器 CPU 使用率、物理内存总量 / 可用、各磁盘分区容量与可用，以及 JVM 内存（堆 used / committed / max、非堆）与 GC 统计 |
-| `GET /api/monitor/ws` | 各 WebSocket 通道实时连接数与总数，直播通道额外附"主播 / 观众"细分 |
-| `GET /api/monitor/mq` | 三条 MQ 发送通道各自的许可数、在途量、成功 / 失败 / 拒绝 / 限流计数、发送时延 p50 / p95 / p99,以及消费 lag 与当前档位（NORMAL / SOFT / HARD) |
-| `GET /api/monitor/fanout` | 扇出引擎:`deliveredFrames`(已投递帧数)、`sinkFramesDropped`(单连接队列溢出)、`shardTasksDropped`(分片任务溢出)、`readyQueueDepth`、各频道订阅数与总连接数 |
+| `GET /api/admin/monitor/server` | 服务器 CPU 使用率、物理内存总量 / 可用、各磁盘分区容量与可用，以及 JVM 内存（堆 used / committed / max、非堆）与 GC 统计 |
+| `GET /api/admin/monitor/ws` | 各 WebSocket 通道实时连接数与总数，直播通道额外附"主播 / 观众"细分 |
+| `GET /api/admin/monitor/mq` | 三条 MQ 发送通道各自的许可数、在途量、成功 / 失败 / 拒绝 / 限流计数、发送时延 p50 / p95 / p99,以及消费 lag 与当前档位（NORMAL / SOFT / HARD) |
+| `GET /api/admin/monitor/fanout` | 扇出引擎:`deliveredFrames`(已投递帧数)、`sinkFramesDropped`(单连接队列溢出)、`shardTasksDropped`(分片任务溢出)、`readyQueueDepth`、各频道订阅数与总连接数 |
 
 - **鉴权**:四个接口统一挂载在 `JwtAuthInterceptor` 上，需携带合法 `Authorization: Bearer <token>`,与现有后台接口规则一致，缺失 / 无效均拒绝（fail-closed)。
 - **真实连接统计**:`SessionRegistry` 在各端点的 `afterConnectionEstablished` / `afterConnectionClosed` 统一按 `sessionId` 登记 / 注销，得到不受账号去重、业务状态影响的**真实连接数**（建立 +1、断开 -1）；直播通道在 create / join / leave 时额外同步 `host` / `audience` 角色用于细分。
@@ -722,7 +722,7 @@ TRTC 形态要点:
 flowchart LR
     subgraph SRC["词表来源(MySQL)"]
         W["sensitive_words 表<br/>(仅 enabled = 1)"]
-        A["管理端<br/>/api/pw/sensitiveWords"]
+        A["管理端<br/>/api/admin/sensitive-words"]
     end
     subgraph BUILD["构建(节点本地内存)"]
         L["① 加载词表"]
@@ -762,7 +762,7 @@ flowchart LR
 链路要点:
 
 - **词表来源**:MySQL `sensitive_words` 表，只加载 `enabled = 1` 的词条；启动时加载并构建自动机，加载失败或库中无启用词时**沿用当前词表**（首次启动回落到内置词表），避免过滤静默失效。
-- **热生效**:管理端 `/api/pw/sensitiveWords`(分页查看 / 新增 / 启停 / 删除，需超级管理员）写库成功后，本节点立即重建并 `PUBLISH im:sensitive:word:refresh`;其它节点订阅该频道后从库重建。另有默认 5 分钟的周期对齐，兜底 Redis 丢消息、节点重启错过通知、广播失败等场景。**全程无需重启**。
+- **热生效**:管理端 `/api/admin/sensitive-words`(分页查看 / 新增 / 启停 / 删除，需超级管理员）写库成功后，本节点立即重建并 `PUBLISH im:sensitive:word:refresh`;其它节点订阅该频道后从库重建。另有默认 5 分钟的周期对齐，兜底 Redis 丢消息、节点重启错过通知、广播失败等场景。**全程无需重启**。
 - **重建方式**:每次用**全新的 `AhoCorasickFilter` 实例**构建后原子替换引用（`build` 是增量追加，原地重建会残留过期词条，并发匹配也可能读到构建到一半的结构）；热路径只读本地内存，不查库、不查 Redis。
 - **工作原理**:先把全部敏感词构建成一棵 Trie(前缀树），再通过 BFS 为每个节点补上 fail 指针；匹配时单次从左到右扫描文本，当前字符匹配失败就沿 fail 链回退，无需回退已扫描的字符，即可命中全部敏感词。
 - **复杂度**:建表 O(词库总字符数）；每次匹配 **O(n + m)**(n=文本长度，m=命中词总数），远优于对每个敏感词逐一子串匹配的 O(n · k)(k=词数)。词库规模越大收益越明显。
@@ -913,12 +913,12 @@ flowchart LR
 - **许可归还**:在 broker 回调（成功 / 失败）后归还，回调自身抛异常也保证归还；`SendTicket` 用 CAS 防重复归还。
 - **lag 背压**:`MqConsumeLagMonitor` 定期采消费组 lag 并分三档——`NORMAL` 正常放行、`SOFT` 用令牌桶限制准入速率、`HARD` 全量拒收且带迟滞（回落到 SOFT 阈值以下才解除)。采集失败一律 fail-open,退化成"只有在途闸门",不会因为监控组件异常卡死写链路。
 - **重试安全**:拒绝时客户端复用原 `clientId` 重发，`(sender_id, client_id)` 唯一索引保证不会产生重复消息。
-- **可观测**:`GET /api/monitor/mq` 输出每通道许可数、在途量、成功 / 失败 / 拒绝 / 限流计数、发送时延 p50 / p95 / p99 与当前 lag 档位。
+- **可观测**:`GET /api/admin/monitor/mq` 输出每通道许可数、在途量、成功 / 失败 / 拒绝 / 限流计数、发送时延 p50 / p95 / p99 与当前 lag 档位。
 - **降级开关**:`im.mq.backpressure.enabled=false` 一键退化为直通，指标仍照常采集。
 
 ### 5.12 AI 能力链路（模型与角色配置）
 
-通用 AI 对话、私聊对话小助手与群聊助手共用同一条链路，区别只在「用哪个模型」和「挂哪段角色提示词」——两者都来自数据库。模型与角色的增改走控制台接口（`/api/pw/aiModels`、`/api/pw/aiRoles`,仅超级管理员），保存后本节点缓存立即失效，多节点靠 TTL 收敛。
+通用 AI 对话、私聊对话小助手与群聊助手共用同一条链路，区别只在「用哪个模型」和「挂哪段角色提示词」——两者都来自数据库。模型与角色的增改走控制台接口（`/api/admin/ai-models`、`/api/admin/ai-roles`,仅超级管理员），保存后本节点缓存立即失效，多节点靠 TTL 收敛。
 
 - **模型配置（`ai_model`）**:`model_key` 是对外标识（前端下拉与角色配置都引用它），`endpoint_id` 才是随请求发往 Ark 的推理接入点。两者分开的意义是——换更强模型只是新增一行，换接入点（切换、灰度）只改一列，前端与角色配置都不用动，也不需要发版或重启。
 - **角色配置（`ai_role`）**:按 `role_code` 定位，含 `role_type`（1 私聊 / 2 群聊）、模型、温度、输出上限与 `system_prompt`。定位键刻意不用 `role_type`——同一类型下迟早会出现第二个角色，拿类型当查询条件就只能「取第一条」，行为会变得不可预测。

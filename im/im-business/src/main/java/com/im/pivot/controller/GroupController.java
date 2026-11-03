@@ -75,7 +75,7 @@ public class GroupController {
     }
 
     /**
-     * 更新群信息（目前开放群聊介绍，仅群主可改）。
+     * 修改群信息（当前开放群聊介绍，仅群主可改）。
      */
     @PostMapping("/{groupId}/info")
     @EncryptedApi

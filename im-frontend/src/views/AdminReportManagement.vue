@@ -314,7 +314,7 @@ function handleSearch() {
 async function loadReports() {
   try {
     tableLoading.value = true
-    const response = await api.get('/report/admin/all')
+    const response = await api.get('/admin/reports/all')
 
     if (!response.ok) {
       if (response.status === 401) {
@@ -434,7 +434,7 @@ async function processReport() {
 
     const status = modalData.processAction === 'process' ? '已处理' : '已驳回'
 
-    const response = await api.post(`/report/admin/process/${currentReportId.value}`, {
+    const response = await api.post(`/admin/reports/process/${currentReportId.value}`, {
       status: status,
       reason: modalData.rejectionReason,
       punishment: modalData.punishment,

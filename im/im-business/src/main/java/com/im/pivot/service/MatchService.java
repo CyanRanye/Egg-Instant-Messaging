@@ -415,7 +415,7 @@ public class MatchService {
      * 启动后台任务。
      *
      * <p>匿名匹配相关 Redis 键的启动清理统一由 {@code RedisCacheCleaner} 控制，
-     * 本服务不再单独清理，避免与全局缓存清理开关重复。</p>
+     * 本服务不单独清理，避免与全局缓存清理开关重复。</p>
      */
     @PostConstruct
     public void init() {
@@ -467,7 +467,7 @@ public class MatchService {
 
     /**
      * 新用户准入：入队 → 队列补池 → 返回当前状态。
-     * 队列满时返回 {@code queueFull=true}，不再做任何匹配动作。
+     * 队列满时返回 {@code queueFull=true}，不做任何匹配动作。
      */
     public EnqueueResult enqueueAndStatus(String userId, String region, String expectRegion) {
         if (userId == null || userId.isBlank()) {

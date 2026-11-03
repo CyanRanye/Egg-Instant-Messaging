@@ -106,7 +106,7 @@ function showToast(msg) {
 async function loadPage(p) {
   loading.value = true
   try {
-    const res = await api.get(`/ipBlacklist?page=${p}&size=${size}`)
+    const res = await api.get(`/admin/ip-blacklist?page=${p}&size=${size}`)
     if (!res.ok) {
       showToast('加载失败')
       return
@@ -150,7 +150,7 @@ async function save() {
   }
   saving.value = true
   try {
-    const res = await api.post('/ipBlacklist', { ip, remark: (form.value.remark || '').trim() || null })
+    const res = await api.post('/admin/ip-blacklist', { ip, remark: (form.value.remark || '').trim() || null })
     showToast(res.ok ? '添加成功' : '添加失败')
     if (res.ok) {
       showModal.value = false
@@ -167,7 +167,7 @@ async function save() {
 async function remove(item) {
   if (!window.confirm(`确认将 IP「${item.ip}」移出黑名单？`)) return
   try {
-    const res = await api.post(`/ipBlacklist/delete/${encodeURIComponent(item.ip)}`)
+    const res = await api.post(`/admin/ip-blacklist/delete/${encodeURIComponent(item.ip)}`)
     showToast(res.ok ? '删除成功' : '删除失败')
     if (res.ok) {
       loadPage(page.value)

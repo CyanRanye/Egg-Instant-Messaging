@@ -40,7 +40,7 @@ export function attachHeartbeat(ws) {
   if (!ws) return () => {}
 
   let timer = null
-  // 是否曾经握手成功。用于区分「握手被拒」与「建立后断开」：
+  // 是否握手成功过。用于区分「握手被拒」与「建立后断开」：
   // 前者是服务端明确拒绝（会话已吊销），后者通常是网络抖动或正常切页。
   let opened = ws.readyState === WebSocket.OPEN
 

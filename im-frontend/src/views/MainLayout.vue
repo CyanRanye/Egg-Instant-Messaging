@@ -177,7 +177,7 @@ const { connectVoiceSocket, disconnectVoiceSocket, hangUp: hangUpVoiceCall } = u
 const router = useRouter()
 
 const username = ref('')
-/** 展示用昵称：为空时回退账户号（username 本身不再直接展示） */
+/** 展示用昵称：为空时回退账户号（username 本身不直接展示） */
 const nickname = ref(userStore.nickname || '')
 const avatarSrc = ref(userStore.defaultAvatar)
 const dateText = ref('')
@@ -223,7 +223,7 @@ let timeInterval = null
 /**
  * 登录后延迟建立「消息弹窗」常驻 WS 的定时器。
  * App.vue 在应用启动时调过一次 initPopupWebSocket，但那个时刻通常还在登录页、
- * 内存里没有 token，函数会静默跳过且不再重试——这正是「必须先点一下私聊页
+ * 内存里没有 token，函数会静默跳过且不重试——这正是「必须先点一下私聊页
  * 才能收到弹窗」的根因：只有私聊页卸载时的 resume 才会重新触发连接。
  */
 let popupWsTimer = null

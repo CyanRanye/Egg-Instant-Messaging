@@ -69,39 +69,4 @@ public class FeedbackController {
     public R<List<Feedback>> getAcceptedFeedbacks() {
         return R.ok(feedbackService.getAcceptedFeedbacks());
     }
-
-    /**
-     * 管理端查看全部反馈
-     */
-    @GetMapping("/admin/all")
-    @EncryptedApi
-    public R<List<Feedback>> getAllFeedbacks(@RequestHeader("X-Username") String username) {
-        return R.ok(feedbackService.getAllFeedbacks());
-    }
-
-    /**
-     * 管理端处理反馈
-     */
-    @PostMapping("/admin/process/{id}")
-    @EncryptedApi
-    public R<?> processFeedback(@PathVariable Long id,
-                                @RequestBody Map<String, String> requestBody,
-                                @RequestHeader("X-Username") String username) {
-        Boolean isAccepted = Boolean.valueOf(requestBody.get("isAccepted"));
-        String adminComment = requestBody.get("adminComment");
-        return feedbackService.processFeedback(id, isAccepted, adminComment)
-                ? R.ok()
-                : R.badRequest("处理失败，可能反馈不存在或已被处理");
-    }
-
-    /**
-     * 管理端删除反馈
-     */
-    @PostMapping("/admin/delete/{id}")
-    @EncryptedApi
-    public R<?> adminDeleteFeedback(@PathVariable Long id,
-                                    @RequestHeader("X-Username") String username) {
-        feedbackService.adminDeleteFeedback(id);
-        return R.ok();
-    }
 }

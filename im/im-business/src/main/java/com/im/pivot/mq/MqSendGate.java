@@ -197,7 +197,7 @@ public class MqSendGate {
         return ref == null ? LagMode.NORMAL : ref.get();
     }
 
-    /** 供 /api/monitor/mq 输出 */
+    /** 供 /api/admin/monitor/mq 输出 */
     public Map<String, Object> snapshot() {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("enabled", properties.isEnabled());

@@ -87,7 +87,7 @@ public class PrivateMessageQueryService {
     }
 
     /**
-     * 获取更新的消息（下拉刷新）
+     * 获取增量消息（下拉刷新）
      */
     public List<Map<String, Object>> getNewerMessages(String username, Long contactId, LocalDateTime afterTime) {
         Long userId = getUserId(username);

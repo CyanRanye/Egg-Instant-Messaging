@@ -144,7 +144,7 @@ public class AdminUserService {
     }
 
     /**
-     * 管理端：更新员工信息
+     * 管理端：修改员工信息
      */
     public Map<String, Object> updateEmployeeForAdmin(String operator, Long userId,
                                                       Map<String, Object> updates) {
@@ -288,7 +288,7 @@ public class AdminUserService {
 
 
     /**
-     * 更新用户信息
+     * 修改用户信息
      */
     public User updateEmployee(Long userId, Map<String, Object> updates) {
         Optional<User> userOptional = userRepository.findById(userId);

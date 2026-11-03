@@ -64,7 +64,7 @@ class FileTransferServiceTest {
 
     @Test
     void rejectsExecutableRenamedToZip() throws Exception {
-        // 旧实现：octet-stream 在白名单里，MZ 内容也能过
+        // octet-stream 声明不能绕过内容校验
         RuntimeException error = assertThrows(RuntimeException.class, () -> service.saveFileTransfer(
                 new MockMultipartFile("file", "evil.zip", "application/octet-stream", EXE),
                 "alice", "bob"));

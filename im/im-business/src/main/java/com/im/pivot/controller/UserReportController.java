@@ -51,40 +51,4 @@ public class UserReportController {
                 ? R.ok()
                 : R.badRequest("撤回举报失败，可能举报不存在或已被处理");
     }
-
-    /**
-     * 管理端全部举报
-     */
-    @GetMapping("/admin/all")
-    @EncryptedApi
-    public R<List<UserReport>> getAllReports(@RequestHeader("X-Username") String username) {
-        return R.ok(userReportService.getAllReports());
-    }
-
-    /**
-     * 管理端待处理举报
-     */
-    @GetMapping("/admin/pending")
-    @EncryptedApi
-    public R<List<UserReport>> getPendingReports(@RequestHeader("X-Username") String username) {
-        return R.ok(userReportService.getPendingReports());
-    }
-
-    /**
-     * 管理端处理举报
-     */
-    @PostMapping("/admin/process/{id}")
-    @EncryptedApi
-    public R<?> processReport(@PathVariable Long id,
-                              @RequestBody Map<String, String> requestBody,
-                              @RequestHeader("X-Username") String username) {
-        return userReportService.processReport(
-                id,
-                requestBody.get("status"),
-                requestBody.get("approver"),
-                requestBody.get("punishment"),
-                requestBody.get("reason"))
-                ? R.ok()
-                : R.badRequest("处理失败，可能举报不存在或状态已变更");
-    }
 }

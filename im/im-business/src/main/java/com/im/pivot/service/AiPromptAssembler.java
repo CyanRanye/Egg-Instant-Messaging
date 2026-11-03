@@ -276,7 +276,7 @@ public class AiPromptAssembler {
         return text.length() <= max ? text : text.substring(0, max) + "…";
     }
 
-    /** 时间只保留展示片段，跨天时前端已带日期前缀，这里不再补 */
+    /** 时间只保留展示片段，跨天时前端已带日期前缀，这里不补 */
     private String normalizeTime(String time) {
         if (time == null) {
             return null;

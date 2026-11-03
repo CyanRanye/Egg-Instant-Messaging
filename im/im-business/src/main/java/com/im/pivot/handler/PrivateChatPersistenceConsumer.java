@@ -355,8 +355,8 @@ public class PrivateChatPersistenceConsumer {
      * <p>方向很关键：未读属于<b>接收方</b>，key 必须是 {@code (receiverId, senderId)}，
      * 写反会让发送者自己的会话冒红点。</p>
      *
-     * <p>抽成独立方法是为了可单测——这里曾经出现过「注释写着累加、代码却漏了」的情况，
-     * 结果 {@link ConversationUnreadService#incrementBatch} 永远收到空列表，
+     * <p>抽成独立方法是为了可单测：方向写反或漏累加时，
+     * {@link ConversationUnreadService#incrementBatch} 会收到空列表，
      * {@code conversation_unread} 一行都不会写入，且没有任何报错。</p>
      */
     static void accumulateUnread(PrivateChatMqMessage message, Map<ConversationKey, Long> increments) {
@@ -403,7 +403,7 @@ public class PrivateChatPersistenceConsumer {
         return objectMapper.writeValueAsString(payload);
     }
 
-    /** 下行帧的类型：优先用载荷里的，老载荷按 tp 推导，与落库口径保持一致 */
+    /** 下行帧的类型：优先用载荷里的，载荷缺少 msgType 时按 tp 推导，与落库口径保持一致 */
     private int resolveMsgType(PrivateChatMqMessage message) {
         Integer msgType = message.getMsgType();
         if (msgType != null) {

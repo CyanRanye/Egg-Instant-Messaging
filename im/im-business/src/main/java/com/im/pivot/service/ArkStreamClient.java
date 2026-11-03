@@ -60,7 +60,7 @@ public class ArkStreamClient {
 
     private ArkService arkService;
 
-    /** 模型注册表：模型清单与接入点都在库里，换模型不再需要改代码发版 */
+    /** 模型注册表：模型清单与接入点都在库里，换模型不需要改代码发版 */
     private final AiModelRegistry modelRegistry;
 
     /**

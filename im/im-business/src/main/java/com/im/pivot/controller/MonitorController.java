@@ -12,7 +12,7 @@ import java.util.Map;
  * 服务监控接口。需携带合法 token 访问
  */
 @RestController
-@RequestMapping("/api/monitor")
+@RequestMapping("/api/admin/monitor")
 @RequiredArgsConstructor
 public class MonitorController {
     private final MonitorService monitorService;

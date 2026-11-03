@@ -275,7 +275,7 @@ public class ContactService {
      *
      * 语义：按账户号或昵称模糊搜索全部用户，包含已是好友的人。
      * 是否可添加由响应里的标记交给前端判断（已好友/已申请/待你确认），
-     * 后端不再把他们从结果里剔除 —— 搜一个人却搜不到，比看到「已是好友」更让人困惑。
+     * 后端不把他们从结果里剔除——搜一个人却搜不到，比看到「已是好友」更让人困惑。
      */
     public PageResult<Map<String, Object>> searchUsers(String currentUser, ContactRequest request) {
         String safeUser = sanitizeUsername(currentUser);

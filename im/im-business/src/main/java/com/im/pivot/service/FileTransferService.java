@@ -46,7 +46,7 @@ public class FileTransferService {
     public FileTransfer saveFileTransfer(MultipartFile file, String senderUsername, String receiverUsername) {
         /**
          * 支持的 ZIP 文件 MIME 类型：octet-stream 是浏览器对压缩包常见的兜底类型，
-         * 保留它是因为下面还有魔数校验兜底，不再等于"放行一切"
+         * 魔数校验兜底后，它不等于"放行一切"
          */
         final List<String> allowedMimeTypes = Arrays.asList(
                 "application/zip",
@@ -103,7 +103,7 @@ public class FileTransferService {
 
         try {
             /**
-             * 生成唯一文件名，数据库只存对象 key，不再存绝对路径
+             * 生成唯一文件名，数据库只存对象 key，不存绝对路径
              */
             String key = ZIP_KEY_PREFIX + UUID.randomUUID() + ".zip";
             storage.put(key, file);

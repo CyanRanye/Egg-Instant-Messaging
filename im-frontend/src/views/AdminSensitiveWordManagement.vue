@@ -125,7 +125,7 @@ async function readMessage(res, fallback) {
 async function loadPage(p) {
   loading.value = true
   try {
-    const res = await api.get(`/pw/sensitiveWords/page?page=${p}&size=${size}`)
+    const res = await api.get(`/admin/sensitive-words/page?page=${p}&size=${size}`)
     if (!res.ok) {
       showToast(await readMessage(res, '加载失败'))
       return
@@ -160,7 +160,7 @@ async function save() {
   }
   saving.value = true
   try {
-    const res = await api.post('/pw/sensitiveWords', {
+    const res = await api.post('/admin/sensitive-words', {
       word,
       remark: (form.value.remark || '').trim() || null
     })
@@ -183,7 +183,7 @@ async function toggle(item) {
   const next = !item.enabled
   if (!next && !window.confirm(`确认停用敏感词「${item.word}」？停用后将不再参与过滤。`)) return
   try {
-    const res = await api.post(`/pw/sensitiveWords/${item.id}/enabled?enabled=${next}`)
+    const res = await api.post(`/admin/sensitive-words/${item.id}/enabled?enabled=${next}`)
     if (res.ok) {
       showToast(next ? '已启用' : '已停用')
       loadPage(page.value)
@@ -199,7 +199,7 @@ async function toggle(item) {
 async function remove(item) {
   if (!window.confirm(`确认删除敏感词「${item.word}」？删除后立即停止过滤。`)) return
   try {
-    const res = await api.post(`/pw/sensitiveWords/delete/${item.id}`)
+    const res = await api.post(`/admin/sensitive-words/delete/${item.id}`)
     if (res.ok) {
       showToast('删除成功')
       loadPage(page.value)

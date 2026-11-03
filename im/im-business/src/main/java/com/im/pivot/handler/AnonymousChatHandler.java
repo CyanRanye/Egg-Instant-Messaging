@@ -248,7 +248,7 @@ public class AnonymousChatHandler extends TextWebSocketHandler implements WsChan
     }
 
     /**
-     * 仅本节点下发，不再转发，避免 Redis 消息回环。
+     * 仅本节点下发，不转发，避免 Redis 消息回环。
      */
     private void sendLocal(WebSocketSession session, String message) {
         try {

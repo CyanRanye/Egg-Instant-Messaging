@@ -48,7 +48,7 @@ public class PrivateChatPersistenceService {
             Integer msgType = message.getMsgType();
             if (msgType == null) {
                 /**
-                 * 老载荷（升级瞬间仍在 MQ 里的消息）没有 msgType，按 tp 推导
+                 * 缺少 msgType 的载荷按 tp 推导
                  */
                 msgType = (message.getTp() != null && !message.getTp().isBlank())
                         ? PrivateMessage.TYPE_IMAGE : PrivateMessage.TYPE_TEXT;

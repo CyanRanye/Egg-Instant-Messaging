@@ -40,7 +40,7 @@ public class UserProfileController {
     }
 
     /**
-     * 更新当前用户个人信息
+     * 修改当前用户个人信息
      */
     @PostMapping("/update")
     @EncryptedApi

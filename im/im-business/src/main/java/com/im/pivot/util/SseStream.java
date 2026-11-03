@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class SseStream implements AutoCloseable {
 
     private final PrintWriter writer;
-    /** 一旦发现写失败就置位，后续不再尝试写，避免反复 flush 空连接 */
+    /** 写失败即置位，后续不尝试写，避免反复 flush 空连接 */
     private final AtomicBoolean broken = new AtomicBoolean(false);
 
     private SseStream(PrintWriter writer) {

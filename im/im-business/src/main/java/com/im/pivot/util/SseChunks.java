@@ -13,7 +13,7 @@ import java.util.Map;
  * SSE 事件构造器。
  *
  * <p>载荷统一走 JSON，而不是把模型输出直接拼进 {@code data:} 行。原因：
- * 原先用 {@code content.replace("\n", "\\n")} 转义换行、前端再反转义，
+ * 手工用 {@code content.replace("\n", "\\n")} 转义换行、前端再反转义时，
  * 只要模型输出里出现字面量 {@code \n}（贴代码、讲正则时非常常见）就会错乱；
  * JSON 编码天然处理换行、引号与反斜杠。</p>
  *

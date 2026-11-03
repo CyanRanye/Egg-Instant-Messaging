@@ -3,12 +3,13 @@ package com.im.pivot.controller;
 import com.im.common.crypto.EncryptedApi;
 import com.im.common.result.R;
 import com.im.pivot.entity.User;
+import com.im.pivot.security.AdminPrincipal;
+import com.im.pivot.security.CurrentAdmin;
 import com.im.pivot.service.AdminUserService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
-
 import java.util.List;
 import java.util.Map;
 
@@ -16,15 +17,15 @@ import java.util.Map;
  * 管理员用户控制器
  */
 @RestController
-@RequestMapping("/api/pw/users")
+@RequestMapping("/api/admin/users")
 @RequiredArgsConstructor
 public class AdminUserController {
     private final AdminUserService adminUserService;
 
     /**
-     * 超级管理员登录
+     * 超级管理员登录（唯一不需要管理员身份的接口，已在拦截器中排除）
      */
-    @PostMapping("/adminLogin")
+    @PostMapping("/login")
     @EncryptedApi
     public R<Map<String, Object>> adminLogin(@RequestBody User user,
                                              HttpServletRequest request,
@@ -37,8 +38,8 @@ public class AdminUserController {
      */
     @GetMapping
     @EncryptedApi
-    public R<List<Map<String, Object>>> getAllUsers(@RequestHeader("X-Username") String username) {
-        return R.ok(adminUserService.listUsersForAdmin(username));
+    public R<List<Map<String, Object>>> getAllUsers(@CurrentAdmin AdminPrincipal admin) {
+        return R.ok(adminUserService.listUsersForAdmin(admin.username()));
     }
 
     /**
@@ -46,9 +47,9 @@ public class AdminUserController {
      */
     @PostMapping("/addEmployee")
     @EncryptedApi
-    public R<Map<String, Object>> addEmployee(@RequestHeader("X-Username") String username,
+    public R<Map<String, Object>> addEmployee(@CurrentAdmin AdminPrincipal admin,
                                               @RequestBody User newUser) {
-        return R.ok(adminUserService.addEmployeeForAdmin(username, newUser));
+        return R.ok(adminUserService.addEmployeeForAdmin(admin.username(), newUser));
     }
 
     /**
@@ -56,20 +57,20 @@ public class AdminUserController {
      */
     @PostMapping("/delete/{userId}")
     @EncryptedApi
-    public R<Map<String, Object>> deleteEmployee(@RequestHeader("X-Username") String username,
+    public R<Map<String, Object>> deleteEmployee(@CurrentAdmin AdminPrincipal admin,
                                                  @PathVariable Long userId) {
-        return R.ok(adminUserService.deleteEmployeeForAdmin(username, userId));
+        return R.ok(adminUserService.deleteEmployeeForAdmin(admin.username(), userId));
     }
 
     /**
-     * 更新员工信息
+     * 修改员工信息
      */
     @PostMapping("/{userId}")
     @EncryptedApi
-    public R<Map<String, Object>> updateEmployee(@RequestHeader("X-Username") String username,
+    public R<Map<String, Object>> updateEmployee(@CurrentAdmin AdminPrincipal admin,
                                                  @PathVariable Long userId,
                                                  @RequestBody Map<String, Object> updates) {
-        return R.ok(adminUserService.updateEmployeeForAdmin(username, userId, updates));
+        return R.ok(adminUserService.updateEmployeeForAdmin(admin.username(), userId, updates));
     }
 
     /**
@@ -77,10 +78,10 @@ public class AdminUserController {
      */
     @PostMapping("/{userId}/admin")
     @EncryptedApi
-    public R<Map<String, Object>> setAdminStatus(@RequestHeader("X-Username") String username,
+    public R<Map<String, Object>> setAdminStatus(@CurrentAdmin AdminPrincipal admin,
                                                  @PathVariable Long userId,
                                                  @RequestBody Map<String, Boolean> request) {
-        return R.ok(adminUserService.setAdminStatusForAdmin(username, userId, request.get("isSuperAdmin")));
+        return R.ok(adminUserService.setAdminStatusForAdmin(admin.username(), userId, request.get("isSuperAdmin")));
     }
 
     /**
@@ -88,7 +89,7 @@ public class AdminUserController {
      */
     @GetMapping("/dashboard")
     @EncryptedApi
-    public R<Map<String, Object>> getDashboardData(@RequestHeader("X-Username") String username) {
-        return R.ok(adminUserService.dashboardForAdmin(username));
+    public R<Map<String, Object>> getDashboardData(@CurrentAdmin AdminPrincipal admin) {
+        return R.ok(adminUserService.dashboardForAdmin(admin.username()));
     }
 }

@@ -80,7 +80,7 @@ public class OnlineUserService {
              * （包括新设备自己的）都会因「会话记录不存在」被握手校验拒绝；
              * 若登录在 Feign 之后中断，记录更是永久丢失。
              * 旧设备的令牌吊销由 storeTokens 的「整串比对轮换」语义天然完成：
-             * 记录被覆盖后，旧 refreshToken 不再匹配，isRefreshTokenValid 直接返回 false。
+             * 记录被覆盖后，旧 refreshToken 不匹配，isRefreshTokenValid 直接返回 false。
              */
         }
 

@@ -83,8 +83,8 @@ public class PrivateMessage {
     }
 
     /**
-     * 存量数据兼容：改造前的表没有 msg_type，图片消息只靠 tp 非空表达。
-     * 加列后这些行是默认值 1，读取时必须结合 tp 判断，否则历史图片会被当成空文本。
+     * 存量数据兼容：部分行的 msg_type 是默认值 1，图片消息只靠 tp 非空表达。
+     * 读取时必须结合 tp 判断，否则历史图片会被当成空文本。
      */
     public int resolveMsgType() {
         if (msgType != null && msgType != TYPE_TEXT) {

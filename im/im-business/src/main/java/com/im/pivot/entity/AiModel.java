@@ -8,9 +8,8 @@ import java.time.LocalDateTime;
 /**
  * AI 模型配置。
  *
- * <p>把「模型标识 → 方舟接入点」的映射从代码搬到库里。原来这张表硬编码在
- * {@code ArkStreamClient.modelConfigMap}，换模型必须改代码 + 发版 + 重启；
- * 更麻烦的是新模型的 endpoint 只能靠运维改配置文件和重新打包。</p>
+ * <p>「模型标识 → 方舟接入点」的映射存放在库里，不写死在代码中：
+ * 换模型只改数据，无需改代码、发版、重启，新模型的 endpoint 也不必靠改配置文件重新打包。</p>
  *
  * <p>{@code modelKey} 是对外暴露的唯一标识（前端下拉、{@code ai_role.model_name}
  * 都引用它），{@code endpointId} 才是真正打到方舟的东西。两者分开的好处：

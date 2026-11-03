@@ -4,6 +4,8 @@ import com.im.common.crypto.EncryptedApi;
 import com.im.common.result.PageResult;
 import com.im.common.result.R;
 import com.im.pivot.entity.SensitiveWord;
+import com.im.pivot.security.AdminPrincipal;
+import com.im.pivot.security.CurrentAdmin;
 import com.im.pivot.service.SensitiveWordAdminService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -14,7 +16,7 @@ import org.springframework.web.bind.annotation.*;
  * 任一变更会立即在本节点重建词表并广播其它业务节点。
  */
 @RestController
-@RequestMapping("/api/pw/sensitiveWords")
+@RequestMapping("/api/admin/sensitive-words")
 @RequiredArgsConstructor
 public class SensitiveWordController {
     private final SensitiveWordAdminService sensitiveWordAdminService;
@@ -24,10 +26,10 @@ public class SensitiveWordController {
      */
     @EncryptedApi
     @GetMapping("/page")
-    public R<PageResult<SensitiveWord>> page(@RequestHeader("X-Username") String username,
+    public R<PageResult<SensitiveWord>> page(@CurrentAdmin AdminPrincipal admin,
                                              @RequestParam(defaultValue = "0") int page,
                                              @RequestParam(defaultValue = "20") int size) {
-        return R.ok(sensitiveWordAdminService.page(username, page, size));
+        return R.ok(sensitiveWordAdminService.page(admin.username(), page, size));
     }
 
     /**
@@ -35,9 +37,9 @@ public class SensitiveWordController {
      */
     @EncryptedApi
     @PostMapping
-    public R<SensitiveWord> add(@RequestHeader("X-Username") String username,
+    public R<SensitiveWord> add(@CurrentAdmin AdminPrincipal admin,
                                 @RequestBody SensitiveWord body) {
-        return R.created("敏感词已添加", sensitiveWordAdminService.add(username, body));
+        return R.created("敏感词已添加", sensitiveWordAdminService.add(admin.username(), body));
     }
 
     /**
@@ -45,11 +47,11 @@ public class SensitiveWordController {
      */
     @EncryptedApi
     @PostMapping("/{id}/enabled")
-    public R<SensitiveWord> setEnabled(@RequestHeader("X-Username") String username,
+    public R<SensitiveWord> setEnabled(@CurrentAdmin AdminPrincipal admin,
                                        @PathVariable Long id,
                                        @RequestParam boolean enabled) {
         return R.ok(enabled ? "敏感词已启用" : "敏感词已停用",
-                sensitiveWordAdminService.setEnabled(username, id, enabled));
+                sensitiveWordAdminService.setEnabled(admin.username(), id, enabled));
     }
 
     /**
@@ -57,9 +59,9 @@ public class SensitiveWordController {
      */
     @EncryptedApi
     @PostMapping("/delete/{id}")
-    public R<Void> delete(@RequestHeader("X-Username") String username,
+    public R<Void> delete(@CurrentAdmin AdminPrincipal admin,
                           @PathVariable Long id) {
-        sensitiveWordAdminService.delete(username, id);
+        sensitiveWordAdminService.delete(admin.username(), id);
         return R.ok("敏感词已删除", null);
     }
 }
