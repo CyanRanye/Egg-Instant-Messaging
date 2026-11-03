@@ -217,6 +217,15 @@
                       <i class="fas fa-spinner fa-spin"></i>
                     </div>
                   </div>
+                  <div v-if="msg.videoUrl" class="pc-video-container">
+                    <video
+                      :src="msg.videoUrl"
+                      class="pc-message-video"
+                      controls
+                      preload="metadata"
+                      playsinline
+                    ></video>
+                  </div>
                   <div v-if="msg.content" class="pc-message-text" v-html="msg.content"></div>
                   <div class="pc-message-meta">
                     <span class="pc-message-time">{{ msg.time }}</span>
@@ -251,6 +260,9 @@
           <div class="pc-input-toolbar">
             <button class="pc-toolbar-btn" @click="triggerFileInput" title="发送图片">
               <i class="fas fa-image"></i>
+            </button>
+            <button class="pc-toolbar-btn" @click="triggerVideoInput" title="发送视频（仅 MP4）">
+              <i class="fas fa-video"></i>
             </button>
             <button
               class="pc-toolbar-btn pc-toolbar-ai"
@@ -329,6 +341,13 @@
             accept="image/*,.zip"
             @change="handleFileSelect"
           />
+          <input
+            type="file"
+            ref="videoInputRef"
+            style="display: none"
+            accept="video/mp4,.mp4"
+            @change="handleVideoSelect"
+          />
         </div>
       </div>
     </div>
@@ -382,6 +401,10 @@ const isLoading = ref(false)
 const isLoadingMore = ref(false)
 const chatMessagesRef = ref(null)
 const fileInputRef = ref(null)
+const videoInputRef = ref(null)
+
+/** 聊天视频上限：与后端 FileUploadService 保持一致（100MB） */
+const MAX_CHAT_VIDEO_SIZE = 100 * 1024 * 1024
 
 // 对话小助手弹窗开关；真正的流式请求由 ReplyAssistant 组件内部持有，
 // 这里只负责「什么时候允许它存在」
@@ -934,6 +957,7 @@ function addMessageToView(sender, content, time, messageId, tp, ipRegion, opts =
     imageLoading: false,
     voiceUrl: null,
     voiceDuration: 0,
+    videoUrl: null,
     time: formatTime(time),
     recalled: false,
     ipRegion: ipRegion || '',
@@ -953,9 +977,13 @@ function addMessageToView(sender, content, time, messageId, tp, ipRegion, opts =
       : `${API_BASE_URL}/uploads/${cleanTp.replace(/^\/+/, '')}`
     // 语音消息：msgType 缺失时（老数据）按 .mp3 后缀兜底
     const isVoice = Number(msgType) === 3 || /\.mp3$/i.test(cleanTp.split('?')[0])
+    // 视频消息：只认 mp4，老数据同样按后缀兜底
+    const isVideo = Number(msgType) === 4 || /\.mp4$/i.test(cleanTp.split('?')[0])
     if (isVoice) {
       msgObj.voiceUrl = mediaUrl
       msgObj.voiceDuration = Math.max(1, Math.min(MAX_VOICE_SECONDS, Number(voiceDuration) || 1))
+    } else if (isVideo) {
+      msgObj.videoUrl = mediaUrl
     } else {
       msgObj.imageUrl = mediaUrl
       msgObj.imageLoading = true
@@ -1402,6 +1430,69 @@ async function uploadChatImage(file) {
   return { success: true, path: sanitize(result.path) }
 }
 
+// ---- 视频消息：只允许 mp4，先上传到 chat-mp4/ 再发 WS（与图片/语音同一条通道） ----
+function triggerVideoInput() {
+  videoInputRef.value?.click()
+}
+
+/** mp4 判定：扩展名必须是 .mp4；部分系统的 file.type 为空或给 octet-stream，同样放行 */
+function isMp4VideoFile(file) {
+  const name = (file?.name || '').toLowerCase()
+  if (!name.endsWith('.mp4')) return false
+  const type = (file.type || '').toLowerCase()
+  return !type || type === 'video/mp4' || type === 'application/octet-stream'
+}
+
+async function handleVideoSelect(e) {
+  const file = e.target.files[0]
+  if (!file) return
+
+  try {
+    if (!isMp4VideoFile(file)) {
+      showError('仅支持 MP4 格式的视频')
+      return
+    }
+    if (file.size > MAX_CHAT_VIDEO_SIZE) {
+      showError(`视频大小不能超过${MAX_CHAT_VIDEO_SIZE / 1024 / 1024}MB`)
+      return
+    }
+
+    const response = await uploadChatVideo(file)
+    const messageId = Date.now()
+    const timestamp = new Date().toISOString()
+    const rawPayload = {
+      type: 'message',
+      receiver: currentContact.value,
+      senderId: currentUserId.value,
+      receiverId: currentContactId.value,
+      content: '',
+      tp: sanitize(response.path),
+      msgType: 4,
+      id: messageId,
+      time: timestamp
+    }
+
+    sendSocketMessage(rawPayload)
+    addMessageToView(currentUser, '', timestamp, messageId, response.path, '',
+      { rawPayload, msgType: 4 })
+    scrollToBottom()
+  } catch (error) {
+    console.error('视频上传失败:', error)
+    showError('视频上传失败: ' + (error.message || '未知错误'))
+  } finally {
+    e.target.value = ''
+  }
+}
+
+async function uploadChatVideo(file) {
+  const formData = new FormData()
+  formData.append('file', file)
+  const response = await api.post('/v1/files/upload-chat-video', formData)
+  const result = await response.json()
+  if (!response.ok) throw new Error(result.error || result.message || '上传失败')
+  return { success: true, path: sanitize(result.path) }
+}
+
 /** 联系人对象映射：接口只返回 username/online，其余展示字段本地补 */
 function mapContact(contact) {
   const username = sanitize(contact.username)
@@ -1493,9 +1584,12 @@ async function loadConversationSummaries() {
     if (!response.ok) return
     const summaries = await response.json()
     for (const [username, item] of Object.entries(summaries || {})) {
-      const text = Number(item.msgType) === 3
+      const type = Number(item.msgType)
+      const text = type === 3
         ? '[语音]'
-        : (item.tp ? '[图片]' : (item.content || ''))
+        : (type === 4
+          ? '[视频]'
+          : (item.tp ? '[图片]' : (item.content || '')))
       contactSummaries.set(username, {
         lastMessage: item.mine ? `我: ${text}` : text,
         lastMessageTime: formatTime(item.time)
@@ -1511,7 +1605,9 @@ async function loadConversationSummaries() {
 function updateContactLastMessage(username, content, time, replay = false, msgType = 0) {
   const contact = contacts.value.find(c => c.username === username)
   if (contact) {
-    contact.lastMessage = content || (Number(msgType) === 3 ? '[语音]' : '[图片]')
+    contact.lastMessage = content || (Number(msgType) === 3
+      ? '[语音]'
+      : (Number(msgType) === 4 ? '[视频]' : '[图片]'))
     contact.lastMessageTime = formatTime(time)
     // replay = 重连历史回放：只刷新预览，不计未读——未读数以服务端为准
     if (!replay && currentContact.value !== username) {
@@ -2605,6 +2701,23 @@ onUnmounted(() => {
   border-radius: 10px;
   opacity: 0;
   transition: opacity 0.3s;
+}
+
+.pc-video-container {
+  position: relative;
+  margin: 4px 0;
+  border-radius: 10px;
+  overflow: hidden;
+  max-width: 280px;
+  background: #000;
+}
+
+.pc-message-video {
+  width: 100%;
+  max-height: 300px;
+  display: block;
+  border-radius: 10px;
+  background: #000;
 }
 
 .pc-image-loading {

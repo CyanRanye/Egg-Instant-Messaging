@@ -6,10 +6,13 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 
 /**
  * 本地磁盘实现：保持 uploads/ 目录与 URL 语义，作为默认实现。
@@ -50,12 +53,64 @@ public class LocalObjectStorageService implements ObjectStorageService {
         if (!Files.exists(target)) {
             throw new StorageObjectNotFoundException(key);
         }
-        String contentType = Files.probeContentType(target);
         return new StoredObject(
                 Files.newInputStream(target),
                 Files.size(target),
-                contentType != null ? contentType : StorageKeys.contentType(key),
+                contentTypeOf(target, key),
                 key);
+    }
+
+    @Override
+    public long size(String key) throws IOException {
+        Path target = resolve(key);
+        if (!Files.exists(target)) {
+            throw new StorageObjectNotFoundException(key);
+        }
+        return Files.size(target);
+    }
+
+    /**
+     * 本地文件的区间读取：定位到起点后只暴露 length 个字节，
+     * 避免为了回一个 206 把整个视频读进内存。
+     */
+    @Override
+    public StoredObject get(String key, long start, long endInclusive) throws IOException {
+        Path target = resolve(key);
+        if (!Files.exists(target)) {
+            throw new StorageObjectNotFoundException(key);
+        }
+        long total = Files.size(target);
+        if (start < 0 || endInclusive < start || start >= total) {
+            throw new IllegalArgumentException("非法的字节区间: " + start + "-" + endInclusive);
+        }
+        long length = Math.min(endInclusive, total - 1) - start + 1;
+
+        FileChannel channel = FileChannel.open(target, StandardOpenOption.READ);
+        try {
+            channel.position(start);
+        } catch (IOException e) {
+            channel.close();
+            throw e;
+        }
+        InputStream in = Channels.newInputStream(channel);
+        return new StoredObject(
+                new LimitedInputStream(in, length),
+                length,
+                contentTypeOf(target, key),
+                key);
+    }
+
+    /**
+     * 探测本地文件类型，缺失时按扩展名兜底
+     */
+    private static String contentTypeOf(Path target, String key) {
+        String contentType = null;
+        try {
+            contentType = Files.probeContentType(target);
+        } catch (IOException ignored) {
+            // 探测失败不阻断下载，交给扩展名兜底
+        }
+        return contentType != null ? contentType : StorageKeys.contentType(key);
     }
 
     @Override

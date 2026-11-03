@@ -13,7 +13,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/MySQL-8.0-4479A1?logo=mysql&logoColor=white" alt="MySQL">
-  <img src="https://img.shields.io/badge/Redis-7.x-DC382D?logo=redis&logoColor=white" alt="Redis">
+  <img src="https://img.shields.io/badge/Redis-5.x-DC382D?logo=redis&logoColor=white" alt="Redis">
   <img src="https://img.shields.io/badge/SeaweedFS-4.51-4B8BBE?logo=seaweedfs&logoColor=white" alt="SeaweedFS">
   <img src="https://img.shields.io/badge/Nginx-1.30-009639?logo=nginx&logoColor=white" alt="Nginx">
   <img src="https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white" alt="Docker">

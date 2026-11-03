@@ -59,6 +59,33 @@ class PrivateMessageTest {
     }
 
     @Test
+    void explicitVideoRowResolvesToVideo() {
+        PrivateMessage msg = new PrivateMessage();
+        msg.setMsgType(PrivateMessage.TYPE_VIDEO);
+        msg.setTp("chat-mp4/video_1.mp4");
+        assertEquals(PrivateMessage.TYPE_VIDEO, msg.resolveMsgType());
+        assertTrue(msg.isVideoMessage());
+        assertFalse(msg.isImageMessage());
+        assertFalse(msg.isVoiceMessage());
+    }
+
+    @Test
+    void legacyVideoRowWithoutMsgTypeStillResolvesToVideo() {
+        PrivateMessage msg = new PrivateMessage();
+        msg.setTp("chat-mp4/video_2.mp4");
+        assertEquals(PrivateMessage.TYPE_VIDEO, msg.resolveMsgType());
+    }
+
+    @Test
+    void videoPathDetection() {
+        assertTrue(PrivateMessage.isVideoPath("chat-mp4/a.mp4"));
+        assertTrue(PrivateMessage.isVideoPath("CHAT-MP4/A.MP4"));
+        assertFalse(PrivateMessage.isVideoPath("chat-mp3/a.mp3"));
+        assertFalse(PrivateMessage.isVideoPath("chat-images/a.jpg"));
+        assertFalse(PrivateMessage.isVideoPath(null));
+    }
+
+    @Test
     void mediaUrlUsesUnifiedUploadsPrefix() {
         PrivateMessage msg = new PrivateMessage();
         msg.setMsgType(PrivateMessage.TYPE_VOICE);

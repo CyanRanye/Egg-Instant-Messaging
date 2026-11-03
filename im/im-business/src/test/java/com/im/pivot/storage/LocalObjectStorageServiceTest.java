@@ -42,6 +42,45 @@ class LocalObjectStorageServiceTest {
     }
 
     @Test
+    void sizeReportsObjectLength() throws Exception {
+        LocalObjectStorageService storage = new LocalObjectStorageService(tempDir.toString());
+        storage.put("chat-mp4/a.mp4", new MockMultipartFile(
+                "file", "a.mp4", "video/mp4", "0123456789".getBytes(StandardCharsets.UTF_8)));
+
+        assertEquals(10, storage.size("chat-mp4/a.mp4"));
+        assertThrows(StorageObjectNotFoundException.class, () -> storage.size("not-exists.mp4"));
+    }
+
+    @Test
+    void rangeReadReturnsRequestedSlice() throws Exception {
+        LocalObjectStorageService storage = new LocalObjectStorageService(tempDir.toString());
+        storage.put("chat-mp4/a.mp4", new MockMultipartFile(
+                "file", "a.mp4", "video/mp4", "0123456789".getBytes(StandardCharsets.UTF_8)));
+
+        try (StoredObject object = storage.get("chat-mp4/a.mp4", 3, 6)) {
+            assertEquals(4, object.size());
+            assertEquals("3456", new String(object.stream().readAllBytes(), StandardCharsets.UTF_8));
+        }
+        // 尾部越界按对象长度截断
+        try (StoredObject object = storage.get("chat-mp4/a.mp4", 8, 99)) {
+            assertEquals(2, object.size());
+            assertEquals("89", new String(object.stream().readAllBytes(), StandardCharsets.UTF_8));
+        }
+    }
+
+    @Test
+    void rangeReadRejectsOutOfBounds() throws Exception {
+        LocalObjectStorageService storage = new LocalObjectStorageService(tempDir.toString());
+        storage.put("chat-mp4/a.mp4", new MockMultipartFile(
+                "file", "a.mp4", "video/mp4", "0123456789".getBytes(StandardCharsets.UTF_8)));
+
+        assertThrows(IllegalArgumentException.class, () -> storage.get("chat-mp4/a.mp4", 10, 12));
+        assertThrows(IllegalArgumentException.class, () -> storage.get("chat-mp4/a.mp4", 5, 4));
+        assertThrows(StorageObjectNotFoundException.class,
+                () -> storage.get("chat-mp4/none.mp4", 0, 1));
+    }
+
+    @Test
     void rejectsPathTraversal() {
         LocalObjectStorageService storage = new LocalObjectStorageService(tempDir.toString());
         MockMultipartFile file = new MockMultipartFile(

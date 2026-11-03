@@ -11,7 +11,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
-
 import java.util.HashMap;
 import java.util.Map;
 
@@ -42,6 +41,16 @@ public class FileUploadController {
             @RequestHeader("X-Username") String username,
             @RequestParam("file") MultipartFile file) {
         return toResponse(fileUploadService.uploadChatVoice(file));
+    }
+
+    /**
+     * 上传聊天视频消息
+     */
+    @PostMapping("/upload-chat-video")
+    public ResponseEntity<?> uploadChatVideo(
+            @RequestHeader("X-Username") String username,
+            @RequestParam("file") MultipartFile file) {
+        return toResponse(fileUploadService.uploadChatVideo(file));
     }
 
     /**

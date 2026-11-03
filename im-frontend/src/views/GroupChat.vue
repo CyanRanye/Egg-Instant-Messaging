@@ -37,6 +37,10 @@
               <span class="gc-group-name">{{ group.groupName }}</span>
               <span v-if="unreadBadges[group.groupId]" class="gc-unread-badge"></span>
             </div>
+            <div class="gc-group-row">
+              <span class="gc-group-preview">{{ group.lastMessage || '暂无消息' }}</span>
+              <span v-if="group.lastMessageTime" class="gc-group-time">{{ formatTime(group.lastMessageTime) }}</span>
+            </div>
             <div class="gc-group-meta">
               {{ group.memberCount || 0 }} 名成员{{ group.description ? ' · ' + group.description : '' }}
             </div>
@@ -192,6 +196,15 @@
                     </div>
                   </div>
                 </template>
+                <div v-if="msg.videoUrl" class="gc-video-container">
+                  <video
+                    :src="msg.videoUrl"
+                    class="gc-message-video"
+                    controls
+                    preload="metadata"
+                    playsinline
+                  ></video>
+                </div>
                 <div v-if="msg.content" class="gc-message-text" v-html="msg.content"></div>
                 <div class="gc-message-time">
                   {{ msg.time }}
@@ -208,6 +221,9 @@
           <div class="gc-input-toolbar">
             <button class="gc-toolbar-btn" @click="triggerFileInput" title="发送图片">
               <i class="fas fa-image"></i>
+            </button>
+            <button class="gc-toolbar-btn" @click="triggerVideoInput" title="发送视频（仅 MP4）">
+              <i class="fas fa-video"></i>
             </button>
             <button
               class="gc-toolbar-btn gc-toolbar-ai"
@@ -286,6 +302,13 @@
             accept="image/*"
             @change="handleFileSelect"
           />
+          <input
+            type="file"
+            ref="videoInputRef"
+            style="display: none"
+            accept="video/mp4,.mp4"
+            @change="handleVideoSelect"
+          />
         </div>
       </div>
     </div>
@@ -335,8 +358,37 @@ function mapGroupSummary(group) {
     memberCount: group.totalMembers || 0,
     // 群头像：后端返回的是对象存储相对路径，对外统一 /uploads/ 前缀
     avatar: sanitizeAvatarUrl(group.avatar),
-    description: sanitize(group.description || '')
+    description: sanitize(group.description || ''),
+    // 最后一条消息：后端已把媒体消息转成 [图片]/[语音]/[视频] 占位
+    lastMessage: sanitizePreview(group.lastMessage || ''),
+    lastMsgType: Number(group.lastMsgType) || 0,
+    lastMessageTime: group.lastMessageTime || ''
   }
+}
+
+/** 列表预览只保留纯文本，避免文本消息里的 HTML 把摘要撑变形 */
+function sanitizePreview(str) {
+  return sanitize(str).replace(/<[^>]*>/g, '').trim()
+}
+
+/**
+ * 实时刷新群列表的"最后一条消息"预览。
+ * 自己发的消息服务端也会广播回来，所以双方都能在同一个入口更新。
+ */
+function updateGroupLastMessage(groupId, content, time, msgType) {
+  const group = groups.value.find(g => String(g.groupId) === String(groupId))
+  if (!group) return
+
+  const type = Number(msgType) || 0
+  let preview = content
+  if (!preview) {
+    if (type === 2) preview = '[图片]'
+    else if (type === 3) preview = '[语音]'
+    else if (type === 4) preview = '[视频]'
+  }
+  group.lastMessage = sanitizePreview(preview || '')
+  group.lastMsgType = type
+  group.lastMessageTime = time || new Date().toISOString()
 }
 
 /** 分页拉取我加入的群聊摘要，搜索词变化后按群名关键字重新拉第一页 */
@@ -389,6 +441,10 @@ const socketConnected = ref(false)
 const chatMessagesRef = ref(null)
 const messageInputRef = ref(null)
 const fileInputRef = ref(null)
+const videoInputRef = ref(null)
+
+/** 聊天视频上限：与后端 FileUploadService 保持一致（100MB） */
+const MAX_CHAT_VIDEO_SIZE = 100 * 1024 * 1024
 
 // 群聊助手弹窗开关；流式请求由 ReplyAssistant 内部持有
 const assistantVisible = ref(false)
@@ -770,6 +826,7 @@ function addMessageToView(sender, content, time, messageId, imagePath, ipRegion,
     imageLoading: false,
     voiceUrl: null,
     voiceDuration: 0,
+    videoUrl: null,
     time: formatTime(time),
     timestamp: msgDate.getTime(),
     ipRegion: ipRegion || '',
@@ -787,9 +844,13 @@ function addMessageToView(sender, content, time, messageId, imagePath, ipRegion,
       : `${API_BASE_URL}/uploads/${cleanPath.replace(/^\/+/, '')}`
     // 语音消息：msgType 缺失时（老数据）按 .mp3 后缀兜底
     const isVoice = Number(msgType) === 3 || /\.mp3$/i.test(cleanPath.split('?')[0])
+    // 视频消息：只认 mp4，老数据同样按后缀兜底
+    const isVideo = Number(msgType) === 4 || /\.mp4$/i.test(cleanPath.split('?')[0])
     if (isVoice) {
       msgObj.voiceUrl = mediaUrl
       msgObj.voiceDuration = Math.max(1, Math.min(MAX_VOICE_SECONDS, Number(voiceDuration) || 1))
+    } else if (isVideo) {
+      msgObj.videoUrl = mediaUrl
     } else {
       msgObj.imageUrl = mediaUrl
       msgObj.imageLoading = true
@@ -860,6 +921,11 @@ function initWebSocket() {
 
       if (message.type === 'joined') {
         return
+      }
+
+      // 任何一条群消息（含自己发的广播）都刷新左栏预览，避免列表一直停在旧的最后一条
+      if (message.type === 'message' && message.groupId) {
+        updateGroupLastMessage(message.groupId, message.content, message.sentTime, message.msgType)
       }
 
       if (message.type === 'error') {
@@ -1036,6 +1102,7 @@ async function finishVoiceRecording({ auto = false } = {}) {
       msgType: 3,
       voiceDuration: duration
     })
+    updateGroupLastMessage(currentGroupId.value, '', timestamp, 3)
     scrollToBottom()
   } catch (error) {
     console.error('语音上传失败:', error)
@@ -1122,6 +1189,7 @@ function sendMessage() {
   })
 
   addMessageToView(currentUser, content, timestamp, messageId, undefined, '')
+  updateGroupLastMessage(currentGroupId.value, content, timestamp, 1)
   messageText.value = ''
   scrollToBottom()
   nextTick(() => autoResize())
@@ -1178,6 +1246,7 @@ async function handleFileSelect(e) {
         clientId: messageId
       })
       addMessageToView(currentUser, '', timestamp, messageId, response.path, '')
+      updateGroupLastMessage(currentGroupId.value, '', timestamp, 2)
       scrollToBottom()
     } else {
       showError(response.message || '图片上传失败')
@@ -1230,6 +1299,66 @@ async function uploadChatImage(file) {
   const formData = new FormData()
   formData.append('file', file)
   const response = await api.post('/v1/files/upload-chat-image', formData)
+  const result = await response.json()
+  if (!response.ok) throw new Error(result.error || result.message || '上传失败')
+  return { success: true, path: sanitize(result.path) }
+}
+
+// ---- 视频消息：只允许 mp4，先上传到 chat-mp4/ 再发 WS（与图片/语音同一条通道） ----
+function triggerVideoInput() {
+  videoInputRef.value?.click()
+}
+
+/** mp4 判定：扩展名必须是 .mp4；部分系统的 file.type 为空或给 octet-stream，同样放行 */
+function isMp4VideoFile(file) {
+  const name = (file?.name || '').toLowerCase()
+  if (!name.endsWith('.mp4')) return false
+  const type = (file.type || '').toLowerCase()
+  return !type || type === 'video/mp4' || type === 'application/octet-stream'
+}
+
+async function handleVideoSelect(e) {
+  const file = e.target.files[0]
+  if (!file) return
+
+  try {
+    if (!isMp4VideoFile(file)) {
+      showError('仅支持 MP4 格式的视频')
+      return
+    }
+    if (file.size > MAX_CHAT_VIDEO_SIZE) {
+      showError(`视频大小不能超过${MAX_CHAT_VIDEO_SIZE / 1024 / 1024}MB`)
+      return
+    }
+
+    const response = await uploadChatVideo(file)
+    const timestamp = new Date().toISOString()
+    const messageId = Date.now()
+    sendSocketMessage({
+      type: 'message',
+      groupId: currentGroupId.value,
+      senderId: currentUserId.value,
+      content: '',
+      imagePath: sanitize(response.path),
+      msgType: 4,
+      time: timestamp,
+      clientId: messageId
+    })
+    addMessageToView(currentUser, '', timestamp, messageId, response.path, '', { msgType: 4 })
+    updateGroupLastMessage(currentGroupId.value, '', timestamp, 4)
+    scrollToBottom()
+  } catch (error) {
+    console.error('视频上传失败:', error)
+    showError('视频上传失败: ' + (error.message || '未知错误'))
+  } finally {
+    e.target.value = ''
+  }
+}
+
+async function uploadChatVideo(file) {
+  const formData = new FormData()
+  formData.append('file', file)
+  const response = await api.post('/v1/files/upload-chat-video', formData)
   const result = await response.json()
   if (!response.ok) throw new Error(result.error || result.message || '上传失败')
   return { success: true, path: sanitize(result.path) }
@@ -1701,10 +1830,26 @@ onUnmounted(() => {
   text-overflow: ellipsis;
 }
 
-.gc-group-meta {
+.gc-group-preview {
   font-size: 0.78rem;
+  color: #5f6368;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+  min-width: 0;
+}
+
+.gc-group-time {
+  font-size: 0.7rem;
   color: #9aa0a6;
-  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.gc-group-meta {
+  font-size: 0.72rem;
+  color: #9aa0a6;
+  margin-top: 1px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2188,6 +2333,23 @@ onUnmounted(() => {
   border-radius: 10px;
   opacity: 0;
   transition: opacity 0.3s;
+}
+
+.gc-video-container {
+  position: relative;
+  margin: 4px 0;
+  border-radius: 10px;
+  overflow: hidden;
+  max-width: 280px;
+  background: #000;
+}
+
+.gc-message-video {
+  width: 100%;
+  max-height: 300px;
+  display: block;
+  border-radius: 10px;
+  background: #000;
 }
 
 .gc-image-loading {

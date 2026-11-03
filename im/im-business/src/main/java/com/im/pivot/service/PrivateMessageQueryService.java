@@ -177,13 +177,20 @@ public class PrivateMessageQueryService {
             item.put("content", row[2] != null ? row[2] : "");
             item.put("tp", tp);
             /**
-             * 存量行 msg_type 恒为 1，这里同样按 tp 兜底，保证会话列表 "[语音]"/"[图片]" 预览正确
+             * 存量行 msg_type 恒为 1，这里同样按 tp 兜底，保证会话列表 "[语音]"/"[图片]"/"[视频]" 预览正确
              */
             Integer storedType = row[5] != null ? ((Number) row[5]).intValue() : null;
-            int msgType = (storedType != null && storedType != PrivateMessage.TYPE_TEXT)
-                    ? storedType
-                    : (tp.isEmpty() ? PrivateMessage.TYPE_TEXT
-                    : (PrivateMessage.isVoicePath(tp) ? PrivateMessage.TYPE_VOICE : PrivateMessage.TYPE_IMAGE));
+            int msgType;
+            if (storedType != null && storedType != PrivateMessage.TYPE_TEXT) {
+                msgType = storedType;
+            } else if (tp.isEmpty()) {
+                msgType = PrivateMessage.TYPE_TEXT;
+            } else if (PrivateMessage.isVoicePath(tp)) {
+                msgType = PrivateMessage.TYPE_VOICE;
+            } else {
+                msgType = PrivateMessage.isVideoPath(tp)
+                        ? PrivateMessage.TYPE_VIDEO : PrivateMessage.TYPE_IMAGE;
+            }
             item.put("msgType", msgType);
             item.put("time", row[4] != null ? row[4].toString() : "");
             item.put("mine", userId.equals(((Number) row[1]).longValue()));

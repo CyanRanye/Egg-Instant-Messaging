@@ -27,6 +27,8 @@ public class PrivateMessage {
     public static final int TYPE_IMAGE = 2;
     /** 语音消息 */
     public static final int TYPE_VOICE = 3;
+    /** 视频消息（仅 mp4） */
+    public static final int TYPE_VIDEO = 4;
 
     // 由服务端 Snowflake 预生成（不使用数据库 AUTO_INCREMENT）
     // Snowflake 超过 JS Number 安全整数范围，序列化为字符串，避免前端精度丢失
@@ -43,11 +45,11 @@ public class PrivateMessage {
     @Column(columnDefinition = "TEXT")
     private String content; // 文本消息内容；图片/语音消息为空串
 
-    /** 媒体附件路径：图片 chat-images/xxx.jpg，语音 chat-mp3/xxx.mp3（对外 /uploads/{tp}） */
+    /** 媒体附件路径：图片 chat-images/xxx.jpg，语音 chat-mp3/xxx.mp3，视频 chat-mp4/xxx.mp4（对外 /uploads/{tp}） */
     @Column(name = "tp", length = 255)
     private String tp;
 
-    /** 消息类型：1-文本 2-图片 3-语音 */
+    /** 消息类型：1-文本 2-图片 3-语音 4-视频 */
     @Column(name = "msg_type")
     private Integer msgType = TYPE_TEXT;
 
@@ -91,7 +93,10 @@ public class PrivateMessage {
         if (tp == null || tp.isBlank()) {
             return TYPE_TEXT;
         }
-        return isVoicePath(tp) ? TYPE_VOICE : TYPE_IMAGE;
+        if (isVoicePath(tp)) {
+            return TYPE_VOICE;
+        }
+        return isVideoPath(tp) ? TYPE_VIDEO : TYPE_IMAGE;
     }
 
     public static boolean isVoicePath(String path) {
@@ -102,8 +107,21 @@ public class PrivateMessage {
         return lower.endsWith(".mp3") || lower.startsWith("chat-mp3/");
     }
 
+    /** 视频只认 mp4，路径前缀与上传通道保持一致 */
+    public static boolean isVideoPath(String path) {
+        if (path == null) {
+            return false;
+        }
+        String lower = path.toLowerCase();
+        return lower.endsWith(".mp4") || lower.startsWith("chat-mp4/");
+    }
+
     public boolean isVoiceMessage() {
         return resolveMsgType() == TYPE_VOICE;
+    }
+
+    public boolean isVideoMessage() {
+        return resolveMsgType() == TYPE_VIDEO;
     }
 
     public boolean isImageMessage() {

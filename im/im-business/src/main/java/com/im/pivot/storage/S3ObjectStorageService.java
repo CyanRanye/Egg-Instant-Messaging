@@ -21,6 +21,7 @@ import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
@@ -217,6 +218,55 @@ public class S3ObjectStorageService implements ObjectStorageService {
                     .build());
             GetObjectResponse response = in.response();
             long size = response.contentLength() != null ? response.contentLength() : -1;
+            return new StoredObject(in, size, response.contentType(), key);
+        } catch (NoSuchKeyException e) {
+            throw new StorageObjectNotFoundException(key, e);
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) {
+                throw new StorageObjectNotFoundException(key, e);
+            }
+            throw e;
+        }
+    }
+
+    @Override
+    public long size(String key) throws IOException {
+        requireValidKey(key);
+        try {
+            HeadObjectResponse response = client().headObject(HeadObjectRequest.builder()
+                    .bucket(properties.getS3().getBucket())
+                    .key(key)
+                    .build());
+            return response.contentLength() != null ? response.contentLength() : -1;
+        } catch (NoSuchKeyException e) {
+            throw new StorageObjectNotFoundException(key, e);
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) {
+                throw new StorageObjectNotFoundException(key, e);
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * 用 S3 原生 Range 读取片段：对象存储只回传区间字节，
+     * 不会因为播放器拖了一下进度条就把整段视频拉回来。
+     */
+    @Override
+    public StoredObject get(String key, long start, long endInclusive) throws IOException {
+        requireValidKey(key);
+        if (start < 0 || endInclusive < start) {
+            throw new IllegalArgumentException("非法的字节区间: " + start + "-" + endInclusive);
+        }
+        try {
+            ResponseInputStream<GetObjectResponse> in = client().getObject(GetObjectRequest.builder()
+                    .bucket(properties.getS3().getBucket())
+                    .key(key)
+                    .range("bytes=" + start + "-" + endInclusive)
+                    .build());
+            GetObjectResponse response = in.response();
+            long size = response.contentLength() != null
+                    ? response.contentLength() : endInclusive - start + 1;
             return new StoredObject(in, size, response.contentType(), key);
         } catch (NoSuchKeyException e) {
             throw new StorageObjectNotFoundException(key, e);

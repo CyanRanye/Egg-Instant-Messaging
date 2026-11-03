@@ -69,6 +69,8 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
     private static final int VOICE_MAX_SECONDS = 60;
     /** 语音在对象存储中的 key 前缀（对外 /uploads/chat-mp3/…） */
     private static final String VOICE_PATH_PREFIX = "chat-mp3/";
+    /** 视频在对象存储中的 key 前缀（对外 /uploads/chat-mp4/…） */
+    private static final String VIDEO_PATH_PREFIX = "chat-mp4/";
 
     /** 反压拒绝后建议客户端等待的毫秒数，作为 error 帧里的 retryAfterMs 下发 */
     private static final int BUSY_RETRY_AFTER_MS = 500;
@@ -171,6 +173,17 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
             content = "";
             voiceDuration = voiceDuration == null ? 0 : voiceDuration;
             voiceDuration = Math.max(1, Math.min(VOICE_MAX_SECONDS, voiceDuration));
+        } else if (msgType == PrivateMessage.TYPE_VIDEO) {
+            // 视频路径同样只允许走统一上传通道落下的 chat-mp4/ 前缀，且必须是 mp4
+            String videoPath = tp == null ? "" : tp.trim();
+            if (!videoPath.startsWith(VIDEO_PATH_PREFIX) || !videoPath.toLowerCase().endsWith(".mp4")) {
+                sendError(session, clientIdObj, WsErrorCode.BAD_REQUEST, "视频文件路径不合法", null);
+                return;
+            }
+            tp = videoPath;
+            // 视频消息不携带文本，也没有时长字段
+            content = "";
+            voiceDuration = null;
         } else if (msgType == PrivateMessage.TYPE_IMAGE) {
             if (tp == null || tp.isBlank()) {
                 sendError(session, clientIdObj, WsErrorCode.BAD_REQUEST, "图片路径不能为空", null);

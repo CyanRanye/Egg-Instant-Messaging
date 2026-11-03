@@ -156,6 +156,7 @@ export function buildAssistSnapshot(messages, limit) {
     let content = htmlToPlainText(msg.content)
     if (!content) {
       if (msg.imageUrl) content = '[图片]'
+      else if (msg.videoUrl) content = '[视频]'
       else if (msg.voiceUrl) content = `[语音${msg.voiceDuration ? ' ' + msg.voiceDuration + '秒' : ''}]`
       else continue
     }
@@ -196,6 +197,7 @@ export function buildGroupAssistSnapshot(messages, limit) {
     let content = htmlToPlainText(msg.content)
     if (!content) {
       if (msg.imageUrl) content = '[图片]'
+      else if (msg.videoUrl) content = '[视频]'
       else if (msg.voiceUrl) content = `[语音${msg.voiceDuration ? ' ' + msg.voiceDuration + '秒' : ''}]`
       else continue
     }

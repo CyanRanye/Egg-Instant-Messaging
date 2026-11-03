@@ -121,6 +121,16 @@ public class ResilientObjectStorageService implements ObjectStorageService {
     }
 
     @Override
+    public long size(String key) throws IOException {
+        return delegate.size(key);
+    }
+
+    @Override
+    public StoredObject get(String key, long start, long endInclusive) throws IOException {
+        return delegate.get(key, start, endInclusive);
+    }
+
+    @Override
     public boolean exists(String key) {
         return delegate.exists(key);
     }

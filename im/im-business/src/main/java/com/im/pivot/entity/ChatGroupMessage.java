@@ -17,6 +17,8 @@ public class ChatGroupMessage {
     public static final int TYPE_IMAGE = 2;
     /** 语音消息 */
     public static final int TYPE_VOICE = 3;
+    /** 视频消息（仅 mp4） */
+    public static final int TYPE_VIDEO = 4;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -31,11 +33,11 @@ public class ChatGroupMessage {
     @Column(name = "content", columnDefinition = "TEXT")
     private String content;
 
-    /** 媒体附件路径：图片 chat-images/xxx.jpg，语音 chat-mp3/xxx.mp3（对外 /uploads/{imagePath}） */
+    /** 媒体附件路径：图片 chat-images/xxx.jpg，语音 chat-mp3/xxx.mp3，视频 chat-mp4/xxx.mp4（对外 /uploads/{imagePath}） */
     @Column(name = "image_path", length = 255)
     private String imagePath;
 
-    /** 消息类型：1-文本 2-图片 3-语音 */
+    /** 消息类型：1-文本 2-图片 3-语音 4-视频 */
     @Column(name = "msg_type")
     private Integer msgType = TYPE_TEXT;
 
@@ -61,7 +63,10 @@ public class ChatGroupMessage {
         if (imagePath == null || imagePath.isBlank()) {
             return TYPE_TEXT;
         }
-        return isVoicePath(imagePath) ? TYPE_VOICE : TYPE_IMAGE;
+        if (isVoicePath(imagePath)) {
+            return TYPE_VOICE;
+        }
+        return isVideoPath(imagePath) ? TYPE_VIDEO : TYPE_IMAGE;
     }
 
     public static boolean isVoicePath(String path) {
@@ -72,8 +77,40 @@ public class ChatGroupMessage {
         return lower.endsWith(".mp3") || lower.startsWith("chat-mp3/");
     }
 
+    /** 视频只认 mp4，路径前缀与上传通道保持一致 */
+    public static boolean isVideoPath(String path) {
+        if (path == null) {
+            return false;
+        }
+        String lower = path.toLowerCase();
+        return lower.endsWith(".mp4") || lower.startsWith("chat-mp4/");
+    }
+
     public boolean isVoiceMessage() {
         return resolveMsgType() == TYPE_VOICE;
+    }
+
+    public boolean isVideoMessage() {
+        return resolveMsgType() == TYPE_VIDEO;
+    }
+
+    public boolean isImageMessage() {
+        return resolveMsgType() == TYPE_IMAGE;
+    }
+
+    /**
+     * 群列表最后一条消息的预览文案。
+     *
+     * <p>媒体消息的 {@code content} 是空串，直接用会让群列表第二行变成空白，
+     * 所以这里按类型给出占位文案；文本消息原样返回（截断交给前端）。</p>
+     */
+    public String getPreviewText() {
+        return switch (resolveMsgType()) {
+            case TYPE_IMAGE -> "[图片]";
+            case TYPE_VOICE -> "[语音]";
+            case TYPE_VIDEO -> "[视频]";
+            default -> content == null ? "" : content;
+        };
     }
 
     public String getMediaUrl(String baseUrl) {

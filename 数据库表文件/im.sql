@@ -10,10 +10,10 @@ CREATE TABLE `chatql`  (
   `sender_id` bigint(20) NOT NULL COMMENT '发送者用户ID',
   `group_id` bigint(20) NOT NULL COMMENT '群聊ID',
   `content` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci COMMENT '消息内容',
-  `image_path` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '媒体附件路径（图片 chat-images/… 或语音 chat-mp3/…），对外 /uploads/{image_path}',
+  `image_path` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '媒体附件路径（图片 chat-images/…、语音 chat-mp3/…、视频 chat-mp4/…），对外 /uploads/{image_path}',
   `msg_client_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '前端消息临时ID(群聊幂等去重键)',
   `sent_time` datetime(0) NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '发送时间',
-  `msg_type` tinyint(3) UNSIGNED NOT NULL DEFAULT 1 COMMENT '消息类型：1-文本 2-图片 3-语音；存量图片行为 1 但 image_path 非空，读取时按路径兜底',
+  `msg_type` tinyint(3) UNSIGNED NOT NULL DEFAULT 1 COMMENT '消息类型：1-文本 2-图片 3-语音 4-视频',
   `voice_duration` smallint(5) UNSIGNED DEFAULT NULL COMMENT '语音时长（秒），仅 msg_type=3 有效，上限 60',
   PRIMARY KEY (`id`) USING BTREE,
   UNIQUE INDEX `uk_msg_client_group`(`msg_client_id`, `group_id`) USING BTREE,
@@ -66,9 +66,9 @@ CREATE TABLE `private_messages`  (
   `receiver_id` bigint(20) NOT NULL COMMENT '接收者用户ID',
   `content` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `sent_time` datetime(0) NOT NULL,
-  `tp` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '媒体附件路径（图片 chat-images/… 或语音 chat-mp3/…），对外 /uploads/{tp}',
+  `tp` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '媒体附件路径',
   `client_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '客户端消息ID，服务端消费后以 Redis done 标记做幂等',
-  `msg_type` tinyint(3) UNSIGNED NOT NULL DEFAULT 1 COMMENT '消息类型：1-文本 2-图片 3-语音；存量图片行为 1 但 tp 非空，读取时按 tp 兜底',
+  `msg_type` tinyint(3) UNSIGNED NOT NULL DEFAULT 1 COMMENT '消息类型：1-文本 2-图片 3-语音 4-视频',
   `voice_duration` smallint(5) UNSIGNED DEFAULT NULL COMMENT '语音时长（秒），仅 msg_type=3 有效，上限 60',
   PRIMARY KEY (`id`, `sent_time`) USING BTREE,
   INDEX `idx_sender_receiver_sent`(`sender_id`, `receiver_id`, `sent_time`) USING BTREE,
@@ -83,6 +83,45 @@ PARTITION BY RANGE COLUMNS (sent_time) (
     PARTITION p20261116 VALUES LESS THAN ('2026-11-23 00:00:00'),
     PARTITION pmax    VALUES LESS THAN (MAXVALUE)
 );
+
+-- ----------------------------
+-- 私聊消息表按周分区的滚动维护（自动）
+-- 每天凌晨检查一次：pmax 前最后一个分区边界不足「今天 + 14 天」时自动补周分区。
+-- 过程幂等，缺才补；事件每天执行，无需人工干预。
+-- ----------------------------
+DROP PROCEDURE IF EXISTS `sp_private_ensure_partitions`;
+DELIMITER $$
+CREATE PROCEDURE sp_private_ensure_partitions()
+BEGIN
+    DECLARE max_boundary DATE;
+
+    SELECT MAX(CAST(PARTITION_DESCRIPTION AS DATE)) INTO max_boundary
+    FROM information_schema.PARTITIONS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'private_messages'
+      AND PARTITION_NAME <> 'pmax';
+
+    -- pmax 前最后一个分区边界至少要覆盖到「今天 + 14 天」，不足则每周补一个
+    WHILE max_boundary < DATE_ADD(CURDATE(), INTERVAL 14 DAY) DO
+        SET @next_boundary = DATE_ADD(max_boundary, INTERVAL 7 DAY);
+        SET @ddl = CONCAT(
+            'ALTER TABLE private_messages REORGANIZE PARTITION pmax INTO (',
+            'PARTITION p', DATE_FORMAT(@next_boundary, '%Y%m%d'),
+            ' VALUES LESS THAN (''', @next_boundary, '''),',
+            'PARTITION pmax VALUES LESS THAN (MAXVALUE))');
+        PREPARE stmt FROM @ddl;
+        EXECUTE stmt;
+        DEALLOCATE PREPARE stmt;
+        SET max_boundary = @next_boundary;
+    END WHILE;
+END$$
+DELIMITER ;
+
+DROP EVENT IF EXISTS `ev_private_weekly_partitions`;
+CREATE EVENT `ev_private_weekly_partitions`
+    ON SCHEDULE EVERY 1 DAY
+    STARTS (TIMESTAMP(CURRENT_DATE) + INTERVAL 3 HOUR)
+    DO CALL sp_private_ensure_partitions();
 
 -- ----------------------------
 -- Table structure for conversation_unread
@@ -317,46 +356,6 @@ INSERT INTO `sensitive_words` (`word`, `enabled`, `remark`) VALUES
   ('刷单', 1, '初始内置词');
 
 SET FOREIGN_KEY_CHECKS = 1;
-
--- ----------------------------
--- 私聊消息表按周分区的滚动维护（自动）
--- 每天凌晨检查一次：pmax 前最后一个分区边界不足「今天 + 14 天」时自动补周分区。
--- 过程幂等，缺才补；事件每天执行，无需人工干预。
--- ----------------------------
-DROP PROCEDURE IF EXISTS `sp_private_ensure_partitions`;
-DELIMITER $$
-CREATE PROCEDURE sp_private_ensure_partitions()
-BEGIN
-    DECLARE max_boundary DATE;
-
-    SELECT MAX(CAST(PARTITION_DESCRIPTION AS DATE)) INTO max_boundary
-    FROM information_schema.PARTITIONS
-    WHERE TABLE_SCHEMA = DATABASE()
-      AND TABLE_NAME = 'private_messages'
-      AND PARTITION_NAME <> 'pmax';
-
-    -- pmax 前最后一个分区边界至少要覆盖到「今天 + 14 天」，不足则每周补一个
-    WHILE max_boundary < DATE_ADD(CURDATE(), INTERVAL 14 DAY) DO
-        SET @next_boundary = DATE_ADD(max_boundary, INTERVAL 7 DAY);
-        SET @ddl = CONCAT(
-            'ALTER TABLE private_messages REORGANIZE PARTITION pmax INTO (',
-            'PARTITION p', DATE_FORMAT(@next_boundary, '%Y%m%d'),
-            ' VALUES LESS THAN (''', @next_boundary, '''),',
-            'PARTITION pmax VALUES LESS THAN (MAXVALUE))');
-        PREPARE stmt FROM @ddl;
-        EXECUTE stmt;
-        DEALLOCATE PREPARE stmt;
-        SET max_boundary = @next_boundary;
-    END WHILE;
-END$$
-DELIMITER ;
-
-DROP EVENT IF EXISTS `ev_private_weekly_partitions`;
-CREATE EVENT `ev_private_weekly_partitions`
-    ON SCHEDULE EVERY 1 DAY
-    STARTS (TIMESTAMP(CURRENT_DATE) + INTERVAL 3 HOUR)
-    DO CALL sp_private_ensure_partitions();
-
 
 -- ----------------------------
 -- Table structure for ai_model

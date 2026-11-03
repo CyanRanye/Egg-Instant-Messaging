@@ -92,7 +92,12 @@ public class GroupChatService {
 
             ChatGroupMessage latest = groupLatestMap.get(group.getId());
             if (latest != null) {
-                groupInfo.put("lastMessage", latest.getContent());
+                /**
+                 * 媒体消息没有文本内容，用 [图片]/[语音]/[视频] 占位，
+                 * 否则群列表第二行会是一片空白
+                 */
+                groupInfo.put("lastMessage", latest.getPreviewText());
+                groupInfo.put("lastMsgType", latest.resolveMsgType());
                 groupInfo.put("lastMessageTime", latest.getSentTime());
                 groupInfo.put("lastSender", usernameCache.getOrDefault(latest.getSenderId(), "未知用户"));
                 User lastSender = userCache.get(latest.getSenderId());

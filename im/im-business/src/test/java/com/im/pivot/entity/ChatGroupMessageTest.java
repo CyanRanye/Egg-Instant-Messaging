@@ -52,6 +52,61 @@ class ChatGroupMessageTest {
     }
 
     @Test
+    void explicitVideoRowResolvesToVideo() {
+        ChatGroupMessage msg = new ChatGroupMessage();
+        msg.setMsgType(ChatGroupMessage.TYPE_VIDEO);
+        msg.setImagePath("chat-mp4/video_1.mp4");
+        assertEquals(ChatGroupMessage.TYPE_VIDEO, msg.resolveMsgType());
+        assertTrue(msg.isVideoMessage());
+        assertFalse(msg.isImageMessage());
+    }
+
+    @Test
+    void legacyVideoRowWithoutMsgTypeStillResolvesToVideo() {
+        ChatGroupMessage msg = new ChatGroupMessage();
+        msg.setImagePath("chat-mp4/video_2.mp4");
+        assertEquals(ChatGroupMessage.TYPE_VIDEO, msg.resolveMsgType());
+    }
+
+    @Test
+    void videoPathDetection() {
+        assertTrue(ChatGroupMessage.isVideoPath("chat-mp4/a.mp4"));
+        assertTrue(ChatGroupMessage.isVideoPath("CHAT-MP4/A.MP4"));
+        assertFalse(ChatGroupMessage.isVideoPath("chat-mp3/a.mp3"));
+        assertFalse(ChatGroupMessage.isVideoPath("chat-images/a.jpg"));
+        assertFalse(ChatGroupMessage.isVideoPath(null));
+    }
+
+    /** 群列表预览：媒体消息 content 为空串，必须给占位文案，否则第二行是一片空白 */
+    @Test
+    void previewTextUsesPlaceholderForMediaMessages() {
+        ChatGroupMessage image = new ChatGroupMessage();
+        image.setMsgType(ChatGroupMessage.TYPE_IMAGE);
+        image.setImagePath("chat-images/a.jpg");
+        assertEquals("[图片]", image.getPreviewText());
+
+        ChatGroupMessage voice = new ChatGroupMessage();
+        voice.setMsgType(ChatGroupMessage.TYPE_VOICE);
+        voice.setImagePath("chat-mp3/a.mp3");
+        assertEquals("[语音]", voice.getPreviewText());
+
+        ChatGroupMessage video = new ChatGroupMessage();
+        video.setMsgType(ChatGroupMessage.TYPE_VIDEO);
+        video.setImagePath("chat-mp4/a.mp4");
+        assertEquals("[视频]", video.getPreviewText());
+    }
+
+    @Test
+    void previewTextKeepsPlainText() {
+        ChatGroupMessage msg = new ChatGroupMessage();
+        msg.setContent("今晚八点开会");
+        assertEquals("今晚八点开会", msg.getPreviewText());
+
+        ChatGroupMessage empty = new ChatGroupMessage();
+        assertEquals("", empty.getPreviewText());
+    }
+
+    @Test
     void mediaUrlUsesUnifiedUploadsPrefix() {
         ChatGroupMessage msg = new ChatGroupMessage();
         msg.setMsgType(ChatGroupMessage.TYPE_VOICE);

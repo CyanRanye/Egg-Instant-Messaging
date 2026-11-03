@@ -5,20 +5,17 @@ import com.im.pivot.storage.StorageKeys;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
-
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
- * 聊天文件上传服务（图片 / 语音）。
- *
- * <p>统一走对象存储，图片落 {@code chat-images/}、语音落 {@code chat-mp3/}，
- * 对外地址仍是 {@code /uploads/chat-images/...}。</p>
- *
- * <p>本服务只负责校验与落库，返回 {@link ChatUploadResult}；
- * 具体 HTTP 状态与响应体由 Controller 组装。</p>
+ * 聊天文件上传服务（图片 / 语音 / 视频）
+ * 统一走对象存储，图片落 {chat-images/}、语音落 {chat-mp3/}、
+ * 视频落 {chat-mp4/}，对外地址是 {/uploads/...}
+ * 本服务只负责校验与落库，返回 {ChatUploadResult}；
+ * 具体 HTTP 状态与响应体由 Controller 组装
  */
 @Service
 @RequiredArgsConstructor
@@ -32,16 +29,25 @@ public class FileUploadService {
      */
     private static final String CHAT_VOICE_PREFIX = "chat-mp3/";
     /**
+     * 聊天视频在对象存储中的 key 前缀（对外 /uploads/chat-mp4/...）
+     */
+    private static final String CHAT_VIDEO_PREFIX = "chat-mp4/";
+    /**
      * 放宽的安全配置
      */
     private static final Pattern EXTENSION_PATTERN =
             Pattern.compile("^\\.(jpg|jpeg|png|gif|webp|bmp)$", Pattern.CASE_INSENSITIVE);
     private static final Pattern VOICE_EXTENSION_PATTERN =
             Pattern.compile("^\\.mp3$", Pattern.CASE_INSENSITIVE);
-    /** 图片大小上限：20MB */
-    private static final long MAX_IMAGE_SIZE = 20 * 1024 * 1024;
+    /** 视频只收 mp4（容器为 ISO BMFF），其余封装格式一律拒绝 */
+    private static final Pattern VIDEO_EXTENSION_PATTERN =
+            Pattern.compile("^\\.mp4$", Pattern.CASE_INSENSITIVE);
+    /** 图片大小上限：8MB */
+    private static final long MAX_IMAGE_SIZE = 8 * 1024 * 1024;
     /** 语音大小上限：60s @ 48kbps 单声道约 360KB，留足余量也挡住恶意大文件 */
     private static final long MAX_VOICE_SIZE = 4 * 1024 * 1024;
+    /** 视频大小上限：100MB，与 Nacos 的 500MB multipart 上限共同兜住 */
+    private static final long MAX_VIDEO_SIZE = 100 * 1024 * 1024;
 
     private final ObjectStorageService storage;
 
@@ -186,6 +192,87 @@ public class FileUploadService {
             return ChatUploadResult.fail("语音上传失败", e.getMessage());
         } catch (Exception e) {
             return ChatUploadResult.fail("服务器错误", e.getMessage());
+        }
+    }
+
+    /**
+     * 上传聊天视频消息。
+     *
+     * <p>只接受 mp4：前端不做转码（浏览器里把 webm/mov 转 mp4 不现实，镜像里也没有 ffmpeg），
+     * 所以非 mp4 一律在上传阶段挡掉，避免群里出现谁都播不了的附件。</p>
+     */
+    public ChatUploadResult uploadChatVideo(MultipartFile file) {
+        try {
+            if (file == null || file.isEmpty()) {
+                return ChatUploadResult.fail("视频文件为空");
+            }
+
+            /**
+             * 1. 大小校验
+             */
+            if (file.getSize() > MAX_VIDEO_SIZE) {
+                return ChatUploadResult.fail("视频大小不能超过100MB");
+            }
+
+            /**
+             * 2. 扩展名：只收 .mp4
+             */
+            String originalFilename = StorageKeys.safeName(file.getOriginalFilename());
+            int lastDotIndex = originalFilename.lastIndexOf(".");
+            if (lastDotIndex <= 0) {
+                return ChatUploadResult.fail("文件缺少扩展名");
+            }
+            if (!VIDEO_EXTENSION_PATTERN.matcher(originalFilename.substring(lastDotIndex)).matches()) {
+                return ChatUploadResult.fail("仅支持 mp4 视频文件");
+            }
+
+            /**
+             * 3. Content-Type 放宽到 octet-stream（部分浏览器/系统不带准确类型）
+             */
+            String contentType = file.getContentType();
+            if (contentType != null && !contentType.isBlank()
+                    && !contentType.equalsIgnoreCase("video/mp4")
+                    && !contentType.equalsIgnoreCase("video/x-m4v")
+                    && !contentType.equalsIgnoreCase("application/octet-stream")) {
+                return ChatUploadResult.fail("仅支持 mp4 视频文件");
+            }
+
+            /**
+             * 4. 文件头校验：挡住把别的容器/可执行文件改名成 .mp4 的上传
+             */
+            if (!looksLikeMp4(file)) {
+                return ChatUploadResult.fail("文件内容不是合法的 MP4");
+            }
+
+            /**
+             * 5. 落对象存储
+             */
+            String uniqueFileName = "video_" + UUID.randomUUID() + ".mp4";
+            storage.put(CHAT_VIDEO_PREFIX + uniqueFileName, file);
+
+            return ChatUploadResult.ok(CHAT_VIDEO_PREFIX + uniqueFileName);
+
+        } catch (IOException e) {
+            return ChatUploadResult.fail("视频上传失败", e.getMessage());
+        } catch (Exception e) {
+            return ChatUploadResult.fail("服务器错误", e.getMessage());
+        }
+    }
+
+    /**
+     * 读取前 12 字节判断是否为 ISO BMFF（mp4）容器：
+     * 第 4~7 字节必须是 {@code ftyp} box 类型。
+     */
+    private boolean looksLikeMp4(MultipartFile file) {
+        byte[] head = new byte[12];
+        try (InputStream in = file.getInputStream()) {
+            int read = in.read(head);
+            if (read < 8) {
+                return false;
+            }
+            return head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p';
+        } catch (IOException e) {
+            return false;
         }
     }
 

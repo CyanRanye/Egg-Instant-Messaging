@@ -49,6 +49,8 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
     private static final int VOICE_MAX_SECONDS = 60;
     /** 语音在对象存储中的 key 前缀（对外 /uploads/chat-mp3/…） */
     private static final String VOICE_PATH_PREFIX = "chat-mp3/";
+    /** 视频在对象存储中的 key 前缀（对外 /uploads/chat-mp4/…） */
+    private static final String VIDEO_PATH_PREFIX = "chat-mp4/";
 
     // 存储用户当前所在的群聊: key是sessionId，value是群ID
     private final Map<String, Long> userCurrentGroup = new ConcurrentHashMap<>();
@@ -175,6 +177,17 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
             content = "";
             voiceDuration = voiceDuration == null ? 0 : voiceDuration;
             voiceDuration = Math.max(1, Math.min(VOICE_MAX_SECONDS, voiceDuration));
+        } else if (msgType == ChatGroupMessage.TYPE_VIDEO) {
+            // 视频同样只允许 chat-mp4/ + .mp4，避免客户端塞任意 key 让全群去拉
+            String videoPath = imagePath == null ? "" : imagePath.trim();
+            if (!videoPath.startsWith(VIDEO_PATH_PREFIX) || !videoPath.toLowerCase().endsWith(".mp4")) {
+                sendError(session, clientId, WsErrorCode.BAD_REQUEST, "视频文件路径不合法", null);
+                return;
+            }
+            imagePath = videoPath;
+            // 视频消息不带文本，也没有时长
+            content = "";
+            voiceDuration = null;
         } else if (msgType == ChatGroupMessage.TYPE_IMAGE) {
             if (imagePath == null || imagePath.isBlank()) {
                 sendError(session, clientId, WsErrorCode.BAD_REQUEST, "图片路径不能为空", null);
