@@ -139,18 +139,6 @@
             <artifactId>jedis</artifactId>
             <version>4.3.1</version>
         </dependency>
-        <!-- Apache Commons Compress  -->
-        <dependency>
-            <groupId>org.apache.commons</groupId>
-            <artifactId>commons-compress</artifactId>
-            <version>1.26.0</version>
-        </dependency>
-        <!-- 处理加密的ZIP文件 -->
-        <dependency>
-            <groupId>org.bouncycastle</groupId>
-            <artifactId>bcprov-jdk15on</artifactId>
-            <version>LATEST</version>
-        </dependency>
         <!-- S3 对象存储（SeaweedFS / RustFS / MinIO 等） -->
         <dependency>
             <groupId>software.amazon.awssdk</groupId>

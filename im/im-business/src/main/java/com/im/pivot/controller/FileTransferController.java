@@ -65,15 +65,6 @@ public class FileTransferController {
     }
 
     /**
-     * 获取文件内容列表（ZIP格式）
-     */
-    @GetMapping("/zip-contents/{fileId}")
-    public R<?> listZipContents(@PathVariable Long fileId,
-                                @RequestHeader(value = "X-Username") String username) {
-        return R.ok(fileTransferService.listZipContentsForUser(fileId, username));
-    }
-
-    /**
      * 下载文件
      */
     @GetMapping("/download/{fileId}")
@@ -84,16 +75,13 @@ public class FileTransferController {
             StoredObject object = payload.object();
 
             ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
-                    .header(HttpHeaders.CONTENT_DISPOSITION, buildContentDisposition(payload.filename()));
-            if (object.contentType() != null && !object.contentType().isBlank()) {
-                try {
-                    builder.contentType(MediaType.parseMediaType(object.contentType()));
-                } catch (IllegalArgumentException ignored) {
+                    .header(HttpHeaders.CONTENT_DISPOSITION, buildContentDisposition(payload.filename()))
+                    .header("X-Content-Type-Options", "nosniff")
                     /**
-                     * 无法解析的 Content-Type 交给浏览器按默认类型处理
+                     * 对象存储里的 Content-Type 来自上传时的客户端声明，不能原样回给浏览器：
+                     * 统一按二进制附件输出，避免被当成 HTML/脚本渲染
                      */
-                }
-            }
+                    .contentType(MediaType.APPLICATION_OCTET_STREAM);
             if (object.size() >= 0) {
                 builder.contentLength(object.size());
             }
@@ -109,7 +97,11 @@ public class FileTransferController {
     private String buildContentDisposition(String filename) {
         String encodedFilename = URLEncoder.encode(filename, StandardCharsets.UTF_8)
                 .replaceAll("\\+", "%20");
-        String fallbackName = filename.replaceAll("[^\\x00-\\x7F]", "_");
+        // 只保留 ASCII 安全字符，避免引号/控制字符破坏响应头结构
+        String fallbackName = filename.replaceAll("[^A-Za-z0-9._-]", "_");
+        if (fallbackName.isBlank()) {
+            fallbackName = "download";
+        }
         return "attachment; filename=\"" + fallbackName + "\"; filename*=UTF-8''" + encodedFilename;
     }
 }

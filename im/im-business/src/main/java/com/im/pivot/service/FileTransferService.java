@@ -11,14 +11,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.util.*;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 
 /**
  * 文件传输服务
@@ -51,7 +45,8 @@ public class FileTransferService {
      */
     public FileTransfer saveFileTransfer(MultipartFile file, String senderUsername, String receiverUsername) {
         /**
-         * 支持的 ZIP 文件 MIME 类型
+         * 支持的 ZIP 文件 MIME 类型：octet-stream 是浏览器对压缩包常见的兜底类型，
+         * 保留它是因为下面还有魔数校验兜底，不再等于"放行一切"
          */
         final List<String> allowedMimeTypes = Arrays.asList(
                 "application/zip",
@@ -61,12 +56,42 @@ public class FileTransferService {
         );
 
         /**
-         * 验证文件类型
+         * 文件名净化：去掉路径部分与控制字符，并按数据库列宽截断，
+         * 避免落库失败或下载时污染 Content-Disposition
          */
-        if (!allowedMimeTypes.contains(file.getContentType()) &&
-                (file.getOriginalFilename() == null ||
-                        !file.getOriginalFilename().toLowerCase().endsWith(".zip"))) {
+        String originalFileName = StorageKeys.safeName(file.getOriginalFilename());
+        if (originalFileName.length() > 255) {
+            originalFileName = originalFileName.substring(0, 255);
+        }
+
+        /**
+         * 验证扩展名
+         */
+        if (!originalFileName.toLowerCase(Locale.ROOT).endsWith(".zip")) {
             throw new RuntimeException("只允许上传ZIP文件");
+        }
+
+        /**
+         * 验证 Content-Type（声明值只在"明显不是压缩包"时拒绝，真实类型以魔数为准）
+         */
+        String contentType = file.getContentType();
+        String mime = contentType == null ? "" : contentType.split(";")[0].trim().toLowerCase(Locale.ROOT);
+        if (!mime.isEmpty() && !allowedMimeTypes.contains(mime)) {
+            throw new RuntimeException("只允许上传ZIP文件");
+        }
+
+        /**
+         * 验证文件内容：PK 魔数。挡住把 exe/脚本改名成 .zip 的上传
+         */
+        try {
+            FileSignatureValidator.FileType actual = FileSignatureValidator.sniff(file);
+            if (actual != FileSignatureValidator.FileType.ZIP) {
+                throw new RuntimeException(FileSignatureValidator.isExecutable(actual)
+                        ? "文件内容疑似可执行程序，已拒绝上传"
+                        : "文件内容不是有效的 ZIP 压缩包");
+            }
+        } catch (IOException e) {
+            throw new RuntimeException("读取文件内容失败", e);
         }
 
         /**
@@ -92,7 +117,7 @@ public class FileTransferService {
             fileTransfer.setSentTime(LocalDateTime.now());
             fileTransfer.setFilePath(key);
             fileTransfer.setFileSize(file.getSize());
-            fileTransfer.setFileName(file.getOriginalFilename());
+            fileTransfer.setFileName(originalFileName);
 
             return fileTransferRepository.save(fileTransfer);
         } catch (IOException ex) {
@@ -157,17 +182,6 @@ public class FileTransferService {
     }
 
     /**
-     * 获取文件内容列表（ZIP格式）
-     */
-    public List<String> listZipContentsForUser(Long fileId, String username) {
-        try {
-            return listZipContents(fileId, username);
-        } catch (Exception e) {
-            throw new BusinessException(e.getMessage());
-        }
-    }
-
-    /**
      * 下载所需的对象与文件名（鉴权通过后返回，由 Controller 输出响应）
      */
     public record DownloadPayload(StoredObject object, String filename) {
@@ -219,138 +233,6 @@ public class FileTransferService {
         } catch (IOException ex) {
             throw new RuntimeException("删除文件失败", ex);
         }
-    }
-
-    /**
-     * 读取 ZIP 内容清单（发送者/接收者可见）
-     */
-    public List<String> listZipContents(Long fileId, String username) {
-        FileTransfer fileTransfer = fileTransferRepository.findById(fileId)
-                .orElseThrow(() -> new RuntimeException("文件不存在"));
-
-        /**
-         * 验证用户是否有权限查看
-         */
-        if (!fileTransfer.getSenderUsername().equals(username) &&
-                !fileTransfer.getReceiverUsername().equals(username)) {
-            throw new RuntimeException("无权查看此文件内容");
-        }
-
-        Path zipPath = null;
-        try {
-            /**
-             * 对象存储无法直接随机读取，先落到临时文件再解析
-             */
-            zipPath = Files.createTempFile("eim-zip-", ".zip");
-            try (InputStream in = storage.get(StorageKeys.toKey(fileTransfer.getFilePath())).stream()) {
-                Files.copy(in, zipPath, StandardCopyOption.REPLACE_EXISTING);
-            }
-
-            List<String> contents = readZipContents(zipPath);
-
-            /**
-             * 排序逻辑保持不变
-             */
-            contents.sort((a, b) -> {
-                boolean aIsDir = a.contains(" (目录)");
-                boolean bIsDir = b.contains(" (目录)");
-
-                if (aIsDir && !bIsDir) return -1;
-                if (!aIsDir && bIsDir) return 1;
-
-                return a.compareTo(b);
-            });
-
-            return contents;
-        } catch (IOException ex) {
-            throw new RuntimeException("读取ZIP文件内容失败: " + ex.getMessage(), ex);
-        } finally {
-            if (zipPath != null) {
-                try {
-                    Files.deleteIfExists(zipPath);
-                } catch (IOException ignored) {
-                    /**
-                     * 临时文件清理失败不影响主流程
-                     */
-                }
-            }
-        }
-    }
-
-    /**
-     * 解析 ZIP 条目并格式化大小
-     */
-    private List<String> readZipContents(Path zipPath) {
-        List<String> contents = new ArrayList<>();
-
-        try (ZipFile zipFile = new ZipFile(zipPath.toFile())) {
-            Enumeration<? extends ZipEntry> entries = zipFile.entries();
-
-            while (entries.hasMoreElements()) {
-                ZipEntry entry = entries.nextElement();
-                String entryName = entry.getName();
-
-                /**
-                 * 处理目录条目
-                 */
-                if (entry.isDirectory()) {
-                    contents.add(entryName + " (目录)");
-                    continue;
-                }
-
-                /**
-                 * 构建简化条目信息 - 只包含路径和大小
-                 */
-                StringBuilder entryInfo = new StringBuilder();
-                entryInfo.append(entryName); /** 完整路径 */
-
-                /**
-                 * 只添加基本文件信息
-                 */
-                long size = entry.getSize();
-                if (size >= 0) {
-                    entryInfo.append(" (").append(formatFileSize(size)).append(")");
-                }
-
-                contents.add(entryInfo.toString());
-            }
-            return contents;
-        } catch (IOException ex) {
-            try {
-                return tryWithApacheCommonsCompress(zipPath);
-            } catch (Exception e) {
-                throw new RuntimeException("读取ZIP文件内容失败: " + ex.getMessage(), ex);
-            }
-        }
-    }
-
-    /**
-     * 备选方案
-     */
-    private List<String> tryWithApacheCommonsCompress(Path zipPath) throws IOException {
-        List<String> contents = new ArrayList<>();
-
-        try (org.apache.commons.compress.archivers.zip.ZipFile zipFile =
-                     new org.apache.commons.compress.archivers.zip.ZipFile(zipPath.toFile())) {
-
-            Enumeration<org.apache.commons.compress.archivers.zip.ZipArchiveEntry> entries = zipFile.getEntries();
-
-            while (entries.hasMoreElements()) {
-                org.apache.commons.compress.archivers.zip.ZipArchiveEntry entry = entries.nextElement();
-                StringBuilder entryInfo = new StringBuilder();
-                entryInfo.append(entry.getName());
-
-                if (entry.isDirectory()) {
-                    entryInfo.append(" (目录)");
-                } else {
-                    entryInfo.append(" (").append(formatFileSize(entry.getSize())).append(")");
-                }
-
-                contents.add(entryInfo.toString());
-            }
-        }
-
-        return contents;
     }
 
     /**

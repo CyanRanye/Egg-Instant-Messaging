@@ -6,7 +6,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
-import java.io.InputStream;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -83,7 +82,7 @@ public class FileUploadService {
     public ChatUploadResult uploadChatImage(MultipartFile file) {
         try {
             /**
-             * 1. 验证文件类型（放宽MIME类型检查）
+             * 1. 声明类型初筛（真实类型以第 4 步的魔数为准，这里只挡明显不对的）
              */
             String contentType = file.getContentType();
             if (contentType == null ||
@@ -117,7 +116,21 @@ public class FileUploadService {
             }
 
             /**
-             * 4. 生成唯一文件名并落库到对象存储
+             * 4. 内容校验：魔数必须与扩展名声明的格式一致
+             * 只校验后缀挡不住改名木马，这里以文件内容为准
+             */
+            FileSignatureValidator.FileType expected =
+                    FileSignatureValidator.typeOfExtension(fileExtension);
+            if (expected == null || !FileSignatureValidator.isImage(expected)) {
+                return ChatUploadResult.fail("不支持的文件类型");
+            }
+            FileSignatureValidator.FileType actual = FileSignatureValidator.sniff(file);
+            if (actual != expected) {
+                return ChatUploadResult.fail(rejectMessage(actual, "图片", expected));
+            }
+
+            /**
+             * 5. 生成唯一文件名并落库到对象存储
              */
             String uniqueFileName = "img_" + UUID.randomUUID() + fileExtension.toLowerCase();
             storage.put(CHAT_IMAGE_PREFIX + uniqueFileName, file);
@@ -174,10 +187,11 @@ public class FileUploadService {
             }
 
             /**
-             * 4. 文件头校验：挡住把可执行文件改名成 .mp3 的上传
+             * 4. 内容校验：挡住把可执行文件/其他格式改名成 .mp3 的上传
              */
-            if (!looksLikeMp3(file)) {
-                return ChatUploadResult.fail("文件内容不是合法的 MP3");
+            FileSignatureValidator.FileType actual = FileSignatureValidator.sniff(file);
+            if (actual != FileSignatureValidator.FileType.MP3) {
+                return ChatUploadResult.fail(rejectMessage(actual, "语音", FileSignatureValidator.FileType.MP3));
             }
 
             /**
@@ -238,10 +252,11 @@ public class FileUploadService {
             }
 
             /**
-             * 4. 文件头校验：挡住把别的容器/可执行文件改名成 .mp4 的上传
+             * 4. 内容校验：挡住把别的容器/可执行文件改名成 .mp4 的上传
              */
-            if (!looksLikeMp4(file)) {
-                return ChatUploadResult.fail("文件内容不是合法的 MP4");
+            FileSignatureValidator.FileType actual = FileSignatureValidator.sniff(file);
+            if (actual != FileSignatureValidator.FileType.MP4) {
+                return ChatUploadResult.fail(rejectMessage(actual, "视频", FileSignatureValidator.FileType.MP4));
             }
 
             /**
@@ -260,39 +275,18 @@ public class FileUploadService {
     }
 
     /**
-     * 读取前 12 字节判断是否为 ISO BMFF（mp4）容器：
-     * 第 4~7 字节必须是 {@code ftyp} box 类型。
+     * 内容与扩展名不符时的错误文案。
+     * 命中可执行特征单独提示，其余统一说"与扩展名不符"，避免暴露太多探测细节。
      */
-    private boolean looksLikeMp4(MultipartFile file) {
-        byte[] head = new byte[12];
-        try (InputStream in = file.getInputStream()) {
-            int read = in.read(head);
-            if (read < 8) {
-                return false;
-            }
-            return head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p';
-        } catch (IOException e) {
-            return false;
+    private String rejectMessage(FileSignatureValidator.FileType actual, String kind,
+                                 FileSignatureValidator.FileType expected) {
+        if (FileSignatureValidator.isExecutable(actual)) {
+            return "文件内容疑似可执行程序，已拒绝上传";
         }
-    }
-
-    /** 读取前若干字节判断是否为 MP3（只读文件头，不把整个文件读进内存） */
-    private boolean looksLikeMp3(MultipartFile file) {
-        byte[] head = new byte[3];
-        try (InputStream in = file.getInputStream()) {
-            int read = in.read(head);
-            if (read < 2) {
-                return false;
-            }
-            if (read >= 3 && head[0] == 'I' && head[1] == 'D' && head[2] == '3') {
-                return true;
-            }
-            /**
-             * MPEG audio frame sync: 11 个连续的 1
-             */
-            return (head[0] & 0xFF) == 0xFF && (head[1] & 0xE0) == 0xE0;
-        } catch (IOException e) {
-            return false;
+        if (actual == FileSignatureValidator.FileType.UNKNOWN) {
+            return "无法识别文件内容，请上传真实的 " + FileSignatureValidator.label(expected) + " " + kind;
         }
+        return "文件内容与扩展名不符（实际为 " + FileSignatureValidator.label(actual)
+                + "），请上传真实的 " + FileSignatureValidator.label(expected) + " " + kind;
     }
 }

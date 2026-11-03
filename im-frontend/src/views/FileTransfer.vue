@@ -128,9 +128,6 @@
                 <button class="file-action-btn download" @click="downloadFile(file.id)">
                   <i class="fas fa-download"></i> 下载
                 </button>
-                <button class="file-action-btn view" @click="viewZipContents(file.id)">
-                  <i class="fas fa-eye"></i> 查看
-                </button>
                 <button
                   v-if="file.senderUsername === myUsername"
                   class="file-action-btn delete"
@@ -167,72 +164,6 @@
   </div>
 
   <teleport to="body">
-    <!-- ZIP文件内容弹窗 -->
-    <div v-if="showZipModal" class="modal" @click="onZipModalOverlayClick">
-      <div class="modal-content">
-        <div class="modal-header">
-          <h2><i class="fas fa-file-archive"></i> ZIP文件内容</h2>
-          <button class="close-modal" @click="showZipModal = false">
-            <i class="fas fa-times"></i>
-          </button>
-        </div>
-        <div class="modal-body">
-          <div v-if="isLoadingZip" class="empty-state">
-            <div class="loading-spinner"><i class="fas fa-spinner fa-spin"></i></div>
-            <p>加载中...</p>
-          </div>
-          <div v-else-if="zipContents.length === 0" class="empty-state">
-            <i class="fas fa-folder-open"></i>
-            <p>ZIP文件为空</p>
-          </div>
-          <div v-else class="zip-tree">
-            <template v-for="node in zipTree" :key="node.fullPath">
-              <div
-                class="tree-item"
-                :class="{ directory: node.isDirectory, file: !node.isDirectory }"
-              >
-                <span v-if="node.isDirectory" class="tree-toggle" @click="toggleZipNode(node)">
-                  <i :class="node.collapsed ? 'fas fa-caret-right' : 'fas fa-caret-down'"></i>
-                </span>
-                <span v-else class="tree-toggle" style="visibility:hidden">
-                  <i class="fas fa-caret-right"></i>
-                </span>
-                <span class="tree-icon">
-                  <i :class="node.isDirectory ? 'fas fa-folder' : getFileIcon(node.name)"></i>
-                </span>
-                <span class="tree-name" :style="{ paddingLeft: node.isDirectory ? '0' : '' }">{{ node.name }}</span>
-                <span v-if="node.metadata" class="tree-meta">{{ node.metadata }}</span>
-              </div>
-              <div
-                v-if="node.isDirectory && !node.collapsed && node.children && node.children.length > 0"
-                class="tree-children"
-              >
-                <template v-for="child in flattenTree(node)" :key="child.fullPath">
-                  <div
-                    class="tree-item"
-                    :class="{ directory: child.isDirectory, file: !child.isDirectory }"
-                    :style="{ paddingLeft: child.depth * 20 + 'px' }"
-                  >
-                    <span v-if="child.isDirectory" class="tree-toggle" @click="toggleZipNode(child)">
-                      <i :class="child.collapsed ? 'fas fa-caret-right' : 'fas fa-caret-down'"></i>
-                    </span>
-                    <span v-else class="tree-toggle" style="visibility:hidden">
-                      <i class="fas fa-caret-right"></i>
-                    </span>
-                    <span class="tree-icon">
-                      <i :class="child.isDirectory ? 'fas fa-folder' : getFileIcon(child.name)"></i>
-                    </span>
-                    <span class="tree-name">{{ child.name }}</span>
-                    <span v-if="child.metadata" class="tree-meta">{{ child.metadata }}</span>
-                  </div>
-                </template>
-              </div>
-            </template>
-          </div>
-        </div>
-      </div>
-    </div>
-
     <!-- 成功提示 -->
     <div v-if="showSuccessPopup" class="success-popup" :class="{ active: showSuccessPopup }">
       <i class="fas fa-check-circle"></i> {{ successMessage }}
@@ -272,11 +203,6 @@ const receivedFiles = ref([])
 const isLoadingFiles = ref(false)
 const isUploading = ref(false)
 const uploadFileInfo = ref('')
-
-const showZipModal = ref(false)
-const isLoadingZip = ref(false)
-const zipContents = ref([])
-const zipTree = ref([])
 
 const showSuccessPopup = ref(false)
 const successMessage = ref('')
@@ -676,87 +602,6 @@ async function downloadFile(fileId) {
   }
 }
 
-async function viewZipContents(fileId) {
-  showZipModal.value = true
-  isLoadingZip.value = true
-  zipContents.value = []
-  zipTree.value = []
-
-  try {
-    const response = await api.get('/v1/files/zip-contents/' + fileId)
-    if (!response.ok) {
-      const error = await response.text()
-      throw new Error(error)
-    }
-    const contents = await response.json()
-    zipContents.value = contents || []
-    buildZipTree(contents || [])
-  } catch (error) {
-    console.error('查看ZIP内容失败:', error)
-    showError('查看ZIP内容失败: ' + error.message)
-  } finally {
-    isLoadingZip.value = false
-  }
-}
-
-function buildZipTree(contents) {
-  if (contents.length === 0) {
-    zipTree.value = []
-    return
-  }
-
-  const root = { name: '', children: [], fullPath: '' }
-  const pathMap = { '': root }
-
-  contents.forEach(item => {
-    const isDirectory = item.includes(' (目录)')
-    const metaStart = item.indexOf(isDirectory ? ' (目录)' : ' (')
-    const fullPath = metaStart !== -1 ? item.substring(0, metaStart) : item
-    const metadata = metaStart !== -1 ? item.substring(metaStart) : ''
-
-    const pathParts = fullPath.split('/')
-    let currentPath = ''
-
-    for (let i = 0; i < pathParts.length; i++) {
-      const part = pathParts[i]
-      const parentPath = currentPath
-      currentPath += (currentPath ? '/' : '') + part
-
-      if (!pathMap[currentPath]) {
-        const newNode = {
-          name: part,
-          fullPath: currentPath,
-          isDirectory: i < pathParts.length - 1 || isDirectory,
-          metadata: i === pathParts.length - 1 ? metadata : '',
-          children: [],
-          collapsed: true,
-          depth: 0,
-        }
-        pathMap[currentPath] = newNode
-        pathMap[parentPath].children.push(newNode)
-      }
-    }
-  })
-
-  zipTree.value = root.children
-}
-
-function flattenTree(node) {
-  const result = []
-  node.children.forEach(child => {
-    child.depth = node.depth + 1
-    result.push(child)
-    if (child.isDirectory && !child.collapsed && child.children.length > 0) {
-      result.push(...flattenTree(child))
-    }
-  })
-  return result
-}
-
-function toggleZipNode(node) {
-  node.collapsed = !node.collapsed
-}
-
 function saveDownloadEntry(entry) {
   try {
     const history = JSON.parse(localStorage.getItem('downloadHistory') || '[]')
@@ -770,30 +615,6 @@ function saveDownloadEntry(entry) {
   } catch (e) {
     console.error('保存下载记录失败:', e)
   }
-}
-
-function getFileIcon(filename) {
-  const ext = filename.split('.').pop()?.toLowerCase() || ''
-  const iconMap = {
-    pdf: 'fa-file-pdf', doc: 'fa-file-word', docx: 'fa-file-word',
-    xls: 'fa-file-excel', xlsx: 'fa-file-excel',
-    ppt: 'fa-file-powerpoint', pptx: 'fa-file-powerpoint',
-    txt: 'fa-file-alt', rtf: 'fa-file-alt', csv: 'fa-file-csv',
-    jpg: 'fa-file-image', jpeg: 'fa-file-image', png: 'fa-file-image',
-    gif: 'fa-file-image', bmp: 'fa-file-image', svg: 'fa-file-image', ico: 'fa-file-image',
-    zip: 'fa-file-archive', rar: 'fa-file-archive', '7z': 'fa-file-archive',
-    tar: 'fa-file-archive', gz: 'fa-file-archive',
-    mp3: 'fa-file-audio', wav: 'fa-file-audio', ogg: 'fa-file-audio', flac: 'fa-file-audio',
-    mp4: 'fa-file-video', avi: 'fa-file-video', mov: 'fa-file-video',
-    wmv: 'fa-file-video', mkv: 'fa-file-video',
-    html: 'fa-file-code', htm: 'fa-file-code', css: 'fa-file-code',
-    js: 'fa-file-code', json: 'fa-file-code', xml: 'fa-file-code',
-    php: 'fa-file-code', py: 'fa-file-code', java: 'fa-file-code',
-    c: 'fa-file-code', cpp: 'fa-file-code', h: 'fa-file-code',
-    ini: 'fa-file-cog', conf: 'fa-file-cog', config: 'fa-file-cog',
-    exe: 'fa-file-code', dll: 'fa-file-code', bat: 'fa-file-code', sh: 'fa-file-code',
-  }
-  return 'fas ' + (iconMap[ext] || 'fa-file')
 }
 
 async function deleteFile(fileId) {
@@ -811,10 +632,6 @@ async function deleteFile(fileId) {
     console.error('文件删除失败:', error)
     showError('文件删除失败: ' + error.message)
   }
-}
-
-function onZipModalOverlayClick(e) {
-  if (e.target === e.currentTarget) showZipModal.value = false
 }
 
 onMounted(() => {
@@ -1386,143 +1203,6 @@ onMounted(() => {
   font-size: 13px;
   color: var(--text-secondary);
   flex: 1;
-}
-
-/* 弹窗 */
-.modal {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background: rgba(15, 23, 42, 0.6);
-  backdrop-filter: blur(4px);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  z-index: 1000;
-  animation: fadeIn 0.2s ease;
-}
-
-.modal-content {
-  background: #ffffff;
-  width: 90%;
-  max-width: 500px;
-  max-height: 80vh;
-  border-radius: 16px;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  animation: slideUp 0.3s ease;
-  box-shadow: 0 25px 50px rgba(0, 0, 0, 0.15);
-}
-
-.modal-header {
-  padding: 16px 20px;
-  background: linear-gradient(135deg, #2563eb, #1d4ed8);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.modal-header h2 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: #ffffff;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.close-modal {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  border: none;
-  background: rgba(255, 255, 255, 0.2);
-  color: white;
-  cursor: pointer;
-  font-size: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.close-modal:hover {
-  background: rgba(255, 255, 255, 0.35);
-  transform: rotate(90deg);
-}
-
-.modal-body {
-  padding: 16px 20px;
-  overflow-y: auto;
-  flex: 1;
-}
-
-/* ZIP树形结构 */
-.zip-tree {
-  font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
-  line-height: 1.5;
-  padding: 10px;
-}
-
-.tree-item {
-  padding: 2px 0;
-  display: flex;
-  align-items: center;
-  cursor: default;
-  border-radius: 4px;
-  transition: background 0.15s ease;
-}
-
-.tree-item:hover {
-  background: rgba(37, 99, 235, 0.08);
-}
-
-.tree-toggle {
-  width: 20px;
-  text-align: center;
-  cursor: pointer;
-  color: #64748b;
-  flex-shrink: 0;
-}
-
-.tree-icon {
-  width: 20px;
-  text-align: center;
-  margin-right: 5px;
-  color: #f59e0b;
-  flex-shrink: 0;
-}
-
-.tree-name {
-  flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.tree-meta {
-  color: #94a3b8;
-  font-size: 0.9em;
-  margin-left: 10px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.tree-children {
-  margin-left: 0;
-}
-
-.directory .tree-name {
-  font-weight: bold;
-  color: #f59e0b;
-}
-
-.file .tree-name {
-  color: #2563eb;
 }
 
 /* 通知弹窗 */
