@@ -1,5 +1,6 @@
-import { attachHeartbeat } from '../utils/wsHeartbeat'
+import { attachHeartbeat, isSessionEnded } from '../utils/wsHeartbeat'
 import { buildWsUrl } from './common/ws-url.js'
+import { getValidAccessToken } from './common/token-manager.js'
 const RC_ICE_SERVERS = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
@@ -26,6 +27,44 @@ const RC_BANDWIDTH = {
     RTT_THRESHOLD_POOR: 300, RTT_THRESHOLD_AVERAGE: 150
 }
 
+/**
+ * KeyboardEvent.code -> Windows 虚拟键码（物理键）
+ * 用 code 而不是 key，才能正确处理右侧修饰键、小键盘、以及需要 Shift 的符号（!@#$%...）。
+ */
+const CODE_VK_MAP = {
+    Backquote: 0xC0, Minus: 0xBD, Equal: 0xBB,
+    BracketLeft: 0xDB, BracketRight: 0xDD, Backslash: 0xDC,
+    Semicolon: 0xBA, Quote: 0xDE, Comma: 0xBC, Period: 0xBE, Slash: 0xBF,
+    IntlBackslash: 0xE2, IntlRo: 0xE1,
+    Escape: 0x1B, Tab: 0x09, CapsLock: 0x14,
+    Space: 0x20, Enter: 0x0D, Backspace: 0x08,
+    Insert: 0x2D, Delete: 0x2E, Home: 0x24, End: 0x23,
+    PageUp: 0x21, PageDown: 0x22,
+    ArrowLeft: 0x25, ArrowUp: 0x26, ArrowRight: 0x27, ArrowDown: 0x28,
+    PrintScreen: 0x2C, ScrollLock: 0x91, Pause: 0x13, NumLock: 0x90,
+    ShiftLeft: 0xA0, ShiftRight: 0xA1,
+    ControlLeft: 0xA2, ControlRight: 0xA3,
+    AltLeft: 0xA4, AltRight: 0xA5,
+    MetaLeft: 0x5B, MetaRight: 0x5C, ContextMenu: 0x5D,
+    Numpad0: 0x60, Numpad1: 0x61, Numpad2: 0x62, Numpad3: 0x63,
+    Numpad4: 0x64, Numpad5: 0x65, Numpad6: 0x66, Numpad7: 0x67,
+    Numpad8: 0x68, Numpad9: 0x69,
+    NumpadMultiply: 0x6A, NumpadAdd: 0x6B, NumpadSubtract: 0x6D,
+    NumpadDecimal: 0x6E, NumpadDivide: 0x6F,
+    F1: 0x70, F2: 0x71, F3: 0x72, F4: 0x73, F5: 0x74, F6: 0x75,
+    F7: 0x76, F8: 0x77, F9: 0x78, F10: 0x79, F11: 0x7A, F12: 0x7B,
+    AudioVolumeMute: 0xAD, AudioVolumeDown: 0xAE, AudioVolumeUp: 0xAF,
+    MediaPlayPause: 0xB3, MediaStop: 0xB2, MediaTrackNext: 0xB0, MediaTrackPrevious: 0xB1
+}
+
+/** 字母/数字键用规则生成，避免手写 36 项 */
+for (let i = 0; i < 26; i++) {
+    CODE_VK_MAP['Key' + String.fromCharCode(65 + i)] = 0x41 + i
+}
+for (let i = 0; i < 10; i++) {
+    CODE_VK_MAP['Digit' + i] = 0x30 + i
+}
+
 export class RemoteControl {
     constructor() {
         this.role = null
@@ -50,14 +89,19 @@ export class RemoteControl {
         this._statsInterval = null
         this._networkQuality = 'good'
         this._currentBitrate = RC_BANDWIDTH.START_BITRATE
-        this._eventsBound = false
         this.hostScreenWidth = 1920
         this.hostScreenHeight = 1080
         this.frameRate = 30
         this._pendingOffer = null
-        this._keyDown = null
-        this._keyUp = null
-        this._blur = null
+        this._restoreTimeout = null
+        this._captureDisplayId = null
+        this._dcOpened = false
+        this._rectCache = null
+        this._aspectWarned = false
+        this._mapLogged = false
+        this._controllerOfferSent = false   // 控制端本次会话是否已发过初始 Offer
+        this._connectedOnce = false         // 当前 PeerConnection 是否成功连过（避免初始化阶段误触发 ICE 重启）
+        this._restoreDelayTimer = null
 
         this.peerConfig = {
             iceServers: RC_ICE_SERVERS, iceTransportPolicy: 'all',
@@ -97,6 +141,7 @@ export class RemoteControl {
             this.log('信令连接已建立')
             this.startHeartbeat()
             this.onConnected && this.onConnected()
+            this.onStatusChange && this.onStatusChange('connected')
         }
 
         this.socket.onmessage = (event) => {
@@ -115,6 +160,9 @@ export class RemoteControl {
             this.stopHeartbeat()
             this.log('信令连接已关闭')
             this.onDisconnected && this.onDisconnected()
+            this.onStatusChange && this.onStatusChange('disconnected')
+            // 信令断了先释放被控端输入，避免重连期间鼠标/按键卡住
+            if (this.role === 'host') this.releaseAllInput()
             if (this.isActive) {
                 this.log('正在尝试重新连接...')
                 this.scheduleReconnect(token)
@@ -162,9 +210,26 @@ export class RemoteControl {
         this.reconnectAttempts++
         this.log(`将在 ${(delay / 1000).toFixed(1)} 秒后重连 (第 ${this.reconnectAttempts} 次)`)
         clearTimeout(this._reconnectTimer)
-        this._reconnectTimer = setTimeout(() => {
+        this._reconnectTimer = setTimeout(async () => {
+            // 登录态已作废时不要再重连，否则会被服务端反复拒绝
+            if (isSessionEnded()) {
+                this.log('登录态已失效，停止重连')
+                if (this.isActive) this.stopControl('登录态已失效')
+                return
+            }
+            // accessToken 只在内存里，长时间控制后可能已过期：重连前先续期，避免“token 失效 → 重连失败”
+            let freshToken = token
+            try {
+                const latest = await getValidAccessToken()
+                if (latest) freshToken = latest
+            } catch (e) { /* 续期失败：退回原 token */ }
+            if (!freshToken) {
+                this.log('无法获取有效登录凭证，停止重连')
+                if (this.isActive) this.stopControl('登录态已失效')
+                return
+            }
             this.connectionState = RC_ConnectionState.RECONNECTING
-            this.connectSocket(token)
+            this.connectSocket(freshToken)
         }, delay)
     }
 
@@ -231,6 +296,9 @@ export class RemoteControl {
             case 'request_offer':
                 if (this.role === 'host' && this.peerConnection) {
                     this.handleOfferRequest()
+                } else if (this.role === 'controller') {
+                    // 被控端检测到连接异常时会请求控制端重新发起 Offer
+                    this.handleHostRequestOffer()
                 }
                 break
             default:
@@ -241,6 +309,9 @@ export class RemoteControl {
     async requestControl(targetUsername) {
         this.role = 'controller'
         this.remoteUser = targetUsername
+        this._controllerOfferSent = false
+        this._connectedOnce = false
+        this._mapLogged = false
         if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
             throw new Error('信令连接未建立')
         }
@@ -249,6 +320,12 @@ export class RemoteControl {
     }
 
     async startControllerConnection() {
+        // 一次会话只允许控制端发起一次初始 Offer（重复触发会导致双方各持一个 offer，glare）
+        if (this._controllerOfferSent) {
+            this.log('已发起过 Offer，忽略重复调用')
+            return
+        }
+        this._controllerOfferSent = true
         try {
             this.createPeerConnection()
             this.dataChannel = this.peerConnection.createDataChannel('remote-control', { ordered: true })
@@ -285,6 +362,11 @@ export class RemoteControl {
 
     async handleRenegotiationOffer(msg) {
         if (!this.peerConnection) return
+        // 只有 stable 状态才能接受新的远端 offer；否则说明还在协商中，直接忽略避免把状态机打乱
+        if (this.peerConnection.signalingState !== 'stable') {
+            this.log('忽略重协商 Offer（当前协商状态: ' + this.peerConnection.signalingState + '）')
+            return
+        }
         try {
             this.log('收到重协商 Offer')
             await this.peerConnection.setRemoteDescription(
@@ -293,18 +375,49 @@ export class RemoteControl {
             const answer = await this.peerConnection.createAnswer()
             await this.peerConnection.setLocalDescription(answer)
             this.sendSignal({ type: 'answer', target: this.remoteUser, sdp: answer.sdp })
+            this.processPendingIceCandidates()
             this.log('已发送重协商 Answer')
         } catch (err) {
             console.error('[远程控屏] 处理重协商 Offer 失败:', err)
         }
     }
 
+    /** 被控端请求重新协商：控制端在 stable 状态下补发一个 ICE 重启 Offer */
+    async handleHostRequestOffer() {
+        if (!this.isActive || this.role !== 'controller' || !this.peerConnection) return
+        if (this.peerConnection.signalingState !== 'stable') {
+            this.log('当前不在 stable 状态，忽略对方的重新协商请求')
+            return
+        }
+        try {
+            const offer = await this.peerConnection.createOffer({
+                offerToReceiveVideo: true, offerToReceiveAudio: false, iceRestart: true
+            })
+            await this.peerConnection.setLocalDescription(offer)
+            this.sendSignal({ type: 'offer', target: this.remoteUser, sdp: offer.sdp, iceRestart: true })
+            this.startOfferTimeout()
+            this.log('已按被控端请求重新发送 Offer')
+        } catch (err) {
+            console.error('[远程控屏] 重新协商失败:', err)
+        }
+    }
+
     async handleAnswer(msg) {
         if (!this.peerConnection) return
+        // 只有“已发出本地 Offer、等待回应”时才接受 answer。
+        // 重复/错序的 answer 在 stable 状态下会抛 InvalidStateError，并让画面永远建立不起来。
+        if (this.peerConnection.signalingState !== 'have-local-offer' ||
+            !this.peerConnection.localDescription ||
+            this.peerConnection.localDescription.type !== 'offer') {
+            this.log('忽略 Answer（当前协商状态: ' + this.peerConnection.signalingState + '）')
+            return
+        }
         try {
             await this.peerConnection.setRemoteDescription(
                 new RTCSessionDescription({ type: 'answer', sdp: msg.sdp })
             )
+            // 早到的远端 ICE 候选可能在 answer 之前被缓存，这里补投一次
+            this.processPendingIceCandidates()
             this.log('WebRTC 连接已建立')
         } catch (err) {
             console.error('[远程控屏] 处理 Answer 失败:', err)
@@ -314,7 +427,8 @@ export class RemoteControl {
     async acceptControl(controllerUsername) {
         this.role = 'host'
         this.remoteUser = controllerUsername
-        this.sendSignal({ type: 'control_response', target: controllerUsername, accepted: true })
+        // 先把屏幕采集和 track 准备好，再回复 accepted，
+        // 否则控制端可能在 addTrack 之前就发出 Offer，导致 Answer 里没有视频轨（只能靠重协商补救）
         try {
             this.createPeerConnection()
             this.peerConnection.ondatachannel = (event) => {
@@ -328,6 +442,7 @@ export class RemoteControl {
                 })
             }
             this.isActive = true
+            this.sendSignal({ type: 'control_response', target: controllerUsername, accepted: true })
             this.log('已接受控制，等待连接...')
         } catch (err) {
             console.error('[远程控屏] 接受控制失败:', err)
@@ -347,24 +462,25 @@ export class RemoteControl {
             this._pendingOffer = msg
             return
         }
+        // 被控端只应答，不应在 have-local-offer/have-remote-offer 时再塞一个远端 offer
+        if (this.peerConnection.signalingState !== 'stable') {
+            this.log('忽略重复 Offer（当前协商状态: ' + this.peerConnection.signalingState + '）')
+            return
+        }
         try {
             await this.peerConnection.setRemoteDescription(
                 new RTCSessionDescription({ type: 'offer', sdp: msg.sdp })
             )
             const answer = await this.peerConnection.createAnswer()
             await this.peerConnection.setLocalDescription(answer)
-            let screenWidth = 1920, screenHeight = 1080
-            if (this.isElectron) {
-                try {
-                    const size = await window.electronAPI.rcGetScreenSize()
-                    screenWidth = size.width
-                    screenHeight = size.height
-                } catch (e) {}
-            }
+            // 尺寸在 startScreenCapture 里已经查过并缓存，这里不再重复 IPC
+            const screenWidth = this.hostScreenWidth || 1920
+            const screenHeight = this.hostScreenHeight || 1080
             this.sendSignal({
                 type: 'answer', target: this.remoteUser,
                 sdp: answer.sdp, screenWidth, screenHeight
             })
+            this.processPendingIceCandidates()
             this.log('已发送 Answer')
         } catch (err) {
             console.error('[远程控屏] 处理 Offer 失败:', err)
@@ -375,23 +491,67 @@ export class RemoteControl {
         try {
             let stream
             if (this.isElectron) {
+                // 1) 拿主屏 displayId，用于按来源匹配正确的屏幕
+                try {
+                    const size = await window.electronAPI.rcGetScreenSize()
+                    if (size && size.width && size.height) {
+                        this._captureDisplayId = size.displayId || null
+                        this.hostScreenWidth = size.physicalWidth || size.width
+                        this.hostScreenHeight = size.physicalHeight || size.height
+                    }
+                } catch (e) { /* 保持默认值 */ }
+
+                // 2) 坐标空间以“注入辅助进程”的物理度量为准：映射和 MoveCursor 用同一套数值，
+                //    即使 DPI 感知切换失败也不会出现比例偏移
+                try {
+                    const info = await window.electronAPI.rcGetScreenInfo()
+                    if (info && info.primaryWidth > 0 && info.primaryHeight > 0) {
+                        this.hostScreenWidth = info.primaryWidth
+                        this.hostScreenHeight = info.primaryHeight
+                    }
+                } catch (e) { /* 退回 Electron 的物理尺寸 */ }
+
+                // 采集尺寸必须保持屏幕原始宽高比，否则 Chromium 会把画面居中塞进 16:9 的
+                // maxWidth/maxHeight 里产生黑边，控制端映射就会“越靠边缘越偏”（中心对称缩放误差）
+                const screenW = this.hostScreenWidth || 1920
+                const screenH = this.hostScreenHeight || 1080
+                const fitScale = Math.min(1, 1920 / screenW, 1080 / screenH)
+                const targetW = Math.max(320, Math.round(screenW * fitScale))
+                const targetH = Math.max(240, Math.round(screenH * fitScale))
+
+                // 远程控屏只需要 source.id，不需要缩略图（0x0 可关闭缩略图生成，省 CPU/IPC）
                 const sources = await window.electronAPI.getScreenSources({
-                    types: ['screen'], thumbnailSize: { width: 1920, height: 1080 }
+                    types: ['screen'], thumbnailSize: { width: 0, height: 0 }
                 })
                 if (!sources || sources.length === 0) throw new Error('没有找到屏幕源')
+                // 优先匹配主屏，避免 sources[0] 恰好是副屏导致整体坐标偏移
+                let source = sources[0]
+                if (this._captureDisplayId) {
+                    const matched = sources.find(s => String(s.display_id) === String(this._captureDisplayId))
+                    if (matched) source = matched
+                }
                 stream = await navigator.mediaDevices.getUserMedia({
                     audio: false,
                     video: {
                         mandatory: {
-                            chromeMediaSource: 'desktop', chromeMediaSourceId: sources[0].id,
-                            minWidth: 1280, maxWidth: 1920, minHeight: 720, maxHeight: 1080,
+                            chromeMediaSource: 'desktop', chromeMediaSourceId: source.id,
+                            minWidth: Math.min(1280, targetW), maxWidth: targetW,
+                            minHeight: Math.min(720, targetH), maxHeight: targetH,
                             minFrameRate: this.frameRate, maxFrameRate: this.frameRate
                         }
                     }
                 })
             } else {
+                const screenW = this.hostScreenWidth || 1920
+                const screenH = this.hostScreenHeight || 1080
+                const fitScale = Math.min(1, 1920 / screenW, 1080 / screenH)
                 stream = await navigator.mediaDevices.getDisplayMedia({
-                    video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: this.frameRate }, displaySurface: 'monitor' },
+                    video: {
+                        width: { ideal: Math.round(screenW * fitScale) },
+                        height: { ideal: Math.round(screenH * fitScale) },
+                        frameRate: { ideal: this.frameRate },
+                        displaySurface: 'monitor'
+                    },
                     audio: false
                 })
                 stream.getVideoTracks()[0].addEventListener('ended', () => {
@@ -404,12 +564,11 @@ export class RemoteControl {
                 this.localPreview.style.display = 'block'
             }
             const videoTrack = stream.getVideoTracks()[0]
-            await videoTrack.applyConstraints({
-                width: { ideal: 1920, min: 1280, max: 1920 },
-                height: { ideal: 1080, min: 720, max: 1080 },
-                frameRate: { ideal: this.frameRate, min: 15, max: this.frameRate }
-            })
-            this.log('屏幕捕获已启动')
+            // 注意：不要再用 applyConstraints 强行要 1920x1080。
+            // 在 16:10 / 21:9 屏幕上这样做会让采集帧变成 16:9 + 左右/上下黑边，
+            // 控制端按整帧映射就会得到“越离中心越偏”的缩放误差。
+            const settings = (videoTrack && videoTrack.getSettings) ? videoTrack.getSettings() : {}
+            this.log('屏幕捕获已启动: ' + (settings.width || '?') + 'x' + (settings.height || '?'))
         } catch (err) {
             console.error('[远程控屏] 屏幕捕获失败:', err)
             throw new Error('屏幕捕获失败: ' + err.message)
@@ -421,6 +580,9 @@ export class RemoteControl {
         this.peerConnection = new RTCPeerConnection(this.peerConfig)
         this._pendingIceCandidates = []
         this._iceCandidatesProcessed = false
+        this._connectedOnce = false
+        clearTimeout(this._restoreDelayTimer)
+        this._restoreDelayTimer = null
 
         if (this._pendingOffer) {
             const offer = this._pendingOffer
@@ -438,37 +600,43 @@ export class RemoteControl {
             }
         }
 
-        this.peerConnection.onnegotiationneeded = async () => {
-            if (this.role !== 'host') return
-            if (!this.peerConnection) return
-            try {
-                this.log('触发重协商...')
-                const offer = await this.peerConnection.createOffer()
-                await this.peerConnection.setLocalDescription(offer)
-                this.sendSignal({ type: 'offer', target: this.remoteUser, sdp: offer.sdp })
-                this.log('已发送重协商 Offer')
-            } catch (err) {
-                console.error('[远程控屏] 重协商失败:', err)
-            }
-        }
+        // 关键：被控端不主动发起协商。
+        // addTrack 会触发 negotiationneeded，若这里再发一个 host offer，
+        // 控制端的同时 offer 会形成 glare，最终表现为重复/错序 answer（InvalidStateError）或黑屏。
+        // 本模块的所有 offer 都由控制端发起（初次连接、ICE 重启都一样）。
+        this.peerConnection.onnegotiationneeded = null
 
         this.peerConnection.onconnectionstatechange = () => {
             const state = this.peerConnection.connectionState
             this.log('WebRTC 状态: ' + state)
             switch (state) {
                 case 'connected':
+                    this._connectedOnce = true
                     this.clearOfferTimeout()
+                    clearTimeout(this._restoreTimeout)
+                    this._restoreTimeout = null
+                    clearTimeout(this._restoreDelayTimer)
+                    this._restoreDelayTimer = null
                     this.startNetworkMonitoring()
                     break
                 case 'failed':
                     this.log('WebRTC 连接失败，尝试恢复...')
                     this.stopNetworkMonitoring()
-                    this.tryRestoreConnection()
+                    // 首次协商还没连上时不做 ICE 重启：那会再发一个 Offer，
+                    // 与正在等待的 Answer 错序，造成重复/错序 answer 或黑屏
+                    if (this._connectedOnce) this.tryRestoreConnection()
                     break
                 case 'disconnected':
                     this.log('WebRTC 连接断开，尝试恢复...')
                     this.stopNetworkMonitoring()
-                    this.tryRestoreConnection()
+                    if (this._connectedOnce) {
+                        // 短暂抖动先等 2s，避免和正在进行的协商抢状态机
+                        clearTimeout(this._restoreDelayTimer)
+                        this._restoreDelayTimer = setTimeout(() => {
+                            this._restoreDelayTimer = null
+                            this.tryRestoreConnection()
+                        }, 2000)
+                    }
                     break
                 case 'closed':
                     this.stopNetworkMonitoring()
@@ -478,7 +646,7 @@ export class RemoteControl {
 
         this.peerConnection.oniceconnectionstatechange = () => {
             this.log('ICE 状态: ' + this.peerConnection.iceConnectionState)
-            if (this.peerConnection.iceConnectionState === 'failed') {
+            if (this.peerConnection.iceConnectionState === 'failed' && this._connectedOnce) {
                 this.tryRestoreConnection()
             }
         }
@@ -491,8 +659,7 @@ export class RemoteControl {
                 }
                 this.log('已接收远程屏幕流')
                 this.processPendingIceCandidates()
-                this.bindControlEvents()
-                this.onRemoteVideoReady && this.onRemoteVideoReady()
+                this.onRemoteVideoReady && this.onRemoteVideoReady(event.streams[0])
             }
         }
 
@@ -513,6 +680,11 @@ export class RemoteControl {
 
     async tryRestoreConnection() {
         if (!this.isActive || this.connectionState === RC_ConnectionState.RECONNECTING) return
+        if (!this._connectedOnce) return
+        if (!this.peerConnection || this.peerConnection.signalingState !== 'stable') {
+            this.log('当前不在 stable 状态，暂不发起 ICE 重启')
+            return
+        }
         this.log('正在尝试恢复 WebRTC 连接...')
         if (this.role === 'controller') {
             try {
@@ -530,6 +702,15 @@ export class RemoteControl {
             this.sendSignal({ type: 'request_offer', target: this.remoteUser })
             this.log('已请求控制端重新发起连接')
         }
+        // 恢复超时兜底：否则一旦控制端消失（丢信令/断网），被控端会永远停在 isActive=true，
+        // 既不释放输入也不结束会话
+        clearTimeout(this._restoreTimeout)
+        this._restoreTimeout = setTimeout(() => {
+            if (!this.isActive || !this.peerConnection) return
+            if (this.peerConnection.connectionState === 'connected') return
+            this.log('连接恢复超时，结束控制')
+            this.stopControl('连接恢复超时')
+        }, 20000)
     }
 
     startNetworkMonitoring() {
@@ -629,8 +810,19 @@ export class RemoteControl {
 
     setupDataChannel() {
         if (!this.dataChannel) return
-        this.dataChannel.onopen = () => this.log('控制通道已建立')
-        this.dataChannel.onclose = () => this.log('控制通道已关闭')
+        this.dataChannel.onopen = () => {
+            this._dcOpened = true
+            this.log('控制通道已建立')
+        }
+        this.dataChannel.onclose = () => {
+            this.log('控制通道已关闭')
+            // 通道异常关闭：先释放被控端输入，再结束会话（主动 cleanup 时会先置空 onclose）
+            if (this._dcOpened) {
+                this._dcOpened = false
+                this.releaseAllInput()
+                if (this.isActive) this.stopControl('控制通道已关闭')
+            }
+        }
         this.dataChannel.onmessage = (event) => {
             try { this.handleDataChannelMessage(JSON.parse(event.data)) } catch (e) {}
         }
@@ -650,21 +842,29 @@ export class RemoteControl {
     handleDataChannelMessage(msg) {
         if (this.role !== 'host' || !this.isElectron || !this.isActive) return
         const api = window.electronAPI
+        const call = (fn, ...args) => {
+            if (typeof fn !== 'function') return
+            try {
+                const p = fn(...args)
+                if (p && typeof p.catch === 'function') p.catch(() => {})
+            } catch (e) { /* ignore */ }
+        }
         switch (msg.type) {
-            case 'mouse_move': api.rcMouseMove(msg.x, msg.y); break
-            case 'mouse_down': api.rcMouseDown(msg.button || 'left'); break
-            case 'mouse_up': api.rcMouseUp(msg.button || 'left'); break
-            case 'mouse_click': api.rcMouseClick(msg.button || 'left', msg.double || false); break
-            case 'mouse_scroll': api.rcMouseScroll(msg.deltaY || 0); break
-            case 'key_down': api.rcKeyDown(this.mapKey(msg.key)); break
-            case 'key_up': api.rcKeyUp(this.mapKey(msg.key)); break
-            case 'key_tap': api.rcKeyTap(this.mapKey(msg.key), msg.modifier || null); break
-            case 'type_text': api.rcTypeText(msg.text); break
-            case 'release_all': break
+            case 'mouse_move': call(api.rcMouseMove, msg.x, msg.y); break
+            case 'mouse_down': call(api.rcMouseDown, msg.button || 'left'); break
+            case 'mouse_up': call(api.rcMouseUp, msg.button || 'left'); break
+            case 'mouse_click': call(api.rcMouseClick, msg.button || 'left', msg.double || false); break
+            case 'mouse_scroll': call(api.rcMouseScroll, msg.deltaY || 0, msg.deltaX || 0, msg.deltaMode || 0); break
+            case 'key_down': call(api.rcKeyDown, this.resolveKeyVk(msg)); break
+            case 'key_up': call(api.rcKeyUp, this.resolveKeyVk(msg)); break
+            case 'key_tap': call(api.rcKeyTap, this.resolveKeyVk(msg), msg.modifier || null); break
+            case 'type_text': call(api.rcTypeText, msg.text); break
+            case 'release_all': this.releaseAllInput(); break
         }
     }
 
     mapKey(key) {
+        if (typeof key !== 'string') return null
         const keyMap = {
             'ArrowUp': 'up', 'ArrowDown': 'down',
             'ArrowLeft': 'left', 'ArrowRight': 'right',
@@ -672,7 +872,8 @@ export class RemoteControl {
             'Backspace': 'backspace', 'Delete': 'delete',
             'Insert': 'insert', 'Home': 'home', 'End': 'end',
             'PageUp': 'pageup', 'PageDown': 'pagedown',
-            'Shift': 'shift', 'Control': 'control', 'Alt': 'alt', 'Meta': 'command',
+            'Shift': 'shift', 'Control': 'control', 'Alt': 'alt',
+            'Meta': 'meta', 'OS': 'meta', 'Win': 'win',
             'CapsLock': 'capslock',
             'F1': 'f1', 'F2': 'f2', 'F3': 'f3', 'F4': 'f4',
             'F5': 'f5', 'F6': 'f6', 'F7': 'f7', 'F8': 'f8',
@@ -681,150 +882,166 @@ export class RemoteControl {
         return keyMap[key] || key.toLowerCase()
     }
 
-    bindControlEvents() {
-        if (this._eventsBound || this.role !== 'controller') return
-        if (!this.remoteVideo) return
-        this._eventsBound = true
-        const video = this.remoteVideo
+    /** 优先用物理键 code 映射 VK；不支持时回退到 key 名称 */
+    resolveKeyVk(msg) {
+        if (!msg) return null
+        if (msg.code && CODE_VK_MAP[msg.code] != null) return CODE_VK_MAP[msg.code]
+        return this.mapKey(msg.key)
+    }
 
-        const send = (msg) => {
-            if (this.dataChannel && this.dataChannel.readyState === 'open') {
-                try { this.dataChannel.send(JSON.stringify(msg)) } catch (e) {}
-            }
+    /** 布局变化（resize/全屏/视频元数据）后调用，避免用旧的显示矩形做映射 */
+    invalidateVideoRect() {
+        this._rectCache = null
+    }
+
+    /**
+     * 计算被控端“真实屏幕内容”在页面里的显示矩形（带 300ms 缓存）。
+     *
+     * 分两步：
+     * 1. object-fit: contain 之后，采集帧（video.videoWidth/Height）在 <video> 元素里的显示矩形；
+     * 2. 如果采集帧宽高比与屏幕宽高比不一致（Chromium 把画面居中塞进固定 16:9 帧会产生黑边），
+     *    再按屏幕宽高比扣掉帧内部的黑边，得到真正对应屏幕内容的那块矩形。
+     *
+     * 少了第 2 步就会出现“鼠标越离画面中心越偏、越靠中心越准”的中心对称缩放误差。
+     */
+    getVideoDisplayRect(videoEl) {
+        const video = videoEl || this.remoteVideo
+        if (!video) return { left: 0, top: 0, width: 0, height: 0 }
+        const now = (typeof performance !== 'undefined' ? performance.now() : Date.now())
+        const cache = this._rectCache
+        if (cache && cache.video === video && now - cache.at < 300 &&
+            cache.vw === video.videoWidth && cache.vh === video.videoHeight) {
+            return cache.rect
+        }
+        const rect = video.getBoundingClientRect()
+        if (rect.width <= 0 || rect.height <= 0) {
+            return { left: 0, top: 0, width: 0, height: 0 }
+        }
+        const vw = video.videoWidth
+        const vh = video.videoHeight
+        const screenRatio = this.hostScreenWidth / this.hostScreenHeight
+        const frameRatio = (vw > 0 && vh > 0) ? vw / vh : screenRatio
+
+        // 第 1 步：object-fit: contain
+        const containerRatio = rect.width / rect.height
+        let frameWidth, frameHeight, frameX, frameY
+        if (frameRatio > containerRatio) {
+            frameWidth = rect.width
+            frameHeight = frameWidth / frameRatio
+            frameX = 0
+            frameY = (rect.height - frameHeight) / 2
+        } else {
+            frameHeight = rect.height
+            frameWidth = frameHeight * frameRatio
+            frameX = (rect.width - frameWidth) / 2
+            frameY = 0
         }
 
-        let lastMoveTime = 0
-        const MOVE_THROTTLE = 16
-
-        const getVideoDisplayRect = () => {
-            const containerRect = video.getBoundingClientRect()
-            if (containerRect.width <= 0 || containerRect.height <= 0) {
-                return { left: 0, top: 0, width: 1, height: 1 }
-            }
-            const vw = video.videoWidth
-            const vh = video.videoHeight
-            const naturalRatio = (vw > 0 && vh > 0)
-                ? vw / vh
-                : this.hostScreenWidth / this.hostScreenHeight
-            const containerRatio = containerRect.width / containerRect.height
-            let displayWidth, displayHeight, displayX, displayY
-            if (naturalRatio > containerRatio) {
-                displayWidth = containerRect.width
-                displayHeight = displayWidth / naturalRatio
-                displayX = 0
-                displayY = (containerRect.height - displayHeight) / 2
-            } else {
-                displayHeight = containerRect.height
-                displayWidth = displayHeight * naturalRatio
-                displayX = (containerRect.width - displayWidth) / 2
-                displayY = 0
-            }
-            return { left: containerRect.left + displayX, top: containerRect.top + displayY, width: displayWidth, height: displayHeight }
+        // 第 2 步：采集帧内部的黑边（帧比例 != 屏幕比例时，内容按比例居中）
+        let contentWidth = frameWidth
+        let contentHeight = frameHeight
+        let contentX = 0
+        let contentY = 0
+        if (frameRatio > screenRatio) {
+            // 帧比屏幕更宽：左右黑边
+            contentWidth = frameHeight * screenRatio
+            contentX = (frameWidth - contentWidth) / 2
+        } else if (frameRatio < screenRatio) {
+            // 帧比屏幕更高：上下黑边
+            contentHeight = frameWidth / screenRatio
+            contentY = (frameHeight - contentHeight) / 2
         }
 
-        const mapToScreen = (clientX, clientY) => {
-            const displayRect = getVideoDisplayRect()
-            if (displayRect.width <= 0 || displayRect.height <= 0) return { x: 0, y: 0 }
-            const scaleX = this.hostScreenWidth / displayRect.width
-            const scaleY = this.hostScreenHeight / displayRect.height
-            const x = Math.round((clientX - displayRect.left) * scaleX)
-            const y = Math.round((clientY - displayRect.top) * scaleY)
-            return { x: Math.max(0, Math.min(x, this.hostScreenWidth)), y: Math.max(0, Math.min(y, this.hostScreenHeight)) }
+        const displayRect = {
+            left: rect.left + frameX + contentX,
+            top: rect.top + frameY + contentY,
+            width: contentWidth,
+            height: contentHeight
         }
 
-        const overlay = this.controlOverlay
-        if (!overlay) return
+        if (Math.abs(frameRatio - screenRatio) > 0.001 && !this._aspectWarned) {
+            this._aspectWarned = true
+            this.log('采集帧比例(' + frameRatio.toFixed(3) + ')与屏幕比例(' + screenRatio.toFixed(3) +
+                ')不一致，已按内容区映射（建议检查采集约束）')
+        }
 
-        overlay.addEventListener('mousemove', (e) => {
-            if (!this.isActive) return
-            const now = Date.now()
-            if (now - lastMoveTime < MOVE_THROTTLE) return
-            lastMoveTime = now
-            const pos = mapToScreen(e.clientX, e.clientY)
-            send({ type: 'mouse_move', x: pos.x, y: pos.y })
-        })
+        this._rectCache = {
+            video, at: now,
+            vw: video.videoWidth, vh: video.videoHeight,
+            rect: displayRect
+        }
+        return displayRect
+    }
 
-        const btnMap = { 0: 'left', 1: 'middle', 2: 'right' }
-        overlay.addEventListener('mousedown', (e) => {
-            if (!this.isActive) return
-            send({ type: 'mouse_down', button: btnMap[e.button] || 'left' })
-        })
-        overlay.addEventListener('mouseup', (e) => {
-            if (!this.isActive) return
-            send({ type: 'mouse_up', button: btnMap[e.button] || 'left' })
-        })
-        overlay.addEventListener('click', (e) => {
-            if (!this.isActive) return
-            send({ type: 'mouse_click', button: btnMap[e.button] || 'left' })
-        })
-        overlay.addEventListener('dblclick', () => {
-            if (!this.isActive) return
-            send({ type: 'mouse_click', button: 'left', double: true })
-        })
-        overlay.addEventListener('wheel', (e) => {
-            if (!this.isActive) return
-            e.preventDefault()
-            send({ type: 'mouse_scroll', deltaY: e.deltaY })
-        }, { passive: false })
-        overlay.addEventListener('contextmenu', (e) => e.preventDefault())
+    /**
+     * 视口坐标 -> 被控端屏幕坐标
+     * 返回 { x, y, inside }；inside=false 表示点在黑边/画面之外，调用方应丢弃该事件
+     */
+    mapToScreen(clientX, clientY, videoEl) {
+        const displayRect = this.getVideoDisplayRect(videoEl)
+        if (displayRect.width <= 0 || displayRect.height <= 0) return null
+        if (!this._mapLogged) {
+            this._mapLogged = true
+            this.log('坐标映射: 画面内容 ' + Math.round(displayRect.width) + 'x' + Math.round(displayRect.height) +
+                ' → 屏幕 ' + this.hostScreenWidth + 'x' + this.hostScreenHeight +
+                (Math.abs((displayRect.width / displayRect.height) - (this.hostScreenWidth / this.hostScreenHeight)) > 0.001
+                    ? '（宽高比不一致，已按内容区映射）' : ''))
+        }
+        const inside = clientX >= displayRect.left && clientX <= displayRect.left + displayRect.width &&
+                       clientY >= displayRect.top && clientY <= displayRect.top + displayRect.height
+        const scaleX = this.hostScreenWidth / displayRect.width
+        const scaleY = this.hostScreenHeight / displayRect.height
+        const x = Math.round((clientX - displayRect.left) * scaleX)
+        const y = Math.round((clientY - displayRect.top) * scaleY)
+        return {
+            x: Math.max(0, Math.min(x, this.hostScreenWidth)),
+            y: Math.max(0, Math.min(y, this.hostScreenHeight)),
+            inside
+        }
+    }
 
-        let lastTouchTime = 0
-        let activeTouchId = null
-        overlay.addEventListener('touchstart', (e) => {
-            if (!this.isActive) return
-            e.preventDefault()
-            const touch = e.changedTouches[0]
-            if (!touch) return
-            activeTouchId = touch.identifier
-            const pos = mapToScreen(touch.clientX, touch.clientY)
-            send({ type: 'mouse_move', x: pos.x, y: pos.y })
-            send({ type: 'mouse_down', button: 'left' })
-        }, { passive: false })
-        overlay.addEventListener('touchmove', (e) => {
-            if (!this.isActive) return
-            e.preventDefault()
-            const now = Date.now()
-            if (now - lastTouchTime < MOVE_THROTTLE) return
-            let touch = null
-            for (let i = 0; i < e.changedTouches.length; i++) {
-                if (e.changedTouches[i].identifier === activeTouchId) { touch = e.changedTouches[i]; break }
+    /** 供 Vue 组件复用坐标换算（原先调用的是不存在的方法，这里补齐） */
+    getControlEventHelpers() {
+        return {
+            getVideoDisplayRect: (videoEl) => this.getVideoDisplayRect(videoEl),
+            mapToScreen: (clientX, clientY, videoEl) => this.mapToScreen(clientX, clientY, videoEl)
+        }
+    }
+
+    /** 释放被控端所有按下的按键与鼠标按钮 */
+    releaseAllInput() {
+        if (!this.isElectron || !window.electronAPI) return
+        const api = window.electronAPI
+        try {
+            if (typeof api.rcReleaseAll === 'function') {
+                const p = api.rcReleaseAll()
+                if (p && typeof p.catch === 'function') p.catch(() => {})
+                return
             }
-            if (!touch && e.touches.length > 0) touch = e.touches[0]
-            if (!touch) return
-            lastTouchTime = now
-            const pos = mapToScreen(touch.clientX, touch.clientY)
-            send({ type: 'mouse_move', x: pos.x, y: pos.y })
-        }, { passive: false })
-        overlay.addEventListener('touchend', (e) => {
-            if (!this.isActive) return; e.preventDefault(); activeTouchId = null; send({ type: 'mouse_up', button: 'left' })
-        }, { passive: false })
-        overlay.addEventListener('touchcancel', (e) => {
-            if (!this.isActive) return; e.preventDefault(); activeTouchId = null; send({ type: 'mouse_up', button: 'left' })
-        }, { passive: false })
+            ;['left', 'right', 'middle'].forEach(button => {
+                const p = api.rcMouseUp(button)
+                if (p && typeof p.catch === 'function') p.catch(() => {})
+            })
+        } catch (e) { /* ignore */ }
+    }
 
-        const handleKey = (e, type) => {
-            if (!this.isActive) return
-            if (e.key === 'Escape') { if (type === 'keydown') this.stopControl('用户主动断开'); return }
-            if (['F5', 'F11', 'F12', 'Tab', 'PrintScreen'].includes(e.key)) e.preventDefault()
-            send({ type: type === 'keydown' ? 'key_down' : 'key_up', key: e.key })
+    /** 控制端：在关闭数据通道之前通知被控端释放输入 */
+    sendReleaseAll() {
+        if (this.dataChannel && this.dataChannel.readyState === 'open') {
+            try { this.dataChannel.send(JSON.stringify({ type: 'release_all' })) } catch (e) {}
         }
-
-        this._keyDown = (e) => handleKey(e, 'keydown')
-        this._keyUp = (e) => handleKey(e, 'keyup')
-        this._blur = () => send({ type: 'release_all' })
-
-        document.addEventListener('keydown', this._keyDown)
-        document.addEventListener('keyup', this._keyUp)
-        window.addEventListener('blur', this._blur)
-        this.log('控制事件已绑定，按 ESC 断开连接')
     }
 
     stopControl(reason) {
         if (!this.isActive) return
+        // 控制端：先让被控端释放按下的键/按钮，再关通道
+        if (this.role === 'controller') this.sendReleaseAll()
         this.isActive = false
         if (this.dataChannel) this.dataChannel.onmessage = null
         this.cancelReconnect()
         this.clearOfferTimeout()
+        clearTimeout(this._restoreTimeout)
+        this._restoreTimeout = null
         this.stopHeartbeat()
         this.stopNetworkMonitoring()
         this.sendSignal({ type: 'control_end', reason: reason || '' })
@@ -854,6 +1071,10 @@ export class RemoteControl {
         }
         this._pendingIceCandidates = []
         this._iceCandidatesProcessed = false
+        this._dcOpened = false
+        this._connectedOnce = false
+        clearTimeout(this._restoreDelayTimer)
+        this._restoreDelayTimer = null
     }
 
     cleanup() {
@@ -862,18 +1083,17 @@ export class RemoteControl {
             this.localStream.getTracks().forEach(t => t.stop())
             this.localStream = null
         }
-        this._eventsBound = false
         this._pendingOffer = null
-        if (this._keyDown) { document.removeEventListener('keydown', this._keyDown); this._keyDown = null }
-        if (this._keyUp) { document.removeEventListener('keyup', this._keyUp); this._keyUp = null }
-        if (this._blur) { window.removeEventListener('blur', this._blur); this._blur = null }
-        if (this.isElectron && window.electronAPI) {
-            try {
-                window.electronAPI.rcMouseUp('left')
-                window.electronAPI.rcMouseUp('right')
-                window.electronAPI.rcMouseUp('middle')
-            } catch (e) {}
-        }
+        this._rectCache = null
+        this._aspectWarned = false
+        this._mapLogged = false
+        this._controllerOfferSent = false
+        clearTimeout(this._restoreTimeout)
+        this._restoreTimeout = null
+        clearTimeout(this._restoreDelayTimer)
+        this._restoreDelayTimer = null
+        // 只有被控端注入过本地输入，才有必要释放
+        if (this.role === 'host') this.releaseAllInput()
         if (this.remoteVideo) {
             this.remoteVideo.srcObject = null
             this.remoteVideo.style.display = 'none'
@@ -897,6 +1117,6 @@ export class RemoteControl {
 
     log(msg) {
         console.log('[远程控屏] ' + msg)
-        if (this.onStatusChange) this.onStatusChange(msg)
+        if (this.onLog) this.onLog(msg)
     }
 }

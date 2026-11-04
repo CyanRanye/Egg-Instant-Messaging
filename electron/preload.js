@@ -67,19 +67,23 @@ const electronAPI = {
 
     // 获取屏幕尺寸
     rcGetScreenSize: () => ipcRenderer.invoke('rc-get-screen-size'),
-    // 鼠标控制
-    rcMouseMove: (x, y) => ipcRenderer.invoke('rc-mouse-move', { x, y }),
-    rcMouseClick: (button, double) => ipcRenderer.invoke('rc-mouse-click', { button, double }),
-    rcMouseDown: (button) => ipcRenderer.invoke('rc-mouse-down', { button }),
-    rcMouseUp: (button) => ipcRenderer.invoke('rc-mouse-up', { button }),
-    rcMouseScroll: (deltaY) => ipcRenderer.invoke('rc-mouse-scroll', { deltaY }),
+    // 辅助进程眼中的物理像素信息（排查 DPI/多屏偏移用）
+    rcGetScreenInfo: () => ipcRenderer.invoke('rc-get-screen-info'),
+    // 鼠标控制（高频输入走 send，避免 Promise/IPC 回包开销）
+    rcMouseMove: (x, y) => ipcRenderer.send('rc-mouse-move', { x, y }),
+    rcMouseClick: (button, double) => ipcRenderer.send('rc-mouse-click', { button, double }),
+    rcMouseDown: (button) => ipcRenderer.send('rc-mouse-down', { button }),
+    rcMouseUp: (button) => ipcRenderer.send('rc-mouse-up', { button }),
+    rcMouseScroll: (deltaY, deltaX, deltaMode) => ipcRenderer.send('rc-mouse-scroll', { deltaY, deltaX, deltaMode }),
     rcGetMousePos: () => ipcRenderer.invoke('rc-get-mouse-pos'),
+    // 释放所有按下的键与鼠标按钮（需要等待结果，保留 invoke）
+    rcReleaseAll: () => ipcRenderer.invoke('rc-release-all'),
     // 键盘控制
-    rcKeyTap: (key, modifier) => ipcRenderer.invoke('rc-key-tap', { key, modifier }),
-    rcKeyDown: (key) => ipcRenderer.invoke('rc-key-down', { key }),
-    rcKeyUp: (key) => ipcRenderer.invoke('rc-key-up', { key }),
+    rcKeyTap: (key, modifier) => ipcRenderer.send('rc-key-tap', { key, modifier }),
+    rcKeyDown: (key) => ipcRenderer.send('rc-key-down', { key }),
+    rcKeyUp: (key) => ipcRenderer.send('rc-key-up', { key }),
     // 文本输入
-    rcTypeText: (text) => ipcRenderer.invoke('rc-type-text', { text }),
+    rcTypeText: (text) => ipcRenderer.send('rc-type-text', { text }),
     // 消息通知 - 查询窗口状态
     getWindowState: () => ipcRenderer.invoke('get-window-state'),
     // 消息通知 - 任务栏图标闪烁控制

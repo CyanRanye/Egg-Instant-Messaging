@@ -11,12 +11,14 @@ import com.im.pivot.monitor.SessionRegistry;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -37,8 +39,16 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
     private static final Map<String, String> controllerToTarget = new ConcurrentHashMap<>();
     // 记录被谁控制: target -> controller
     private static final Map<String, String> targetToController = new ConcurrentHashMap<>();
+    /**
+     * 跨节点配对关系：rc:pair:{username} -> 对端用户名。
+     * 本地 Map 只覆盖“本节点处理的请求/响应”，多节点部署时另一端可能落在别的节点，
+     * 因此配对关系必须写进 Redis，否则 control_end / 连接关闭时找不到对端、无法通知。
+     */
+    private static final String PAIR_KEY_PREFIX = "rc:pair:";
+    private static final Duration PAIR_TTL = Duration.ofHours(2);
     private final RedisMessagePublisher redisMessagePublisher;
     private final RedisMessageSubscriber redisMessageSubscriber;
+    private final RedisTemplate<String, Object> redisTemplate;
     private final NicknameService nicknameService;
 
     @PostConstruct
@@ -80,6 +90,20 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
 
         String payload = message.getPayload();
 
+        // 应用层保活帧：前端 wsHeartbeat 用纯文本 __ping__ 保活（Tomcat 10 分钟空闲超时），
+        // 不走 JSON 解析，避免每 8 分钟刷一条 “处理远程控屏消息错误”
+        if ("__ping__".equals(payload)) {
+            try {
+                synchronized (session) {
+                    if (session.isOpen()) {
+                        session.sendMessage(new TextMessage("{\"type\":\"pong\"}"));
+                    }
+                }
+            } catch (IOException ignored) {
+            }
+            return;
+        }
+
         try {
             JsonNode json = objectMapper.readTree(payload);
             String type = json.get("type").asText();
@@ -97,6 +121,7 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
                 case "offer":
                 case "answer":
                 case "ice_candidate":
+                case "request_offer":
                     forwardMessage(username, json);
                     break;
                 case "keepalive":
@@ -124,9 +149,10 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
             return;
         }
 
-        // 检查被控端是否正在被其他人控制
-        if (targetToController.containsKey(target)) {
-            String currentController = targetToController.get(target);
+        // 检查被控端是否正在被其他人控制（本地优先，跨节点查 Redis 配对）
+        String currentController = targetToController.get(target);
+        if (currentController == null) currentController = peerOf(target);
+        if (currentController != null) {
             sendMessage(controller, createMsg("control_error", null)
                     .put("reason", "对方正在被 " + currentController + " 控制"));
             return;
@@ -159,6 +185,8 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
             controlPairs.put(target, controller);
             controllerToTarget.put(controller, target);
             targetToController.put(target, controller);
+            // 配对关系写入 Redis，让另一个节点也能在 control_end / 连接关闭时找到对端
+            rememberPair(controller, target);
 
             sendMessage(controller, createMsg("control_accepted", target));
         } else {
@@ -171,23 +199,16 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
      */
     private void handleControlEnd(String username, JsonNode json) throws IOException {
         String reason = json.has("reason") ? json.get("reason").asText() : "";
-        String target = controllerToTarget.get(username);
-        String controller = targetToController.get(username);
+        // 本地 Map 优先，跨节点回落到 Redis 配对；两者都没有才认为没有会话
+        String peer = peerOf(username);
+        if (peer == null) return;
 
         ObjectNode msg = createMsg("control_end", username);
         if (!reason.isEmpty()) {
             msg.put("reason", reason);
         }
-
-        if (target != null) {
-            // username 是控制者，通知被控端
-            sendMessage(target, msg);
-            cleanupPair(username, target);
-        } else if (controller != null) {
-            // username 是被控端，通知控制端
-            sendMessage(controller, msg);
-            cleanupPair(controller, username);
-        }
+        sendMessage(peer, msg);
+        cleanupPair(username, peer);
     }
 
     /**
@@ -222,7 +243,7 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
     }
 
     /**
-     * 清理配对关系
+     * 清理配对关系（本地 Map + Redis）
      */
     private void cleanupPair(String user1, String user2) {
         controlPairs.remove(user1);
@@ -231,6 +252,42 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
         controllerToTarget.remove(user2);
         targetToController.remove(user1);
         targetToController.remove(user2);
+        forgetPair(user1, user2);
+    }
+
+    /** 把配对关系写入 Redis（双向），供其他节点查询 */
+    private void rememberPair(String user1, String user2) {
+        try {
+            redisTemplate.opsForValue().set(PAIR_KEY_PREFIX + user1, user2, PAIR_TTL);
+            redisTemplate.opsForValue().set(PAIR_KEY_PREFIX + user2, user1, PAIR_TTL);
+        } catch (Exception e) {
+            log.warn("远程控屏配对写入 Redis 失败: {}", e.getMessage());
+        }
+    }
+
+    /** 查询某用户的对端：本地 Map 优先，跨节点回落到 Redis */
+    private String peerOf(String username) {
+        if (username == null) return null;
+        String peer = controllerToTarget.get(username);
+        if (peer == null) peer = targetToController.get(username);
+        if (peer != null) return peer;
+        try {
+            Object value = redisTemplate.opsForValue().get(PAIR_KEY_PREFIX + username);
+            return value == null ? null : value.toString();
+        } catch (Exception e) {
+            log.warn("远程控屏配对读取 Redis 失败: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /** 删除 Redis 中的双向配对关系 */
+    private void forgetPair(String user1, String user2) {
+        try {
+            redisTemplate.delete(PAIR_KEY_PREFIX + user1);
+            redisTemplate.delete(PAIR_KEY_PREFIX + user2);
+        } catch (Exception e) {
+            log.warn("远程控屏配对清理 Redis 失败: {}", e.getMessage());
+        }
     }
 
     private ObjectNode createMsg(String type, String from) {
@@ -261,16 +318,11 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
 
         userSessions.remove(username);
 
-        // 清理控制关系
-        String target = controllerToTarget.get(username);
-        String controller = targetToController.get(username);
-
-        if (target != null) {
-            sendMessage(target, createMsg("control_end", username).put("reason", "对方已断开连接"));
-            cleanupPair(username, target);
-        } else if (controller != null) {
-            sendMessage(controller, createMsg("control_end", username).put("reason", "对方已断开连接"));
-            cleanupPair(controller, username);
+        // 清理控制关系：本地 Map 优先，跨节点回落到 Redis 配对
+        String peer = peerOf(username);
+        if (peer != null) {
+            sendMessage(peer, createMsg("control_end", username).put("reason", "对方已断开连接"));
+            cleanupPair(username, peer);
         }
 
         log.info("远程控屏连接关闭: {}", username);

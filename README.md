@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  基于 <b>Spring Cloud Alibaba 微服务 + Vue 3 + Electron</b> 的即时通讯平台：私聊、群聊、世界大厅、广场社区、语音通话、视频直播、屏幕共享与远程控屏，以及经火山方舟接入的 AI 对话与对话助手。附带 Windows 桌面端安装包与 Docker 一键部署。
+  基于 <b>Spring Cloud Alibaba 微服务 + Vue 3 + Electron</b> 的即时通讯平台：私聊、群聊、世界大厅、广场社区、语音通话、实时直播与远程控屏，以及经火山方舟接入的 AI 对话与对话助手。附带 Windows 桌面端安装包与 Docker 一键部署。
 </p>
 
 > 压测方法与实测数据见 [`压测报告.md`](压测报告.md)
@@ -1140,7 +1140,7 @@ EIM即时通讯平台/
 │   └── im-gateway/                 #   网关(:8444, 内网明文, Spring Cloud Gateway)
 ├── im-frontend/                    # Web 前端(Vue 3 + Vite,含 Dockerfile + nginx.conf)
 │   └── src/
-│       ├── views/                  #   页面(38，含控制台 12 页)
+│       ├── views/                  #   页面
 │       ├── components/             #   公共组件(VoiceCallOverlay 全局来电层、ReplyAssistant AI 助手弹窗)
 │       ├── composables/            #   组合式逻辑(useVoiceCall、useSfuSession、useAiAssist)
 │       ├── rtc/                    #   自建媒体面(capture / config / contract)

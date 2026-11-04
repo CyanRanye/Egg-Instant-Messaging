@@ -149,6 +149,9 @@ let isPermissionDialogActive = false
 function cleanupAndExit(exitCode = 0) {
     isQuitting = true
 
+    // 退出前释放远端注入的按键/鼠标（否则进程退出后会留下按下的 Ctrl、左键等）
+    try { inputSim.cleanup() } catch (e) { /* ignore */ }
+
     // 关闭所有窗口
     windows.forEach(window => {
         window.destroy()
@@ -479,56 +482,52 @@ function registerIPCHandlers() {
         try {
             const primaryDisplay = screen.getPrimaryDisplay();
             const { width, height } = primaryDisplay.size;
-            return { success: true, width, height };
+            const scaleFactor = primaryDisplay.scaleFactor || 1;
+            return {
+                success: true,
+                width,
+                height,
+                scaleFactor,
+                physicalWidth: Math.round(width * scaleFactor),
+                physicalHeight: Math.round(height * scaleFactor),
+                displayId: String(primaryDisplay.id),
+                bounds: primaryDisplay.bounds
+            };
         } catch (err) {
-            return { success: false, error: err.message, width: 1920, height: 1080 };
+            return { success: false, error: err.message, width: 1920, height: 1080, scaleFactor: 1, physicalWidth: 1920, physicalHeight: 1080 };
         }
     });
 
+    // 高频输入走单向 ipcMain.on：渲染端 ipcRenderer.send，不产生 Promise/IPC 回包开销
     // 模拟鼠标移动
-    ipcMain.handle('rc-mouse-move', async (event, { x, y }) => {
-        try {
-            inputSim.mouseMove(x, y);
-            return { success: true };
-        } catch (err) {
-            return { success: false, error: err.message };
-        }
+    ipcMain.on('rc-mouse-move', (event, { x, y }) => {
+        try { inputSim.mouseMove(x, y); } catch (err) { /* ignore */ }
     });
 
     // 模拟鼠标点击
-    ipcMain.handle('rc-mouse-click', async (event, { button, double }) => {
-        try {
-            inputSim.mouseClick(button || 'left', double || false);
-            return { success: true };
-        } catch (err) {
-            return { success: false, error: err.message };
-        }
+    ipcMain.on('rc-mouse-click', (event, { button, double }) => {
+        try { inputSim.mouseClick(button || 'left', double || false); } catch (err) { /* ignore */ }
     });
 
     // 模拟鼠标按下
-    ipcMain.handle('rc-mouse-down', async (event, { button }) => {
-        try {
-            inputSim.mouseDown(button || 'left');
-            return { success: true };
-        } catch (err) {
-            return { success: false, error: err.message };
-        }
+    ipcMain.on('rc-mouse-down', (event, { button }) => {
+        try { inputSim.mouseDown(button || 'left'); } catch (err) { /* ignore */ }
     });
 
     // 模拟鼠标松开
-    ipcMain.handle('rc-mouse-up', async (event, { button }) => {
-        try {
-            inputSim.mouseUp(button || 'left');
-            return { success: true };
-        } catch (err) {
-            return { success: false, error: err.message };
-        }
+    ipcMain.on('rc-mouse-up', (event, { button }) => {
+        try { inputSim.mouseUp(button || 'left'); } catch (err) { /* ignore */ }
     });
 
-    // 模拟鼠标滚轮
-    ipcMain.handle('rc-mouse-scroll', async (event, { deltaY }) => {
+    // 模拟鼠标滚轮（入参是浏览器原生 delta，换算与累加在 inputSim 内部完成）
+    ipcMain.on('rc-mouse-scroll', (event, { deltaY, deltaX, deltaMode }) => {
+        try { inputSim.mouseScroll(deltaY || 0, deltaX || 0, deltaMode || 0); } catch (err) { /* ignore */ }
+    });
+
+    // 释放所有按下的键与鼠标按钮（需要等待结果，保留 invoke）
+    ipcMain.handle('rc-release-all', async () => {
         try {
-            inputSim.mouseScroll(Math.round(deltaY));
+            await inputSim.releaseAll();
             return { success: true };
         } catch (err) {
             return { success: false, error: err.message };
@@ -536,7 +535,7 @@ function registerIPCHandlers() {
     });
 
     // 模拟键盘按键
-    ipcMain.handle('rc-key-tap', async (event, { key, modifier }) => {
+    ipcMain.on('rc-key-tap', (event, { key, modifier }) => {
         try {
             if (modifier) {
                 inputSim.keyDown(modifier);
@@ -545,27 +544,23 @@ function registerIPCHandlers() {
             } else {
                 inputSim.keyTap(key);
             }
-            return { success: true };
-        } catch (err) {
-            return { success: false, error: err.message };
-        }
+        } catch (err) { /* ignore */ }
     });
 
     // 模拟键盘按下
-    ipcMain.handle('rc-key-down', async (event, { key }) => {
-        try {
-            inputSim.keyDown(key);
-            return { success: true };
-        } catch (err) {
-            return { success: false, error: err.message };
-        }
+    ipcMain.on('rc-key-down', (event, { key }) => {
+        try { inputSim.keyDown(key); } catch (err) { /* ignore */ }
     });
 
     // 模拟键盘松开
-    ipcMain.handle('rc-key-up', async (event, { key }) => {
+    ipcMain.on('rc-key-up', (event, { key }) => {
+        try { inputSim.keyUp(key); } catch (err) { /* ignore */ }
+    });
+
+    // 辅助进程眼中的物理像素信息（用于排查 DPI/多屏偏移）
+    ipcMain.handle('rc-get-screen-info', async () => {
         try {
-            inputSim.keyUp(key);
-            return { success: true };
+            return await inputSim.getScreenInfo();
         } catch (err) {
             return { success: false, error: err.message };
         }
@@ -582,13 +577,8 @@ function registerIPCHandlers() {
     });
 
     // 输入文本
-    ipcMain.handle('rc-type-text', async (event, { text }) => {
-        try {
-            inputSim.typeString(text);
-            return { success: true };
-        } catch (err) {
-            return { success: false, error: err.message };
-        }
+    ipcMain.on('rc-type-text', (event, { text }) => {
+        try { inputSim.typeString(text); } catch (err) { /* ignore */ }
     });
 
     // 窗口状态查询 - 用于消息弹窗联动
@@ -848,10 +838,8 @@ function registerIPCHandlers() {
         }
     })
 
-    // 应用退出时清理临时脚本
-    process.on('before-exit', () => {
-        inputSim.cleanup();
-    });
+    // 注意：这里不再注册 process.on('before-exit')（Node 没有该事件，注册了也永远不会触发）。
+    // 退出清理统一放在 app.on('before-quit') / cleanupAndExit() 里，见文件末尾。
 
     // 存储当前下载任务
     const downloadTasks = new Map();
@@ -1605,6 +1593,8 @@ app.whenReady().then(() => {
     app.on('activate', () => windows.size === 0 && createWindow())
     app.on('before-quit', () => {
         isQuitting = true
+        // 正常退出：让 PowerShell 先执行 release_all，再关闭 stdin（进程读到 EOF 后还会兜底释放一次）
+        try { inputSim.cleanup() } catch (e) { /* ignore */ }
     })
 })
 

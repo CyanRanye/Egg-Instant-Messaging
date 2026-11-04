@@ -95,19 +95,16 @@
 
         <!-- 视频容器 -->
         <div class="rc-video-container" :class="{ active: showVideo }">
-          <video ref="remoteVideoRef" autoplay playsinline muted></video>
+          <video ref="remoteVideoRef" autoplay playsinline muted
+                 @loadedmetadata="onVideoLayoutChange"
+                 @resize="onVideoLayoutChange"></video>
           <div class="rc-control-overlay" :class="{ active: showOverlay }"
-               @mousemove="onMouseMove"
-               @mousedown="onMouseDown"
-               @mouseup="onMouseUp"
-               @click="onMouseClick"
-               @dblclick="onDblClick"
+               @pointerdown="onPointerDown"
+               @pointermove="onPointerMove"
+               @pointerup="onPointerUp"
+               @pointercancel="onPointerCancel"
                @wheel.prevent="onWheel"
-               @contextmenu.prevent
-               @touchstart.prevent="onTouchStart"
-               @touchmove.prevent="onTouchMove"
-               @touchend.prevent="onTouchEnd"
-               @touchcancel.prevent="onTouchCancel">
+               @contextmenu.prevent>
             <span class="rc-overlay-hint"><i class="fas fa-mouse-pointer"></i> 按 ESC 断开</span>
           </div>
         </div>
@@ -206,13 +203,12 @@ import { useRouter } from 'vue-router'
 import { startHeartbeat, stopHeartbeat } from '@/js/common/online.js'
 import { api } from '@/js/common/api-client.js'
 import { useScrollPagedList, watchDebounced } from '@/js/common/use-scroll-paged-list.js'
-import { getAccessToken } from '@/js/common/token-manager.js'
+import { getAccessToken, getValidAccessToken } from '@/js/common/token-manager.js'
 import { RemoteControl } from '@/js/remote-control.js'
 
 const router = useRouter()
 
 const currentUsername = ref(localStorage.getItem('username') || '我')
-const accessToken = getAccessToken()
 
 let rcInstance = null
 const contactSearch = ref('')
@@ -333,10 +329,16 @@ const toasts = reactive([])
 let toastIdCounter = 0
 let pendingController = null
 let isControlling = false
-let lastMoveTime = 0
-const MOVE_THROTTLE = 16
 const btnMap = { 0: 'left', 1: 'middle', 2: 'right' }
-let activeTouchId = null
+
+// 鼠标移动 / 滚轮合并发送，避免每个事件都走一次 IPC + PowerShell
+const MOVE_FLUSH_INTERVAL = 8
+let moveTimer = null
+let pendingMove = null
+let wheelTimer = null
+let wheelAccumY = 0
+let wheelAccumX = 0
+let wheelMode = 0
 
 const remoteVideoRef = ref(null)
 const localPreviewRef = ref(null)
@@ -362,6 +364,12 @@ function showToast(message, type = 'info', duration = 4000) {
 }
 
 async function init() {
+  // accessToken 只存在内存里，刷新页面后必为空；此时必须先用 HttpOnly Cookie 静默续期，
+  // 否则会在 App.vue 引导完成之前就被误判为“未登录”直接踢回登录页
+  let accessToken = getAccessToken()
+  if (!accessToken) {
+    accessToken = await getValidAccessToken()
+  }
   if (!accessToken) {
     router.push('/login')
     return
@@ -373,6 +381,9 @@ async function init() {
   }
 
   rcInstance = new RemoteControl()
+  // 把 video 元素交给实例（原先从未调用，导致 ontrack 时无元素可赋值、画面始终为空）
+  rcInstance.setVideoElement(remoteVideoRef.value)
+  rcInstance.setLocalPreviewElement(localPreviewRef.value)
 
   rcInstance.onConnected = () => {
     connectionBadgeClass.value = 'active'
@@ -426,6 +437,7 @@ async function init() {
     nextTick(() => {
       if (remoteVideoRef.value) {
         remoteVideoRef.value.srcObject = stream
+        rcInstance && rcInstance.invalidateVideoRect()
       }
     })
   }
@@ -535,6 +547,8 @@ function toggleFullscreen() {
   } else {
     document.exitFullscreen().catch(() => {})
   }
+  // 全屏切换后容器尺寸会变，稍等布局稳定再让坐标缓存失效
+  setTimeout(onVideoLayoutChange, 120)
 }
 
 function showHelp() {
@@ -551,6 +565,8 @@ function switchToControlView() {
   roleDisplayHtml.value = '<i class="fas fa-hand-pointer"></i> 控制中'
   sidebarHidden.value = true
   isControlling = true
+  // 收起侧边栏会改变视频容器尺寸，布局稳定后让坐标缓存失效
+  nextTick(() => { rcInstance && rcInstance.invalidateVideoRect() })
 }
 
 function switchToHostView() {
@@ -573,6 +589,7 @@ function resetUI() {
   showBanner.value = false
   sidebarHidden.value = false
   isControlling = false
+  clearControlTimers()
   setDefaultEmptyState()
   updateRoleDisplay()
   if (remoteVideoRef.value) {
@@ -596,114 +613,163 @@ function sendControl(msg) {
   }
 }
 
-function getControlHelpers() {
-  if (!rcInstance) return null
-  return rcInstance.getControlEventHelpers()
+function canControl() {
+  return !!(isControlling && rcInstance && rcInstance.role === 'controller')
 }
 
 function mapToScreen(clientX, clientY) {
-  const helpers = getControlHelpers()
-  if (helpers && helpers.mapToScreen) {
-    return helpers.mapToScreen(clientX, clientY, remoteVideoRef.value)
+  if (!rcInstance || !remoteVideoRef.value) return null
+  // 返回 { x, y, inside }；inside=false 表示落在黑边/画面之外，事件应丢弃
+  return rcInstance.mapToScreen(clientX, clientY, remoteVideoRef.value)
+}
+
+/** 取消待发的移动并立即发送当前坐标（保证 down 发生在正确位置） */
+function sendMoveNow(pos) {
+  if (moveTimer) {
+    clearTimeout(moveTimer)
+    moveTimer = null
   }
-  return { x: 0, y: 0 }
+  pendingMove = null
+  if (pos && pos.inside) {
+    sendControl({ type: 'mouse_move', x: pos.x, y: pos.y })
+  }
 }
 
-function onMouseMove(e) {
-  if (!isControlling || rcInstance.role !== 'controller') return
-  const now = Date.now()
-  if (now - lastMoveTime < MOVE_THROTTLE) return
-  lastMoveTime = now
+function queueMove(pos) {
+  if (!pos) return
+  if (!pos.inside) {
+    pendingMove = null
+    return
+  }
+  pendingMove = { x: pos.x, y: pos.y }
+  if (moveTimer) return
+  moveTimer = setTimeout(() => {
+    moveTimer = null
+    const move = pendingMove
+    pendingMove = null
+    if (move) sendControl({ type: 'mouse_move', x: move.x, y: move.y })
+  }, MOVE_FLUSH_INTERVAL)
+}
+
+function onPointerDown(e) {
+  if (!canControl()) return
+  if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1 && e.button !== 2) return
   const pos = mapToScreen(e.clientX, e.clientY)
-  sendControl({ type: 'mouse_move', x: pos.x, y: pos.y })
-}
-
-function onMouseDown(e) {
-  if (!isControlling || rcInstance.role !== 'controller') return
+  if (!pos || !pos.inside) return
+  e.preventDefault()
+  // 指针捕获：拖出覆盖层/窗口后仍然能收到 pointerup，避免被控端按钮卡在按下状态
+  try { e.currentTarget.setPointerCapture(e.pointerId) } catch (err) { /* ignore */ }
+  sendMoveNow(pos)
   sendControl({ type: 'mouse_down', button: btnMap[e.button] || 'left' })
 }
 
-function onMouseUp(e) {
-  if (!isControlling || rcInstance.role !== 'controller') return
+function onPointerMove(e) {
+  if (!canControl()) return
+  // 指针捕获后即使移出画面也会收到事件，这里用 inside 过滤
+  queueMove(mapToScreen(e.clientX, e.clientY))
+}
+
+function onPointerUp(e) {
+  if (!canControl()) return
+  sendControl({ type: 'mouse_up', button: btnMap[e.button] || 'left' })
+  try { e.currentTarget.releasePointerCapture(e.pointerId) } catch (err) { /* ignore */ }
+}
+
+function onPointerCancel(e) {
+  if (!canControl()) return
   sendControl({ type: 'mouse_up', button: btnMap[e.button] || 'left' })
 }
 
-function onMouseClick(e) {
-  if (!isControlling || rcInstance.role !== 'controller') return
-  sendControl({ type: 'mouse_click', button: btnMap[e.button] || 'left' })
-}
-
-function onDblClick() {
-  if (!isControlling || rcInstance.role !== 'controller') return
-  sendControl({ type: 'mouse_click', button: 'left', double: true })
-}
-
+/** 滚轮：16ms 内合并，交给被控端换算成 120/格的 Windows 滚轮增量 */
 function onWheel(e) {
-  if (!isControlling || rcInstance.role !== 'controller') return
-  sendControl({ type: 'mouse_scroll', deltaY: e.deltaY })
+  if (!canControl()) return
+  wheelAccumY += e.deltaY || 0
+  wheelAccumX += e.deltaX || 0
+  wheelMode = e.deltaMode || 0
+  if (wheelTimer) return
+  wheelTimer = setTimeout(() => {
+    wheelTimer = null
+    const deltaY = wheelAccumY
+    const deltaX = wheelAccumX
+    const deltaMode = wheelMode
+    wheelAccumY = 0
+    wheelAccumX = 0
+    wheelMode = 0
+    if (!deltaY && !deltaX) return
+    sendControl({ type: 'mouse_scroll', deltaY, deltaX, deltaMode })
+  }, 16)
 }
 
-function onTouchStart(e) {
-  if (!isControlling || rcInstance.role !== 'controller') return
-  const touch = e.changedTouches[0]
-  if (!touch) return
-  activeTouchId = touch.identifier
-  const pos = mapToScreen(touch.clientX, touch.clientY)
-  sendControl({ type: 'mouse_move', x: pos.x, y: pos.y })
-  sendControl({ type: 'mouse_down', button: 'left' })
+/** 通知被控端释放所有按下的键与鼠标按钮 */
+function releaseRemoteInput() {
+  if (!rcInstance) return
+  sendControl({ type: 'release_all' })
 }
 
-function onTouchMove(e) {
-  if (!isControlling || rcInstance.role !== 'controller') return
-  const now = Date.now()
-  if (now - lastMoveTime < MOVE_THROTTLE) return
-  let touch = null
-  for (let i = 0; i < e.changedTouches.length; i++) {
-    if (e.changedTouches[i].identifier === activeTouchId) {
-      touch = e.changedTouches[i]
-      break
-    }
+function clearControlTimers() {
+  if (moveTimer) { clearTimeout(moveTimer); moveTimer = null }
+  if (wheelTimer) { clearTimeout(wheelTimer); wheelTimer = null }
+  pendingMove = null
+  wheelAccumY = 0
+  wheelAccumX = 0
+  wheelMode = 0
+}
+
+/** 这些快捷键会销毁/刷新控制端自己的页面（Ctrl+W 直接关窗口），只在本地拦截，仍然发给被控端 */
+function shouldBlockLocalShortcut(e) {
+  const key = e.key
+  if (!key) return false
+  if (['F5', 'F11', 'F12', 'Tab', 'PrintScreen'].includes(key)) return true
+  if (e.altKey && key === 'F4') return true
+  if (e.ctrlKey || e.metaKey) {
+    return ['w', 'r', 't', 'n', 'p', 's', 'o', 'j'].includes(key.toLowerCase())
   }
-  if (!touch && e.touches.length > 0) touch = e.touches[0]
-  if (!touch) return
-  lastMoveTime = now
-  const pos = mapToScreen(touch.clientX, touch.clientY)
-  sendControl({ type: 'mouse_move', x: pos.x, y: pos.y })
-}
-
-function onTouchEnd() {
-  if (!isControlling || rcInstance.role !== 'controller') return
-  activeTouchId = null
-  sendControl({ type: 'mouse_up', button: 'left' })
-}
-
-function onTouchCancel() {
-  if (!isControlling || rcInstance.role !== 'controller') return
-  activeTouchId = null
-  sendControl({ type: 'mouse_up', button: 'left' })
+  return false
 }
 
 let keyDownHandler = null
 let keyUpHandler = null
+let hostEscapeHandler = null
+
+function onVisibilityChange() {
+  if (document.hidden && canControl()) releaseRemoteInput()
+}
+
+function onWindowBlur() {
+  if (canControl()) releaseRemoteInput()
+}
+
+/** 视频布局/窗口尺寸变化后让坐标缓存失效 */
+function onVideoLayoutChange() {
+  if (rcInstance) rcInstance.invalidateVideoRect()
+}
+
+function onViewportChange() {
+  onVideoLayoutChange()
+}
 
 function setupKeyboardEvents() {
   keyDownHandler = (e) => {
-    if (!isControlling || rcInstance.role !== 'controller') return
+    if (!canControl()) return
     if (e.key === 'Escape') {
       disconnectControl()
       return
     }
-    if (['F5', 'F11', 'F12', 'Tab', 'PrintScreen'].includes(e.key)) e.preventDefault()
-    sendControl({ type: 'key_down', key: e.key })
+    if (shouldBlockLocalShortcut(e)) e.preventDefault()
+    // code 是物理键，能正确处理右 Ctrl/Alt、小键盘和需要 Shift 的符号；key 作为回退
+    sendControl({ type: 'key_down', key: e.key, code: e.code })
   }
 
   keyUpHandler = (e) => {
-    if (!isControlling || rcInstance.role !== 'controller') return
-    sendControl({ type: 'key_up', key: e.key })
+    if (!canControl()) return
+    sendControl({ type: 'key_up', key: e.key, code: e.code })
   }
 
   document.addEventListener('keydown', keyDownHandler)
   document.addEventListener('keyup', keyUpHandler)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  window.addEventListener('blur', onWindowBlur)
+  window.addEventListener('pagehide', releaseRemoteInput)
 }
 
 function goBack() {
@@ -717,19 +783,32 @@ function goBack() {
 onMounted(() => {
   init()
   setupKeyboardEvents()
+  window.addEventListener('resize', onViewportChange)
+  document.addEventListener('fullscreenchange', onViewportChange)
 
-  document.addEventListener('keydown', (e) => {
+  // 被控端紧急停止；用具名函数注册，卸载时移除（原先匿名监听会泄漏并持有旧实例）
+  hostEscapeHandler = (e) => {
     if (e.key === 'Escape' && rcInstance && rcInstance.role === 'host' && rcInstance.isActive) {
       emergencyStop()
     }
-  })
+  }
+  document.addEventListener('keydown', hostEscapeHandler)
 })
 
 onBeforeUnmount(() => {
+  // 先让被控端释放输入，再断开
+  releaseRemoteInput()
+  clearControlTimers()
   if (rcInstance) rcInstance.disconnect()
   stopHeartbeat()
   if (keyDownHandler) document.removeEventListener('keydown', keyDownHandler)
   if (keyUpHandler) document.removeEventListener('keyup', keyUpHandler)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  window.removeEventListener('blur', onWindowBlur)
+  window.removeEventListener('pagehide', releaseRemoteInput)
+  window.removeEventListener('resize', onViewportChange)
+  document.removeEventListener('fullscreenchange', onViewportChange)
+  if (hostEscapeHandler) document.removeEventListener('keydown', hostEscapeHandler)
 })
 </script>
 
@@ -915,6 +994,8 @@ onBeforeUnmount(() => {
   cursor: crosshair;
   z-index: 10;
   display: none;
+  /* 交给 pointer 事件，避免触摸时触发页面滚动/浏览器手势 */
+  touch-action: none;
 }
 .rc-control-overlay.active { display: block; }
 
