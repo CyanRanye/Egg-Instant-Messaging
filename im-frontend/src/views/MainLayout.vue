@@ -164,8 +164,6 @@ import SoulMatch from '@/views/SoulMatch.vue'
 import Profile from '@/views/Profile.vue'
 import AIChat from '@/views/AIChat.vue'
 import ReportCenter from '@/views/ReportCenter.vue'
-import FeedbackCenter from '@/views/FeedbackCenter.vue'
-import AdoptedFeedbacks from '@/views/AdoptedFeedbacks.vue'
 import ElectronSettings from '@/views/ElectronSettings.vue'
 import DownloadManager from '@/views/DownloadManager.vue'
 
@@ -246,8 +244,6 @@ const serviceList = [
   { key: 'location', group: 'tools', type: 'vue', component: LocationShare, icon: 'fas fa-map-marker-alt', label: '位置共享' },
   { key: 'profile', group: 'mine', type: 'vue', component: Profile, icon: 'fas fa-address-card', label: '个人中心' },
   { key: 'report-center', group: 'mine', type: 'vue', component: ReportCenter, icon: 'fas fa-exclamation-triangle', label: '不良行为举报' },
-  { key: 'feedback-center', group: 'mine', type: 'vue', component: FeedbackCenter, icon: 'fas fa-comment-alt', label: '意见反馈' },
-  { key: 'adopted-feedbacks', group: 'mine', type: 'vue', component: AdoptedFeedbacks, icon: 'fas fa-trophy', label: '官方采纳榜', hidden: true },
   { key: 'download-manager', group: 'mine', type: 'vue', component: DownloadManager, icon: 'fas fa-download', label: '下载管理', hidden: !window.electronAPI },
   { key: 'electron-settings', group: 'mine', type: 'vue', component: ElectronSettings, icon: 'fas fa-cog', label: '系统设置', hidden: !window.electronAPI }
 ]

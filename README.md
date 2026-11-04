@@ -59,7 +59,6 @@
 - [配置说明](#十配置说明)
 - [安全设计](#十一安全设计)
 - [常见问题](#十二常见问题)
-- [MIT 开源](#十三mit-开源)
 
 </td></tr>
 </table>
@@ -112,8 +111,8 @@
 | 功能 | 说明 |
 | --- | --- |
 | 用户体系 | 用户名 / 邮箱验证码注册登录、个人资料、等级头衔 |
-| 举报 / 反馈 | 用户举报审核、意见反馈采纳 |
-| 管理控制台 | 12 个页面：服务监控、数据统计、用户管理、举报处理、用户意见反馈、IP 黑名单、敏感词管理、AI 角色管理、AI 模型管理、菜单管理、管理员管理、权限配置 |
+| 举报 | 用户举报审核、封禁处理 |
+| 管理控制台 | 服务监控、数据统计、用户管理、举报处理、IP 黑名单、敏感词管理、AI 角色管理、AI 模型管理、菜单管理、管理员管理、权限配置 |
 | 控制台权限 | 侧边栏由当前管理员可见的菜单渲染：超管为全量，普通管理员为授权交集；菜单、管理员、授权三页标记为仅超管可见 |
 | IP 黑名单 | Nginx 静态 deny 与应用层动态封禁 |
 | 服务监控 | CPU / 内存 / 磁盘 / JVM 堆 / GC 与各 WebSocket 通道连接数 |
@@ -931,8 +930,8 @@ erDiagram
     users ||--o{ plaza_posts : "广场发帖(user_id)"
     plaza_posts ||--o{ plaza_comments : "帖子留言(post_id)"
     users ||--o{ hy_file_transfer : "收发文件(sender/receiver)"
-    users ||--o{ user_feedback : "反馈(username)"
     users ||--o{ user_report : "举报(reporter/reported)"
+    users ||--o| user_ban : "封禁(user_id)"
     users ||--o| admin_user : "控制台身份(user_id)"
     admin_user ||--o{ admin_user_menu : "菜单授权"
     admin_menu ||--o{ admin_user_menu : "被授权菜单"
@@ -1062,21 +1061,27 @@ erDiagram
         varchar file_path
         bigint file_size
     }
-    user_feedback {
-        bigint id PK
-        varchar username
-        varchar content
-        varchar admin_comment
-        bit is_accepted
-    }
     user_report {
         bigint id PK
+        bigint reported_user_id
         varchar reporter_username
         varchar reported_username
         varchar report_reason
+        varchar evidence_path "证据图片"
+        datetime report_time
         varchar approval_status
         varchar approver
-        varchar punishment
+        varchar punishment "封禁原因"
+        datetime ban_expire_time "封禁到期时间"
+        varchar rejection_reason
+    }
+    user_ban {
+        bigint id PK
+        bigint user_id UK
+        varchar nickname
+        varchar ban_reason
+        datetime ban_expire_time
+        datetime created_at
     }
     ip_blacklist {
         bigint id PK

@@ -26,6 +26,10 @@ public class FileUploadServiceImpl implements FileUploadService {
      */
     private static final String CHAT_IMAGE_PREFIX = "chat-images/";
     /**
+     * 举报证据图片在对象存储中的 key 前缀（对外 /uploads/report/...）
+     */
+    private static final String REPORT_IMAGE_PREFIX = "report/";
+    /**
      * 聊天语音在对象存储中的 key 前缀（对外 /uploads/chat-mp3/...）
      */
     private static final String CHAT_VOICE_PREFIX = "chat-mp3/";
@@ -55,7 +59,24 @@ public class FileUploadServiceImpl implements FileUploadService {
     /** 上传聊天图片。 */
     @Override
     public ChatUploadResult uploadChatImage(MultipartFile file) {
+        return uploadImage(file, CHAT_IMAGE_PREFIX, "img_");
+    }
+
+    /** 上传举报证据图片，固定落 report/ 前缀。 */
+    @Override
+    public ChatUploadResult uploadReportImage(MultipartFile file) {
+        return uploadImage(file, REPORT_IMAGE_PREFIX, "report_");
+    }
+
+    /**
+     * 图片上传公共流程：类型/大小/扩展名/魔数校验后写入指定前缀。
+     */
+    private ChatUploadResult uploadImage(MultipartFile file, String prefix, String fileNamePrefix) {
         try {
+            if (file == null || file.isEmpty()) {
+                return ChatUploadResult.fail("图片文件为空");
+            }
+
             /**
              * 1. 声明类型初筛（真实类型以第 4 步的魔数为准，这里只挡明显不对的）
              */
@@ -70,7 +91,7 @@ public class FileUploadServiceImpl implements FileUploadService {
              * 2. 验证文件大小
              */
             if (file.getSize() > MAX_IMAGE_SIZE) {
-                return ChatUploadResult.fail("图片大小不能超过20MB");
+                return ChatUploadResult.fail("图片大小不能超过8MB");
             }
 
             /**
@@ -107,10 +128,10 @@ public class FileUploadServiceImpl implements FileUploadService {
             /**
              * 5. 生成唯一文件名并落库到对象存储
              */
-            String uniqueFileName = "img_" + UUID.randomUUID() + fileExtension.toLowerCase();
-            storage.put(CHAT_IMAGE_PREFIX + uniqueFileName, file);
+            String uniqueFileName = fileNamePrefix + UUID.randomUUID() + fileExtension.toLowerCase();
+            storage.put(prefix + uniqueFileName, file);
 
-            return ChatUploadResult.ok(CHAT_IMAGE_PREFIX + uniqueFileName);
+            return ChatUploadResult.ok(prefix + uniqueFileName);
 
         } catch (IOException e) {
             return ChatUploadResult.fail("文件上传失败", e.getMessage());

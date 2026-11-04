@@ -4,6 +4,7 @@ import com.im.pivot.entity.User;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import java.util.List;
@@ -40,4 +41,9 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     @Query("SELECT FUNCTION('DATE', u.joinDate), COUNT(u) FROM User u GROUP BY FUNCTION('DATE', u.joinDate) ORDER BY FUNCTION('DATE', u.joinDate)")
     List<Object[]> countUsersByJoinDate();
+
+    /** 批量解除封禁（封禁到期定时任务使用）。 */
+    @Modifying
+    @Query("UPDATE User u SET u.isBanned = false WHERE u.id IN :userIds")
+    int clearBanFlags(@Param("userIds") List<Long> userIds);
 }

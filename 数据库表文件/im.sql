@@ -234,22 +234,7 @@ CREATE TABLE `user_contacts`  (
   UNIQUE INDEX `uk_username_contact`(`username`, `contact_username`) USING BTREE
 ) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
 
--- ----------------------------
--- Table structure for user_feedback
--- ----------------------------
-DROP TABLE IF EXISTS `user_feedback`;
-CREATE TABLE `user_feedback`  (
-  `id` bigint(20) NOT NULL AUTO_INCREMENT,
-  `admin_comment` varchar(1000) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL,
-  `content` varchar(1000) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
-  `feedback_time` datetime(6) NOT NULL,
-  `is_accepted` bit(1) DEFAULT NULL,
-  `username` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
-  PRIMARY KEY (`id`) USING BTREE,
-  INDEX `idx_username_time`(`username`, `feedback_time`) USING BTREE,
-  INDEX `idx_feedback_time`(`feedback_time`) USING BTREE,
-  INDEX `idx_is_accepted`(`is_accepted`) USING BTREE
-) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
+
 
 -- ----------------------------
 -- Table structure for user_report
@@ -260,8 +245,10 @@ CREATE TABLE `user_report`  (
   `approval_status` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL,
   `approver` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL,
   `punishment` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL,
+  `ban_expire_time` datetime(6) DEFAULT NULL COMMENT '该举报处理时的封禁到期时间快照',
   `rejection_reason` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL,
   `report_reason` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
+  `evidence_path` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '举报证据图片路径（对象存储 key，如 report/img_xxx.jpg）',
   `report_time` datetime(6) NOT NULL,
   `reported_username` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `reporter_username` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
@@ -272,6 +259,22 @@ CREATE TABLE `user_report`  (
   INDEX `idx_approval_status_time`(`approval_status`, `report_time`) USING BTREE,
   INDEX `idx_report_time`(`report_time`) USING BTREE
 ) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Table structure for user_ban
+-- ----------------------------
+DROP TABLE IF EXISTS `user_ban`;
+CREATE TABLE `user_ban`  (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT,
+  `user_id` bigint(20) NOT NULL COMMENT '被封禁用户ID',
+  `nickname` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '用户昵称',
+  `ban_reason` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '封禁原因',
+  `ban_expire_time` datetime(6) NOT NULL COMMENT '封禁到期时间',
+  `created_at` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '封禁时间',
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_user_ban_user`(`user_id`) USING BTREE,
+  INDEX `idx_ban_expire_time`(`ban_expire_time`) USING BTREE
+) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '用户封禁表' ROW_FORMAT = Dynamic;
 
 -- ----------------------------
 -- Table structure for users
@@ -456,7 +459,6 @@ INSERT INTO `admin_menu` (`menu_code`, `menu_name`, `perm_code`, `icon`, `sort`,
 ('dashboard',         '数据统计',     'admin:dashboard',       'fas fa-chart-line',             20, 1, 0),
 ('employee-management','用户管理',    'admin:user',            'fas fa-users',                  30, 1, 0),
 ('admin-jb',          '举报处理',     'admin:report',          'fas fa-exclamation-triangle',   40, 1, 0),
-('admin-yj',          '用户意见反馈', 'admin:feedback',        'fas fa-comment-alt',            50, 1, 0),
 ('ip-blacklist',      'IP黑名单',     'admin:ip-blacklist',    'fas fa-ban',                    60, 1, 0),
 ('sensitive-words',   '敏感词管理',   'admin:sensitive-word',  'fas fa-filter',                 70, 1, 0),
 ('ai-roles',          'AI 角色管理',  'admin:ai-role',         'fas fa-wand-magic-sparkles',    80, 1, 0),

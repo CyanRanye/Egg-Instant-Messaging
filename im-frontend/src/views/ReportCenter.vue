@@ -12,8 +12,7 @@
         <h3><i class="fas fa-exclamation-circle"></i> 举报须知</h3>
         <ul>
           <li>请确保举报内容真实有效，虚假/恶意举报可能导致您的账号受到处罚</li>
-          <li>举报处理通常需要1-4个工作日，请耐心等待</li>
-          <li>举报前请确认被举报用户确实影响和违法了社区准则</li>
+          <li>举报前请确认被举报用户确实对平台或者其他用户造成影响</li>
           <li>提供尽可能详细的描述有助于加快处理速度</li>
         </ul>
       </div>
@@ -58,9 +57,22 @@
             <i :class="getStatusIcon(report.approvalStatus)"></i> {{ report.approvalStatus }}
           </div>
           <p><strong><i class="fas fa-comment"></i> 举报原因:</strong> {{ report.reportReason }}</p>
+          <div v-if="report.evidencePath" class="report-center-evidence">
+            <a :href="resolveUploadUrl(report.evidencePath)" target="_blank" rel="noopener">
+              <img
+                :src="resolveUploadUrl(report.evidencePath)"
+                alt="举报证据图片"
+                loading="lazy"
+              >
+            </a>
+            <span>证据图片</span>
+          </div>
           <p><strong><i class="fas fa-calendar-day"></i> 举报时间:</strong> {{ formatDate(report.reportTime) }}</p>
           <p v-if="report.approver"><strong><i class="fas fa-user-check"></i> 审核人:</strong> {{ report.approver }}</p>
           <p v-if="report.punishment"><strong><i class="fas fa-gavel"></i> 处罚情况:</strong> {{ report.punishment }}</p>
+          <p v-if="report.approvalStatus === '已处理' && report.banExpireTime">
+            <strong><i class="fas fa-clock"></i> 封禁到期时间:</strong> {{ formatDate(report.banExpireTime) }}
+          </p>
           <p v-if="report.rejectionReason"><strong><i class="fas fa-exclamation-circle"></i> 驳回原因:</strong> {{ report.rejectionReason }}</p>
           <p v-if="report.feedback"><strong><i class="fas fa-comment-dots"></i> 处理反馈:</strong> {{ report.feedback }}</p>
           <button
@@ -85,14 +97,32 @@
         </div>
         <form @submit.prevent="submitReport">
           <div class="report-center-form-group">
-            <label><i class="fas fa-user-slash"></i> 被举报用户</label>
-            <input
-              v-model="reportedUser"
-              type="text"
-              class="report-center-input"
-              required
-              placeholder="请输入被举报账户号"
-            />
+            <label>
+              <i class="fas fa-user-slash"></i> 被举报用户
+              <span class="report-center-required">*</span>
+            </label>
+            <div
+              class="report-center-user-field"
+              :class="{ 'has-value': reportedUser }"
+              role="button"
+              tabindex="0"
+              @click="openUserPicker"
+              @keydown.enter.prevent="openUserPicker"
+            >
+              <i class="fas fa-search report-center-user-field-icon"></i>
+              <div class="report-center-user-field-body">
+                <div v-if="reportedUser" class="report-center-user-field-name">
+                  {{ reportedNickname || reportedUser }}
+                </div>
+                <div v-if="reportedUser" class="report-center-user-field-account">
+                  账户号：{{ reportedUser }}
+                </div>
+                <div v-else class="report-center-user-field-placeholder">
+                  点击搜索并选择真实的被举报用户
+                </div>
+              </div>
+              <i class="fas fa-chevron-right report-center-user-field-arrow"></i>
+            </div>
           </div>
           <div class="report-center-form-group">
             <label><i class="fas fa-comment-alt"></i> 举报原因</label>
@@ -103,6 +133,40 @@
               required
               placeholder="请详细说明举报原因，包括具体的时间、地点和行为描述..."
             ></textarea>
+          </div>
+          <div class="report-center-form-group">
+            <label>
+              <i class="fas fa-image"></i> 证据图片
+              <span class="report-center-required">*</span>
+            </label>
+            <input
+              ref="evidenceInput"
+              type="file"
+              accept="image/*"
+              class="report-center-file-input"
+              @change="onEvidenceChange"
+            >
+            <div
+              v-if="!evidencePreview"
+              class="report-center-evidence-upload"
+              @click="triggerEvidencePick"
+            >
+              <i class="fas fa-cloud-upload-alt"></i>
+              <span>点击上传证据图片</span>
+              <small>支持 JPG / PNG / GIF / WEBP，大小不超过 8MB</small>
+            </div>
+            <div v-else class="report-center-evidence-preview">
+              <img :src="evidencePreview" alt="证据图片预览">
+              <div class="report-center-evidence-actions">
+                <button type="button" @click="triggerEvidencePick">
+                  <i class="fas fa-sync-alt"></i> 重新选择
+                </button>
+                <button type="button" class="danger" @click="clearEvidence">
+                  <i class="fas fa-trash"></i> 移除
+                </button>
+              </div>
+            </div>
+            <div v-if="evidenceError" class="report-center-form-error">{{ evidenceError }}</div>
           </div>
           <div class="report-center-modal-footer">
             <button type="button" class="report-center-btn report-center-btn-secondary" @click="closeReportModal">取消</button>
@@ -115,12 +179,84 @@
       </div>
     </div>
 
+    <!-- 被举报用户搜索选择弹窗 -->
+    <div
+      class="report-center-picker-overlay"
+      :class="{ 'report-center-picker-overlay-active': showUserPicker }"
+      @click.self="closeUserPicker"
+    >
+      <div class="report-center-picker">
+        <div class="report-center-modal-header">
+          <div class="report-center-modal-title"><i class="fas fa-user-search"></i> 选择被举报用户</div>
+          <div class="report-center-modal-close" @click="closeUserPicker">&times;</div>
+        </div>
+
+        <div class="report-center-picker-search">
+          <i class="fas fa-magnifying-glass"></i>
+          <input
+            ref="userSearchInput"
+            v-model="userKeyword"
+            type="text"
+            maxlength="50"
+            class="report-center-input"
+            placeholder="输入昵称或账户号搜索..."
+            @input="onUserKeywordInput"
+            @keydown.enter.prevent="searchReportUsers"
+          >
+          <button
+            type="button"
+            class="report-center-picker-search-btn"
+            :disabled="userSearchLoading"
+            @click="searchReportUsers"
+          >
+            <span v-if="userSearchLoading" class="report-center-spinner report-center-spinner-dark"></span>
+            <span v-else>搜索</span>
+          </button>
+        </div>
+
+        <div class="report-center-picker-results">
+          <div v-if="userSearchLoading" class="report-center-picker-state">
+            <i class="fas fa-circle-notch fa-spin"></i> 正在搜索...
+          </div>
+          <div v-else-if="userSearchError" class="report-center-picker-state error">
+            {{ userSearchError }}
+          </div>
+          <div v-else-if="userSearchSearched && userSearchResults.length === 0" class="report-center-picker-state">
+            没有找到匹配的用户，请换个关键词
+          </div>
+          <div v-else-if="!userSearchSearched" class="report-center-picker-state">
+            输入昵称或账户号后开始搜索
+          </div>
+          <button
+            v-for="user in userSearchResults"
+            :key="user.username"
+            type="button"
+            class="report-center-picker-item"
+            @click="selectReportUser(user)"
+          >
+            <div class="report-center-picker-avatar">
+              {{ (user.nickname || user.username || '?').charAt(0) }}
+            </div>
+            <div class="report-center-picker-info">
+              <div class="report-center-picker-name">{{ user.nickname || user.username }}</div>
+              <div class="report-center-picker-account">账户号：{{ user.username }}</div>
+            </div>
+            <i class="fas fa-check-circle report-center-picker-check"></i>
+          </button>
+        </div>
+
+        <div class="report-center-modal-footer">
+          <button type="button" class="report-center-btn report-center-btn-secondary" @click="closeUserPicker">取消</button>
+        </div>
+      </div>
+    </div>
+
     <div class="report-center-toast" :class="{ 'report-center-toast-show': toastVisible }">{{ toastMessage }}</div>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
 
@@ -131,8 +267,23 @@ const myUsername = ref('')
 const reports = ref([])
 const showModal = ref(false)
 const reportedUser = ref('')
+const reportedNickname = ref('')
 const reportReason = ref('')
+const evidenceInput = ref(null)
+const evidenceFile = ref(null)
+const evidencePreview = ref('')
+const evidenceError = ref('')
 const submitting = ref(false)
+
+/** 被举报用户搜索选择 */
+const showUserPicker = ref(false)
+const userSearchInput = ref(null)
+const userKeyword = ref('')
+const userSearchResults = ref([])
+const userSearchLoading = ref(false)
+const userSearchSearched = ref(false)
+const userSearchError = ref('')
+let userSearchTimer = null
 const toastVisible = ref(false)
 const toastMessage = ref('')
 let toastTimer = null
@@ -171,6 +322,7 @@ function showToast(message) {
 }
 
 function formatDate(dateString) {
+  if (!dateString) return ''
   const date = new Date(dateString)
   return date.toLocaleString('zh-CN', {
     year: 'numeric',
@@ -180,6 +332,14 @@ function formatDate(dateString) {
     minute: '2-digit',
     hour12: false
   })
+}
+
+/** 证据图片相对路径 → 可访问地址（统一以 /uploads/ 为前缀） */
+function resolveUploadUrl(path) {
+  if (!path) return ''
+  const clean = String(path).replace(/^\/+/, '')
+  if (/^(https?:)?\/\//i.test(clean)) return clean
+  return `/uploads/${clean}`
 }
 
 function getStatusClass(status) {
@@ -210,18 +370,152 @@ function openReportModal() {
   showModal.value = true
 }
 
+/** 打开用户搜索弹窗 */
+function openUserPicker() {
+  showUserPicker.value = true
+  userSearchError.value = ''
+  nextTick(() => userSearchInput.value?.focus())
+}
+
+function closeUserPicker() {
+  showUserPicker.value = false
+  if (userSearchTimer) {
+    clearTimeout(userSearchTimer)
+    userSearchTimer = null
+  }
+}
+
+/** 输入时做轻量防抖，避免每敲一个字都请求后端 */
+function onUserKeywordInput() {
+  if (userSearchTimer) {
+    clearTimeout(userSearchTimer)
+    userSearchTimer = null
+  }
+  const query = userKeyword.value.trim()
+  if (!query) {
+    userSearchResults.value = []
+    userSearchSearched.value = false
+    userSearchError.value = ''
+    return
+  }
+  userSearchTimer = setTimeout(() => {
+    searchReportUsers()
+  }, 350)
+}
+
+/** 按昵称/账户号搜索真实存在的用户 */
+async function searchReportUsers() {
+  if (userSearchTimer) {
+    clearTimeout(userSearchTimer)
+    userSearchTimer = null
+  }
+  const query = userKeyword.value.trim()
+  if (!query) {
+    userSearchResults.value = []
+    userSearchSearched.value = false
+    return
+  }
+
+  userSearchLoading.value = true
+  userSearchError.value = ''
+  try {
+    const response = await api.post('/v1/contacts/search', {
+      searchQuery: query,
+      page: 1,
+      size: 20
+    })
+    if (!response.ok) {
+      const error = await response.text().catch(() => '')
+      throw new Error(error || '搜索用户失败')
+    }
+    const data = await response.json()
+    const records = Array.isArray(data.records) ? data.records : []
+    // 过滤掉自己，避免把自己列为被举报人
+    userSearchResults.value = records.filter(
+      user => !user.isCurrentUser && user.username !== myUsername.value
+    )
+    userSearchSearched.value = true
+  } catch (error) {
+    console.error('搜索被举报用户失败:', error)
+    userSearchResults.value = []
+    userSearchSearched.value = true
+    userSearchError.value = error.message || '搜索失败，请稍后重试'
+  } finally {
+    userSearchLoading.value = false
+  }
+}
+
+/** 选中搜索结果里的真实用户 */
+function selectReportUser(user) {
+  reportedUser.value = user.username
+  reportedNickname.value = user.nickname || user.username
+  closeUserPicker()
+}
+
+function triggerEvidencePick() {
+  evidenceInput.value?.click()
+}
+
+function clearEvidence() {
+  if (evidencePreview.value) {
+    URL.revokeObjectURL(evidencePreview.value)
+  }
+  evidenceFile.value = null
+  evidencePreview.value = ''
+  evidenceError.value = ''
+  if (evidenceInput.value) {
+    evidenceInput.value.value = ''
+  }
+}
+
+function onEvidenceChange(event) {
+  const file = event.target.files?.[0]
+  if (!file) return
+  // 允许再次选择同一个文件时也触发 change
+  event.target.value = ''
+
+  evidenceError.value = ''
+  if (!file.type.startsWith('image/')) {
+    evidenceError.value = '只能上传图片文件'
+    return
+  }
+  if (file.size > 8 * 1024 * 1024) {
+    evidenceError.value = '证据图片不能超过 8MB'
+    return
+  }
+
+  if (evidencePreview.value) {
+    URL.revokeObjectURL(evidencePreview.value)
+  }
+  evidenceFile.value = file
+  evidencePreview.value = URL.createObjectURL(file)
+  evidenceError.value = ''
+}
+
 function closeReportModal() {
   showModal.value = false
   reportedUser.value = ''
+  reportedNickname.value = ''
   reportReason.value = ''
+  closeUserPicker()
+  userKeyword.value = ''
+  userSearchResults.value = []
+  userSearchSearched.value = false
+  userSearchError.value = ''
+  clearEvidence()
 }
 
 async function submitReport() {
   const user = reportedUser.value.trim()
   const reason = reportReason.value.trim()
 
-  if (!user || !reason) {
-    showToast('请填写完整的举报信息')
+  if (!user) {
+    showToast('请搜索并选择被举报用户')
+    return
+  }
+
+  if (!reason) {
+    showToast('请填写举报原因')
     return
   }
 
@@ -235,12 +529,29 @@ async function submitReport() {
     return
   }
 
+  if (!evidenceFile.value) {
+    evidenceError.value = '请上传举报证据图片'
+    showToast('请上传举报证据图片')
+    return
+  }
+
   submitting.value = true
 
   try {
+    // 1. 先上传证据图片，固定落到 /uploads/report/
+    const formData = new FormData()
+    formData.append('file', evidenceFile.value)
+    const uploadResponse = await api.post('/v1/files/upload-report-image', formData)
+    const uploadResult = await uploadResponse.json()
+    if (!uploadResponse.ok || !uploadResult?.success || !uploadResult.path) {
+      throw new Error(uploadResult?.error || uploadResult?.message || '证据图片上传失败')
+    }
+
+    // 2. 携带证据路径提交举报
     const response = await api.post('/report/submit', {
       reportedUsername: user,
-      reportReason: reason
+      reportReason: reason,
+      evidencePath: uploadResult.path
     })
 
     if (response.ok) {
@@ -253,7 +564,7 @@ async function submitReport() {
     }
   } catch (error) {
     console.error('举报提交失败:', error)
-    showToast('网络错误，请稍后重试')
+    showToast(error.message || '网络错误，请稍后重试')
   } finally {
     submitting.value = false
   }
@@ -296,6 +607,15 @@ onMounted(async () => {
   }
 
   await loadReports()
+})
+
+onUnmounted(() => {
+  if (userSearchTimer) {
+    clearTimeout(userSearchTimer)
+  }
+  if (evidencePreview.value) {
+    URL.revokeObjectURL(evidencePreview.value)
+  }
 })
 </script>
 
@@ -567,6 +887,300 @@ onMounted(async () => {
   font-weight: 600;
 }
 
+/* ==================== 举报证据 ==================== */
+.report-center-evidence {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 12px;
+}
+
+.report-center-evidence img {
+  width: 88px;
+  height: 88px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--rc-border);
+  background: var(--rc-hover);
+  cursor: zoom-in;
+  transition: border-color 0.18s ease;
+}
+
+.report-center-evidence img:hover {
+  border-color: var(--rc-accent);
+}
+
+.report-center-evidence span {
+  font-size: 12px;
+  color: var(--rc-text-3);
+}
+
+/* ==================== 被举报用户选择 ==================== */
+.report-center-user-field {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--rc-border);
+  border-radius: 8px;
+  background: var(--rc-bg);
+  cursor: pointer;
+  transition: all 0.18s ease;
+  min-height: 52px;
+  box-sizing: border-box;
+}
+
+.report-center-user-field:hover,
+.report-center-user-field:focus-visible {
+  outline: none;
+  border-color: var(--rc-accent);
+  box-shadow: 0 0 0 3px var(--rc-accent-soft);
+  background: var(--rc-panel);
+}
+
+.report-center-user-field.has-value {
+  border-color: #dadce0;
+  background: var(--rc-panel);
+}
+
+.report-center-user-field-icon {
+  color: var(--rc-text-3);
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.report-center-user-field.has-value .report-center-user-field-icon {
+  color: var(--rc-accent);
+}
+
+.report-center-user-field-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.report-center-user-field-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--rc-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.report-center-user-field-account {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--rc-text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.report-center-user-field-placeholder {
+  font-size: 13px;
+  color: var(--rc-text-3);
+}
+
+.report-center-user-field-arrow {
+  color: var(--rc-text-3);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+/* ==================== 用户搜索弹窗 ==================== */
+.report-center-picker-overlay {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 300;
+  background: rgba(15, 23, 42, 0.32);
+  backdrop-filter: blur(3px);
+  padding: 24px;
+  overflow-y: auto;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.report-center-picker-overlay-active {
+  display: flex;
+  opacity: 1;
+}
+
+.report-center-picker {
+  width: 540px;
+  max-width: 100%;
+  max-height: 100%;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  background: var(--rc-panel);
+  border: 1px solid var(--rc-border);
+  border-radius: 12px;
+  padding: 20px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.2);
+  transform: translateY(8px);
+  transition: transform 0.18s ease;
+}
+
+.report-center-picker-overlay-active .report-center-picker {
+  transform: translateY(0);
+}
+
+.report-center-picker-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px 4px 12px;
+  border: 1px solid var(--rc-border);
+  border-radius: 8px;
+  background: var(--rc-bg);
+  margin-bottom: 12px;
+}
+
+.report-center-picker-search > i {
+  color: var(--rc-text-3);
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.report-center-picker-search .report-center-input {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 8px 4px;
+  box-shadow: none;
+}
+
+.report-center-picker-search .report-center-input:focus {
+  border: none;
+  box-shadow: none;
+  background: transparent;
+}
+
+.report-center-picker-search-btn {
+  flex-shrink: 0;
+  min-width: 64px;
+  padding: 8px 14px;
+  border: none;
+  border-radius: 6px;
+  background: var(--rc-accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+
+.report-center-picker-search-btn:hover:not(:disabled) {
+  background: var(--rc-accent-hover);
+}
+
+.report-center-picker-search-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.report-center-picker-results {
+  flex: 1;
+  min-height: 180px;
+  max-height: 360px;
+  overflow-y: auto;
+  border-top: 1px solid var(--rc-border-soft);
+  border-bottom: 1px solid var(--rc-border-soft);
+  padding: 8px 0;
+}
+
+.report-center-picker-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 48px 12px;
+  color: var(--rc-text-3);
+  font-size: 13px;
+  text-align: center;
+}
+
+.report-center-picker-state.error {
+  color: var(--rc-accent);
+}
+
+.report-center-picker-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+  transition: background 0.15s ease;
+}
+
+.report-center-picker-item:hover {
+  background: var(--rc-hover);
+}
+
+.report-center-picker-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--rc-accent-soft);
+  color: var(--rc-accent);
+  font-size: 15px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.report-center-picker-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.report-center-picker-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--rc-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.report-center-picker-account {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--rc-text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.report-center-picker-check {
+  color: var(--rc-accent);
+  font-size: 15px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  flex-shrink: 0;
+}
+
+.report-center-picker-item:hover .report-center-picker-check {
+  opacity: 1;
+}
+
+.report-center-spinner-dark {
+  border-color: rgba(0, 0, 0, 0.15);
+  border-top-color: var(--rc-text-2);
+}
+
 /* ==================== 状态徽标 ==================== */
 .report-center-status {
   position: absolute;
@@ -750,6 +1364,105 @@ onMounted(async () => {
   resize: vertical;
   min-height: 120px;
   line-height: 1.6;
+}
+
+/* ==================== 证据图片上传 ==================== */
+.report-center-required {
+  color: var(--rc-accent);
+  margin-left: 2px;
+}
+
+.report-center-file-input {
+  display: none;
+}
+
+.report-center-evidence-upload {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 120px;
+  padding: 16px;
+  border: 1px dashed #c9ccd1;
+  border-radius: 8px;
+  background: var(--rc-bg);
+  color: var(--rc-text-2);
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+  text-align: center;
+}
+
+.report-center-evidence-upload:hover {
+  border-color: var(--rc-accent);
+  background: var(--rc-accent-soft);
+  color: var(--rc-accent);
+}
+
+.report-center-evidence-upload i {
+  font-size: 22px;
+}
+
+.report-center-evidence-upload small {
+  color: var(--rc-text-3);
+  font-size: 12px;
+}
+
+.report-center-evidence-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--rc-border);
+  border-radius: 8px;
+  background: var(--rc-bg);
+}
+
+.report-center-evidence-preview img {
+  width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.report-center-evidence-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.report-center-evidence-actions button {
+  flex: 1;
+  padding: 7px 12px;
+  border: 1px solid var(--rc-border);
+  border-radius: 6px;
+  background: var(--rc-panel);
+  color: var(--rc-text-2);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.report-center-evidence-actions button:hover {
+  background: var(--rc-hover);
+  color: var(--rc-text);
+}
+
+.report-center-evidence-actions button.danger {
+  color: var(--rc-accent);
+  border-color: #f1c3bf;
+}
+
+.report-center-evidence-actions button.danger:hover {
+  background: var(--rc-accent-soft);
+}
+
+.report-center-form-error {
+  margin-top: 6px;
+  color: var(--rc-accent);
+  font-size: 12px;
 }
 
 .report-center-modal-footer {

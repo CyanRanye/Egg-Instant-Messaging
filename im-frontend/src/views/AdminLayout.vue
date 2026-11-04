@@ -100,7 +100,6 @@ import { useRouter } from 'vue-router'
 import AdminDashboard from '@/views/AdminDashboard.vue'
 import AdminUserManagement from '@/views/AdminUserManagement.vue'
 import AdminReportManagement from '@/views/AdminReportManagement.vue'
-import AdminFeedbackManagement from '@/views/AdminFeedbackManagement.vue'
 import AdminIpBlacklist from '@/views/AdminIpBlacklist.vue'
 import AdminSensitiveWordManagement from '@/views/AdminSensitiveWordManagement.vue'
 import AdminAiRoleManagement from '@/views/AdminAiRoleManagement.vue'
@@ -119,7 +118,6 @@ const navItems = [
   { key: 'dashboard', type: 'vue', component: AdminDashboard, icon: 'fas fa-chart-line', label: '数据统计' },
   { key: 'employee-management', type: 'vue', component: AdminUserManagement, icon: 'fas fa-users', label: '用户管理' },
   { key: 'admin-jb', type: 'vue', component: AdminReportManagement, icon: 'fas fa-exclamation-triangle', label: '举报处理' },
-  { key: 'admin-yj', type: 'vue', component: AdminFeedbackManagement, icon: 'fas fa-comment-alt', label: '用户意见反馈' },
   { key: 'ip-blacklist', type: 'vue', component: AdminIpBlacklist, icon: 'fas fa-ban', label: 'IP黑名单' },
   { key: 'sensitive-words', type: 'vue', component: AdminSensitiveWordManagement, icon: 'fas fa-filter', label: '敏感词管理' },
   { key: 'ai-roles', type: 'vue', component: AdminAiRoleManagement, icon: 'fas fa-wand-magic-sparkles', label: 'AI 角色管理' },

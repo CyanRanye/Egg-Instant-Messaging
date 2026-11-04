@@ -15,7 +15,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 聊天文件上传控制器
+ * 文件上传控制器
  */
 @RestController
 @RequestMapping("/api/v1/files")
@@ -31,6 +31,16 @@ public class FileUploadController {
             @RequestHeader("X-Username") String username,
             @RequestParam("file") MultipartFile file) {
         return toResponse(fileUploadService.uploadChatImage(file));
+    }
+
+    /**
+     * 上传举报证据图片（固定落 /uploads/report/...）
+     */
+    @PostMapping("/upload-report-image")
+    public ResponseEntity<?> uploadReportImage(
+            @RequestHeader("X-Username") String username,
+            @RequestParam("file") MultipartFile file) {
+        return toResponse(fileUploadService.uploadReportImage(file));
     }
 
     /**

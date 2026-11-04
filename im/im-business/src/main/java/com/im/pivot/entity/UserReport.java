@@ -27,6 +27,12 @@ public class UserReport {
     @Column(name = "report_reason", nullable = false, length = 500)
     private String reportReason;
 
+    /**
+     * 证据图片相对路径（对象存储 key，如 report/img_xxx.jpg），对外地址为 /uploads/report/...
+     */
+    @Column(name = "evidence_path", length = 500)
+    private String evidencePath;
+
     @Column(name = "approver")
     private String approver;
 
@@ -36,14 +42,21 @@ public class UserReport {
     @Column(name = "punishment")
     private String punishment;
 
+    /**
+     * 该举报处理为封禁时的封禁到期时间快照，供用户侧举报记录展示。
+     * 与 user_ban 表解耦，封禁到期清理后仍可看到本次举报的封禁时间。
+     */
+    @Column(name = "ban_expire_time")
+    private LocalDateTime banExpireTime;
+
     @Column(name = "rejection_reason", length = 500)
     private String rejectionReason;
 
     /**
-     * 被举报人账户号（仅用于展示，不落库）。
-     * 表里只有 reported_user_id，列表接口按 id 反查后回填，管理端可直接展示。
+     * 被举报人账户号：落库快照，表字段 reported_username 非空。
+     * 创建举报时由被举报用户真实数据回填，避免客户端伪造昵称/账户号。
      */
-    @Transient
+    @Column(name = "reported_username", nullable = false, length = 255)
     private String reportedUsername;
 
     /**

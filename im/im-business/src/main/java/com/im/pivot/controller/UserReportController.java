@@ -6,7 +6,6 @@ import com.im.pivot.entity.UserReport;
 import com.im.pivot.service.UserReportService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
-
 import java.util.List;
 import java.util.Map;
 
@@ -28,7 +27,8 @@ public class UserReportController {
                              @RequestHeader("X-Username") String username) {
         String reportedUsername = (String) requestBody.get("reportedUsername");
         String reportReason = (String) requestBody.get("reportReason");
-        return R.ok(userReportService.submitReport(reportedUsername, reportReason, username));
+        String evidencePath = (String) requestBody.get("evidencePath");
+        return R.ok(userReportService.submitReport(reportedUsername, reportReason, evidencePath, username));
     }
 
     /**

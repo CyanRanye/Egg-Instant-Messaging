@@ -3,7 +3,7 @@ package com.im.pivot.service;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
- * 聊天文件上传服务（图片 / 语音 / 视频）
+ * 文件上传服务
  * 统一走对象存储，图片落 {chat-images/}、语音落 {chat-mp3/}、
  * 视频落 {chat-mp4/}，对外地址是 {/uploads/...}
  * 本服务只负责校验与落库，返回 {ChatUploadResult}；
@@ -40,6 +40,13 @@ public interface FileUploadService {
      * 上传聊天图片
      */
     ChatUploadResult uploadChatImage(MultipartFile file);
+
+    /**
+     * 上传举报证据图片。
+     *
+     * <p>固定落对象存储的 {@code report/} 前缀，对外地址为 {@code /uploads/report/...}。</p>
+     */
+    ChatUploadResult uploadReportImage(MultipartFile file);
 
     /**
      * 上传私聊语音消息。
