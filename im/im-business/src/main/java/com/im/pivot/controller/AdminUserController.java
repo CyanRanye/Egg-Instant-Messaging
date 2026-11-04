@@ -43,7 +43,7 @@ public class AdminUserController {
     }
 
     /**
-     * 添加新员工
+     * 添加新用户
      */
     @PostMapping("/addEmployee")
     @EncryptedApi
@@ -53,7 +53,7 @@ public class AdminUserController {
     }
 
     /**
-     * 删除员工
+     * 删除用户
      */
     @PostMapping("/delete/{userId}")
     @EncryptedApi
@@ -63,7 +63,7 @@ public class AdminUserController {
     }
 
     /**
-     * 修改员工信息
+     * 修改用户信息
      */
     @PostMapping("/{userId}")
     @EncryptedApi
@@ -71,17 +71,6 @@ public class AdminUserController {
                                                  @PathVariable Long userId,
                                                  @RequestBody Map<String, Object> updates) {
         return R.ok(adminUserService.updateEmployeeForAdmin(admin.username(), userId, updates));
-    }
-
-    /**
-     * 设置/取消超级管理员权限
-     */
-    @PostMapping("/{userId}/admin")
-    @EncryptedApi
-    public R<Map<String, Object>> setAdminStatus(@CurrentAdmin AdminPrincipal admin,
-                                                 @PathVariable Long userId,
-                                                 @RequestBody Map<String, Boolean> request) {
-        return R.ok(adminUserService.setAdminStatusForAdmin(admin.username(), userId, request.get("isSuperAdmin")));
     }
 
     /**

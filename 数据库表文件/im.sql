@@ -295,7 +295,6 @@ CREATE TABLE `users`  (
   `title` enum('LV1','LV2','LV3','LV4','LV5','LV6','LV7','LV8','LV9','LV10') CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT 'LV1' COMMENT '头衔称号',
   `phone` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL,
   `blacklist` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci,
-  `is_super_admin` bit(1) DEFAULT NULL,
   `is_banned` tinyint(1) NOT NULL DEFAULT 0 COMMENT '是否被封禁',
   PRIMARY KEY (`id`) USING BTREE,
   UNIQUE INDEX `uk_username`(`username`) USING BTREE,
@@ -395,3 +394,73 @@ CREATE TABLE `ai_role`  (
   UNIQUE INDEX `uk_role_code`(`role_code`) USING BTREE,
   INDEX `idx_type_status`(`role_type`, `status`) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = 'AI 角色配置' ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Table structure for admin_user
+-- ----------------------------
+DROP TABLE IF EXISTS `admin_user`;
+CREATE TABLE `admin_user`  (
+  `id`         bigint(20)   NOT NULL AUTO_INCREMENT,
+  `user_id`    bigint(20)   NOT NULL COMMENT '关联 users.id',
+  `is_super`   tinyint(1)   NOT NULL DEFAULT 0 COMMENT '1-超级管理员，拥有全部菜单且不受授权表约束',
+  `status`     tinyint(1)   NOT NULL DEFAULT 1 COMMENT '1-启用 0-停用',
+  `remark`     varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL,
+  `created_by` bigint(20)   DEFAULT NULL COMMENT '创建人 admin_user.id',
+  `created_at` datetime(0)  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime(0)  NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_admin_user`(`user_id`) USING BTREE,
+  INDEX `idx_super_status`(`is_super`, `status`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '控制台管理员' ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Table structure for admin_menu
+-- ----------------------------
+DROP TABLE IF EXISTS `admin_menu`;
+CREATE TABLE `admin_menu`  (
+  `id`         bigint(20)   NOT NULL AUTO_INCREMENT,
+  `menu_code`  varchar(64)  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '前端组件标识，对应 navItems.key',
+  `menu_name`  varchar(64)  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '菜单名',
+  `perm_code`  varchar(64)  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '接口鉴权码，如 admin:user',
+  `icon`       varchar(64)  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT 'FontAwesome 类名',
+  `sort`       int(11)      NOT NULL DEFAULT 0,
+  `status`     tinyint(1)   NOT NULL DEFAULT 1 COMMENT '1-启用（在侧边栏显示）0-停用（不显示）',
+  `super_only` tinyint(1)   NOT NULL DEFAULT 0 COMMENT '1-仅超管可见，不参与授权',
+  `created_at` datetime(0)  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime(0)  NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_menu_code`(`menu_code`) USING BTREE,
+  UNIQUE INDEX `uk_perm_code`(`perm_code`) USING BTREE,
+  INDEX `idx_sort`(`sort`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '控制台菜单/权限' ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Table structure for admin_user_menu
+-- ----------------------------
+DROP TABLE IF EXISTS `admin_user_menu`;
+CREATE TABLE `admin_user_menu`  (
+  `id`              bigint(20)  NOT NULL AUTO_INCREMENT,
+  `admin_user_id`   bigint(20)  NOT NULL COMMENT 'admin_user.id',
+  `menu_id`         bigint(20)  NOT NULL COMMENT 'admin_menu.id',
+  `created_at`      datetime(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_admin_menu`(`admin_user_id`, `menu_id`) USING BTREE,
+  INDEX `idx_menu_id`(`menu_id`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '管理员菜单授权' ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- 控制台菜单初始化数据
+-- ----------------------------
+INSERT INTO `admin_menu` (`menu_code`, `menu_name`, `perm_code`, `icon`, `sort`, `status`, `super_only`) VALUES
+('server-monitor',    '服务监控',     'admin:monitor',         'fas fa-heartbeat',              10, 1, 0),
+('dashboard',         '数据统计',     'admin:dashboard',       'fas fa-chart-line',             20, 1, 0),
+('employee-management','用户管理',    'admin:user',            'fas fa-users',                  30, 1, 0),
+('admin-jb',          '举报处理',     'admin:report',          'fas fa-exclamation-triangle',   40, 1, 0),
+('admin-yj',          '用户意见反馈', 'admin:feedback',        'fas fa-comment-alt',            50, 1, 0),
+('ip-blacklist',      'IP黑名单',     'admin:ip-blacklist',    'fas fa-ban',                    60, 1, 0),
+('sensitive-words',   '敏感词管理',   'admin:sensitive-word',  'fas fa-filter',                 70, 1, 0),
+('ai-roles',          'AI 角色管理',  'admin:ai-role',         'fas fa-wand-magic-sparkles',    80, 1, 0),
+('ai-models',         'AI 模型管理',  'admin:ai-model',        'fas fa-microchip',              90, 1, 0),
+('menu-management',   '菜单管理',     'admin:menu',            'fas fa-sitemap',               100, 1, 1),
+('admin-account',     '管理员管理',   'admin:admin-account',   'fas fa-user-shield',           110, 1, 1),
+('admin-permission',  '权限配置',     'admin:permission',      'fas fa-key',                   120, 1, 1);

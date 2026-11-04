@@ -6,7 +6,6 @@ import com.im.common.result.PageResult;
 import com.im.pivot.entity.SensitiveWord;
 import com.im.pivot.handler.GlobalExceptionHandler.BusinessException;
 import com.im.pivot.handler.GlobalExceptionHandler.ConflictException;
-import com.im.pivot.handler.GlobalExceptionHandler.ForbiddenException;
 import com.im.pivot.handler.GlobalExceptionHandler.NotFoundException;
 import com.im.pivot.repository.SensitiveWordRepository;
 import lombok.RequiredArgsConstructor;
@@ -32,43 +31,29 @@ public class SensitiveWordAdminServiceImpl implements SensitiveWordAdminService 
     private final SensitiveWordRepository repository;
     private final SensitiveWordService sensitiveWordService;
     private final SensitiveWordRefreshPublisher publisher;
-    private final AdminUserService adminUserService;
 
     /** 管理端分页查询词表（包含停用词条，含超级管理员校验）。 */
     @Override
     public PageResult<SensitiveWord> page(String operator, int page, int size) {
-        requireSuperAdmin(operator);
         return page(page, size);
     }
 
     /** 管理端新增敏感词（含超级管理员校验）。 */
     @Override
     public SensitiveWord add(String operator, SensitiveWord body) {
-        requireSuperAdmin(operator);
         return add(body);
     }
 
     /** 管理端启用 / 停用敏感词（含超级管理员校验）。 */
     @Override
     public SensitiveWord setEnabled(String operator, Long id, boolean enabled) {
-        requireSuperAdmin(operator);
         return setEnabled(id, enabled);
     }
 
     /** 管理端删除敏感词（含超级管理员校验）。 */
     @Override
     public void delete(String operator, Long id) {
-        requireSuperAdmin(operator);
         delete(id);
-    }
-
-    /**
-     * 校验操作者必须具备超级管理员权限，否则抛出 403
-     */
-    private void requireSuperAdmin(String operator) {
-        if (!adminUserService.isSuperAdmin(operator)) {
-            throw new ForbiddenException("无权限访问");
-        }
     }
 
     /** 分页查询词表（包含停用词条）。 */

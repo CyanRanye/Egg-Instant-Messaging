@@ -28,7 +28,6 @@ public interface UserRepository extends JpaRepository<User, Long> {
             countQuery = "SELECT COUNT(u) FROM User u WHERE LOWER(u.username) LIKE CONCAT('%', LOWER(:query), '%') " +
                     "OR LOWER(COALESCE(NULLIF(u.nickname, ''), u.username)) LIKE CONCAT('%', LOWER(:query), '%')")
     Page<User> searchUsersByKeyword(@Param("query") String query, Pageable pageable);
-    long countByIsSuperAdmin(Boolean isSuperAdmin);
 
     @Query("SELECT u.age, COUNT(u) FROM User u WHERE u.age IS NOT NULL GROUP BY u.age")
     List<Object[]> getAgeDistribution();

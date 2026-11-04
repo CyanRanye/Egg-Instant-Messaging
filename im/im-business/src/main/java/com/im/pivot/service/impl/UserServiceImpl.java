@@ -8,6 +8,7 @@ import com.im.common.result.R;
 import com.im.pivot.client.AuthClient;
 import com.im.pivot.dto.BanCheckRequest;
 import com.im.pivot.dto.LoginRequest;
+import com.im.pivot.entity.AdminAccount;
 import com.im.pivot.entity.User;
 import com.im.pivot.handler.GlobalExceptionHandler.AccountLockedException;
 import com.im.pivot.handler.GlobalExceptionHandler.BusinessException;
@@ -15,6 +16,7 @@ import com.im.pivot.handler.GlobalExceptionHandler.NotFoundException;
 import com.im.pivot.handler.GlobalExceptionHandler.ServerErrorException;
 import com.im.pivot.handler.GlobalExceptionHandler.UnauthorizedException;
 import com.im.pivot.Listener.UserEntityListener;
+import com.im.pivot.repository.AdminAccountRepository;
 import com.im.pivot.repository.UserContactRepository;
 import com.im.pivot.repository.UserRepository;
 import com.im.pivot.util.NicknameRules;
@@ -52,6 +54,7 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 public class UserServiceImpl implements UserService {
     private final UserRepository userRepository;
+    private final AdminAccountRepository adminAccountRepository;
     private final UserContactRepository userContactRepository;
     private final AuthClient authClient;
     private final OnlineUserService onlineUserService;
@@ -88,11 +91,19 @@ public class UserServiceImpl implements UserService {
         user.setNickname(NicknameRules.normalizeOrDefault(user.getNickname(), user.getUsername()));
         String encodedPassword = passwordEncoder.encode(user.getPassword());
         user.setPassword(encodedPassword);
-        if (userRepository.count() == 0) {
-            user.setIsSuperAdmin(true);
-        }
+        boolean firstUser = userRepository.count() == 0;
         User saved = userRepository.save(user);
         nicknameService.put(saved.getUsername(), saved.getDisplayName());
+        /**
+         * 平台第一个用户自动成为控制台超管，保证初始化后始终有人能进入控制台
+         */
+        if (firstUser && adminAccountRepository.count() == 0) {
+            AdminAccount account = new AdminAccount();
+            account.setUserId(saved.getId());
+            account.setIsSuper(true);
+            account.setRemark("首个注册用户自动成为超级管理员");
+            adminAccountRepository.save(account);
+        }
         return saved;
     }
 

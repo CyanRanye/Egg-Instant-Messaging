@@ -51,7 +51,6 @@
                   :class="sortClass('level')"
                   @click="toggleSort('level')"
                 >等级</th>
-                <th>超级管理员</th>
                 <th
                   class="adm-sortable"
                   :class="sortClass('joinDate')"
@@ -63,7 +62,7 @@
             </thead>
             <tbody>
               <tr v-if="displayEmployees.length === 0">
-                <td colspan="8" class="adm-empty">没有找到匹配的用户</td>
+                <td colspan="7" class="adm-empty">没有找到匹配的用户</td>
               </tr>
               <tr v-for="employee in displayEmployees" :key="employee.id">
                 <td>{{ employee.id }}</td>
@@ -80,24 +79,12 @@
                     LV{{ employee.level }} {{ employee.titleName || '' }}
                   </span>
                 </td>
-                <td>
-                  <span class="adm-tag" :class="employee.isSuperAdmin ? 'adm-tag-blue' : 'adm-tag-gray'">
-                    {{ employee.isSuperAdmin ? '是' : '否' }}
-                  </span>
-                </td>
                 <td>{{ formatDate(employee.joinDate) }}</td>
                 <td>{{ employee.ipRegion || '—' }}</td>
                 <td>
                   <div class="adm-actions">
                     <button class="adm-icon-btn edit" @click="openEditModal(employee)" title="编辑">
                       <i class="fas fa-pen"></i>
-                    </button>
-                    <button
-                      :class="['adm-icon-btn', employee.isSuperAdmin ? 'danger' : 'primary']"
-                      @click="toggleAdmin(employee)"
-                      :title="employee.isSuperAdmin ? '取消权限' : '设为管理员'"
-                    >
-                      <i :class="employee.isSuperAdmin ? 'fas fa-user-xmark' : 'fas fa-user-shield'"></i>
                     </button>
                     <button class="adm-icon-btn danger" @click="confirmDelete(employee)" title="删除">
                       <i class="fas fa-trash-can"></i>
@@ -459,14 +446,6 @@ async function saveEmployee() {
 }
 
 function confirmDelete(employee) {
-  if (employee.isSuperAdmin) {
-    const superAdminCount = employees.value.filter(e => e.isSuperAdmin).length
-    if (superAdminCount <= 1) {
-      showToast('不能删除超级管理员', true)
-      return
-    }
-  }
-
   deletingId.value = employee.id
   showDeleteModal.value = true
 }
@@ -496,39 +475,6 @@ async function deleteEmployee() {
     console.error('删除用户错误:', error)
   } finally {
     deleteSubmitting.value = false
-  }
-}
-
-async function toggleAdmin(employee) {
-  if (employee.isSuperAdmin) {
-    const superAdminCount = employees.value.filter(e => e.isSuperAdmin).length
-    if (superAdminCount <= 1) {
-      showToast('系统中必须至少保留一个超级管理员', true)
-      return
-    }
-  }
-
-  const action = employee.isSuperAdmin ? '取消' : '设置'
-  if (!confirm(`确定要${action}此员工的超级管理员权限吗？`)) return
-
-  try {
-    tableLoading.value = true
-    const response = await api.post(`/admin/users/${employee.id}/admin`, {
-      isSuperAdmin: !employee.isSuperAdmin
-    })
-
-    if (!response.ok) {
-      const errorData = await response.json()
-      throw new Error(errorData.message || `${action}超级管理员权限失败`)
-    }
-
-    showToast(`${action}超级管理员权限成功`)
-    loadEmployees()
-  } catch (error) {
-    showToast(error.message, true)
-    console.error(`${action}超级管理员权限错误:`, error)
-  } finally {
-    tableLoading.value = false
   }
 }
 

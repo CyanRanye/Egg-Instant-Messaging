@@ -1,87 +1,84 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 430" width="940" height="430" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 560" width="940" height="560" role="img" aria-labelledby="t d">
 <title id="t">TRTC 云直播链路</title>
-<desc id="d">主播与观众经网关接入业务节点，业务节点通过 RtcController 按 userId 签发 userSig，媒体流经腾讯云 TRTC 房间转发</desc>
+<desc id="d">主播与观众经网关接入 im-business 完成房间与聊天信令，业务节点按 userId 签发 userSig 与数字房间号；媒体流由前端直连腾讯云 TRTC，不经 im-business，也不建立 sfu-server 内部通道</desc>
 <defs>
-<marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+<marker id="ab" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
 <path d="M2 1L8 5L2 9" fill="none" stroke="#378ADD" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</marker>
+<marker id="ac" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+<path d="M2 1L8 5L2 9" fill="none" stroke="#993556" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 </marker>
 <style>
 @keyframes flow { to { stroke-dashoffset: -16; } }
 text { font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif }
-.ln { fill: none; stroke: #378ADD; stroke-width: 1.6 }
 .flow { fill: none; stroke: #378ADD; stroke-width: 1.7; stroke-dasharray: 7 5; animation: flow 1.1s linear infinite }
-.cloud { fill: none; stroke: #993556; stroke-width: 1.7; stroke-dasharray: 7 5; animation: flow 1.4s linear infinite }
+.cloud { fill: none; stroke: #993556; stroke-width: 1.9; stroke-dasharray: 8 6; animation: flow 1.5s linear infinite }
 @media (prefers-reduced-motion: reduce) { .flow, .cloud { animation: none } }
 </style>
 </defs>
 
-<rect x="0" y="0" width="940" height="430" rx="16" fill="#F8FAFC"/>
-<rect x="0.5" y="0.5" width="939" height="429" rx="16" fill="none" stroke="#E2E8F0"/>
+<rect x="0" y="0" width="940" height="560" rx="16" fill="#F8FAFC"/>
+<rect x="0.5" y="0.5" width="939" height="559" rx="16" fill="none" stroke="#E2E8F0"/>
 
 <text x="36" y="44" font-size="17" font-weight="500" fill="#042C53">TRTC 云直播链路 · im.rtc.mode = trtc</text>
-<text x="36" y="66" font-size="12" fill="#64748B">媒体面托管于腾讯云 TRTC，服务端只签发进房参数；secret-key 不出服务端</text>
+<text x="36" y="66" font-size="12" fill="#64748B">业务节点只签发进房参数；媒体流由前端直连腾讯云，secret-key 不出服务端</text>
 
 <rect x="36" y="86" width="868" height="78" rx="10" fill="#E6F1FB" stroke="#B5D4F4" stroke-width="0.8"/>
 <text x="52" y="104" font-size="11" fill="#185FA5">客户端层</text>
 <g>
-<rect x="120" y="104" width="220" height="48" rx="8" fill="#FFFFFF" stroke="#85B7EB" stroke-width="0.8"/>
-<text x="230" y="128" font-size="13" font-weight="500" fill="#042C53" text-anchor="middle" dominant-baseline="central">主播</text>
-<text x="230" y="144" font-size="11" fill="#185FA5" text-anchor="middle" dominant-baseline="central">scene=live · role=anchor</text>
+<rect x="100" y="104" width="220" height="48" rx="8" fill="#FFFFFF" stroke="#85B7EB" stroke-width="0.8"/>
+<text x="210" y="128" font-size="13" font-weight="500" fill="#042C53" text-anchor="middle" dominant-baseline="central">主播</text>
+<text x="210" y="144" font-size="11" fill="#185FA5" text-anchor="middle" dominant-baseline="central">scene=live · role=anchor</text>
 </g>
 <g>
-<rect x="600" y="104" width="240" height="48" rx="8" fill="#FFFFFF" stroke="#85B7EB" stroke-width="0.8"/>
-<text x="720" y="128" font-size="13" font-weight="500" fill="#042C53" text-anchor="middle" dominant-baseline="central">观众 1..N</text>
-<text x="720" y="144" font-size="11" fill="#185FA5" text-anchor="middle" dominant-baseline="central">scene=live · role=audience</text>
+<rect x="620" y="104" width="220" height="48" rx="8" fill="#FFFFFF" stroke="#85B7EB" stroke-width="0.8"/>
+<text x="730" y="128" font-size="13" font-weight="500" fill="#042C53" text-anchor="middle" dominant-baseline="central">观众 1..N</text>
+<text x="730" y="144" font-size="11" fill="#185FA5" text-anchor="middle" dominant-baseline="central">scene=live · role=audience</text>
 </g>
 
-<rect x="36" y="182" width="868" height="112" rx="10" fill="#EEF6FF" stroke="#B5D4F4" stroke-width="0.8"/>
-<text x="52" y="200" font-size="11" fill="#185FA5">信令面（WebSocket + REST）</text>
+<rect x="36" y="182" width="868" height="118" rx="10" fill="#EEF6FF" stroke="#B5D4F4" stroke-width="0.8"/>
+<text x="52" y="198" font-size="11" fill="#185FA5">信令面（WebSocket + REST）</text>
 <g>
-<rect x="70" y="210" width="170" height="68" rx="8" fill="#FFFFFF" stroke="#85B7EB" stroke-width="0.8"/>
-<text x="155" y="232" font-size="12" font-weight="500" fill="#042C53" text-anchor="middle" dominant-baseline="central">im-gateway :8444</text>
-<text x="155" y="252" font-size="10.5" fill="#185FA5" text-anchor="middle" dominant-baseline="central">?token= 本地验签</text>
-<text x="155" y="268" font-size="10.5" fill="#185FA5" text-anchor="middle" dominant-baseline="central">X-Username 注入</text>
+<rect x="60" y="200" width="190" height="76" rx="8" fill="#FFFFFF" stroke="#85B7EB" stroke-width="0.8"/>
+<text x="155" y="222" font-size="12.5" font-weight="500" fill="#042C53" text-anchor="middle" dominant-baseline="central">接入层 nginx :8443</text>
+<text x="155" y="242" font-size="11" fill="#185FA5" text-anchor="middle" dominant-baseline="central">WSS 终结 · /wss 透传</text>
+<text x="155" y="260" font-size="11" fill="#185FA5" text-anchor="middle" dominant-baseline="central">/api 经网关转发</text>
 </g>
 <g>
-<rect x="290" y="210" width="230" height="68" rx="8" fill="#FFFFFF" stroke="#85B7EB" stroke-width="0.8"/>
-<text x="405" y="232" font-size="12" font-weight="500" fill="#042C53" text-anchor="middle" dominant-baseline="central">im-business :8080</text>
-<text x="405" y="252" font-size="10.5" fill="#185FA5" text-anchor="middle" dominant-baseline="central">LiveStreamHandler 房间管理 · 聊天</text>
-<text x="405" y="268" font-size="10.5" fill="#185FA5" text-anchor="middle" dominant-baseline="central">不建立 SFU 内部通道</text>
-</g>
-<g>
-<rect x="570" y="210" width="300" height="68" rx="8" fill="#FFFFFF" stroke="#85B7EB" stroke-width="0.8"/>
-<text x="720" y="232" font-size="12" font-weight="500" fill="#042C53" text-anchor="middle" dominant-baseline="central">RtcController　/api/rtc/config</text>
-<text x="720" y="252" font-size="10.5" fill="#185FA5" text-anchor="middle" dominant-baseline="central">按 userId 实时签发 userSig（有效期 7200s）</text>
-<text x="720" y="268" font-size="10.5" fill="#185FA5" text-anchor="middle" dominant-baseline="central">业务房间号 → TRTC 数字房间号映射</text>
+<rect x="310" y="200" width="250" height="76" rx="8" fill="#FFFFFF" stroke="#85B7EB" stroke-width="0.8"/>
+<text x="435" y="220" font-size="12.5" font-weight="500" fill="#042C53" text-anchor="middle" dominant-baseline="central">im-business :8080</text>
+<text x="435" y="239" font-size="11" fill="#185FA5" text-anchor="middle" dominant-baseline="central">LiveStreamHandler · 房间 / 聊天</text>
+<text x="435" y="257" font-size="11" fill="#185FA5" text-anchor="middle" dominant-baseline="central">/api/rtc/config 签发 userSig</text>
 </g>
 
 <g>
-<rect x="290" y="320" width="380" height="78" rx="10" fill="#FBEAF0" stroke="#ED93B1" stroke-width="0.8"/>
-<text x="480" y="344" font-size="12.5" font-weight="500" fill="#4B1528" text-anchor="middle" dominant-baseline="central">腾讯云 TRTC 房间</text>
-<text x="480" y="366" font-size="11" fill="#993556" text-anchor="middle" dominant-baseline="central">roomId 由业务房间号映射而来</text>
-<text x="480" y="384" font-size="11" fill="#993556" text-anchor="middle" dominant-baseline="central">媒体流托管 · 前端按需加载 trtc-sdk-v5</text>
+<rect x="200" y="330" width="360" height="110" rx="10" fill="#FBEAF0" stroke="#ED93B1" stroke-width="0.8"/>
+<text x="380" y="356" font-size="12.5" font-weight="500" fill="#4B1528" text-anchor="middle" dominant-baseline="central">腾讯云 TRTC 房间</text>
+<text x="380" y="380" font-size="11" fill="#993556" text-anchor="middle" dominant-baseline="central">roomId 由业务房间号映射而来</text>
+<text x="380" y="400" font-size="11" fill="#993556" text-anchor="middle" dominant-baseline="central">媒体流托管 · 前端按需加载 trtc-sdk-v5</text>
 </g>
 
 <g>
-<rect x="700" y="320" width="204" height="78" rx="10" fill="#D3D1C7" stroke="#888780" stroke-width="0.8"/>
-<text x="802" y="344" font-size="12" font-weight="500" fill="#2C2C2A" text-anchor="middle" dominant-baseline="central">Redis</text>
-<text x="802" y="364" font-size="10.5" fill="#444441" text-anchor="middle" dominant-baseline="central">live:room:* 房间元数据</text>
-<text x="802" y="382" font-size="10.5" fill="#444441" text-anchor="middle" dominant-baseline="central">rtc:room:id:* 房间号映射</text>
+<rect x="600" y="450" width="304" height="94" rx="10" fill="#D3D1C7" stroke="#888780" stroke-width="0.8"/>
+<text x="752" y="472" font-size="12" font-weight="500" fill="#2C2C2A" text-anchor="middle" dominant-baseline="central">Redis</text>
+<text x="752" y="494" font-size="10.5" fill="#444441" text-anchor="middle" dominant-baseline="central">live:room:* 房间元数据</text>
+<text x="752" y="514" font-size="10.5" fill="#444441" text-anchor="middle" dominant-baseline="central">rtc:room:id:* 房间号映射</text>
 </g>
 
-<path class="flow" d="M230 152 L230 168 Q230 178 250 178 L330 178 L330 206" marker-end="url(#ar)"/>
-<path class="flow" d="M720 152 L720 168 Q720 178 700 178 L560 178 L560 206" marker-end="url(#ar)"/>
-<text x="248" y="172" font-size="10.5" fill="#378ADD">create_room / chat_message</text>
-<text x="704" y="172" font-size="10.5" fill="#378ADD" text-anchor="end">join_room / chat_message</text>
+<path class="flow" d="M210 152 L210 168 L120 168 L120 200" marker-end="url(#ab)"/>
+<path class="flow" d="M700 152 L700 174 L188 174 L188 200" marker-end="url(#ab)"/>
+<text x="134" y="164" font-size="10.5" fill="#378ADD">create_room / chat_message</text>
+<text x="686" y="180" font-size="10.5" fill="#378ADD" text-anchor="end">join_room / chat_message</text>
 
-<path class="ln" d="M240 244 L286 244" marker-end="url(#ar)"/>
-<path class="ln" d="M405 278 L405 300 Q405 308 430 308 L690 308 L690 300 Q690 278 700 278 L714 278" marker-end="url(#ar)"/>
-<text x="470" y="302" font-size="10.5" fill="#185FA5">/api/rtc/config 签发 userSig</text>
+<path class="flow" d="M250 238 L306 238" marker-end="url(#ab)"/>
+<text x="278" y="230" font-size="10.5" fill="#185FA5" text-anchor="middle">路由</text>
 
-<path class="ln" d="M520 244 L520 300 L520 316" marker-end="url(#ar)"/>
-<path class="cloud" d="M230 152 Q230 300 290 340" marker-end="url(#ar)"/>
-<text x="196" y="352" font-size="10.5" fill="#993556">媒体流（TRTC SDK 直连）</text>
+<path class="flow" d="M560 258 L580 258 L580 450 L612 450" marker-end="url(#ab)"/>
+<text x="576" y="308" font-size="9.5" fill="#185FA5" text-anchor="end">房间元数据</text>
 
-<path class="ln" d="M700 340 L680 340" marker-end="url(#ar)"/>
-<path class="ln" d="M660 278 L660 300 Q660 308 680 308 L790 308 L790 316" marker-end="url(#ar)"/>
+<path class="cloud" d="M100 140 L52 140 L52 380 L196 380" marker-end="url(#ac)"/>
+<text x="66" y="342" font-size="10.5" fill="#993556">① 主播推流</text>
+
+<path class="cloud" d="M840 140 L890 140 L890 380 L564 380" marker-end="url(#ac)"/>
+<text x="878" y="342" font-size="10.5" fill="#993556" text-anchor="end">② 观众拉流</text>
 </svg>

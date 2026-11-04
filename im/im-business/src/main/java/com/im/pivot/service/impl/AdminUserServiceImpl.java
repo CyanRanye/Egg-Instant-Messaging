@@ -4,6 +4,7 @@ import com.im.pivot.service.*;
 
 import com.im.common.result.R;
 import com.im.pivot.client.AuthClient;
+import com.im.pivot.entity.AdminAccount;
 import com.im.pivot.entity.User;
 import com.im.pivot.handler.GlobalExceptionHandler.BusinessException;
 import com.im.pivot.handler.GlobalExceptionHandler.ForbiddenException;
@@ -13,6 +14,8 @@ import com.im.pivot.util.Gender;
 import com.im.pivot.util.NicknameRules;
 import com.im.pivot.util.TokenCookieUtil;
 import com.im.pivot.util.UserTitle;
+import com.im.pivot.repository.AdminAccountMenuRepository;
+import com.im.pivot.repository.AdminAccountRepository;
 import com.im.pivot.repository.UserRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -33,6 +36,8 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class AdminUserServiceImpl implements AdminUserService {
     private final UserRepository userRepository;
+    private final AdminAccountRepository adminAccountRepository;
+    private final AdminAccountMenuRepository adminAccountMenuRepository;
     private final AuthClient authClient;
     private final OnlineUserService onlineUserService;
     private final IpRegionService ipRegionService;
@@ -45,17 +50,19 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
-    /** 超级管理员登录。 */
+    /** 管理员登录：校验密码与控制台管理员身份，不要求超管。 */
     @Override
     public Map<String, String> adminLogin(String username, String password) {
         Optional<User> userOptional = userRepository.findByUsername(username);
         if (userOptional.isPresent()) {
             User user = userOptional.get();
             /**
-             * 验证密码和超级管理员权限
+             * 密码正确且存在启用的管理员身份即可登录，菜单由授权决定
              */
-            if (passwordEncoder.matches(password, user.getPassword())
-                    && Boolean.TRUE.equals(user.getIsSuperAdmin())) {
+            boolean adminEnabled = adminAccountRepository.findByUserId(user.getId())
+                    .map(AdminAccount::isEnabled)
+                    .orElse(false);
+            if (passwordEncoder.matches(password, user.getPassword()) && adminEnabled) {
 
                 /**
                  * 通过 Feign 调用 im-auth 生成 token
@@ -74,14 +81,6 @@ public class AdminUserServiceImpl implements AdminUserService {
             }
         }
         return null;
-    }
-
-    /** 检查是否为超级管理员。 */
-    @Override
-    public boolean isSuperAdmin(String username) {
-        Optional<User> userOptional = userRepository.findByUsername(username);
-        return userOptional.isPresent()
-                && Boolean.TRUE.equals(userOptional.get().getIsSuperAdmin());
     }
 
     /** 管理员登录并签发令牌。 */
@@ -106,14 +105,12 @@ public class AdminUserServiceImpl implements AdminUserService {
     /** 管理端：获取所有用户信息（含权限校验）。 */
     @Override
     public List<Map<String, Object>> listUsersForAdmin(String operator) {
-        requireSuperAdmin(operator);
         return getAllUsers();
     }
 
     /** 管理端：添加新员工。 */
     @Override
     public Map<String, Object> addEmployeeForAdmin(String operator, User newUser) {
-        requireSuperAdmin(operator);
         try {
             User savedUser = addEmployee(newUser);
             Map<String, Object> response = new HashMap<>();
@@ -128,7 +125,6 @@ public class AdminUserServiceImpl implements AdminUserService {
     /** 管理端：删除员工。 */
     @Override
     public Map<String, Object> deleteEmployeeForAdmin(String operator, Long userId) {
-        requireSuperAdmin(operator);
         try {
             deleteEmployee(userId);
             Map<String, Object> response = new HashMap<>();
@@ -143,7 +139,6 @@ public class AdminUserServiceImpl implements AdminUserService {
     @Override
     public Map<String, Object> updateEmployeeForAdmin(String operator, Long userId,
                                                       Map<String, Object> updates) {
-        requireSuperAdmin(operator);
         try {
             User updatedUser = updateEmployee(userId, updates);
             Map<String, Object> response = new HashMap<>();
@@ -155,35 +150,10 @@ public class AdminUserServiceImpl implements AdminUserService {
         }
     }
 
-    /** 管理端：设置/取消超级管理员权限。 */
-    @Override
-    public Map<String, Object> setAdminStatusForAdmin(String operator, Long userId, Boolean isSuperAdmin) {
-        requireSuperAdmin(operator);
-        try {
-            User updatedUser = setAdminStatus(userId, isSuperAdmin);
-            Map<String, Object> response = new HashMap<>();
-            response.put("message", "超级管理员权限更新成功");
-            response.put("user", updatedUser);
-            return response;
-        } catch (Exception e) {
-            throw new BusinessException(e.getMessage());
-        }
-    }
-
     /** 管理端：控制台统计数据。 */
     @Override
     public Map<String, Object> dashboardForAdmin(String operator) {
-        requireSuperAdmin(operator);
         return getDashboardData();
-    }
-
-    /**
-     * 校验操作者必须具备超级管理员权限，否则抛出 403
-     */
-    private void requireSuperAdmin(String operator) {
-        if (!isSuperAdmin(operator)) {
-            throw new ForbiddenException("无权限访问");
-        }
     }
 
     /** 获取所有用户信息（排除敏感字段）。 */
@@ -210,7 +180,6 @@ public class AdminUserServiceImpl implements AdminUserService {
         userMap.put("id", user.getId());
         userMap.put("username", user.getUsername());
         userMap.put("nickname", user.getDisplayName());
-        userMap.put("isSuperAdmin", user.getIsSuperAdmin());
         userMap.put("isOnline", onlineUserService.isUserOnline(user.getUsername()));
         userMap.put("age", user.getAge());
         userMap.put("region", user.getRegion());
@@ -236,7 +205,6 @@ public class AdminUserServiceImpl implements AdminUserService {
         if (userRepository.existsByUsername(newUser.getUsername())) {
             throw new IllegalArgumentException("用户名已存在");
         }
-        newUser.setIsSuperAdmin(null);
         /**
          * 后台建号同样默认昵称跟随账户号
          */
@@ -248,32 +216,27 @@ public class AdminUserServiceImpl implements AdminUserService {
         return saved;
     }
 
-    /** 删除用户。 */
+    /** 删除用户，同时移除其管理员身份与授权记录。 */
     @Override
     public void deleteEmployee(Long userId) {
-        Optional<User> userOptional = userRepository.findById(userId);
-        if (userOptional.isPresent()) {
-            User user = userOptional.get();
-            /**
-             * 检查是否是最后一个超级管理员
-             */
-            if (Boolean.TRUE.equals(user.getIsSuperAdmin())) {
-                long superAdminCount = userRepository.countByIsSuperAdmin(true);
-                if (superAdminCount <= 1) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("用户不存在"));
+
+        /**
+         * 系统至少保留一个启用的超级管理员
+         */
+        adminAccountRepository.findByUserId(userId).ifPresent(account -> {
+            if (Boolean.TRUE.equals(account.getIsSuper()) && account.isEnabled()) {
+                long remaining = adminAccountRepository.countByIsSuperAndStatus(true, 1);
+                if (remaining <= 1) {
                     throw new IllegalArgumentException("系统中必须至少保留一个超级管理员");
                 }
             }
-            /**
-             * 不能删除超级管理员
-             */
-            if (Boolean.TRUE.equals(user.getIsSuperAdmin())) {
-                throw new IllegalArgumentException("不能删除超级管理员");
-            }
+            adminAccountMenuRepository.deleteByAdminUserId(account.getId());
+            adminAccountRepository.delete(account);
+        });
 
-            userRepository.delete(user);
-        } else {
-            throw new IllegalArgumentException("用户不存在");
-        }
+        userRepository.delete(user);
     }
 
     /** 修改用户信息。 */
@@ -328,29 +291,6 @@ public class AdminUserServiceImpl implements AdminUserService {
         User saved = userRepository.save(user);
         nicknameService.invalidate(saved.getUsername(), saved.getId());
         return saved;
-    }
-    /** 设置/取消超级管理员权限。 */
-    @Override
-    public User setAdminStatus(Long userId, Boolean isSuperAdmin) {
-        Optional<User> userOptional = userRepository.findById(userId);
-        if (!userOptional.isPresent()) {
-            throw new IllegalArgumentException("用户不存在");
-        }
-
-        User user = userOptional.get();
-
-        /**
-         * 检查是否是取消最后一个超级管理员
-         */
-        if (Boolean.TRUE.equals(user.getIsSuperAdmin()) && !isSuperAdmin) {
-            long superAdminCount = userRepository.countByIsSuperAdmin(true);
-            if (superAdminCount <= 1) {
-                throw new IllegalArgumentException("系统中必须至少保留一个超级管理员");
-            }
-        }
-
-        user.setIsSuperAdmin(isSuperAdmin);
-        return userRepository.save(user);
     }
     /** 汇总控制台统计数据（用户量/在线/年龄/性别/地区/注册时间分布）。 */
     @Override

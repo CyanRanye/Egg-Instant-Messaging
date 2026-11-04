@@ -6,7 +6,6 @@ import com.im.common.result.PageResult;
 import com.im.pivot.entity.IpBlacklist;
 import com.im.pivot.handler.GlobalExceptionHandler.BusinessException;
 import com.im.pivot.handler.GlobalExceptionHandler.ConflictException;
-import com.im.pivot.handler.GlobalExceptionHandler.ForbiddenException;
 import com.im.pivot.repository.IpBlacklistRepository;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
@@ -34,7 +33,6 @@ public class IpBlacklistServiceImpl implements IpBlacklistService {
 
     private final IpBlacklistRepository repository;
     private final RedisTemplate<String, Object> redisTemplate;
-    private final AdminUserService adminUserService;
 
     /**
      * 构造黑名单 IP 的 Redis 键
@@ -46,7 +44,6 @@ public class IpBlacklistServiceImpl implements IpBlacklistService {
     /** 管理端分页查询黑名单 IP（含超级管理员校验）。 */
     @Override
     public PageResult<IpBlacklist> page(String operator, int page, int size) {
-        requireSuperAdmin(operator);
         return page(page, size);
     }
 
@@ -54,7 +51,6 @@ public class IpBlacklistServiceImpl implements IpBlacklistService {
     @Transactional
     @Override
     public void add(String operator, IpBlacklist body) {
-        requireSuperAdmin(operator);
         add(body.getIp(), body.getRemark());
     }
 
@@ -62,17 +58,7 @@ public class IpBlacklistServiceImpl implements IpBlacklistService {
     @Transactional
     @Override
     public boolean delete(String operator, String ip) {
-        requireSuperAdmin(operator);
         return delete(ip);
-    }
-
-    /**
-     * 校验操作者必须具备超级管理员权限，否则抛出 403
-     */
-    private void requireSuperAdmin(String operator) {
-        if (!adminUserService.isSuperAdmin(operator)) {
-            throw new ForbiddenException("无权限访问");
-        }
     }
 
     /** 项目启动时，将表内全部 IP 分批写入 Redis。 */

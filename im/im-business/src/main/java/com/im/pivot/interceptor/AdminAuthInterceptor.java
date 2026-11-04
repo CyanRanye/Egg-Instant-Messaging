@@ -1,9 +1,13 @@
 package com.im.pivot.interceptor;
 
 import com.im.common.jwt.JwtVerifier;
+import com.im.pivot.entity.AdminAccount;
+import com.im.pivot.entity.AdminMenu;
 import com.im.pivot.entity.User;
+import com.im.pivot.repository.AdminAccountRepository;
 import com.im.pivot.repository.UserRepository;
 import com.im.pivot.security.AdminPrincipal;
+import com.im.pivot.service.AdminMenuService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -11,8 +15,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+
 /**
- * 管理端接口统一鉴权：{@code /api/admin/**} 必须携带有效 token 且是超级管理员。
+ * 管理端接口统一鉴权：{@code /api/admin/**} 必须携带有效 token 且存在启用的管理员身份。
+ *
+ * <p>身份以 admin_user 为准，菜单每次请求从库里装载并放进 {@link AdminPrincipal}，
+ * 供 {@code /api/admin/me} 与页面级菜单渲染使用；停用与撤权立即生效。</p>
  */
 @Slf4j
 @Component
@@ -21,6 +32,8 @@ public class AdminAuthInterceptor implements HandlerInterceptor {
 
     private final JwtVerifier jwtVerifier;
     private final UserRepository userRepository;
+    private final AdminAccountRepository adminAccountRepository;
+    private final AdminMenuService adminMenuService;
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
@@ -53,17 +66,25 @@ public class AdminAuthInterceptor implements HandlerInterceptor {
             return reject(response, HttpServletResponse.SC_UNAUTHORIZED, "身份不一致");
         }
 
-        /**
-         * 角色以库为准，不做本地缓存：撤权要立即生效
-         */
         User user = userRepository.findByUsername(username).orElse(null);
-        if (user == null || !Boolean.TRUE.equals(user.getIsSuperAdmin())) {
-            log.warn("[管理端拒绝] 非超级管理员尝试访问: {}", username);
+        AdminAccount account = user == null ? null
+                : adminAccountRepository.findByUserId(user.getId()).orElse(null);
+        if (account == null || !account.isEnabled()) {
+            log.warn("[管理端拒绝] 无管理员身份或已停用: {}", username);
             return reject(response, HttpServletResponse.SC_FORBIDDEN, "无权访问管理端");
         }
 
+        boolean superAdmin = Boolean.TRUE.equals(account.getIsSuper());
+        List<AdminMenu> menus = adminMenuService.menusOf(account.getId(), superAdmin);
+        Set<String> menuCodes = menus.stream()
+                .map(AdminMenu::getMenuCode)
+                .collect(Collectors.toUnmodifiableSet());
+        Set<String> permCodes = menus.stream()
+                .map(AdminMenu::getPermCode)
+                .collect(Collectors.toUnmodifiableSet());
+
         request.setAttribute(AdminPrincipal.ATTRIBUTE,
-                AdminPrincipal.superAdmin(user.getId(), username));
+                new AdminPrincipal(user.getId(), username, superAdmin, permCodes, menuCodes));
         return true;
     }
 

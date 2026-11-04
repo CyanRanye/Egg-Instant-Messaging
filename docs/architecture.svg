@@ -9,11 +9,11 @@
 @keyframes flow { to { stroke-dashoffset: -16; } }
 @keyframes breathe { 0%,100% { opacity: .94 } 50% { opacity: 1 } }
 text { font-family: -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif }
-.ln { fill: none; stroke: #378ADD; stroke-width: 1.6 }
+.ln { fill: none; stroke: #378ADD; stroke-width: 1.6; stroke-dasharray: 7 5; animation: flow 1.1s linear infinite }
 .flow { fill: none; stroke: #378ADD; stroke-width: 1.7; stroke-dasharray: 7 5; animation: flow 1.1s linear infinite }
 .dash { fill: none; stroke: #888780; stroke-width: 1.1; stroke-dasharray: 4 4 }
 .bx { animation: breathe 5s ease-in-out infinite }
-@media (prefers-reduced-motion: reduce) { .flow, .bx { animation: none } }
+@media (prefers-reduced-motion: reduce) { .ln, .flow, .bx { animation: none } }
 </style>
 </defs>
 

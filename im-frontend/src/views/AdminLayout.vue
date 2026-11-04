@@ -34,7 +34,7 @@
 
       <nav class="admin-nav">
         <div
-          v-for="(item, index) in navItems"
+          v-for="(item, index) in visibleNavItems"
           :key="item.key"
           class="admin-nav-item"
           :class="{ active: currentPage === item.key }"
@@ -43,6 +43,10 @@
         >
           <i :class="item.icon"></i>
           <span>{{ item.label }}</span>
+        </div>
+        <div v-if="adminMenus !== null && visibleNavItems.length === 0" class="admin-nav-item">
+          <i class="fas fa-lock"></i>
+          <span>暂无可访问菜单</span>
         </div>
         <div class="admin-nav-item admin-nav-logout" @click="showLogoutConfirm = true">
           <i class="fas fa-sign-out-alt"></i>
@@ -102,6 +106,10 @@ import AdminSensitiveWordManagement from '@/views/AdminSensitiveWordManagement.v
 import AdminAiRoleManagement from '@/views/AdminAiRoleManagement.vue'
 import AdminAiModelManagement from '@/views/AdminAiModelManagement.vue'
 import AdminServerMonitor from '@/views/AdminServerMonitor.vue'
+import AdminMenuManagement from '@/views/AdminMenuManagement.vue'
+import AdminAccountManagement from '@/views/AdminAccountManagement.vue'
+import AdminPermissionManagement from '@/views/AdminPermissionManagement.vue'
+import { api } from '@/js/common/api-client.js'
 import { getAccessToken, ensureAccessToken, clearTokens } from '@/js/common/token-manager.js'
 
 const router = useRouter()
@@ -116,10 +124,34 @@ const navItems = [
   { key: 'sensitive-words', type: 'vue', component: AdminSensitiveWordManagement, icon: 'fas fa-filter', label: '敏感词管理' },
   { key: 'ai-roles', type: 'vue', component: AdminAiRoleManagement, icon: 'fas fa-wand-magic-sparkles', label: 'AI 角色管理' },
   { key: 'ai-models', type: 'vue', component: AdminAiModelManagement, icon: 'fas fa-microchip', label: 'AI 模型管理' },
+  { key: 'menu-management', type: 'vue', component: AdminMenuManagement, icon: 'fas fa-sitemap', label: '菜单管理' },
+  { key: 'admin-account', type: 'vue', component: AdminAccountManagement, icon: 'fas fa-user-shield', label: '管理员管理' },
+  { key: 'admin-permission', type: 'vue', component: AdminPermissionManagement, icon: 'fas fa-key', label: '权限配置' },
 ]
 
+/**
+ * 当前管理员的菜单，来自 /api/admin/me；null 表示尚未加载。
+ * label / icon / 顺序都以接口为准，菜单管理页的修改刷新后生效。
+ */
+const adminMenus = ref(null)
+
+const visibleNavItems = computed(() => {
+  if (adminMenus.value === null) return []
+  return adminMenus.value
+    .map(menu => {
+      const item = navItems.find(entry => entry.key === menu.menuCode)
+      if (!item) return null
+      return {
+        ...item,
+        label: menu.menuName || item.label,
+        icon: menu.icon || item.icon
+      }
+    })
+    .filter(Boolean)
+})
+
 const currentPageItem = computed(() => {
-  return navItems.find(item => item.key === currentPage.value) || null
+  return visibleNavItems.value.find(item => item.key === currentPage.value) || null
 })
 
 const currentPage = ref('server-monitor')
@@ -240,13 +272,36 @@ function handleIframeMessage(event) {
 }
 
 function initDefaultPage() {
-  const defaultItem = navItems.find(item => item.key === 'server-monitor') || navItems[0]
-  switchPage(defaultItem)
+  const defaultItem = visibleNavItems.value[0]
+  if (defaultItem) switchPage(defaultItem)
+}
+
+/**
+ * 加载当前管理员的菜单权限，侧边栏按 menuCode 过滤
+ */
+async function loadAdminProfile() {
+  try {
+    const response = await api.get('/admin/me')
+    if (!response.ok) {
+      if (response.status === 401) {
+        await clearTokens()
+        router.push('/admin-login')
+        return
+      }
+      throw new Error('加载管理员信息失败')
+    }
+    const profile = await response.json()
+    adminMenus.value = profile.menus || []
+  } catch (error) {
+    adminMenus.value = []
+    showToast(error.message || '加载管理员权限失败', true)
+  }
 }
 
 onMounted(async () => {
   if (!(await checkAdminLogin())) return
 
+  await loadAdminProfile()
   updateTime()
   initDefaultPage()
 

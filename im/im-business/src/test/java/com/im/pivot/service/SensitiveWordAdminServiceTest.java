@@ -30,7 +30,6 @@ class SensitiveWordAdminServiceTest {
     private SensitiveWordRepository repository;
     private SensitiveWordService sensitiveWordService;
     private SensitiveWordRefreshPublisher publisher;
-    private AdminUserService adminUserService;
     private SensitiveWordAdminService service;
 
     @BeforeEach
@@ -38,8 +37,7 @@ class SensitiveWordAdminServiceTest {
         repository = mock(SensitiveWordRepository.class);
         sensitiveWordService = mock(SensitiveWordService.class);
         publisher = mock(SensitiveWordRefreshPublisher.class);
-        adminUserService = mock(AdminUserService.class);
-        service = new SensitiveWordAdminServiceImpl(repository, sensitiveWordService, publisher, adminUserService);
+        service = new SensitiveWordAdminServiceImpl(repository, sensitiveWordService, publisher);
     }
 
     @Test

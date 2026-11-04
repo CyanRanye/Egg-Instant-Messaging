@@ -15,12 +15,7 @@ public interface AdminUserService {
     Map<String, String> adminLogin(String username, String password);
 
     /**
-     * 检查是否为超级管理员
-     */
-    boolean isSuperAdmin(String username);
-
-    /**
-     * 超级管理员登录：签发 token 并写入 HttpOnly refreshToken Cookie
+     * 管理员登录：校验密码与控制台管理员身份
      */
     Map<String, Object> login(User user,
                                      HttpServletRequest request,
@@ -48,11 +43,6 @@ public interface AdminUserService {
                                                       Map<String, Object> updates);
 
     /**
-     * 管理端：设置/取消超级管理员权限
-     */
-    Map<String, Object> setAdminStatusForAdmin(String operator, Long userId, Boolean isSuperAdmin);
-
-    /**
      * 管理端：控制台统计数据
      */
     Map<String, Object> dashboardForAdmin(String operator);
@@ -76,11 +66,6 @@ public interface AdminUserService {
      * 修改用户信息
      */
     User updateEmployee(Long userId, Map<String, Object> updates);
-
-    /**
-     * 设置/取消超级管理员权限
-     */
-    User setAdminStatus(Long userId, Boolean isSuperAdmin);
 
     /**
      * 汇总控制台统计数据（用户量/在线/年龄/性别/地区/注册时间分布）

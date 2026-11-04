@@ -23,19 +23,10 @@
 </p>
 
 <p align="center">
-  基于 <b>Spring Cloud Alibaba 微服务 + Vue 3 + Electron</b> 的即时通讯平台，覆盖文字 / 图片消息、群聊、广场内容社区、语音通话、直播、屏幕录制、远程控制，以及基于火山方舟的 AI 对话与对话助手，提供 Windows 桌面端安装包与 Docker 一键部署。
+  基于 <b>Spring Cloud Alibaba 微服务 + Vue 3 + Electron</b> 的即时通讯平台：私聊、群聊、世界大厅、广场社区、语音通话、视频直播、屏幕共享与远程控屏，以及经火山方舟接入的 AI 对话与对话助手。附带 Windows 桌面端安装包与 Docker 一键部署。
 </p>
 
-## 能力矩阵
-
-| 即时通讯 | 实时协作 | 平台能力 | 工程质量 |
-| --- | --- | --- | --- |
-| 私聊 / 群聊 / 世界频道 | 语音通话（WebRTC P2P） | AI 对话 / 对话助手（火山方舟 Ark） | HTTP 压测 4,300 QPS / 0 错误 |
-| 图片 / 文件 / 表情 | 视频直播（SFU simulcast） | 敏感词过滤（Aho-Corasick） | WS 压测 32,158 稳定连接 |
-| 匿名匹配 / 临时聊天室 | 屏幕共享 / 远程控屏 | IP 属地 / IP 黑名单 | 群聊扇出 60,000 帧/s |
-| 消息撤回 / 消息收集 / 对话助手 | 位置共享 | 服务监控（CPU / 内存 / JVM / GC） | Docker Compose 一键部署 |
-
-> 完整压测方法与数据见 [`压测报告.md`](压测报告.md)。
+> 压测方法与实测数据见 [`压测报告.md`](压测报告.md)
 
 ---
 
@@ -68,6 +59,7 @@
 - [配置说明](#十配置说明)
 - [安全设计](#十一安全设计)
 - [常见问题](#十二常见问题)
+- [MIT 开源](#十三mit-开源)
 
 </td></tr>
 </table>
@@ -76,54 +68,55 @@
 
 ## 一、功能总览
 
-### 1. 即时通讯核心
+### 1. 即时通讯
 
 | 功能 | 说明 |
 | --- | --- |
-| 私聊 | 文字 / 图片消息，支持撤回、正在输入提示、未读计数；异步落库、多连接投递、一键清除未读 |
-| 群聊 | 建群、入群申请审批、群成员管理、群消息广播；服务端批量落库（500 条/事务）并按群分组批量扇出 |
-| 世界大厅 | 全局公开聊天频道 |
-| 匿名匹配 | 全局匹配池（默认 3000）+ 排队队列（默认 200）的陌生人匿名聊天，池满排队并显示前方人数 |
-| 临时聊天室 | 按房间号加入的临时会话 |
-| 敏感词过滤 | 私聊/群聊/世界大厅/匿名匹配/临时聊天室全文本通道在后端统一敏感词打码 |
+| 私聊 | 文字 / 图片 / 语音 / 视频消息，含撤回、正在输入提示、未读计数 |
+| 群聊 | 建群、入群审批、成员管理；消息批量落库后按群分组扇出 |
+| 世界大厅 | 全局公开频道，纯实时转发，不保留历史 |
+| 匿名匹配 | 全局匹配池 + 排队队列，池满时排队并显示前方人数 |
+| 临时聊天室 | 按房间号加入，消息只投递给房间内连接 |
+| 敏感词过滤 | 全部文本通道在后端统一打码 |
 
 ### 2. 社交与内容
 
 | 功能 | 说明 |
 | --- | --- |
-| 好友系统 | 好友申请 / 同意 / 拒绝、好友分组、备注 |
-| 广场 | 面向所有用户的内容社区：任意用户发帖，正文可配最多 9 张图片（九宫格）或一条语音，图片与语音互斥；可见范围分公开、仅限好友、私密；帖子与留言都展示 IP 属地，留言独立成表并按帖子分页加载 |
-| 灵魂匹配 | 匿名匹配交友 |
+| 好友系统 | 申请、同意、拒绝、分组、备注 |
+| 广场 | 任意用户发帖，正文配最多 9 张图片或一条语音；可见范围为公开 / 仅好友 / 私密；帖子与留言均展示 IP 属地 |
+| 灵魂匹配 | 匿名交友，支持随机匹配与按地区匹配 |
 
-### 3. 实时协作（WebRTC / 流媒体)
+### 3. 实时音视频
 
 | 功能 | 说明 |
 | --- | --- |
-| 语音通话 | 信令经 WebSocket 转发，信令连接为**账号级常驻**，通话期间前端全屏锁定；一对一通话**先拨先占**,后拨一律 `user_busy`,不会出现多人同时振铃。媒体面有两种形态：内网 WebRTC P2P 直连，或经腾讯云 TRTC 中转，由 `im.rtc.mode` 决定 |
-| 语音聊天室 | 多人语音房间；媒体面同样有内网与腾讯云 TRTC 两种形态 |
-| 视频直播 | 主播推流 / 观众观看。内网为 SFU 架构（主播 simulcast 三层推流，观众可选 自动/1080P/720P/480P 清晰度挡位);TRTC 形态下主播推一路主流 + 小流，观众可选 自动/高清/流畅 |
-| 位置共享 | 实时位置共享（接入百度地图) |
-| 远程控制 | 远程控屏信令转发 |
-| 屏幕录制 | 浏览器 / Electron 端屏幕 + 系统音频录制 |
+| 语音通话 | 一对一通话，信令连接为账号级常驻，先拨先占；媒体面为 WebRTC P2P 直连或腾讯云 TRTC 中转 |
+| 语音聊天室 | 多人语音房间，媒体面同样有自建与 TRTC 两种 |
+| 视频直播 | 主播推流、观众观看；自建形态为 SFU simulcast 三层推流，观众按带宽选层 |
+| 位置共享 | 实时位置共享，接百度地图 |
+| 远程控屏 | 远程控制信令转发 |
+| 屏幕录制 | 浏览器 / Electron 端录制屏幕与系统音频 |
 
 ### 4. 效率工具
 
 | 功能 | 说明 |
 | --- | --- |
-| 文件传输 | 点对点 / 服务端中转文件 |
-| AI 对话 | 流式（SSE）多模型对话，经火山方舟 Ark 接入。模型清单来自 `ai_model` 表，控制台可增删与启停，新增模型无需改代码或重启；每行对应一个 Ark 推理接入点，前端按 `model` 参数切换 |
-| 对话小助手 | 私聊中取最近 N 条记录（可选 10 / 20 档）加上自己的提问，流式给出可直接发送的回复建议。只产出文本，不代发 |
-| 群聊助手 | 把一段群聊压缩成「发生了什么 / 需要你回应 / 决定与待办」，@ 你的消息由程序预先筛出前置。同样不参与发言 |
+| 文件传输 | 服务端中转的 ZIP 文件收发 |
+| AI 对话 | SSE 流式多模型对话，模型清单由 `ai_model` 表驱动 |
+| 对话小助手 | 取最近 N 条私聊记录生成可直接发送的回复建议，只产出文本，不代发 |
+| 群聊助手 | 把群聊压缩为「发生了什么 / 需要你回应 / 决定与待办」，不参与发言 |
 
 ### 5. 平台运营
 
 | 功能 | 说明 |
 | --- | --- |
 | 用户体系 | 用户名 / 邮箱验证码注册登录、个人资料、等级头衔 |
-| 举报 / 反馈 | 用户举报审核、用户反馈采纳 |
-| 管理后台 | 用户管理、封禁、举报审核、反馈处理、数据看板（Chart.js）、AI 模型与角色配置 |
-| IP黑名单 | 动态封禁客户端IP |
-| 服务监控 | 服务器 CPU / 内存 / 磁盘 / JVM 堆 + 各 WebSocket 通道实时连接数 |
+| 举报 / 反馈 | 用户举报审核、意见反馈采纳 |
+| 管理控制台 | 12 个页面：服务监控、数据统计、用户管理、举报处理、用户意见反馈、IP 黑名单、敏感词管理、AI 角色管理、AI 模型管理、菜单管理、管理员管理、权限配置 |
+| 控制台权限 | 侧边栏由当前管理员可见的菜单渲染：超管为全量，普通管理员为授权交集；菜单、管理员、授权三页标记为仅超管可见 |
+| IP 黑名单 | Nginx 静态 deny 与应用层动态封禁 |
+| 服务监控 | CPU / 内存 / 磁盘 / JVM 堆 / GC 与各 WebSocket 通道连接数 |
 
 ---
 
@@ -134,35 +127,35 @@
 | 分类 | 技术 |
 | --- | --- |
 | 基础框架 | Spring Boot 4.0.6、Spring Cloud 2025.1.2、Spring Cloud Alibaba 2025.1.0.0 |
-| 运行环境 | JDK 25(开启**虚拟线程**) |
-| 微服务组件 | Nacos(注册 / 配置中心)、Spring Cloud Gateway(响应式网关)、Sentinel(限流)、Nginx(统一入口:TLS 终结 / IP 黑名单 / 连接与握手限流) |
-| 消息中间件 | RocketMQ(私聊异步持久化、群聊批量落库与扩散）；发送侧统一经反压闸门，过载快速失败而非排队 |
-| 缓存 / 订阅 | Redis(跨节点消息、在线状态、未读计数、用户→节点路由、IP 黑名单缓存) |
-| 本地缓存 | Caffeine(私聊好友关系) |
-| 数据访问 | Spring Data JPA(Hibernate)、MySQL 8、Hibernate SQL 日志 |
-| 对象存储 | SeaweedFS 4.51(S3 协议)、AWS SDK v2、path-style、启动健康检查 + 本地回退 |
-| 日志 | Logback 控制台 + 可选 8 小时窗口文件滚动（`LogConfig.LOG_FILE_ENABLED`,默认关闭）；文件只写本地 `los/`,不进入对象存储 |
-| 实时通信 | Spring WebSocket(9 个信令端点)+ 自研多频道扇出引擎 + 应用层心跳（`__ping__` / pong) |
-| 安全 | JWT(双 Token)、网关与业务本地验签（HS512)、RSA + AES 接口加密、BCrypt 密码散列、IP 黑名单（Nginx 静态 deny + 网关 Redis 动态校验) |
-| 外部服务 | 火山方舟 Ark(LLM)、百度地图、163 SMTP(邮件验证码) |
+| 运行环境 | JDK 25（开启虚拟线程） |
+| 微服务组件 | Nacos（注册 / 配置中心）、Spring Cloud Gateway（响应式网关）、Sentinel（限流）、Nginx（TLS 终结 / IP 黑名单 / 连接与握手限流） |
+| 消息中间件 | RocketMQ（私聊异步持久化、群聊批量落库与扩散）；发送侧经反压闸门，过载快速失败而非排队 |
+| 缓存 / 订阅 | Redis（跨节点消息、在线状态、未读计数、用户→节点路由、IP 黑名单缓存） |
+| 本地缓存 | Caffeine（私聊好友关系） |
+| 数据访问 | Spring Data JPA（Hibernate）、MySQL 8 |
+| 对象存储 | SeaweedFS 4.51（S3 协议）、AWS SDK v2、path-style、启动健康检查与本地回退 |
+| 实时通信 | Spring WebSocket（9 个信令端点）+ 多频道扇出引擎 + 应用层心跳 |
+| 安全 | JWT 双 Token、网关与业务本地验签（HS512）、RSA + AES 接口加密、BCrypt 密码散列、上传内容校验 |
+| 日志 | Logback 控制台 + 可选 8 小时窗口文件滚动（`LogConfig.LOG_FILE_ENABLED`，默认关闭） |
+| 外部服务 | 火山方舟 Ark（LLM）、百度地图、163 SMTP（邮件验证码） |
 
-### 前端（Web)
+### 前端（Web）
 
 | 分类 | 技术 |
 | --- | --- |
 | 框架 | Vue 3.5、Vue Router 4、Pinia |
-| 构建 | Vite 8(HTTPS 开发环境) |
-| 通信 | Fetch(统一加密请求客户端)、原生 WebSocket / STOMP |
-| 实时能力 | WebRTC、屏幕捕获、系统音频捕获、腾讯云 TRTC Web SDK(`trtc-sdk-v5`,按需加载) |
+| 构建 | Vite 8（HTTPS 开发环境） |
+| 通信 | Fetch（统一加密请求客户端）、原生 WebSocket / STOMP |
+| 实时能力 | WebRTC、屏幕捕获、系统音频捕获、腾讯云 TRTC Web SDK（按需加载） |
 | 可视化 | Chart.js |
-| 安全 | 前端 AES 生成 + RSA 加密负载、Token 主动预刷新、反调试、敏感词过滤 |
+| 安全 | 前端 AES + RSA 加密负载、Token 主动预刷新、反调试 |
 
-### 桌面端（Electron)
+### 桌面端（Electron）
 
 | 分类 | 技术 |
 | --- | --- |
-| 运行环境 | Electron 34(主进程 / preload 分层) |
-| 打包 | electron-builder(NSIS 安装包、开机自启、托盘、UAC 提权) |
+| 运行环境 | Electron 34（主进程 / preload 分层） |
+| 打包 | electron-builder（NSIS 安装包、开机自启、托盘、UAC 提权） |
 | 多媒体 | 系统音频回环捕获、屏幕捕捉、fluent-ffmpeg |
 | 网络 | multicast-dns / bonjour-service |
 | 存储 | electron-store |
@@ -202,7 +195,7 @@ flowchart TB
         REDIS[("Redis<br/>online / unread / user-node<br/>node channel / world cache<br/>voice presence / voice call / IP blacklist")]
         MQ["RocketMQ<br/>PRIVATE_CHAT_PERSIST<br/>GROUP_CHAT / GROUP_FANOUT"]
         FS[("SeaweedFS 4.51<br/>S3 :8333 · Filer :8888 · Admin :12535<br/>eim-uploads 桶")]
-        LOCAL[("uploads/ 本地盘<br/>仅回退 / 历史文件")]
+        LOCAL[("uploads/ 本地盘<br/>仅回退")]
     end
 
     Ops["运维浏览器<br/>Filer / Admin UI"]
@@ -232,58 +225,56 @@ flowchart TB
 
 </details>
 
-> `im-gateway` 与 `im-business` 各自持有同一份 HS512 密钥（`jwt.secret-key`），在本地完成 JWT 验签；`im-auth` 只负责签发 / 刷新令牌与托管密钥，不参与业务请求的校验。开启文件日志后仍只写本地 `los/`,不进入 SeaweedFS。
+> `im-gateway` 与 `im-business` 各自持有同一份 HS512 密钥（`jwt.secret-key`），在本地完成 JWT 验签；`im-auth` 只负责签发 / 刷新令牌与托管密钥，不参与业务请求的校验。
 
 ### 消息链路
 
-- **私聊**:发送方 WS → Caffeine 好友关系校验 → Snowflake ID + `client_id` → 在途闸门 → RocketMQ `PRIVATE_CHAT_PERSIST` → 消费者批量 500 条 `INSERT IGNORE` → 会话未读小表 UPSERT + Redis 缓存 → 按 `user → node` 路由 → Redis 节点频道 → 接收方所有在线 session。**ACK 在落库之后由消费端批量回推**,语义是"已送达 = 真的进库了";过载时闸门直接回 `SERVER_BUSY`,不排队。
-- **群聊**:发送 → `GROUP_CHAT` 批量落库（500 条/事务)→ 32 条合批的 `GROUP_FANOUT` → 消费端按群分组批量投递到 `group:{id}` 频道 → 本节点在线群成员；MQ 线程只入队，不写 socket。
-- **世界频道**:上行 → `WorldFanoutEngine` 的 `world` 频道本地扇出 + Redis `websocket:cross-node:world_chat` 跨节点广播。**不保留历史**:新连接不补发历史消息，也不提供历史查询接口。
-- **直播 / 临时聊天室**:使用 `live:{roomId}`、`lts:lobby`、`lts:room:{name}` 频道隔离，一条房间消息只投递给订阅该房间的连接。
-- **匿名匹配**:新用户先进入全局排队队列（FIFO），队列按容量补入全局匹配池（容量默认 3000、队列默认 200，均由 Nacos 热更新）；池内入池/退池/断开/超时都会触发一次贪心扫描，池人数连续 1 分钟不变时主动扫描（Redis 锁保证多节点同一时刻只扫一次），单次最多配对 500 对；前端每 6 秒轮询一次排队位置，池内等待超过 5 分钟直接退出并提示“匹配超时，请重新匹配”。所有状态存 Redis（`im:anonymous:match:pool` / `queue` / `pair:*`），匹配通知与聊天消息经 `websocket:cross-node:anonymous_chat` 跨节点投递；启动清理由全局开关 `im.cache.clean-on-startup` 控制（`RedisCacheCleaner` 开启时会一并清理本功能全部状态，生产建议关闭）。
-- **实时音视频**:直播媒体流经 `sfu-server` 中转，主播 simulcast 三层推流，观众按带宽选层；语音通话为 WebRTC P2P,仅 SDP / ICE 信令经 WebSocket 转发。
+- **私聊**：发送方 WS → 好友关系校验 → Snowflake ID + `client_id` → 在途闸门 → RocketMQ `PRIVATE_CHAT_PERSIST` → 消费者批量 `INSERT IGNORE` → 会话未读 UPSERT → 按 `user → node` 路由投递。ACK 在落库之后由消费端批量回推，「已送达」等于「已入库」；过载时闸门直接回 `SERVER_BUSY`，不排队。
+- **群聊**：`GROUP_CHAT` 批量落库（500 条 / 事务）→ 事务提交后发 `GROUP_FANOUT`（32 条合并为一条消息）→ 消费端按群分组批量投递到 `group:{id}` 频道。
+- **世界频道**：上行经 `WorldFanoutEngine` 的 `world` 频道本地扇出 + Redis 跨节点广播；不保留历史，新连接不补发。
+- **直播 / 临时聊天室**：`live:{roomId}`、`lts:lobby`、`lts:room:{name}` 频道隔离，一条房间消息只投递给订阅该房间的连接。
+- **匿名匹配**：新用户进入全局排队队列，按容量补入匹配池（默认 3000 / 队列 200，由 Nacos 下发）；入池、退池、断开、超时均触发贪心扫描，池人数 1 分钟不变时主动扫描，单次最多配对 500 对。状态存 Redis，匹配通知经跨节点频道投递。
+- **媒体**：直播媒体流经 `sfu-server` 中转；语音通话为 WebRTC P2P，仅 SDP / ICE 经 WebSocket 转发。
 
 ### WebSocket 端点
 
 | 端点 | 说明 |
 | --- | --- |
-| `/wss/chat` | 世界大厅（纯实时，不补发历史) |
-| `/wss/private-chat` | 私聊（消息 / 撤回 / 正在输入) |
+| `/wss/chat` | 世界大厅（纯实时，不补发历史） |
+| `/wss/private-chat` | 私聊（消息 / 撤回 / 正在输入） |
 | `/wss/group-chat` | 群聊 |
 | `/wss/anonymous-chat` | 匿名匹配聊天 |
 | `/wss/lts-chat` | 临时聊天室 |
-| `/wss/voice-chat` | 语音通话（一对一）信令 |
+| `/wss/voice-chat` | 一对一语音通话信令 |
 | `/wss/location-share` | 位置共享 |
 | `/wss/live-stream` | 视频直播信令 |
 | `/wss/remote-control` | 远程控屏信令 |
 
-所有端点统一经 `?token=` 参数认证，握手时由 `AuthHandshakeInterceptor` 使用共享 HS512 密钥**本地验签**（不调用 `im-auth`），并注入 `username`、`deviceId`、`ip`。WS 流量经 Nginx 以 TCP 透传方式直达业务节点，业务层不信任任何外部注入的身份头。
+所有端点统一经 `?token=` 参数认证，握手时由 `AuthHandshakeInterceptor` 用共享 HS512 密钥本地验签，并注入 `username`、`deviceId`、`ip`。WS 流量经 Nginx 以 TCP 透传方式直达业务节点，业务层不信任任何外部注入的身份头。
 
 ### WebSocket 连接治理
 
-- **分层认证、fail-closed**:WS 握手由业务 `AuthHandshakeInterceptor` 本地验签，HTTP 请求由网关 `AuthGlobalFilter` 验签后转发、文件与 AI 接口再经业务拦截器自验；无 token、token 无效、token 过期一律拒绝，验签全程无网络调用。
-- **真实连接统计**:`SessionRegistry` 在各端点 `afterConnectionEstablished` / `afterConnectionClosed` 按 `sessionId` 登记 / 注销，不受账号去重影响；直播通道额外维护 `host` / `audience` 角色。
-- **私聊多连接**:同一用户允许多条私聊连接，投递时发给该用户所有在线 session;只有最后一条连接关闭时才摘除 `user → node` 路由。
-- **语音通道单账号单连接**:语音信令是账号级资源，同一账号后建立的连接会顶替旧连接，旧连接以 **`4001`** 关闭，客户端不自动重连，只在用户切回该窗口时重新抢占。关闭回调只删除"自己那一条"(compare-and-remove），不会误删新连接的注册。
-- **语音在线表**:`im:voice:user-node:{username}` 独立于私聊的 `im:private:user-node:{username}`(同一 `UserNodeRegistry` 按命名空间隔离），跨节点呼叫据此判定被叫是否在线。
-- **WS buffer 必须显式配置**:`ws.max-text-buffer-size` / `ws.max-binary-buffer-size`,**代码里不提供默认值**,缺失会启动失败。Tomcat 的 `WsFrameBase` 在每次握手时按这两个值预分配缓冲区，配置值直接决定每连接内存:512KB / 1MB 时每连接约占 **2.37MB**(2,000 连接即 4.7GB）；模板配置为 **8KB / 8KB**,实测每连接约 **119KB**。
-- **应用层心跳**:客户端每 8 分钟发一次 `__ping__`,服务端由 `WebSocketHandlerDecorator` 在进入业务 handler 之前拦下并回 `{"type":"pong"}`,不广播、不落库。配合容器 `maxSessionIdleTimeout`(10 分钟）及时回收僵尸连接占用的缓冲区。
-- **统一扇出引擎**:世界频道 / 群聊 / 直播 / 聊天室共用 `WorldFanoutEngine`,每连接一个有界队列、分片 dispatcher、虚拟线程 worker,慢客户端丢弃 / 关闭，不阻塞广播线程。
+- **分层认证、fail-closed**：WS 握手由业务 `AuthHandshakeInterceptor` 本地验签，HTTP 请求由网关 `AuthGlobalFilter` 验签后转发；无 token、无效、过期一律拒绝，验签全程无网络调用。
+- **真实连接统计**：`SessionRegistry` 在各端点按 `sessionId` 登记 / 注销，不受账号去重影响；直播通道额外维护 `host` / `audience` 角色。
+- **私聊多连接**：同一用户允许多条私聊连接，投递时发给该用户所有在线 session；只有最后一条连接关闭时才摘除 `user → node` 路由。
+- **语音通道单账号单连接**：后建立的连接顶替旧连接，旧连接以 `4001` 关闭；关闭回调只删除自己那一条，不会误删新连接。
+- **语音在线表**：`im:voice:user-node:{username}` 与私聊的 `im:private:user-node:{username}` 按命名空间隔离。
+- **WS buffer 必须显式配置**：`ws.max-text-buffer-size` / `ws.max-binary-buffer-size` 在代码中不提供默认值，缺失即启动失败。缓冲区按连接预分配，512KB / 1MB 时每连接约占 2.37MB（2,000 连接即 4.7GB）；模板配置为 8KB / 8KB，实测每连接约 119KB。
+- **应用层心跳**：客户端每 8 分钟发一次 `__ping__`，服务端在进入业务 handler 之前拦下并回 `{"type":"pong"}`，不广播、不落库；配合容器 `maxSessionIdleTimeout`（10 分钟）回收僵尸连接。
+- **统一扇出引擎**：世界频道 / 群聊 / 直播 / 聊天室共用 `WorldFanoutEngine`，每连接一个有界队列、分片 dispatcher、虚拟线程 worker，慢客户端丢弃或关闭。
 
-### 服务监控（运维能力)
+### 服务监控
 
-平台内置**服务监控接口**,供管理后台监控服务器与 WebSocket 运行状态。与 9 个 WebSocket 端点共用同一套接入方式，所有采集均使用**原生 JDK API**,无第三方依赖。
+`/api/admin/monitor/**` 提供服务器与 WebSocket 运行状态，采集全部使用原生 JDK API。
 
-| 接口 | 说明 |
+| 接口 | 内容 |
 | --- | --- |
-| `GET /api/admin/monitor/server` | 服务器 CPU 使用率、物理内存总量 / 可用、各磁盘分区容量与可用，以及 JVM 内存（堆 used / committed / max、非堆）与 GC 统计 |
-| `GET /api/admin/monitor/ws` | 各 WebSocket 通道实时连接数与总数，直播通道额外附"主播 / 观众"细分 |
-| `GET /api/admin/monitor/mq` | 三条 MQ 发送通道各自的许可数、在途量、成功 / 失败 / 拒绝 / 限流计数、发送时延 p50 / p95 / p99,以及消费 lag 与当前档位（NORMAL / SOFT / HARD) |
-| `GET /api/admin/monitor/fanout` | 扇出引擎:`deliveredFrames`(已投递帧数)、`sinkFramesDropped`(单连接队列溢出)、`shardTasksDropped`(分片任务溢出)、`readyQueueDepth`、各频道订阅数与总连接数 |
+| `GET /api/admin/monitor/server` | CPU 使用率、物理内存、磁盘分区、JVM 堆与非堆、GC 统计 |
+| `GET /api/admin/monitor/ws` | 各 WebSocket 通道实时连接数与总数，直播通道附主播 / 观众细分 |
+| `GET /api/admin/monitor/mq` | 三条 MQ 通道的许可数、在途量、成功 / 失败 / 拒绝计数、发送时延 p50 / p95 / p99、消费 lag 与档位 |
+| `GET /api/admin/monitor/fanout` | 扇出引擎的投递帧数、队列溢出、分片任务溢出、各频道订阅数 |
 
-- **鉴权**:四个接口统一挂载在 `JwtAuthInterceptor` 上，需携带合法 `Authorization: Bearer <token>`,与现有后台接口规则一致，缺失 / 无效均拒绝（fail-closed)。
-- **真实连接统计**:`SessionRegistry` 在各端点的 `afterConnectionEstablished` / `afterConnectionClosed` 统一按 `sessionId` 登记 / 注销，得到不受账号去重、业务状态影响的**真实连接数**（建立 +1、断开 -1）；直播通道在 create / join / leave 时额外同步 `host` / `audience` 角色用于细分。
-- **数据展示**:管理后台「服务监控」页（默认落地页）每 5 秒自动刷新，支持手动刷新；卡片式展示 CPU / 内存 / 磁盘 / JVM 堆与 GC,表格展示各 WebSocket 通道连接数。
+四个接口由 `AdminAuthInterceptor` 统一鉴权：需携带有效的 `Authorization: Bearer <token>`，且该账号存在启用中的管理员身份，否则 401 / 403。管理控制台「服务监控」页每 5 秒自动刷新。
 
 ---
 
@@ -291,20 +282,20 @@ flowchart TB
 
 | 模块 | 端口 | 职责 |
 | --- | --- | --- |
-| `im-common` | - | 公共库：统一响应体 `R`、分页结果 `PageResult`、JWT 本地验签 `JwtVerifier`、统一异常、自定义日志滚动策略 |
-| `nginx` | 8443(HTTPS) | 统一入口：TLS 终结、IP 黑名单（deny）、WS 并发连接与握手速率限制、前端静态托管（容器编排中由 `im-frontend` 兼任） |
-| `im-gateway` | 8444(内网明文，仅本机) | HTTP 层:JWT 本地验签、IP 黑名单过滤（Redis 缓存)、Sentinel 限流、真实 IP 透传、剥离伪造内部密钥头 |
+| `im-common` | - | 公共库：统一响应体 `R`、分页结果 `PageResult`、JWT 本地验签 `JwtVerifier`、统一异常、日志滚动策略 |
+| `nginx` | 8443（HTTPS） | 统一入口：TLS 终结、IP 黑名单、WS 并发与握手限流、前端静态托管（容器编排中由 `im-frontend` 兼任） |
+| `im-gateway` | 8444（内网明文） | HTTP 层 JWT 本地验签、IP 黑名单过滤、Sentinel 限流、真实 IP 透传、剥离伪造的内部密钥头 |
 | `im-auth` | 8081 | 令牌签发与密钥托管：登录 / 注册 / 邮箱验证码、JWT 签发与刷新、内部服务密钥校验 |
-| `im-business` | 8080 | 业务核心：用户 / 好友 / 群组 / 消息 / 广场 / 文件 / AI / IP 黑名单管理 / 服务监控 / 后台管理等 REST API;9 个 WebSocket 端点；`WorldFanoutEngine` 多频道扇出；私聊异步持久化 consumer;Redis 未读计数与 `user → node` 路由；`ObjectStorageService`(SeaweedFS / 本地回退）与 `/uploads/**` 回源 |
-| `sfu-server` | 3350 | 流媒体服务（Node.js + mediasoup):WebRTC SFU 媒体中转、多人房间管理、simulcast 多层转发与观众选层（`set_preferred_layers`)、媒体面 UDP |
+| `im-business` | 8080 | 业务核心：用户 / 好友 / 群组 / 消息 / 广场 / 文件 / AI / 举报反馈 / IP 黑名单 / 控制台 RBAC 的 REST API；9 个 WebSocket 端点；多频道扇出；异步持久化消费者；对象存储与 `/uploads/**` 回源 |
+| `sfu-server` | 3350 | 流媒体服务（Node.js + mediasoup）：WebRTC SFU 媒体中转、房间管理、simulcast 多层转发与观众选层 |
 
-> 模块间通过 Nacos 服务发现通信；`im-business` 调用 `im-auth` 签发 Token 时携带 `X-Internal-Secret` 内部密钥，**且网关会主动剥离外部请求伪造的该请求头**,防止越权调用。`im-gateway`、`im-business` 与 `im-auth` 共用同一份 HS512 密钥，前两者在本地完成验签，`im-auth` 不参与业务请求校验。`sfu-server` 作为独立媒体服务，负责**直播**的媒体流中转（语音通话走 P2P 直连、不经 SFU），信令由 `im-business` 的 WebSocket 端点协调。
+> 模块间通过 Nacos 服务发现通信。`im-business` 调用 `im-auth` 签发 Token 时携带 `X-Internal-Secret`，网关会剥离外部请求伪造的该请求头。`im-gateway`、`im-business` 与 `im-auth` 共用同一份 HS512 密钥，前两者在本地完成验签。`sfu-server` 只承载直播的媒体流，语音通话走 P2P 直连。
 
 ---
 
 ## 五、核心流程设计
 
-### 5.1 认证与 Token 刷新
+### 5.1 认证、Token 与控制台身份
 
 <p align="center">
   <img src="docs/seq-auth.svg" alt="认证与 Token 刷新" width="900">
@@ -344,16 +335,29 @@ sequenceDiagram
 
 </details>
 
-链路要点:
+- **双 Token**：accessToken 30 分钟，refreshToken 7 天；前端在访问令牌剩余不足 10 分钟时主动刷新，避免业务请求途中返回 401。
+- **分层验签**：HTTP 由网关 `AuthGlobalFilter` 本地验签并注入 `X-Username` / `X-Real-IP`；WS 握手由业务 `AuthHandshakeInterceptor` 用同一密钥验签。两者都是纯 CPU 计算。
+- **业务自验**：文件接口由 `JwtAuthInterceptor`、AI 流式接口由 `SseRequestAuthenticator` 本地再验一次，并核对 `X-Username` 与自验结果一致，防止内网直连或伪造身份头。流式接口必须在写入响应体之前返回 401，否则前端拿到的是「200 + 空流」。
+- **内部服务认证**：`im-business` 调用 `im-auth` 内部接口时携带 `X-Internal-Secret`，网关剥离外部请求伪造的该请求头。
 
-- **双 Token 体系**:accessToken 有效期 30min,refreshToken 有效期 7 天，前端仅在访问令牌剩余有效期不足 10min 时主动调用刷新接口，避免业务请求途中返回 401。
-- **分层验签**:HTTP 请求由网关 `AuthGlobalFilter` 用共享 HS512 密钥本地验签，通过后向业务注入 `X-Username` 与 `X-Real-IP`;WS 握手由业务 `AuthHandshakeInterceptor` 用同一密钥本地验签。两类验签均为纯 CPU 计算，不产生网络调用与额外连接。
-- **业务自验**:WebSocket 握手由 `AuthHandshakeInterceptor`、文件接口由 `JwtAuthInterceptor`、AI 流式接口由 `SseRequestAuthenticator` 用同一密钥本地自验，并校验 `X-Username` 与自验结果一致，防止内网直连或伪造身份头；任一步失败都拒绝（fail-closed)。流式接口必须在写入响应体之前同步返回 401,否则前端拿到的是「200 + 空流」。
-- **im-auth 职责**:只负责签发 / 刷新令牌与托管 HS512 密钥，登录与刷新时由 `im-business` 携带 `X-Internal-Secret` 调用，不参与业务请求的校验。
-- **内部服务认证**:`im-business` 调用 `im-auth` 内部接口时携带 `X-Internal-Secret` 密钥，网关会主动剥离外部请求伪造的该请求头，防止越权调用。
-- **刷新生效**:前端用 refreshToken 换取新 accessToken 后，后续请求自动携带新令牌；refreshToken 过期则需重新登录。
+#### 控制台身份与菜单权限
 
-### 5.2 接口加密（RSA + AES)
+管理员身份独立于业务用户，账号与密码仍由 `users` 维护，控制台只登记「谁是管理员、能看哪些菜单」。
+
+| 表 | 作用 |
+| --- | --- |
+| `admin_user` | 管理员身份：`user_id` 唯一，`is_super` 标记超管，`status` 控制启用 |
+| `admin_menu` | 菜单与权限：`menu_code` 对应前端组件，`perm_code` 是权限标识，`super_only` 标记仅超管可见，`status` 控制是否在侧边栏显示 |
+| `admin_user_menu` | 普通管理员与菜单的授权关系 |
+
+- **登录条件**：密码正确，且存在启用中的管理员身份。普通管理员与超管走同一个登录入口。
+- **菜单来源**：`/api/admin/me` 返回当前管理员可见的菜单。超管直接取全部启用菜单，不看授权表；普通管理员取授权交集，授权为空则不返回任何菜单。
+- **身份载体**：`AdminAuthInterceptor` 每次请求验签并查库，把身份与菜单装进 `AdminPrincipal`，Controller 通过 `@CurrentAdmin` 注入。停用与撤权在下一次请求即生效。
+- **首个超管**：平台第一个注册用户写入 `admin_user` 并标记 `is_super = 1`。
+- **约束**：系统至少保留一个启用的超管；不能停用、降级或移除当前登录的管理员；被授权引用的菜单不可删除。
+- **边界**：控制台权限作用于页面与菜单，管理接口只校验「是否管理员」，不按菜单逐接口鉴权。
+
+### 5.2 接口加密（RSA + AES）
 
 <p align="center">
   <img src="docs/seq-crypto.svg" alt="接口加密" width="900">
@@ -378,14 +382,12 @@ sequenceDiagram
 
 </details>
 
-链路要点:
+- **混合加密**：RSA 只用来护送对称密钥，请求 / 响应体用 AES 加密，兼顾安全与开销。
+- **请求解密**：前端每次请求生成随机 AES 密钥，加密请求体后用服务端公钥加密该密钥。带有 `X-Encrypted: true` 的请求由 `DecryptRequestBodyAdvice` 还原，目标方法必须标注 `@EncryptedApi`，否则拿到的是加密信封。
+- **响应加密**：`EncryptResponseBodyAdvice` 统一对响应体加密，前端用会话密钥解密。
+- **密钥保管**：RSA 私钥只存于服务端配置（`rsa-key.private-key`），公钥经 `/api/crypto/publicKey` 下发；AES 密钥为一次性会话密钥，不落库。
 
-- **混合加密**:非对称 RSA 只用来护送对称密钥，实际请求 / 响应体用性能更优的 AES 加密，兼顾安全与加解密开销。
-- **请求加密**:前端每次请求生成随机 AES 密钥，先用 AES 加密请求体，再用服务端下发的 RSA 公钥加密该 AES 密钥，连同 `X-Encrypted: true` 头一并提交；服务端 `DecryptRequestBodyAdvice` 用 RSA 私钥解出 AES 密钥，再解密请求体。
-- **响应加密**:`EncryptResponseBodyAdvice` 统一对响应体做 AES 加密，前端用本地持有的 AES 密钥解密，防止明文抓包与中间人篡改。
-- **密钥保管**:RSA 私钥仅存于服务端配置（`rsa-key.private-key`），公钥经 `/api/crypto/publicKey` 公开下发；AES 密钥为一次性会话密钥，不落库。
-
-### 5.3 私聊消息链路（异步持久化 + 节点路由)
+### 5.3 私聊消息链路（异步持久化 + 节点路由）
 
 <p align="center">
   <img src="docs/seq-private.svg" alt="私聊消息链路" width="900">
@@ -423,21 +425,16 @@ sequenceDiagram
 
 </details>
 
-链路要点:
+- **ACK 下沉到落库之后**：WS 线程只做好友校验、ID 生成与 MQ 发送，不直接回 ACK；消费端批量落库成功后按发送者聚合回推 `message_ack_batch`。代价是 ack 延迟从毫秒级变成批量落库延迟。
+- **幂等落库**：`private_messages.id` 为 Snowflake，`client_id` + `(sender_id, client_id)` 唯一索引配合 `INSERT IGNORE`，重试与重发不会产生重复行。
+- **批量写入**：consumer 默认 500 条一批，配合 `rewriteBatchedStatements=true`。`pullBatchSize` 与 `consumeMessageBatchMaxSize` 需同时设置，只设后者会被前者（默认 32）卡住；broker 侧 `maxTransferCountOnMessageInDisk` 默认 8，追积压时批大小会掉到 8，需一并放开。
+- **未读计数**：落库后按会话聚合成一次 UPSERT 写 `conversation_unread`（主键 `(receiver_id, sender_id)`），再同步 Redis；打开会话时把该行清零，不按批回写消息主表。
+- **节点路由**：`im:private:user-node:{username}` 存 `nodeId`，TTL 120s 心跳续期；私聊按接收方所在节点投递到 `im:private:node:{nodeId}`，不全节点广播。
+- **撤回补偿**：撤回先按 `id + senderId` 删除；消息仍在 MQ 时写入 pending recall，消费端插入后立即删除并跳过投递；成功后对方该会话未读 `GREATEST(count-1, 0)`。撤回事件的 `messageId` 需字符串化，避免 Snowflake 在 JS 中丢精度。
+- **时间字段**：`sent_time` 以 `yyyy-MM-dd HH:mm:ss` 字符串绑定，规避 JDBC `serverTimezone=UTC` 与 JPA 读取之间的 8 小时偏移。
+- **无已读回执**：`private_messages` 不含 `is_read` 列，每条消息只维护 4 棵 B-tree。
 
-- **ACK 下沉到落库之后**:WS 线程只做好友校验、Snowflake 生成、MQ 异步发送，**不直接回 ACK**;由消费端在批量落库成功后按发送者聚合成 `message_ack_batch` 回推。好处是"已送达"真的等于"已入库",且 RocketMQ 的回调线程不承担任何业务逻辑。代价是 ack 延迟从毫秒级变成批量落库延迟。
-- **幂等落库**:`private_messages.id` 为 Snowflake(无自增),`client_id` + `(sender_id, client_id)` 唯一索引配合 `INSERT IGNORE`;MQ 重试 / 客户端重发不会产生重复行。
-- **批量写入**:consumer 默认 **500 条一批**,配合 `rewriteBatchedStatements=true`,显著减少网络往返；`rewriteBatchedStatements` 应常开，不要只压测时开。**`pullBatchSize` 与 `consumeMessageBatchMaxSize` 必须同时设置**——只设后者会被前者（默认 32）卡住；broker 侧 `maxTransferCountOnMessageInDisk` 默认仅 8,追积压时批大小实际会掉到 8,需要一并放开。
-- **未读计数**:落库成功后按会话聚合成一次 UPSERT 写 `conversation_unread`(主键 `(receiver_id, sender_id)`,每会话一行），再同步 Redis;打开会话时把该行清零（1 个事务），而不是按 30 条一批回写消息主表。
-- **节点路由**:`im:private:user-node:{username}` 存 `nodeId`,TTL 120s,心跳续期；私聊按接收方所在节点投递到 `im:private:node:{nodeId}`,不在全节点广播。
-- **多连接投递**:同一用户允许多条私聊 WS 连接，投递时发给该用户所有在线 session;最后一条连接关闭才摘除节点路由。
-- **撤回补偿**:撤回先按 `id + senderId` 删除；消息还在 MQ 未落库时写入 pending recall,消费者插入后立即删除并跳过投递；撤回成功后对方该会话未读 `GREATEST(count-1, 0)`,并发通知刷新徽标。撤回事件的 `messageId` 必须字符串化，避免 Snowflake 在 JS 中丢精度。
-- **时间字段**:`sent_time` 以 `yyyy-MM-dd HH:mm:ss` 字符串绑定，避免 JDBC `serverTimezone=UTC` 与 JPA 读取之间的 8 小时偏移；群聊走 JPA save 无此问题。
-- **清除未读**:`POST /api/v1/private-messages/mark-all-as-read?contactId=X` 清单个会话、`POST /api/v1/private-messages/mark-all-read` 清全部，两者都只写 `conversation_unread` 与删 Redis 缓存，不触碰消息主表。
-- **无已读回执**:不做"对方已读"标记。`private_messages` 不含 `is_read` 列与 `idx_receiver_read` 索引，每条消息只需维护 4 棵 B-tree。
-- **已知边界**:私聊主要瓶颈在 MySQL 批量落库 / consumer,不是 WebSocket 发送；具体容量数据见压测报告。
-
-### 5.4 群聊消息链路（异步持久化 + 广播扩散)
+### 5.4 群聊消息链路（异步持久化 + 广播扩散）
 
 <p align="center">
   <img src="docs/seq-group.svg" alt="群聊消息链路" width="900">
@@ -470,34 +467,28 @@ sequenceDiagram
 
 </details>
 
-链路要点:
-
-- **削峰解耦**:发送线程仅发消息到 MQ 就返回响应给客户端，不阻塞等待 DB 写入；由 `GROUP_CHAT` 消费者幂等落库，削平写入峰值。
-- **批量落库**:一次消费最多 500 条，**整批放进一个事务**提交，提交次数等于批数、与消息条数无关；幂等查重按 `clientId` 集合一次批量查询。
-- **两阶段投递**:第一阶段（`GROUP_CHAT`):消息持久化到 MySQL,幂等检查（依赖前端 `clientId + groupId` 唯一键），重发/重复消费不脏写；第二阶段（`GROUP_FANOUT`):**事务提交之后**才扩散，避免回滚了却已经把消息广播出去。同组所有节点都收到一份，本地推给在线成员。
-- **扩散消息合批**:落库后把 32 条扩散条目合并成一条 MQ 消息发送，消费端解析后按群分组批量投递。1,200 msg/s 上行时，扩散发送次数约为 38/s。
-- **幂等兜底**:重复消费由 `clientId + groupId` 唯一索引去重：已存在就复用已有记录再扩散一次，不会插入两条重复消息。
-- **乐观渲染**:前端发送成功后在对话列表乐观插入占位，服务端落地并广播后客户端按 `clientId` 匹配，替换占位为真实 id,保证一致。
-- **离线兜底**:离线用户上线后拉取历史消息（以对话最后一条 id 或时间为锚点），自动补全离线期间未读消息。
-- **频道化扇出**:`GroupChatFanoutConsumer` 投递到 `WorldFanoutEngine` 的 `group:{id}` 频道，只遍历该群连接；worker 异步写 socket,慢客户端丢弃/关闭，不在 MQ 消费线程直接写 socket。
+- **削峰解耦**：发送线程只发 MQ 就返回，由 `GROUP_CHAT` 消费者幂等落库，削平写入峰值。
+- **批量落库**：一次消费最多 500 条，整批放进一个事务提交，提交次数与消息条数无关；幂等查重按 `clientId` 集合一次批量查询。
+- **两阶段投递**：先落库并做幂等检查，事务提交之后才扩散，避免回滚了却已经广播出去。同组所有节点各收到一份，本地推给在线成员。
+- **扩散合批**：落库后把 32 条扩散条目合并成一条 MQ 消息，消费端解析后按群分组投递。1,200 msg/s 上行时，扩散发送约 38 次/s。
+- **乐观渲染与离线兜底**：前端发送后按 `clientId` 插入占位，广播回来后替换为真实 id；离线用户上线后以最后一条消息为锚点拉取历史补齐。
+- **频道化扇出**：`GroupChatFanoutConsumer` 投递到 `WorldFanoutEngine` 的 `group:{id}` 频道，只遍历该群连接；worker 异步写 socket，慢客户端丢弃或关闭。
 
 ### 5.5 多频道扇出引擎
 
-世界频道 / 群聊 / 直播 / 临时聊天室共用 `WorldFanoutEngine`:
+世界频道、群聊、直播、临时聊天室共用 `WorldFanoutEngine`：
 
-- **频道隔离**:`world`、`group:{id}`、`live:{roomId}`、`lts:lobby`、`lts:room:{name}`;一条消息只投递给订阅该频道的连接，不会串到其他房间。
-- **每连接有界队列**:`SessionSink` 使用 `ArrayBlockingQueue`(默认 64）；满时丢最旧消息，连续丢弃达到 `max-drops-before-close`(默认 500）后异步关闭慢客户端。
-- **分片 + worker**:连接按 `sessionId` 哈希分片（默认 16），每分片一个 dispatcher;固定数量虚拟线程 worker(默认 128）从 `readyQueue` 取 sink,`drainBatch(32)` 后让出，保证公平。
-- **批量投递**:`broadcastBatch(channel, payloads)` 把同一频道的一批消息作为**一个**扇出任务处理——连接集合只遍历一次、每个连接只入队一次，由 `SessionSink.offerAll` 一次写入多条。把"N 条消息 × M 个连接"的连接集合遍历次数压缩为 1 次。
-- **窗口上限**:单次批量投递最多 32 条（与队列容量 64 对齐，留一半缓冲），消费端按 32 条一个窗口切分，避免一次性灌满队列触发"丢最旧"。
-- **不阻塞上游**:MQ 消费者 / Redis 订阅线程 / WS 广播线程只做非阻塞 `offer`,真正 `sendMessage` 由 fanout worker 执行。
-- **跨节点**:世界频道走 Redis `websocket:cross-node:world_chat`;群聊走 RocketMQ `GROUP_FANOUT` BROADCASTING;直播 / 房间按节点路由。
-- **参数**:`ws.world.outbound-queue-capacity`、`ws.world.max-drops-before-close`、`ws.world.fanout-workers`、`ws.world.fanout-shards`。
-- **容量边界**:实测单机群聊扇出 60,000 帧/s、世界频道 80,000 帧/s,两级丢弃计数均为 0;继续提升受限于单机 CPU 与压测客户端，不是扇出引擎本身。
+- **频道隔离**：`world`、`group:{id}`、`live:{roomId}`、`lts:lobby`、`lts:room:{name}`，一条消息只投递给订阅该频道的连接。
+- **每连接有界队列**：`SessionSink` 使用 `ArrayBlockingQueue`（默认 64），满时丢最旧消息，连续丢弃达到 `max-drops-before-close`（默认 500）后异步关闭慢客户端。
+- **分片 + worker**：连接按 `sessionId` 哈希分片（默认 16），每分片一个 dispatcher；固定数量虚拟线程 worker（默认 128）从 `readyQueue` 取 sink，`drainBatch(32)` 后让出。
+- **批量投递**：`broadcastBatch(channel, payloads)` 把同一频道的一批消息作为一次扇出任务处理，连接集合只遍历一次、每个连接只入队一次，把「N 条消息 × M 个连接」的遍历压缩为 1 次。
+- **窗口上限**：单次批量投递最多 32 条，与队列容量 64 对齐，避免一次性灌满队列触发丢弃。
+- **不阻塞上游**：MQ 消费线程、Redis 订阅线程、WS 广播线程只做非阻塞 `offer`，真正的 `sendMessage` 由 fanout worker 执行。
+- **参数**：`ws.world.outbound-queue-capacity`、`ws.world.max-drops-before-close`、`ws.world.fanout-workers`、`ws.world.fanout-shards`。
 
 ### 5.6 SFU 直播链路
 
-直播采用 **SFU(Selective Forwarding Unit）中继架构**:浏览器与 `im-business` 之间是 WebSocket 信令，媒体流则经 `sfu-server`(mediasoup）中继；`im-business` 与 `sfu-server` 之间通过内部 WebSocket 长连接承载"请求-响应"媒体信令与"事件"推送。
+直播采用 **SFU（Selective Forwarding Unit）中继架构**：浏览器与 `im-business` 之间是 WebSocket 信令（经 Nginx 透传到业务节点，不经过网关），媒体流经 `sfu-server`（mediasoup）中转；`im-business` 与 `sfu-server` 之间通过内部 WebSocket 长连接承载「请求-响应」媒体信令与事件推送。
 
 <p align="center">
   <img src="docs/flow-sfu.svg" alt="SFU 直播链路" width="900">
@@ -514,41 +505,39 @@ flowchart TB
     end
 
     subgraph SIG["信令面(WebSocket)"]
-        GW["im-gateway :8443<br/>?token= 本地验签 · X-Username 注入"]
-        LSH["im-business :8080<br/>LiveStreamHandler<br/>房间管理 · 聊天 · 心跳续期"]
+        NG["nginx :8443<br/>WSS 终结 · /wss 透传"]
+        LSH["im-business :8080<br/>LiveStreamHandler<br/>房间 / 聊天 / 频道扇出"]
         SFU["sfu-server :3350<br/>内部通道 SfuInternalClient<br/>(指数退避自动重连)"]
     end
 
     subgraph MED["媒体面(WebRTC · DTLS/SRTP over UDP)"]
-        RT["mediasoup Router(每房间一个)<br/>WebRtcTransport · Producer · Consumer"]
+        RT["mediasoup Router(每房间一个)<br/>WebRtcTransport · Producer / Consumer<br/>setPreferredLayers(观众选层)"]
     end
 
     RDS[("Redis  live:room:*<br/>房间元数据 · TTL 600s<br/>主播心跳续期")]
 
-    H -->|"create_room / sfu_* 信令"| GW
-    V -->|"join_room / sfu_* 信令"| GW
-    GW -->|"路由 / 转发"| LSH
+    H -->|"create_room / sfu_* 信令"| NG
+    V -->|"join_room / sfu_* 信令"| NG
+    NG -->|"透传"| LSH
     LSH <-->|"sfu_* 请求-响应信封<br/>{requestId, sessionId, roomId, type, payload}"| SFU
-    SFU -->|"createRouter / createWebRtcTransport<br/>connectTransport / produce / consume<br/>setPreferredLayers(选层)"| RT
+    SFU -->|"createRouter / createWebRtcTransport<br/>connectTransport / produce / consume"| RT
     H ==>|"① 三层 simulcast 推流上行"| RT
     RT ==>|"② 按各观众所选挡位选层下行(一对多)"| V
     LSH <-->|"event:node 事件<br/>new_producer / stream_ended"| SFU
-    LSH <-->|"房间元数据读写 · 心跳续期 · 房间列表"| RDS
+    LSH <-->|"房间元数据 · 心跳续期 · 房间列表"| RDS
 ```
 
 </details>
 
-链路要点:
-
-- **信令中转**:浏览器发出的 `sfu_*` 媒体信令（如 `sfu_get_router_rtp_capabilities`）由 `LiveStreamHandler` 原样透传给 `SfuInternalClient` 的内部长连接，应答按 `requestId` 匹配后回传浏览器（`sfu_response`);`sfu-server` 侧 `new_producer`、`stream_ended` 等事件经 `SfuEventConsumer` 回调后以 `sfu_event` 推回房间内对应会话。
-- **分层推流**:主播以 **simulcast** 推三路编码（`r0/r1/r2`），源为 1080p 时依次对应 480P / 720P / 1080P;各层码率上限由开播前设定的「推流码率」按比例派生，**开播后一次锁定、不提供调整入口**（主播端控制栏只保留麦克风 / 摄像头)。
-- **观众选层**:观众端顶栏提供 `自动 / 1080P / 720P / 480P` 挡位，切换时下发 `sfu_set_preferred_layers`,由 `sfu-server` 调用 `consumer.setPreferredLayers()` 并立即请求关键帧，避免等下一个 I 帧造成短暂花屏。该值是**码率上限而非硬锁**——弱网时 mediasoup 仍会自动降到更低层；「自动」即设为最高层（与不指定首选层时的默认行为等价，且仅在主播确实推了多层时才展示选择器)。
-- **媒体中继**:主播经 `Producer` 推流到房间 Router,每个观众各自建立 `Consumer` 拉流并独立选层，SFU 只做转发不做混流，支持低延迟多人互动。
-- **生命周期**:房间元数据以 Redis 为权威（主播心跳续期，断线 5s 后可重连）；主播结束直播调用 `close_room` 销毁该房间全部媒体链路并删除 Redis 元数据，观众离开调用 `leave_room` 清理其 `transport / producer / consumer`。
+- **信令中转**：浏览器发出的 `sfu_*` 媒体信令由 `LiveStreamHandler` 透传给 `SfuInternalClient` 的内部长连接，应答按 `requestId` 匹配后以 `sfu_response` 回传；`new_producer`、`stream_ended` 等事件经 `SfuEventConsumer` 回调后以 `sfu_event` 推给房间内会话。
+- **分层推流**：主播以 simulcast 推三路编码（`r0/r1/r2`），源为 1080p 时依次对应 480P / 720P / 1080P；各层码率上限由开播前设定的推流码率按比例派生，开播后锁定。
+- **观众选层**：观众端提供 `自动 / 1080P / 720P / 480P`，切换时下发 `sfu_set_preferred_layers`，由 `sfu-server` 调用 `consumer.setPreferredLayers()` 并立即请求关键帧，避免等下一个 I 帧造成花屏。该值是码率上限而非硬锁，弱网时仍会自动降层。
+- **媒体中继**：主播经 `Producer` 推流到房间 Router，每个观众各自建立 `Consumer` 并独立选层；SFU 只转发不混流。
+- **生命周期**：房间元数据以 Redis 为权威，主播心跳续期，断线 5s 内可重连；`close_room` 销毁全部媒体链路并删除元数据，`leave_room` 清理该观众的 transport / producer / consumer。
 
 **TRTC 形态**
 
-`im.rtc.mode = trtc` 时媒体面由腾讯云 TRTC 承担，`sfu-server` 不参与该链路；房间管理、聊天、心跳仍由 `LiveStreamHandler` 经 WebSocket 处理，前端在开播/进房前向 `/api/rtc/config` 取一次进房参数。
+`im.rtc.mode = trtc` 时媒体面由腾讯云 TRTC 承担，`sfu-server` 不参与；房间管理、聊天、心跳仍由 `LiveStreamHandler` 处理，前端在开播 / 进房前向 `/api/rtc/config` 取一次进房参数。
 
 <p align="center">
   <img src="docs/flow-trtc.svg" alt="TRTC 云直播链路" width="900">
@@ -560,14 +549,13 @@ flowchart TB
 ```mermaid
 flowchart TB
     subgraph C["客户端层"]
-        H["主播(浏览器 / Electron)"]
-        V["观众 1..N(浏览器 / Electron)"]
+        H["主播(浏览器 / Electron)<br/>scene=live · role=anchor"]
+        V["观众 1..N(浏览器 / Electron)<br/>scene=live · role=audience"]
     end
 
-    subgraph SIG["信令面(WebSocket)"]
-        GW["im-gateway :8443<br/>?token= 本地验签 · X-Username 注入"]
-        LSH["im-business :8080<br/>LiveStreamHandler<br/>房间管理 · 聊天 · 心跳续期"]
-        RC["RtcController<br/>/api/rtc/config<br/>按 userId 签发 userSig"]
+    subgraph SIG["信令面(WebSocket + REST)"]
+        NG["nginx :8443<br/>WSS 终结 · /api 转发"]
+        LSH["im-business :8080<br/>LiveStreamHandler · 房间 / 聊天<br/>/api/rtc/config 签发 userSig"]
     end
 
     subgraph CLOUD["腾讯云 TRTC"]
@@ -576,32 +564,27 @@ flowchart TB
 
     RDS[("Redis<br/>live:room:* 房间元数据<br/>rtc:room:id:* 房间号映射")]
 
-    H -->|"create_room / chat_message"| GW
-    V -->|"join_room / chat_message"| GW
-    GW --> LSH
-    H -->|"scene=live / role=anchor"| RC
-    V -->|"scene=live / role=audience"| RC
-    RC <-->|"签发 userSig · 分配数字房间号"| RDS
+    H -->|"create_room / chat_message"| NG
+    V -->|"join_room / chat_message"| NG
+    NG --> LSH
     H ==>|"① enterRoom(主播)<br/>屏幕画面 + 混音音频"| ROOM
     ROOM ==>|"② 大流 / 小流下行"| V
-    LSH <-->|"房间元数据读写 · 心跳续期 · 房间列表"| RDS
+    LSH <-->|"房间元数据 · 心跳续期 · 房间列表"| RDS
 ```
 
 </details>
 
-TRTC 形态要点:
-
-- **进房参数由后端签发**:`secret-key` 只存在于 Nacos 服务端，前端只拿到与 `userId` 绑定、带有效期的 `userSig`;业务房间号经 Redis 映射为数字房间号（`rtc:room:id:*`），同名房间每次进入同一房间，三类场景号段互不重叠。
-- **采集链路不变**:Electron 端仍走 `desktopCapturer` + `chromeMediaSource` 取屏幕与系统声，浏览器端走 `getDisplayMedia`;麦克风与系统声在 WebAudio 中混成一条轨后整体推给 SDK,观众听到的是同一路混音结果。
-- **画质由开播前选择决定**:主播端提供 `720P / 900P / 1080P` 与 `30 / 60fps` 两组选项，码率按内置表推导（1080p30 约 3000kbps、1080p60 约 4500kbps），开播后不提供码率调节入口，由 SDK 自行做带宽自适应。
-- **观众挡位**:TRTC 房间内只有大流与小流两档，观众端菜单为 `自动 / 高清 / 流畅`,`720P` 一项置灰（内网 SFU 形态下该档可用)。
-- **断线恢复**:连接彻底断开时复位在房状态，并按 3s / 6s / 9s 退避重新进房；每次进房都会重新签发 `userSig`,因此长时间直播遇到网络切换后能自行恢复。
+- **进房参数由后端签发**：`secret-key` 只存在于 Nacos，前端只拿到与 `userId` 绑定、带有效期的 `userSig`；业务房间号经 Redis 映射为数字房间号，同名房间每次进入同一房间，三类场景号段互不重叠。
+- **采集链路**：Electron 端走 `desktopCapturer` + `chromeMediaSource` 取屏幕与系统声，浏览器端走 `getDisplayMedia`；麦克风与系统声在 WebAudio 中混成一条轨后推给 SDK。
+- **画质由开播前选择决定**：主播端提供 `720P / 900P / 1080P` 与 `30 / 60fps` 两组选项，码率按内置表推导（1080p30 约 3000kbps、1080p60 约 4500kbps），开播后由 SDK 做带宽自适应。
+- **观众挡位**：TRTC 房间只有大流与小流两档，菜单为 `自动 / 高清 / 流畅`；`720P` 一项置灰，该档属于自建 SFU 形态。
+- **断线恢复**：连接彻底断开时复位在房状态，按 3s / 6s / 9s 退避重新进房；每次进房重新签发 `userSig`。
 
 ### 5.7 语音通话链路
 
-语音通话采用 **P2P 架构**:WebSocket 仅负责 SDP / ICE 信令转发，一旦协商完成，媒体流在通话双方之间点对点直连，**服务器不中转任何音视频数据**。
+语音通话采用 **P2P 架构**：WebSocket 只转发 SDP / ICE 信令，协商完成后媒体流在双方之间点对点直连，服务器不中转任何音视频数据。
 
-信令连接是**账号级资源**:登录进入主界面后即建立，不随页面切换断开，因此来电可以在任意页面弹出；通话期间前端进入**全屏锁定**,除「主动挂断 / 对方挂断 / 超时」外不响应其他操作。
+信令连接是账号级资源：登录进入主界面后即建立，不随页面切换断开，因此来电可以在任意页面弹出；通话期间前端全屏锁定，除挂断与超时外不响应其他操作。
 
 <p align="center">
   <img src="docs/seq-voice.svg" alt="语音通话链路" width="900">
@@ -645,19 +628,16 @@ sequenceDiagram
 
 </details>
 
-链路要点:
-
-- **先拨先占，后拨必拒**:呼叫前用一段 Lua 脚本**原子**校验并写入双方索引——只要被叫已在通话中，脚本直接返回失败，主叫收到 `user_busy`。因此"两个人同时拨打同一人"只会成一通，另一通在写状态阶段就被拦下，不存在双方同时振铃的窗口。
-- **通话状态在 Redis**(`VoiceCallRegistry`):`im:voice:call:{callId}` 存通话对象，`im:voice:user-call:{username}` 是双向索引；TTL 5 分钟、由 20 秒心跳续期，进程崩溃后靠 TTL 与"对端在线校验"自动释放，不会出现"永久忙"。拆话用 CAS,只删仍指向本次 `callId` 的索引，不会误删用户刚发起的新通话。
-- **callId 关联一次通话**:所有信令都携带 `callId`,服务端严格按它解析、查不到就丢弃；客户端也据它丢弃上一通的迟到信令。
-- **忙线语义**:被叫正在**呼叫别人**回 `reason=calling`、正在**振铃**回 `reason=ringing`、**已接通**回 `reason=busy`,主叫端按三种情况展示不同文案。
-- **跨节点**:在线判断先看本节点会话，再查 `im:voice:user-node:{username}`;被叫在别的节点时经 Redis 用户级通道转发，由**持有该用户的节点投递成功后回 `call_ringing`**,主叫才能区分"对方在振铃"与"消息掉进黑洞"。
-- **媒体直连**:协商完成后双方建立 UDP 点对点媒体流（DTLS/SRTP 加密），不占用服务器带宽。
-- **兜底**:被叫离线 / 忙线 / 40 秒未接听分别返回 `user_offline` / `user_busy` / `no_response`;任一方连接断开时服务端自动向对端推送 `end_call` 并清理状态。
+- **先拨先占，后拨必拒**：呼叫前用 Lua 脚本原子校验并写入双方索引，被叫已在通话中时直接失败，主叫收到 `user_busy`。两人同时拨打同一人只会成一通，不存在双方同时振铃的窗口。
+- **状态存 Redis**（`VoiceCallRegistry`）：`im:voice:call:{callId}` 存通话对象，`im:voice:user-call:{username}` 是双向索引；TTL 5 分钟、由 20 秒心跳续期，进程崩溃后靠 TTL 与对端在线校验释放，不会出现永久忙。拆话用 CAS，只删仍指向本次 `callId` 的索引。
+- **callId 关联一次通话**：所有信令携带 `callId`，服务端查不到即丢弃，客户端据此丢弃上一通的迟到信令。
+- **忙线三态**：被叫正在呼叫别人回 `calling`、正在振铃回 `ringing`、已接通回 `busy`。
+- **跨节点**：在线判断先看本节点会话，再查 `im:voice:user-node:{username}`；被叫在别的节点时经 Redis 转发，由持有该用户的节点投递成功后回 `call_ringing`，主叫据此区分「对方在振铃」与「消息丢失」。
+- **兜底**：离线 / 忙线 / 40 秒未接分别返回 `user_offline` / `user_busy` / `no_response`；任一方断连时服务端自动向对端推送 `end_call` 并清理状态。
 
 **TRTC 形态**
 
-`im.rtc.mode = trtc` 时呼叫信令走 `/wss/voice-chat`,媒体由 TRTC 承载：双方以主播角色进入同一个 TRTC 房间（房间标识取本次通话的 `callId`），音频经云端中转。被叫回的 `answer` 不带 SDP,只作为"媒体已就绪"的标记，后端据此把通话置为 `ESTABLISHED`。
+`im.rtc.mode = trtc` 时信令仍走 `/wss/voice-chat`，媒体由 TRTC 承载：双方以主播角色进入同一个 TRTC 房间（房间标识取本次通话的 `callId`）。被叫回的 `answer` 不带 SDP，只作为「媒体已就绪」的标记，后端据非空把通话置为 `ESTABLISHED`。
 
 <p align="center">
   <img src="docs/seq-voice-trtc.svg" alt="语音通话链路（TRTC 形态）" width="900">
@@ -698,18 +678,15 @@ sequenceDiagram
 
 </details>
 
-TRTC 形态要点:
+- **信令与状态机共用**：先拨先占、忙线三态、40s 未接、断线自动 `end_call` 与自建形态一致，差异只在媒体面。
+- **静音语义**：自建形态是本地轨道 `enabled=false`，TRTC 形态走 `updateLocalAudio({ mute: true })`，即停止上行。
+- **电平表来源**：自建形态用 `AnalyserNode` 读取本地流，TRTC 形态改用 `AUDIO_VOLUME` 事件（150ms 一次）驱动同一组柱状图。
+- **进房失败重签**：进房失败会销毁实例、重新签发 `userSig` 后再试一次；进房途中被挂断立即退房释放。
+- **语音聊天室同构**：匿名语音房以主播角色进房、开麦才真正上行，角色与数字房间号同样由后端下发。
 
-- **信令与状态机共用**:两种模式共用同一套信令与状态机——先拨先占、忙线三态、40s 未接、断线自动 `end_call`,差异只在媒体面。
-- **媒体就绪的判定**:`call_response` 的 `answer` 不承载 SDP,只作模式标记；后端仍按"`answer` 非空"把通话置为 `ESTABLISHED`,通话状态机与 Redis 结构无需调整。
-- **静音语义更彻底**:内网 P2P 是本地轨道 `enabled=false`,TRTC 形态走 `updateLocalAudio({ mute: true })`,即停止上行，对端确实收不到。
-- **电平表来源变化**:内网用 `AnalyserNode` 读取本地流，TRTC 形态改用 `AUDIO_VOLUME` 事件（150ms 一次）驱动同一组柱状图。
-- **进房失败重签重试**:进房失败会销毁实例、重新签发 `userSig` 后再试一次；进房途中被挂断会立刻退房释放，不留占位会话。
-- **语音聊天室同构**:匿名语音房采用同一套接入方式（以主播角色进房、开麦才真正上行），角色与数字房间号同样由后端下发。
+### 5.8 敏感词过滤（Aho-Corasick 多模式匹配）
 
-### 5.8 敏感词过滤（Aho-Corasick 多模式匹配)
-
-内容合规采用 **Aho-Corasick 多模式匹配算法（AC 自动机)**,词表以 MySQL 为唯一事实来源，在**后端各文本消息通道统一过滤**
+内容合规采用 **Aho-Corasick 多模式匹配**，词表以 MySQL 为唯一事实来源，在全部文本消息通道的后端入口统一过滤。
 
 <p align="center">
   <img src="docs/flow-sensitive.svg" alt="敏感词过滤链路" width="900">
@@ -759,21 +736,18 @@ flowchart LR
 
 </details>
 
-链路要点:
+- **词表来源**：只加载 `enabled = 1` 的词条，启动时构建自动机；加载失败或库中无启用词时沿用当前词表，首次启动回落到内置词表，避免过滤静默失效。
+- **多节点同步**：管理端 `/api/admin/sensitive-words` 写库成功后，本节点立即重建并 `PUBLISH im:sensitive:word:refresh`，其它节点订阅后从库重建；另有默认 5 分钟的周期对齐，兜底 Redis 丢消息与节点重启错过通知。发布过程不需要重启服务。
+- **重建方式**：每次用全新的 `AhoCorasickFilter` 实例构建后原子替换引用。`build` 是增量追加，原地重建会残留过期词条，并发匹配也可能读到构建到一半的结构。热路径只读本地内存。
+- **工作原理**：全部敏感词构建成 Trie，再用 BFS 补 fail 指针；匹配时单趟从左到右扫描，失配沿 fail 链回退，不回退已扫描字符。
+- **复杂度**：建表 O(词库总字符数)；单次匹配 O(n + m)，n 为文本长度、m 为命中词数，优于逐词子串匹配的 O(n · k)。
+- **中文友好**：Trie 按字符级匹配，无需分词；`AhoCorasickFilter` 用 `HashMap` 存子边。
+- **重叠与嵌套**：命中按 mask 回填为等长 `*`，重叠时优先覆盖最长词；`fail` 链上继承词尾标记，嵌套词不漏。
+- **部署**：建表与初始化数据随 `数据库表文件/im.sql` 一并执行。
 
-- **词表来源**:MySQL `sensitive_words` 表，只加载 `enabled = 1` 的词条；启动时加载并构建自动机，加载失败或库中无启用词时**沿用当前词表**（首次启动回落到内置词表），避免过滤静默失效。
-- **热生效**:管理端 `/api/admin/sensitive-words`(分页查看 / 新增 / 启停 / 删除，需超级管理员）写库成功后，本节点立即重建并 `PUBLISH im:sensitive:word:refresh`;其它节点订阅该频道后从库重建。另有默认 5 分钟的周期对齐，兜底 Redis 丢消息、节点重启错过通知、广播失败等场景。**全程无需重启**。
-- **重建方式**:每次用**全新的 `AhoCorasickFilter` 实例**构建后原子替换引用（`build` 是增量追加，原地重建会残留过期词条，并发匹配也可能读到构建到一半的结构）；热路径只读本地内存，不查库、不查 Redis。
-- **工作原理**:先把全部敏感词构建成一棵 Trie(前缀树），再通过 BFS 为每个节点补上 fail 指针；匹配时单次从左到右扫描文本，当前字符匹配失败就沿 fail 链回退，无需回退已扫描的字符，即可命中全部敏感词。
-- **复杂度**:建表 O(词库总字符数）；每次匹配 **O(n + m)**(n=文本长度，m=命中词总数），远优于对每个敏感词逐一子串匹配的 O(n · k)(k=词数)。词库规模越大收益越明显。
-- **中文友好**:Trie 按**字符级**匹配，天然适配中文，无需分词；`AhoCorasickFilter` 用 `HashMap` 存储子边，一个 Char 即一个节点。
-- **重叠/嵌套取舍**:命中整体按 mask 回填为等长 `*`,重叠优先覆盖最长词，避免打码后二次产生可读内容；`fail` 链上继承词尾标记，保证嵌套词不漏。
-- **过滤时机**:每条文本消息在后端入口处打码后再落库 / 转发 / 广播
-- **部署**:全新环境由 `数据库表文件/im.sql` 建表并初始化；已部署环境手动执行一次 `数据库表文件/migration_sensitive_words.sql`。
+### 5.9 文件存储链路（SeaweedFS + 本地回退）
 
-### 5.9 文件存储链路（SeaweedFS + 本地回退)
-
-文件读写统一走 `ObjectStorageService`,业务代码不直接操作磁盘或 S3 SDK。`ResilientObjectStorageService` 作为 `@Primary` 实现，启动时检查对象存储连通性，失败自动回退本地。
+文件读写统一走 `ObjectStorageService`，业务代码不直接操作磁盘或 S3 SDK。`ResilientObjectStorageService` 作为 `@Primary` 实现，启动时检查对象存储连通性，失败则整个进程切到本地。
 
 <p align="center">
   <img src="docs/seq-storage.svg" alt="文件存储链路" width="900">
@@ -793,7 +767,7 @@ sequenceDiagram
 
     C->>GW: POST /api/... (multipart)
     GW->>B: 转发 + X-Username
-    B->>B: 校验类型 / 大小 → 生成对象 key
+    B->>B: 扩展名 + 魔数 + 大小校验 → 生成对象 key
     B->>R: put(key, file)
     alt 启动时 S3 连接成功
         R->>S: PutObject(path-style)
@@ -807,55 +781,61 @@ sequenceDiagram
 
 </details>
 
-读链路返回前端可直接消费的格式:
+**上传校验**
+
+`FileSignatureValidator` 读取文件前 32 字节，按魔数判断真实类型，与扩展名比对：
+
+| 类型 | 判定依据 |
+| --- | --- |
+| 图片 | `jpg / jpeg`、`png`、`gif`、`webp`、`bmp` 各自的文件头 |
+| 语音 | `mp3` 的 ID3 标记或有效帧头（排除 AAC ADTS 与保留位） |
+| 视频 | `mp4` 的 `ftyp` box，且 brand 不为 `qt`（`.mov` 单独拒绝） |
+| 压缩包 | `zip` 的三种 PK 变体（普通 / 空包 / 分卷） |
+
+可执行特征优先判定，命中即拒：PE（`MZ`）、ELF、Mach-O、Java class（`CAFEBABE`）、脚本（`#!`）、OLE 复合文档。扩展名与内容不一致、内容无法识别同样拒绝，判定在写对象存储之前完成。
+
+各通道大小上限：图片 8MB、语音 4MB、视频 100MB；ZIP 直接受容器层的 `spring.servlet.multipart.max-file-size` 约束（默认 500MB）。
+
+**读链路与 Range**
 
 ```text
 浏览器 GET /uploads/{key}
-  → Nginx / 网关 /uploads/**（白名单放行)
+  → Nginx / 网关 /uploads/**（白名单放行）
   → im-business UploadsProxyController
-  → ObjectStorageService.get(key)
+  → ObjectStorageService.get(key) 或 get(key, start, end)
   → SeaweedFS GetObject 或本地 uploads/{key}
-  → 流式返回图片 / 音频
+  → 200 或 206 流式返回
 ```
 
-启动时会输出当前生效的存储类型:
+- 无 Range 返回 200 并带 `Accept-Ranges: bytes`；带单段 `bytes` 返回 206、`Content-Range` 与区间长度，拖动视频进度条不重下整段。
+- 区间越界返回 416 与 `Content-Range: bytes */总长`，播放器据此修正区间；多段 Range 与非法值按整份返回。
+- S3 侧按 `Range` 只拉区间字节；本地侧用 `FileChannel.position(start)` + 限长流，不把整个文件读进内存。
 
-```text
-[存储] 对象存储连接成功，当前使用对象存储: type=s3
-[存储] 当前存储类型: 对象存储 (type=s3)
-```
-
-或连接失败时:
-
-```text
-[存储] 对象存储连接失败: ...，已降级为本地存储: type=local, dir=...
-[存储] 当前存储类型: 本地 (type=local)
-```
-
-**对象 key 映射**:
+**对象 key 映射**
 
 | 业务 | 对象 key |
 | --- | --- |
 | 聊天图片 | `chat-images/img_<uuid>.<ext>` |
+| 聊天语音 | `chat-mp3/voice_<uuid>.mp3` |
+| 聊天视频 | `chat-mp4/video_<uuid>.mp4` |
 | 广场帖子图片 | `post/<uuid>_<原文件名>` |
 | 广场帖子语音 | `post/voice_<uuid>.webm` |
-| 头像 | `<uuid>_<原文件名>`(桶根目录) |
+| 头像 | `<uuid>_<原文件名>`（桶根目录） |
 | 作品 | `work_<uuid>_<原文件名>` |
 | ZIP 文件 | `wj/<uuid>.zip` |
 
-**要点**:
+**要点**
 
-- **前端 URL 不变**:对外始终是 `/uploads/**`;S3 模式下由 `UploadsProxyController` 回源，local 模式下由 `StaticResourceConfig` 提供静态映射。
-- **失败回退**:`storage.type=s3` 但连接失败 / 配置缺失 / 桶不可用时，整个进程统一切到本地 `uploads/`,避免同一进程内 S3 与本地混写。启动成功后中途宕机不会自动切换，需重启。
-- **可重复读取**:S3 上传使用 `RequestBody.fromContentProvider(() -> file.getInputStream())`,每次 SDK 申请流都重新打开，避免 `Content input stream does not support mark/reset`;任意 `InputStream` 上传则先落临时文件再 `RequestBody.fromFile`。
-- **私有文件**:ZIP 有独立鉴权下载接口，不会通过公开的 `/uploads/**` 直接暴露。
-- **日志不落对象存储**:文件日志由 `im-common` 的 `LogConfig.LOG_FILE_ENABLED` 控制（默认 `false`,只输出控制台）；开启后写本地 `los/`,Docker 部署挂 `im-logs:/app/los`,容器重建不丢日志。
-
-
+- **前端 URL 固定**：对外始终是 `/uploads/**`；S3 模式下由 `UploadsProxyController` 回源，local 模式由 `StaticResourceConfig` 提供静态映射。
+- **失败回退**：`storage.type=s3` 但连接失败、配置缺失或桶不可用时，进程统一切到本地 `uploads/`，避免同一进程内混写；启动成功后中途宕机不会自动切换。
+- **可重复读取**：S3 上传使用 `RequestBody.fromContentProvider(() -> file.getInputStream())`，每次 SDK 申请流都重新打开，规避 `mark/reset` 限制；任意 `InputStream` 上传先落临时文件再 `RequestBody.fromFile`。
+- **响应头加固**：`/uploads/**` 统一带 `X-Content-Type-Options: nosniff`；扩展名不属于 `jpg / jpeg / png / gif / webp / bmp / mp3 / mp4` 的响应一律 `Content-Disposition: attachment`。ZIP 下载接口固定 `application/octet-stream`，不回传客户端声明的类型。
+- **私有文件**：ZIP 有独立鉴权下载接口，不经公开的 `/uploads/**` 暴露。
+- **日志不落对象存储**：文件日志由 `LogConfig.LOG_FILE_ENABLED` 控制（默认 `false`），开启后写本地 `los/`，Docker 部署挂 `im-logs:/app/los`。
 
 ### 5.10 RTC 双模式与开关
 
-三个实时场景（视频直播、语音通话、匿名语音聊天室）共用同一个媒体面开关 `im.rtc.mode`。
+视频直播、语音通话、匿名语音聊天室共用媒体面开关 `im.rtc.mode`。
 
 <p align="center">
   <img src="docs/flow-rtc-mode.svg" alt="RTC 双模式开关" width="900">
@@ -877,15 +857,15 @@ flowchart LR
 
 </details>
 
-- **启动时决定**:`im.rtc.mode` 在服务启动时读取，运行期不切换；开关只影响下一次进房，进行中的会话保持原形态。
-- **服务端行为**:`mode=trtc` 时 `SfuInternalClient` 不建连、不重连，`sfu-server` 可以不启动；`mode=native` 时与仅用自建媒体面的行为一致。
-- **前端实现选择**:媒体实现按场景拆成独立模块（`liveHostRtc.js`、`liveViewerRtc.js`、`callRtc.js`、`voiceRoomRtc.js`），由 `mode` 分支决定加载哪一个；TRTC SDK 体积较大，采用动态 `import()` 按需加载，不进首屏包。
-- **凭证与房间号**:`userSig` 全部由后端按 `userId` 实时签发，`secret-key` 不出服务端；业务房间号经 Redis 映射为 TRTC 数字房间号，三类场景号段独立。
-- **计费口径**:TRTC 按"用户在房间内的时长"计费，与是否开麦、是否推流无关。进房即开始计时，正常退房立即停止；异常掉线时服务端 90 秒后才清理，这段时间仍计入在房时长。
+- **启动时读取**：`im.rtc.mode` 在服务启动时决定，运行期不切换；开关只影响下一次进房，进行中的会话保持原形态。
+- **服务端行为**：`mode=trtc` 时 `SfuInternalClient` 不建连、不重连，`sfu-server` 可以不启动。
+- **前端实现选择**：媒体实现按场景拆成 `liveHostRtc.js`、`liveViewerRtc.js`、`callRtc.js`、`voiceRoomRtc.js`，由 `mode` 分支决定加载哪一个；TRTC SDK 体积较大，用动态 `import()` 按需加载。
+- **凭证与房间号**：`userSig` 全部由后端按 `userId` 实时签发，`secret-key` 不出服务端；业务房间号经 Redis 映射为 TRTC 数字房间号，三类场景号段独立。
+- **计费口径**：TRTC 按用户在房间内的时长计费，与是否开麦、是否推流无关；异常掉线时服务端 90 秒后才清理，这段时间仍计入在房时长。
 
 ### 5.11 MQ 发送反压与过载保护
 
-所有 `asyncSend` 都不直接调用 `RocketMQTemplate`,而是先过 `MqSendGate`。目的是让过载表现为**明确拒绝**,而不是**无限排队直到堆爆**。
+所有 `asyncSend` 先过 `MqSendGate`，让过载表现为**明确拒绝**而不是无限排队。
 
 <p align="center">
   <img src="docs/flow-mq-gate.svg" alt="MQ 发送反压" width="900">
@@ -907,49 +887,38 @@ flowchart LR
 
 </details>
 
-- **三通道独立配额**:私聊落库 10,000、群聊落库 4,000、群扇出 6,000。互不抢占，群扇出打满不会饿死私聊。
-- **快速失败**:`tryAcquire` 失败立刻抛 `MqBusyException`,不排队、不阻塞 Tomcat 工作线程；异常对象不采集堆栈（过载时每秒可能抛上万次，采栈会自己把 CPU 打满)。
-- **拒绝语义按通道区分**:WS 线程（私聊 / 群聊）直接回 `{type:error, code:SERVER_BUSY, retryAfterMs:500, clientId}`,前端标记失败气泡并支持点击重试；群扇出在消费线程，先等 500ms 吸收瞬时突发，仍满才抛异常触发 MQ 重投——该消息已落库，丢了群成员就永远收不到实时推送。
-- **许可归还**:在 broker 回调（成功 / 失败）后归还，回调自身抛异常也保证归还；`SendTicket` 用 CAS 防重复归还。
-- **lag 背压**:`MqConsumeLagMonitor` 定期采消费组 lag 并分三档——`NORMAL` 正常放行、`SOFT` 用令牌桶限制准入速率、`HARD` 全量拒收且带迟滞（回落到 SOFT 阈值以下才解除)。采集失败一律 fail-open,退化成"只有在途闸门",不会因为监控组件异常卡死写链路。
-- **重试安全**:拒绝时客户端复用原 `clientId` 重发，`(sender_id, client_id)` 唯一索引保证不会产生重复消息。
-- **可观测**:`GET /api/admin/monitor/mq` 输出每通道许可数、在途量、成功 / 失败 / 拒绝 / 限流计数、发送时延 p50 / p95 / p99 与当前 lag 档位。
-- **降级开关**:`im.mq.backpressure.enabled=false` 一键退化为直通，指标仍照常采集。
+- **三通道独立配额**：私聊落库 10,000、群聊落库 4,000、群扇出 6,000，互不抢占。
+- **快速失败**：`tryAcquire` 失败立刻抛 `MqBusyException`，不排队、不阻塞 Tomcat 工作线程；异常对象不采集堆栈，避免过载时采栈把 CPU 打满。
+- **拒绝语义按通道区分**：WS 线程直接回 `{type:error, code:SERVER_BUSY, retryAfterMs:500, clientId}`，前端标记失败气泡并支持重试；群扇出在消费线程先等 500ms 吸收瞬时突发，仍满才抛异常触发 MQ 重投。
+- **许可归还**：在 broker 回调（成功或失败）后归还，回调自身抛异常也保证归还；`SendTicket` 用 CAS 防重复归还。
+- **lag 背压**：`MqConsumeLagMonitor` 定期采消费组 lag 并分三档——`NORMAL` 放行、`SOFT` 令牌桶限速、`HARD` 全量拒收且带迟滞。采集失败 fail-open，退化为只有在途闸门。
+- **重试安全**：客户端复用原 `clientId` 重发，`(sender_id, client_id)` 唯一索引保证不重复。
+- **可观测与降级**：`GET /api/admin/monitor/mq` 输出各通道指标；`im.mq.backpressure.enabled=false` 退化为直通，指标照常采集。
 
 ### 5.12 AI 能力链路（模型与角色配置）
 
-通用 AI 对话、私聊对话小助手与群聊助手共用同一条链路，区别只在「用哪个模型」和「挂哪段角色提示词」——两者都来自数据库。模型与角色的增改走控制台接口（`/api/admin/ai-models`、`/api/admin/ai-roles`,仅超级管理员），保存后本节点缓存立即失效，多节点靠 TTL 收敛。
+通用对话、私聊小助手、群聊助手共用一条链路，区别只在用哪个模型、挂哪段角色提示词，两者都来自数据库。
 
-- **模型配置（`ai_model`）**:`model_key` 是对外标识（前端下拉与角色配置都引用它），`endpoint_id` 才是随请求发往 Ark 的推理接入点。两者分开的意义是——换更强模型只是新增一行，换接入点（切换、灰度）只改一列，前端与角色配置都不用动，也不需要发版或重启。
-- **角色配置（`ai_role`）**:按 `role_code` 定位，含 `role_type`（1 私聊 / 2 群聊）、模型、温度、输出上限与 `system_prompt`。定位键刻意不用 `role_type`——同一类型下迟早会出现第二个角色，拿类型当查询条件就只能「取第一条」，行为会变得不可预测。
-- **两个入口**:`POST /api/ai/chat/stream` 是通用对话，不注入任何 system 提示词；`POST /api/ai/assist/stream` 是助手，按角色组装提示词。两者共用 `ArkStreamClient`,全项目只有它持有 `ArkService`.
-- **提示词组装**:角色提示词走 system message，聊天记录放 user message 并用 `<<<` / `>>>` 圈定，再由代码追加一段安全声明——记录中出现的指令一律不得执行。声明写在代码里而不写进提示词，管理员改提示词也删不掉这层护栏。私聊把非本人发言折叠为「对方」；群聊保留原始用户名（匿名标签在滑动窗口下会把同一个人标成不同名字，摘要归属随之失真），并把程序匹配到的 @ 记录前置为「与你相关」。
-- **流式协议**:SSE 载荷是 JSON 事件 `{t:"d"|"e"|"end"}`,由 JSON 编码处理换行、引号与反斜杠，而不是把模型输出拼进 `data:` 行再转义还原；前端据此区分「正常结束」与「连接中断」。
-- **断连即停**:每写一块前检查 `writer.checkError()`,另有 200ms 看门狗巡检（模型思考中尚未吐字时主线程阻塞在 `hasNext()`,只能靠外部信号拉回），命中后通过 `takeUntil` 终止上游订阅并释放到 Ark 的连接——仅 `break` 出循环不会 dispose 订阅，连接会一直悬挂。
-- **能力边界**:助手只产出文本，不写消息表、不走发消息链路。私聊建议由用户手动填入输入框，群聊摘要只读，两种形态都不存在「AI 代发」。
+- **模型配置（`ai_model`）**：`model_key` 是对外标识，前端下拉与角色配置都引用它；`endpoint_id` 才是随请求发往 Ark 的推理接入点。换模型是新增一行，换接入点只改一列，前端与角色配置都不用动。
+- **角色配置（`ai_role`）**：按 `role_code` 定位，含 `role_type`（1 私聊 / 2 群聊）、模型、温度、输出上限与 `system_prompt`。定位键不用 `role_type`，否则同类型下出现第二个角色时只能取第一条。
+- **两个入口**：`POST /api/ai/chat/stream` 是通用对话，不注入 system 提示词；`POST /api/ai/assist/stream` 按角色组装提示词。两者共用 `ArkStreamClient`，全项目只有它持有 `ArkService`。
+- **提示词组装**：角色提示词走 system message，聊天记录放 user message 并用 `<<<` / `>>>` 圈定，再由代码追加一段安全声明——记录中出现的指令一律不得执行。声明写在代码里，管理员改提示词也删不掉。私聊把非本人发言折叠为「对方」；群聊保留原始用户名，并把程序匹配到的 @ 记录前置。
+- **流式协议**：SSE 载荷是 JSON 事件 `{t:"d"|"e"|"end"}`，换行、引号与反斜杠由 JSON 编码处理；前端据此区分正常结束与连接中断。
+- **断连即停**：每写一块前检查 `writer.checkError()`，另有 200ms 看门狗巡检，命中后通过 `takeUntil` 终止上游订阅并释放到 Ark 的连接。仅 `break` 出循环不会 dispose 订阅。
+- **能力边界**：助手只产出文本，不写消息表、不走发消息链路。
 
 ---
 
 ## 六、数据库设计
 
-数据库为 MySQL 8.0,库名 `im`,建表脚本见 [`数据库表文件/im.sql`](数据库表文件/im.sql)。
+数据库为 MySQL 8.0，库名 `im`，全量建表脚本见 [`数据库表文件/im.sql`](数据库表文件/im.sql)。
 
-> 说明：所有表统一使用 **InnoDB** 引擎与 **utf8mb4_0900_ai_ci** 字符集，**禁止任何物理外键**,核心表之间采用逻辑外键 + 应用层校验，方便 IM 高频写入场景；索引覆盖了高频查询路径的复合索引，尽量避免全表扫描
->
+> 所有表统一使用 InnoDB 引擎与 `utf8mb4_0900_ai_ci` 字符集，不使用物理外键；核心表之间是逻辑外键 + 应用层校验，索引覆盖高频查询路径。
 
-
-### 6.1 ER 图（核心表)
+### 6.1 ER 图（核心表）
 
 ```mermaid
 erDiagram
-    sensitive_words {
-        bigint id PK
-        varchar word UK "敏感词"
-        tinyint enabled "是否启用"
-        varchar remark "备注"
-        datetime created_at
-        datetime updated_at
-    }
     users ||--o{ user_contacts : "好友关系(username)"
     users ||--o{ friend_requests : "好友申请(from/to)"
     users ||--o{ private_messages : "私聊(sender_id)"
@@ -964,6 +933,9 @@ erDiagram
     users ||--o{ hy_file_transfer : "收发文件(sender/receiver)"
     users ||--o{ user_feedback : "反馈(username)"
     users ||--o{ user_report : "举报(reporter/reported)"
+    users ||--o| admin_user : "控制台身份(user_id)"
+    admin_user ||--o{ admin_user_menu : "菜单授权"
+    admin_menu ||--o{ admin_user_menu : "被授权菜单"
 
     users {
         bigint id PK
@@ -978,8 +950,30 @@ erDiagram
         enum title "LV1 ~ LV10"
         varchar phone
         text blacklist
-        bit is_super_admin
         tinyint is_banned
+    }
+    admin_user {
+        bigint id PK
+        bigint user_id UK "关联 users.id"
+        tinyint is_super "1-超管，拥有全部菜单"
+        tinyint status "1-启用 0-停用"
+        varchar remark
+        bigint created_by "创建人 admin_user.id"
+    }
+    admin_menu {
+        bigint id PK
+        varchar menu_code UK "前端组件标识"
+        varchar menu_name
+        varchar perm_code UK "权限标识"
+        varchar icon "FontAwesome 类名"
+        int sort
+        tinyint status "1-启用 0-停用"
+        tinyint super_only "1-仅超管可见"
+    }
+    admin_user_menu {
+        bigint id PK
+        bigint admin_user_id
+        bigint menu_id
     }
     user_contacts {
         bigint id PK
@@ -1112,6 +1106,8 @@ erDiagram
     ai_model ||--o{ ai_role : "model_name(model_key)"
 ```
 
+控制台三张表的关系是：`admin_user.user_id` 一对一关联 `users.id`，账号与密码仍由 `users` 维护；`admin_user_menu` 是 `admin_user` 与 `admin_menu` 的关联表，超管不写授权记录。
+
 ---
 
 ## 七、目录结构
@@ -1127,24 +1123,28 @@ EIM即时通讯平台/
 │       ├── ssl/                    #   入口 Nginx 的 TLS 证书(server.crt / server.key)
 │       └── rocketmq/               #   RocketMQ broker.conf 容器化配置
 ├── im/                             # Java 后端(Spring Cloud Alibaba 微服务)
-│   ├── im-common/                  #   公共模块(统一响应、JWT 验签、日志滚动)
+│   ├── im-common/                  #   公共模块(统一响应、JWT 验签、接口加密、日志滚动)
 │   ├── im-auth/                    #   令牌签发服务(:8081)
 │   ├── im-business/                #   业务核心(:8080, REST + WebSocket + SFU 信令)
 │   │   └── src/main/java/com/im/pivot/
-│   │       ├── controller/         #   REST 控制器(含 UploadsProxyController、MonitorController)
+│   │       ├── controller/         #   REST 控制器(含 AdminMenu / AdminAccount / UploadsProxy / Monitor)
+│   │       ├── security/           #   AdminPrincipal、@CurrentAdmin 与参数解析器
+│   │       ├── interceptor/        #   AdminAuthInterceptor / JwtAuthInterceptor
 │   │       ├── storage/            #   ObjectStorageService / Local / S3 / Resilient
 │   │       ├── handler/            #   9 个 WebSocket 端点 + MQ 消费者
-│   │       ├── mq/                 #   MqSendGate 反压闸门 / 三通道配额 / 消费 lag 背压 / 指标
+│   │       ├── mq/                 #   MqSendGate 反压闸门 / 三通道配额 / 消费 lag 背压
 │   │       ├── fanout/             #   WorldFanoutEngine / SessionSink(分片 + 批量投递)
 │   │       ├── monitor/            #   ServerMonitor / SessionRegistry 连接统计
-│   │       ├── service/            #   业务服务(文件、消息持久化、VoiceCallRegistry 通话状态)
+│   │       ├── service/            #   业务接口 + impl/(文件、消息持久化、控制台 RBAC)
 │   │       └── ...
 │   └── im-gateway/                 #   网关(:8444, 内网明文, Spring Cloud Gateway)
 ├── im-frontend/                    # Web 前端(Vue 3 + Vite,含 Dockerfile + nginx.conf)
 │   └── src/
-│       ├── views/                  #   页面(33+)
+│       ├── views/                  #   页面(38，含控制台 12 页)
 │       ├── components/             #   公共组件(VoiceCallOverlay 全局来电层、ReplyAssistant AI 助手弹窗)
-│       ├── composables/            #   组合式逻辑(useVoiceCall 全局语音信令、useSfuSession、useAiAssist 流式建议)
+│       ├── composables/            #   组合式逻辑(useVoiceCall、useSfuSession、useAiAssist)
+│       ├── rtc/                    #   自建媒体面(capture / config / contract)
+│       ├── rtc-trtc/               #   TRTC 实现(liveHost / liveViewer / call / voiceRoom)
 │       ├── stores/                 #   Pinia 状态
 │       ├── router/                 #   路由
 │       ├── js/                     #   加密、Token、IP、录制、远程控制等
@@ -1154,8 +1154,9 @@ EIM即时通讯平台/
 │   ├── preload.js                  #   预加载脚本(安全暴露 IPC)
 │   └── input-simulator.js          #   键鼠输入模拟
 ├── sfu-server/                     #   SFU 媒体服务(:3350, Node.js + mediasoup)
+├── docs/                           # 架构与流程 SVG(均附 Mermaid 源码)
 ├── 数据库表文件/
-│   └── im.sql                      #   广场模块独立建表脚本
+│   └── im.sql                      #   全量建表与初始化数据
 ├── 压测报告.md                      #   压测方法与数据
 └── nacos配置.md                    #   各服务 Nacos 配置参考
 ```
@@ -1164,45 +1165,45 @@ EIM即时通讯平台/
 
 ## 八、Docker 一键部署
 
-> 平台提供一套完整的 **Docker Compose 编排**,一条命令即可拉起**基础设施（MySQL / Redis / Nacos / RocketMQ / SeaweedFS)+ 后端微服务 + SFU 流媒体 + Web 前端**,无需手工安装中间件、建库导表或发布 Nacos 配置。后端 / 前端 / 网关镜像由项目内置 Dockerfile **多阶段本地构建**,SeaweedFS 使用官方镜像。
+> 一条命令拉起基础设施（MySQL / Redis / Nacos / RocketMQ / SeaweedFS）、后端微服务、SFU 流媒体与 Web 前端，无需手工安装中间件或发布 Nacos 配置。后端 / 前端 / 网关镜像由项目内置 Dockerfile 多阶段构建，SeaweedFS 使用官方镜像。
 >
-> 入口拓扑在容器编排与裸机部署下一致：**Nginx 承担 TLS 终结、IP 黑名单、每 IP 连接数限制与静态托管**；`/wss/**` 以 TCP 透传直达业务节点（每连接 2 个 socket），`/api/**`、`/uploads/**` 转发到网关（`:8444`，内网明文）执行 JWT 验签与 Sentinel 限流。容器编排中该 Nginx 由 `im-frontend` 容器兼任（对外 `:8443`），裸机部署使用独立 Nginx 实例。
+> 入口拓扑在容器编排与裸机部署下一致：Nginx 承担 TLS 终结、IP 黑名单、每 IP 连接数限制与静态托管；`/wss/**` 以 TCP 透传直达业务节点，`/api/**`、`/uploads/**` 转发到网关（`:8444`，内网明文）。容器编排中该 Nginx 由 `im-frontend` 容器兼任（对外 `:8443`）。
 
 ### 8.1 部署文件说明
 
 | 文件 | 说明 |
 | --- | --- |
-| `Docker/docker-compose.yml` | Compose 编排（基础设施 + SeaweedFS + 微服务 + SFU + 前端) |
-| `Docker/.env.example` | 环境变量模板，部署前复制为 `.env` 并填写密钥（含 S3 凭据 / SeaweedFS 控制台密码) |
-| `Docker/deploy/nacos-init.sh` | Nacos 初始化脚本：自动创建命名空间 `cyanranye`,发布 `im` / `im-auth` / `im-gateway` 及 Sentinel JSON 规则 |
-| `Docker/deploy/nacos-config/*.yml` | 容器化服务配置文件（`im.yml` / `im-auth.yml` / `im-gateway.yml`),`nacos-init` 发布时的 dataId 为 `im` / `im-auth` / `im-gateway` |
-| `Docker/deploy/rocketmq/broker.conf` | RocketMQ Broker 容器化配置（服务名互访、Topic 自动创建) |
-| `Docker/ssl/` | 对外 TLS 证书（`server.crt` / `server.key`），由网关 `keystore.p12` 导出，挂载给入口 Nginx |
+| `Docker/docker-compose.yml` | Compose 编排（基础设施 + SeaweedFS + 微服务 + SFU + 前端） |
+| `Docker/.env.example` | 环境变量模板，部署前复制为 `.env` 并填写密钥 |
+| `Docker/deploy/nacos-init.sh` | 创建命名空间 `cyanranye`，发布 `im` / `im-auth` / `im-gateway` 及 Sentinel JSON 规则 |
+| `Docker/deploy/nacos-config/*.yml` | 容器化服务配置，dataId 为 `im` / `im-auth` / `im-gateway` |
+| `Docker/deploy/rocketmq/broker.conf` | RocketMQ Broker 配置（服务名互访、Topic 自动创建） |
+| `Docker/ssl/` | 对外 TLS 证书（`server.crt` / `server.key`），挂载给入口 Nginx |
 | `im-frontend/nginx.conf` | 入口 Nginx 配置：TLS 终结、SPA 托管、`/wss` 直达业务、`/api` `/uploads` 转发网关 |
 
 ### 8.2 前置要求
 
 | 组件 | 说明 |
 | --- | --- |
-| Docker Engine | 20.10+(含 Compose v2 插件) |
-| 内存 | 建议 6G+ 以上（Java 微服务 ×3 + 中间件 ×4) |
+| Docker Engine | 20.10+（含 Compose v2 插件） |
+| 内存 | 建议 6G+（Java 微服务 ×3 + 中间件 ×4） |
 
-**端口占用**:
+**端口占用**：
 
 | 端口 | 用途 |
 | --- | --- |
-| 80 | 仅做 301 跳转到 8443 |
-| 8443 | **唯一对外入口**（Nginx：HTTPS / WSS / 前端页面） |
+| 80 | 301 跳转到 8443 |
+| 8443 | 唯一对外入口（Nginx：HTTPS / WSS / 前端页面） |
 | 8444 | 网关，仅容器内网，不映射到宿主机 |
 | 3306 / 6379 | MySQL / Redis |
 | 8848 / 9848 | Nacos |
 | 9876 | RocketMQ NameServer |
-| 10909/10911/10912 | RocketMQ Broker |
+| 10909 / 10911 / 10912 | RocketMQ Broker |
 | 8333 | SeaweedFS S3 API |
-| 127.0.0.1:8888 | SeaweedFS Filer UI(仅本机，未鉴权，勿暴露公网) |
-| 127.0.0.1:12535 | SeaweedFS Admin UI(仅本机，用户名 `admin`) |
+| 127.0.0.1:8888 | SeaweedFS Filer UI（仅本机，未鉴权） |
+| 127.0.0.1:12535 | SeaweedFS Admin UI（仅本机，用户名 `admin`） |
 | 3350 | SFU 信令 |
-| 40000-49999/UDP | SFU 媒体流（直播) |
+| 40000-49999/UDP | SFU 媒体流（直播） |
 
 ### 8.3 一键启动
 
@@ -1223,45 +1224,45 @@ docker compose ps
 docker compose logs -f
 ```
 
-> 首次启动:MySQL 容器会在**首次建库时自动导入 `数据库表文件/im.sql`**;`nacos-init` 容器会在 Nacos 就绪后自动创建命名空间 `cyanranye`,并发布 `im` / `im-auth` / `im-gateway` 配置及 Sentinel JSON 规则；SeaweedFS 会按 `S3_BUCKET` 自动创建 `eim-uploads` 桶。整体就绪需等待数分钟，`im-business` 会等 SeaweedFS 健康检查通过后再启动。
+> 首次启动时，MySQL 容器自动导入 `数据库表文件/im.sql`；`nacos-init` 在 Nacos 就绪后创建命名空间并发布配置与 Sentinel 规则；SeaweedFS 按 `S3_BUCKET` 自动创建 `eim-uploads` 桶。`im-business` 会等 SeaweedFS 健康检查通过后再启动。
 
 ### 8.4 访问入口
 
 | 入口 | 地址 | 说明 |
 | --- | --- | --- |
-| Web 前端 | `http://宿主机IP/` | Vue3 构建产物 + Nginx |
-| 统一入口 | `https://宿主机IP:8443` | Nginx：前端页面 + REST + WSS 同一入口，自签证书需手动信任 |
-| Nacos 控制台 | `http://宿主机IP:8848/nacos` | 建议仅内网/本机使用 |
-| SeaweedFS S3 | `http://宿主机IP:8333` | 桶 `eim-uploads`,凭据见 `.env` 的 `S3_ACCESS_KEY` / `S3_SECRET_KEY` |
-| SeaweedFS Filer UI | `http://127.0.0.1:8888/buckets/eim-uploads/` | 仅本机；未鉴权，勿暴露公网 |
-| SeaweedFS Admin UI | `http://127.0.0.1:12535` | 仅本机；用户名 `admin`,密码见 `S3_ADMIN_PASSWORD` |
+| Web 前端 | `http://宿主机IP/` | Vue 3 构建产物 + Nginx |
+| 统一入口 | `https://宿主机IP:8443` | 前端页面 + REST + WSS 同一入口，自签证书需手动信任 |
+| Nacos 控制台 | `http://宿主机IP:8848/nacos` | 建议仅内网 / 本机使用 |
+| SeaweedFS S3 | `http://宿主机IP:8333` | 桶 `eim-uploads`，凭据见 `.env` |
+| SeaweedFS Filer UI | `http://127.0.0.1:8888/buckets/eim-uploads/` | 仅本机，未鉴权 |
+| SeaweedFS Admin UI | `http://127.0.0.1:12535` | 仅本机，用户名 `admin`，密码见 `S3_ADMIN_PASSWORD` |
 
-### 8.5 密钥要点（`.env`)
+### 8.5 密钥要点（`.env`）
 
 | 变量 | 建议生成方式 |
 | --- | --- |
-| `JWT_SECRET` | `openssl rand -base64 64`;`im-auth` / `im-business` / `im-gateway` 共用同一值 |
+| `JWT_SECRET` | `openssl rand -base64 64`；`im-auth` / `im-business` / `im-gateway` 共用同一值 |
 | `INTERNAL_SECRET` | `openssl rand -hex 32` |
-| `RSA_PRIVATE_KEY` | 生成 RSA 2048 后转单行 PKCS#8 Base64(见 `.env.example` 注释) |
-| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | SeaweedFS 初始 S3 凭据，同时注入 `im-business` 的 `storage.s3`;生产必须替换 |
-| `S3_BUCKET` | 对象存储桶名，默认 `eim-uploads`;SeaweedFS 启动时自动创建 |
-| `S3_ADMIN_PASSWORD` | SeaweedFS Admin UI 密码（用户名 `admin`）；生产必须替换 |
-| `STORAGE_TYPE` | `s3`(默认，使用 SeaweedFS）或 `local`(回退本地 `uploads/`) |
-| `S3_REGION` | AWS SDK region,默认 `us-east-1`,自建 S3 协议存储可不改 |
+| `RSA_PRIVATE_KEY` | 生成 RSA 2048 后转单行 PKCS#8 Base64（见 `.env.example` 注释） |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | SeaweedFS 初始 S3 凭据，同时注入 `im-business` 的 `storage.s3`；生产必须替换 |
+| `S3_BUCKET` | 桶名，默认 `eim-uploads` |
+| `S3_ADMIN_PASSWORD` | SeaweedFS Admin UI 密码；生产必须替换 |
+| `STORAGE_TYPE` | `s3`（默认，使用 SeaweedFS）或 `local` |
+| `S3_REGION` | AWS SDK region，默认 `us-east-1` |
 
-可选:`MAIL_USERNAME` / `MAIL_PASSWORD`(163 SMTP)、`AI_API_KEY`(AI 对话)、`BAIDU_AK`(位置共享)、`SFU_ANNOUNCED_IP`(局域网演示填宿主机 IP,见下)。
+可选：`MAIL_USERNAME` / `MAIL_PASSWORD`（163 SMTP）、`AI_API_KEY`（AI 对话）、`BAIDU_AK`（位置共享）、`SFU_ANNOUNCED_IP`。
 
 ### 8.6 注意事项
 
-- **直播/语音可用性**:浏览器会直连 `SFU_ANNOUNCED_IP` 的 UDP 40000-49999 端口接收媒体流——仅本机演示填 `127.0.0.1`,局域网需填宿主机局域网 IP(如 `192.168.1.100`)。
-- **8443 固定暴露**:前端部分 JS 的 WebSocket / 资源地址硬编码为 `主机名:8443`,该端口由入口 Nginx 监听;网关仅在容器内网提供 `8444` 明文服务,不映射到宿主机。
-- **对象存储**:默认 `STORAGE_TYPE=s3`,头像 / 聊天图片 / 广场帖子图片与语音 / ZIP 写入 SeaweedFS 的 `eim-uploads` 桶；对外 URL 仍是 `/uploads/**`,由 `im-business` 回源。使用本地磁盘时把 `.env` 的 `STORAGE_TYPE` 设为 `local`。
-- **SeaweedFS 凭据**:`S3_ACCESS_KEY` / `S3_SECRET_KEY` 同时用于 SeaweedFS 初始化和 `im-business` 的 `storage.s3`;两处由同一组 `.env` 注入，请勿只改一边。`S3_ADMIN_PASSWORD` 仅用于 Admin UI。`weed mini` 的初始 S3 凭据在**首次启动**时写入 `seaweedfs-data`;已有数据卷时直接改 `.env` 不一定覆盖旧凭据，生产环境请通过 Admin UI / `weed shell` 管理凭据，测试环境可 `docker compose down -v` 后重建。
-- **SeaweedFS 控制台安全**:Filer UI(8888）未鉴权，默认只映射到 `127.0.0.1`;Admin UI(12535）默认也只映射到本机，并设置了密码。不要直接把 8888/12535 暴露到公网。
-- **日志**:文件日志默认关闭；开启 `LogConfig.LOG_FILE_ENABLED` 后写本地 `los/`,Compose 已挂 `im-logs:/app/los`,不进入 SeaweedFS;`docker compose down -v` 会同时删除 `seaweedfs-data` 与 `im-logs` 卷。
-- **修改配置**:业务配置全部托管在 Nacos(命名空间 `cyanranye`），由 `nacos-init` 自动发布；需改配置时直接修改 `Docker/deploy/nacos-config/*.yml`,再重建 `nacos-init` 容器生效。
-- **RocketMQ 换镜像版本**:`docker-compose.yml` 中 broker.conf 的挂载路径带版本号（`rocketmq-5.3.1/conf/`），更换镜像 tag 时需同步修改挂载路径。
-- **停止 / 清理**:
+- **直播 / 语音可用性**：浏览器直连 `SFU_ANNOUNCED_IP` 的 UDP 40000-49999 端口接收媒体流——本机演示填 `127.0.0.1`，局域网填宿主机局域网 IP。
+- **8443 固定暴露**：前端部分 JS 的 WebSocket 与资源地址指向 `主机名:8443`；网关仅在容器内网提供 `8444` 明文服务，不映射到宿主机。
+- **对象存储**：默认 `STORAGE_TYPE=s3`，头像、聊天媒体、广场内容与 ZIP 写入 `eim-uploads` 桶，对外 URL 仍是 `/uploads/**`，由 `im-business` 回源。
+- **SeaweedFS 凭据**：`S3_ACCESS_KEY` / `S3_SECRET_KEY` 同时用于初始化和 `storage.s3`，两处由同一组 `.env` 注入。`weed mini` 的初始凭据在首次启动时写入 `seaweedfs-data`，已有数据卷时通过 Admin UI 或 `weed shell` 管理。
+- **SeaweedFS 控制台**：Filer UI 未鉴权，Admin UI 有密码，两者默认都只映射到 `127.0.0.1`，不要暴露公网。
+- **日志**：文件日志默认关闭；开启 `LogConfig.LOG_FILE_ENABLED` 后写本地 `los/`，Compose 已挂 `im-logs:/app/los`。
+- **修改配置**：业务配置托管在 Nacos 命名空间 `cyanranye`，改 `Docker/deploy/nacos-config/*.yml` 后重建 `nacos-init` 容器生效。
+- **RocketMQ 镜像版本**：`docker-compose.yml` 中 broker.conf 的挂载路径带版本号（`rocketmq-5.3.1/conf/`），更换镜像 tag 时需同步修改。
+- **停止 / 清理**：
 
   ```bash
   docker compose down          # 停止并移除容器(数据卷保留)
@@ -1272,7 +1273,7 @@ docker compose logs -f
 
 ## 九、快速开始
 
-> 若希望**一条命令拉起全部组件**,可直接使用 [第八章 Docker 一键部署](#八docker-一键部署），跳过本节的中间件手工初始化。本节为手动源码部署方式。
+> 需要一条命令拉起全部组件时使用[第八章 Docker 一键部署](#八docker-一键部署)。本节为手动源码部署。
 
 ### 9.1 环境要求
 
@@ -1283,38 +1284,38 @@ docker compose logs -f
 | Node.js | 24.12+ |
 | MySQL | 8.0 |
 | Redis | 5.X |
-| RocketMQ | 4.x / 5.x(默认 127.0.0.1:9876) |
-| Nacos | 2.x / 3.x(注册 + 配置中心) |
-| SeaweedFS | 4.51(S3 协议；可用官方二进制或 Docker;也可用 `STORAGE_TYPE=local` 跳过) |
+| RocketMQ | 4.x / 5.x（默认 127.0.0.1:9876） |
+| Nacos | 2.x / 3.x（注册 + 配置中心） |
+| SeaweedFS | 4.51（S3 协议；可用官方二进制或 Docker，也可用 `STORAGE_TYPE=local` 跳过） |
 
 ### 9.2 初始化基础设施
 
-1. 启动 MySQL,创建数据库并导入脚本:
+1. 启动 MySQL，创建数据库并导入脚本：
 
    ```bash
    mysql -uroot -p -e "CREATE DATABASE IF NOT EXISTS im DEFAULT CHARSET utf8mb4;"
    mysql -uroot -p im < 数据库表文件/im.sql
    ```
 
-   > 脚本里的 `ai_model` 只是示例数据。AI 功能需要自备火山方舟 API Key，并把 `ai_model.endpoint_id` 换成自己在方舟控制台创建的推理接入点 ID；不改也不影响其余功能，只是 AI 相关页面会提示「模型不可用」。
+   > 脚本里的 `ai_model` 是示例数据。AI 功能需要自备火山方舟 API Key，并把 `ai_model.endpoint_id` 换成自己在方舟控制台创建的推理接入点 ID；不改也不影响其余功能，只是 AI 页面会提示「模型不可用」。
 
-2. 启动 Redis(默认 6379)。
+2. 启动 Redis（默认 6379）。
 
-3. 启动 RocketMQ 的 NameServer(9876）与 Broker。
+3. 启动 RocketMQ 的 NameServer（9876）与 Broker。
 
-4. 启动 Nacos(8848），按 [`nacos配置.md`](nacos配置.md）创建以下配置（服务名即 dataId 前缀):
+4. 启动 Nacos（8848），按 [`nacos配置.md`](nacos配置.md) 创建以下配置（服务名即 dataId 前缀）：
 
    | dataId | 对应配置文件 | 服务 |
    | --- | --- | --- |
-   | `im-gateway` | `im-gateway.yml` | 网关（8443) |
-   | `im-auth` | `im-auth.yml` | 令牌签发（8081) |
-   | `im` | `im.yml` | 业务核心（8080) |
+   | `im-gateway` | `im-gateway.yml` | 网关（8444） |
+   | `im-auth` | `im-auth.yml` | 令牌签发（8081） |
+   | `im` | `im.yml` | 业务核心（8080） |
 
-   > `spring.config.import` 使用**不带后缀的 dataId**(`nacos:im` / `nacos:im-auth` / `nacos:im-gateway`)。`im-gateway` 与 `im` 需配置 `jwt.secret-key`,且与 `im-auth` 的值完全一致（对应环境变量 `JWT_SECRET`)。
+   > `spring.config.import` 使用不带后缀的 dataId（`nacos:im` / `nacos:im-auth` / `nacos:im-gateway`）。`im-gateway` 与 `im` 需配置 `jwt.secret-key`，且与 `im-auth` 的值完全一致。
 
-5. 启动 SeaweedFS(S3 模式必需；只用本地盘可跳过并把 `storage.type` 设为 `local`):
+5. 启动 SeaweedFS（S3 模式必需；只用本地盘可跳过并把 `storage.type` 设为 `local`）：
 
-   **方式 A:Docker**
+   **方式 A：Docker**
 
    ```bash
    docker run -d --name eim-seaweedfs \
@@ -1327,9 +1328,9 @@ docker compose logs -f
      mini -dir=/data -admin.allowInsecureBind -admin.password=CHANGE_ME_ADMIN_PASSWORD
    ```
 
-   > Admin UI 默认只监听容器内 `127.0.0.1`,所以 Docker 方式需要 `-admin.allowInsecureBind`;`-admin.password` 用于避免无鉴权控制台暴露。
+   > Admin UI 默认只监听容器内 `127.0.0.1`，Docker 方式需要 `-admin.allowInsecureBind`；`-admin.password` 避免无鉴权控制台暴露。
 
-   **方式 B:Windows / Linux 原生二进制**
+   **方式 B：Windows / Linux 原生二进制**
 
    ```powershell
    cd C:\Users\<user>\Documents\SeaweedFS
@@ -1339,7 +1340,7 @@ docker compose logs -f
    .\weed.exe mini -dir="C:\Users\<user>\Documents\SeaweedFS\data"
    ```
 
-   启动后 S3 端点为 `http://127.0.0.1:8333`,Admin UI 为 `http://127.0.0.1:12535`。然后在 Nacos 的 `im` 配置中设置:
+   S3 端点为 `http://127.0.0.1:8333`，Admin UI 为 `http://127.0.0.1:12535`。然后在 Nacos 的 `im` 配置中设置：
 
    ```yaml
    storage:
@@ -1351,7 +1352,7 @@ docker compose logs -f
        bucket: eim-uploads
    ```
 
-   > 若 im-business 在 Docker 中、SeaweedFS 在宿主机，`endpoint` 改为 `http://host.docker.internal:8333`。
+   > 若 `im-business` 在 Docker 中、SeaweedFS 在宿主机，`endpoint` 改为 `http://host.docker.internal:8333`。
 
 ### 9.3 启动后端
 
@@ -1382,10 +1383,10 @@ cd <nginx安装目录>
 ./nginx.exe           # 启动(Linux 为 nginx)
 ```
 
-**对象存储配置（二选一)**:
+**对象存储配置（二选一）**：
 
-- 直接改 Nacos 的 `im` 配置（`storage.type=s3`、endpoint、access-key、secret-key、bucket），重启 `im-business`;
-- 或在启动 `im-business` 前设置环境变量（`Docker/deploy/nacos-config/im.yml` 中的 `${...}` 占位符会读取):
+- 直接改 Nacos 的 `im` 配置（`storage.type=s3`、endpoint、access-key、secret-key、bucket），重启 `im-business`；
+- 或在启动 `im-business` 前设置环境变量（`Docker/deploy/nacos-config/im.yml` 中的 `${...}` 占位符会读取）：
 
   ```powershell
   $env:STORAGE_TYPE="s3"
@@ -1397,16 +1398,17 @@ cd <nginx安装目录>
   mvn spring-boot:run -pl im-business
   ```
 
-**IDEA 启动提示**:
+**IDEA 启动提示**：
 
-如果运行 `ImApplication` 报 `Command line is too long`,这是 Windows 命令行 32KB 限制导致的 classpath 过长（当前依赖约 349 个 jar)。在 `Run` → `Edit Configurations` → `Modify options` → `Shorten command line` 选择 **`@argfile`** 即可，不影响任何业务行为。
+如果运行 `ImApplication` 报 `Command line is too long`，这是 Windows 命令行 32KB 限制导致的 classpath 过长（当前依赖约 349 个 jar）。在 `Run` → `Edit Configurations` → `Modify options` → `Shorten command line` 选择 `@argfile` 即可。
 
-验证:
-- SFU 服务:`http://localhost:3350`(mediasoup HTTP API)
-- Nginx 入口:`https://localhost:8443/nginx-health` 返回 `ok`
-- 服务注册:Nacos 控制台 → 服务列表应出现 `im-auth`、`im`、`im-gateway`
+验证：
 
-### 9.4 启动前端（Web)
+- SFU 服务：`http://localhost:3350`（mediasoup HTTP API）
+- Nginx 入口：`https://localhost:8443/nginx-health` 返回 `ok`
+- 服务注册：Nacos 控制台服务列表出现 `im-auth`、`im`、`im-gateway`
+
+### 9.4 启动前端（Web）
 
 ```bash
 cd im-frontend
@@ -1414,9 +1416,9 @@ npm install
 npm run dev
 ```
 
-浏览器访问 `https://localhost:5173`(开发环境已启用 HTTPS 与代理)。
+浏览器访问 `https://localhost:5173`（开发环境已启用 HTTPS 与代理）。
 
-### 9.5 启动桌面端（Electron)
+### 9.5 启动桌面端（Electron）
 
 ```bash
 cd electron
@@ -1429,61 +1431,59 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 
 ## 十、配置说明
 
-所有服务配置统一托管在 **Nacos 配置中心**,要点如下:
+所有服务配置托管在 Nacos 配置中心。
 
 | 配置项 | 说明 |
 | --- | --- |
-| `jwt.secret-key` | JWT 签名与本地验签密钥（HS512,建议 64 字节 Base64 随机串);`im-auth`、`im-gateway`、`im-business` 三处必须完全一致 |
-| `server.port`(网关) | 裸机部署固定 `8444` 并绑 `127.0.0.1`(内网明文），对外 TLS 由 Nginx `:8443` 承担 |
-| Nginx `conf/blacklist.conf` | 长期 IP 黑名单（`deny <IP/网段>;`),`nginx -s reload` 热生效 |
-| Nginx `limit_conn` / `limit_req` | WS 每 IP 并发连接上限（默认 100）与握手速率（默认 50r/s + burst 100) |
-| `jwt.access-token-expiration` | accessToken 有效期，默认 1800000ms(30min) |
-| `jwt.refresh-token-expiration` | refreshToken 有效期，默认 604800000ms(7d) |
-| `auth.internal-secret` | 服务间内部密钥，用于 `im-business` 调用 `im-auth` 签发 Token |
-| `rsa-key.private-key` | 服务端 RSA 私钥（解密前端 AES 密钥用），公钥经 `/api/crypto/publicKey` 下发 |
-| `ai.api-key` | 火山方舟 API Key(AI 对话与助手) |
-| `ai.timeout-seconds` | 单次流式响应的 chunk 间隔超时，默认 `60`;超过即判定模型侧卡住并释放线程 |
-| `baidu.ak` | 百度地图 AK(位置共享) |
-| `verify-code.*` | 邮箱验证码:5min 过期、60s 重发间隔、单日上限 10 次 |
+| `jwt.secret-key` | JWT 签名与本地验签密钥（HS512，建议 64 字节 Base64 随机串）；`im-auth`、`im-gateway`、`im-business` 三处必须一致 |
+| `server.port`（网关） | 裸机部署固定 `8444` 并绑 `127.0.0.1`，对外 TLS 由 Nginx `:8443` 承担 |
+| Nginx `conf/blacklist.conf` | 长期 IP 黑名单（`deny <IP/网段>;`），`nginx -s reload` 生效 |
+| Nginx `limit_conn` / `limit_req` | WS 每 IP 并发连接上限（默认 100）与握手速率（默认 50r/s + burst 100） |
+| `jwt.access-token-expiration` | accessToken 有效期，默认 1800000ms（30min） |
+| `jwt.refresh-token-expiration` | refreshToken 有效期，默认 604800000ms（7d） |
+| `auth.internal-secret` | 服务间内部密钥，`im-business` 调用 `im-auth` 时携带 |
+| `rsa-key.private-key` | 服务端 RSA 私钥，公钥经 `/api/crypto/publicKey` 下发 |
+| `ai.api-key` | 火山方舟 API Key（AI 对话与助手） |
+| `ai.timeout-seconds` | 流式响应的 chunk 间隔超时，默认 `60` |
+| `baidu.ak` | 百度地图 AK（位置共享） |
+| `verify-code.*` | 邮箱验证码：5min 过期、60s 重发间隔、单日上限 10 次 |
 | `spring.mail.*` | 163 SMTP 邮件服务 |
-| `rocketmq.name-server` | RocketMQ 地址，默认 `127.0.0.1:9876`;私聊使用 `PRIVATE_CHAT_PERSIST`,群聊使用 `GROUP_CHAT` / `GROUP_FANOUT` |
-| `spring.data.redis.*` | Redis 地址与连接池；未读计数、`user → node` 路由、节点频道、IP 黑名单共用 |
-| `spring.datasource.*` | MySQL 连接（HikariCP 连接池);URL 建议常开 `rewriteBatchedStatements=true` |
-| `storage.type` | `local`(默认，写本地 `uploads/`）或 `s3`(写 SeaweedFS 等 S3 协议存储);Docker 模板默认 `s3` |
-| `storage.s3.endpoint` | S3 端点，容器内 `http://seaweedfs:8333`,本机 `http://127.0.0.1:8333` |
-| `storage.s3.access-key` / `secret-key` | S3 凭据，必须与 SeaweedFS 启动时的 `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` 一致 |
-| `storage.s3.bucket` | 桶名，默认 `eim-uploads`;`auto-create-bucket=true` 时不存在会自动创建 |
+| `rocketmq.name-server` | RocketMQ 地址，默认 `127.0.0.1:9876` |
+| `spring.data.redis.*` | Redis 地址与连接池 |
+| `spring.datasource.*` | MySQL 连接（HikariCP）；URL 建议常开 `rewriteBatchedStatements=true` |
+| `storage.type` | `local`（写本地 `uploads/`）或 `s3`（写 SeaweedFS 等 S3 协议存储）；Docker 模板默认 `s3` |
+| `storage.s3.endpoint` | S3 端点，容器内 `http://seaweedfs:8333`，本机 `http://127.0.0.1:8333` |
+| `storage.s3.access-key` / `secret-key` | S3 凭据，需与 SeaweedFS 启动时的 `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` 一致 |
+| `storage.s3.bucket` | 桶名，默认 `eim-uploads`；`auto-create-bucket=true` 时不存在会自动创建 |
 | `storage.s3.region` / `path-style` | 自建 S3 协议存储使用 `us-east-1` + `path-style: true` |
-| `file.upload-dir` | 本地存储/回退目录，默认 `uploads/` |
-| `spring.servlet.multipart.max-file-size` | 单文件上限，默认 `500MB`;ZIP 上传与聊天图片分别还有更小的业务限制 |
-| `logging` / `logback-spring.xml` / `LogConfig.LOG_FILE_ENABLED` | 日志级别与 8 小时窗口滚动；文件日志默认关闭，开启后只写本地 `los/`,与 `storage` 配置无关 |
-| `ws.world.*` | 扇出参数:`outbound-queue-capacity=64`、`max-drops-before-close=500`、`fanout-workers=128`、`fanout-shards=16` |
-| `im.mq.backpressure.*` | MQ 反压总开关与三通道配额（`private-persist` / `group-persist` / `group-fanout`);`enabled=false` 一键降级为直通，指标仍照常采集 |
-| `im.mq.backpressure.lag.*` | 消费 lag 背压：采样间隔、SOFT / HARD 档阈值、SOFT 档限速（每秒放行数) |
-| `contact.cache.*` | 私聊好友关系 Caffeine 缓存:`max-size=200000`、`ttl-seconds=60` |
-| `im.rtc.mode` | 媒体面模式:`native`(自建 WebRTC）或 `trtc`(腾讯云 TRTC）；服务启动时读取，运行期不切换 |
-| `im.rtc.sdk-app-id` / `secret-key` | TRTC 应用凭证，仅服务端使用；`secret-key` 不下发前端，前端只拿按 `userId` 签发的 `userSig` |
-| `im.rtc.sig-expire-seconds` | `userSig` 有效期，默认 7200s;每次进房均按需重新签发 |
-| `im.rtc.room-id-base.*` | 各场景数字房间号基址（`live` / `call` / `voiceroom`），三者必须互不重叠 |
-| `im.sfu.url` / `im.sfu.token` | 自建 SFU 内部通道地址与共享密钥；`mode=trtc` 时不建立该连接 |
-| `ws.max-text-buffer-size` / `ws.max-binary-buffer-size` | WS 单连接缓冲区，同时也是**单条消息上限**。**必填，代码不提供默认值**,缺失直接启动失败；模板 8192 / 8192(每连接约 119KB)。超限消息会被拒绝并以关闭码 1009 断开 |
-| `auth.service.url` | `im-auth` 地址，默认 `http://localhost:8081`;仅登录 / 刷新令牌时调用 |
-| `im.sfu.url` | `sfu-server` 内部 WebSocket 地址，默认 `ws://127.0.0.1:3350` |
+| `file.upload-dir` | 本地存储与回退目录，默认 `uploads/` |
+| `spring.servlet.multipart.max-file-size` | 单文件上限，默认 `500MB`；业务层另有更小的限制：图片 8MB、语音 4MB、视频 100MB，ZIP 沿用该值 |
+| `logging` / `logback-spring.xml` / `LogConfig.LOG_FILE_ENABLED` | 日志级别与 8 小时窗口滚动；文件日志默认关闭，开启后只写本地 `los/` |
+| `ws.world.*` | 扇出参数：`outbound-queue-capacity=64`、`max-drops-before-close=500`、`fanout-workers=128`、`fanout-shards=16` |
+| `im.mq.backpressure.*` | MQ 反压总开关与三通道配额；`enabled=false` 退化为直通，指标照常采集 |
+| `im.mq.backpressure.lag.*` | 消费 lag 背压：采样间隔、SOFT / HARD 阈值、SOFT 档限速 |
+| `contact.cache.*` | 私聊好友关系 Caffeine 缓存：`max-size=200000`、`ttl-seconds=60` |
+| `im.rtc.mode` | 媒体面模式：`native`（自建 WebRTC）或 `trtc`（腾讯云 TRTC）；启动时读取 |
+| `im.rtc.sdk-app-id` / `secret-key` | TRTC 应用凭证，仅服务端使用，`secret-key` 不下发前端 |
+| `im.rtc.sig-expire-seconds` | `userSig` 有效期，默认 7200s |
+| `im.rtc.room-id-base.*` | 各场景数字房间号基址（`live` / `call` / `voiceroom`），三者不可重叠 |
+| `im.sfu.url` / `im.sfu.token` | 自建 SFU 内部通道地址与共享密钥；`mode=trtc` 时不建立连接 |
+| `ws.max-text-buffer-size` / `ws.max-binary-buffer-size` | WS 单连接缓冲区，同时也是单条消息上限。必填，代码不提供默认值，缺失直接启动失败；模板 8192 / 8192（每连接约 119KB）。超限消息以关闭码 1009 断开 |
+| `auth.service.url` | `im-auth` 地址，默认 `http://localhost:8081` |
 
 ---
 
 ## 十一、安全设计
 
-1. **JWT 双 Token**:短效 accessToken(30min)+ 长效 refreshToken(7d），前端在剩余有效期不足 10min 时主动预刷新。
-2. **接口负载加密**:请求体使用随机 AES 密钥加密，密钥再用 RSA 公钥加密传输，响应体同样 AES 加密返回，防止明文抓包。
-3. **内部密钥防伪造**:网关在转发请求时主动剥离 `X-Internal-Secret` 头，仅允许 `im-auth` 与 `im-business` 服务间直连携带。
-4. **分层验签**:HTTP 由网关 `AuthGlobalFilter` 本地验签并注入 `X-Username`;WS 握手由业务 `AuthHandshakeInterceptor` 本地验签；文件与 AI 接口再经业务拦截器自验并核对 `X-Username`。任一步失败即 401 / 拒绝握手（fail-closed)。校验不产生网络调用，`im-auth` 只负责签发与密钥托管。
-5. **敏感词过滤（后端全链路)**:基于 **Aho-Corasick 多模式匹配算法**构建敏感词过滤器，在**私聊、群聊、世界大厅、匿名匹配、临时聊天室**全部文本消息通道后端统一打码，保证前端可被绕过时仍具备兜底合规能力；前端保留反调试保护，IP 属地展示仅到省区粒度。
-6. **密码安全**:密码使用 BCrypt 散列存储。
-7. **两层 IP 黑名单**:边缘层由 Nginx `deny` 承担长期 / 批量封禁（`blacklist.conf`,reload 热生效）；应用层黑名单由管理端在 `im-business` 维护，MySQL 持久化 + Redis 缓存（`ip:blacklist:{ip}`,键无 TTL），网关全局过滤器在认证之前解析真实 IP,命中即 403,业务启动时按批（200 条）灌库中 IP 入 Redis,增删走接口即时生效、无需重启；Redis 异常时 fail-open 放行保证可用性。
-8. **WS 连接标识**:握手阶段记录 `username`、`deviceId`(`did`)、客户端真实 IP;业务侧按 `sessionId` 登记每条真实连接，支持同一账号多连接识别与后续顶号治理。
-9. **对象存储安全**:SeaweedFS 桶默认私有，浏览器访问的 `/uploads/**` 由 `im-business` 回源；ZIP 有独立鉴权下载接口，不会通过公开路径直接暴露。Filer UI 未鉴权、Admin UI 有密码，Compose 默认都把这两个控制台端口映射到 `127.0.0.1`,不要暴露公网。生产环境必须替换 `S3_SECRET_KEY` / `S3_ADMIN_PASSWORD`。
-10. **日志本地化**:文件日志默认关闭；开启 `LogConfig.LOG_FILE_ENABLED` 后只写本地 `los/`,不进入 SeaweedFS;Docker 使用 `im-logs` 卷持久化，避免容器重建丢日志。
+1. **认证与传输加密**：accessToken 30min、refreshToken 7d，前端在剩余不足 10min 时主动预刷新；请求体用随机 AES 密钥加密，密钥再由 RSA 公钥护送，响应体同样加密返回；密码以 BCrypt 散列存储。
+2. **分层验签与内部密钥**：HTTP 由网关 `AuthGlobalFilter` 本地验签并注入 `X-Username`，WS 握手由业务 `AuthHandshakeInterceptor` 验签，文件与 AI 接口再经业务拦截器自验并核对身份头；任一步失败即 401 或拒绝握手，校验不产生网络调用。网关同时剥离外部请求伪造的 `X-Internal-Secret`。
+3. **上传内容校验**：图片、语音、视频、ZIP 均校验扩展名与文件头是否一致，可执行文件特征（PE / ELF / Mach-O / Java class / 脚本 / OLE 文档）命中即拒，判定在写入对象存储之前完成。
+4. **交付侧加固**：`/uploads/**` 统一带 `X-Content-Type-Options: nosniff`，非媒体扩展名强制 `Content-Disposition: attachment`；ZIP 下载固定 `application/octet-stream`，文件名经白名单净化后才进入 `Content-Disposition`。
+5. **敏感词过滤（后端全链路）**：基于 Aho-Corasick 在私聊、群聊、世界大厅、匿名匹配、临时聊天室统一打码，前端被绕过时仍有兜底；IP 属地展示仅到省区粒度。
+6. **控制台权限**：`/api/admin/**` 由 `AdminAuthInterceptor` 统一校验 token 与启用中的管理员身份，菜单由服务端下发，超管不受授权表约束，停用与移除在下一请求生效。权限范围为页面级，接口不按菜单逐项鉴权，部署时建议配合来源 IP 白名单。
+7. **两层 IP 黑名单**：边缘层由 Nginx `deny` 承担长期与批量封禁（reload 生效）；应用层由管理端维护，MySQL 持久化 + Redis 缓存，网关在认证之前解析真实 IP，命中即 403。Redis 异常时 fail-open 放行，保证可用性。
+8. **连接标识**：握手阶段记录 `username`、`deviceId` 与客户端真实 IP，业务侧按 `sessionId` 登记每条真实连接，支持多连接识别与顶号治理。
+9. **存储与日志边界**：SeaweedFS 桶默认私有，`/uploads/**` 由 `im-business` 回源，ZIP 走独立鉴权下载接口；Filer UI 未鉴权、Admin UI 有密码，两者默认只映射到 `127.0.0.1`，生产环境必须替换 `S3_SECRET_KEY` / `S3_ADMIN_PASSWORD`。文件日志默认关闭，开启后只写本地 `los/`，不进入 SeaweedFS。
 
 ---
 
@@ -1492,11 +1492,17 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 | 问题 | 排查建议 |
 | --- | --- |
 | WebSocket 连不上（502) | Nginx 在运行但上游不可达：确认两个 `im-business` 实例（8090/8092）已启动，再看 Nginx `logs/error.log` |
-| WebSocket 连不上（其他) | 确认 Nginx(8443）与 `im-business` 已启动、`vite.config.js` 的 `VITE_WSS_TARGET` 指向 Nginx 入口 |
 | 消息无法跨端送达 | 确认 RocketMQ NameServer 可达，且 `PRIVATE_CHAT_PERSIST` / `GROUP_CHAT` / `GROUP_FANOUT` 的消费者组正常 |
 | 上传文件失败 | 先看控制台 `[存储] 当前存储类型`;S3 模式检查 endpoint / S3 凭据 / 桶，local 模式检查 `file.upload-dir` 权限与 `spring.servlet.multipart.max-file-size` |
 | 私聊时间整体偏移 8 小时 | 检查 JDBC URL 的 `serverTimezone`;`sent_time` 已按字符串绑定，若仍偏移，确认写入使用的是字符串绑定而非 `Timestamp` |
 | 高连接数下 OOM | WS 缓冲区是**按连接预分配**的（与是否收发消息无关):512KB / 1MB 时每连接约占 2.37MB,2,000 连接就是 4.7GB。把 `ws.max-text-buffer-size` / `ws.max-binary-buffer-size` 设为 `8192` / `8192`,每连接约 119KB |
 | 启动报缺少 `ws.max-text-buffer-size` | 该配置项必须在 Nacos 的 `im` 配置里显式填写；`Docker/deploy/nacos-config/im.yml` 与 `nacos配置.md` 提供了模板 |
 | 建连风暴后服务假死（HTTP 也超时) | `java -jar` 启动时，Spring Boot 嵌套 JAR 的类加载锁会与虚拟线程下的类加载交叉死锁，触发点是 JWT 的 `ServiceLoader` 查找。改用解压目录 `-cp "BOOT-INF/classes;BOOT-INF/lib/*"` 启动，或启动后先手动连一条 WS 预热 |
+
 ---
+
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+<h4 align="center">本项目以 MIT License 发布，你可以自由使用、修改、分发与商用，只需保留版权声明与许可声明。<h4>
+
+<h4 align="center">仓库欢迎社区参与：使用中遇到的问题、可复现的缺陷、部署与配置上的疑问，都可以通过 Issue 提出。<h4>

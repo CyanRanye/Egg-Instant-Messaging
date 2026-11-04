@@ -12,7 +12,7 @@
 @keyframes dash { to { stroke-dashoffset: -20; } }
 text { font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif }
 .life { stroke: #CBD5E1; stroke-width: 1.2; stroke-dasharray: 4 5 }
-.msg { stroke: #378ADD; stroke-width: 1.5; fill: none }
+.msg { stroke: #378ADD; stroke-width: 1.5; fill: none; stroke-dasharray: 6 4; animation: dash 1.6s linear infinite }
 .rsp { stroke: #0F6E56; stroke-width: 1.5; fill: none; stroke-dasharray: 6 4; animation: dash 1.6s linear infinite }
 .lbl { font-size: 11.5px; fill: #1E293B }
 .lbl-r { font-size: 11.5px; fill: #0F6E56 }
@@ -20,7 +20,7 @@ text { font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei",
 .note-t { font-size: 11px; fill: #6B5B2E }
 .phase { fill: #EEF2F7; stroke: #D6DEE8; stroke-width: 0.8 }
 .phase-t { font-size: 11px; fill: #475569 }
-@media (prefers-reduced-motion: reduce) { .rsp { animation: none } }
+@media (prefers-reduced-motion: reduce) { .msg, .rsp { animation: none } }
 </style>
 </defs>
 

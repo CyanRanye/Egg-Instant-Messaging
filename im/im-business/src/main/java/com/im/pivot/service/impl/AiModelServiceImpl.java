@@ -5,7 +5,6 @@ import com.im.pivot.service.*;
 import com.im.common.result.PageResult;
 import com.im.pivot.entity.AiModel;
 import com.im.pivot.handler.GlobalExceptionHandler.BusinessException;
-import com.im.pivot.handler.GlobalExceptionHandler.ForbiddenException;
 import com.im.pivot.handler.GlobalExceptionHandler.NotFoundException;
 import com.im.pivot.repository.AiModelRepository;
 import com.im.pivot.repository.AiRoleRepository;
@@ -43,7 +42,6 @@ public class AiModelServiceImpl implements AiModelService {
     private final AiModelRepository repository;
     private final AiRoleRepository aiRoleRepository;
     private final AiModelRegistry registry;
-    private final AdminUserService adminUserService;
 
     /** 全部模型（含停用），供下拉框使用。 */
     @Override
@@ -63,7 +61,6 @@ public class AiModelServiceImpl implements AiModelService {
     /** 分页（含停用模型，仅超级管理员）。 */
     @Override
     public PageResult<AiModel> page(String operator, int page, int size) {
-        requireSuperAdmin(operator);
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), 100);
         Page<AiModel> result = repository.findAll(
@@ -76,7 +73,6 @@ public class AiModelServiceImpl implements AiModelService {
     /** 新增模型。 */
     @Override
     public AiModel create(String operator, AiModel body) {
-        requireSuperAdmin(operator);
         if (body == null) {
             throw new BusinessException("参数不能为空");
         }
@@ -98,7 +94,6 @@ public class AiModelServiceImpl implements AiModelService {
     /** 编辑模型。 */
     @Override
     public ModelSaveResult update(String operator, Long id, AiModel body) {
-        requireSuperAdmin(operator);
         if (body == null) {
             throw new BusinessException("参数不能为空");
         }
@@ -137,7 +132,6 @@ public class AiModelServiceImpl implements AiModelService {
     /** 启用或停用模型。 */
     @Override
     public ModelSaveResult setStatus(String operator, Long id, int status) {
-        requireSuperAdmin(operator);
         if (status != AiModel.STATUS_ENABLED && status != AiModel.STATUS_DISABLED) {
             throw new BusinessException("状态值只能是 0 或 1");
         }
@@ -164,7 +158,6 @@ public class AiModelServiceImpl implements AiModelService {
     /** 删除模型。 */
     @Override
     public void delete(String operator, Long id) {
-        requireSuperAdmin(operator);
         Optional<AiModel> existing = repository.findById(id);
         if (existing.isEmpty()) {
             throw new NotFoundException("模型不存在");
@@ -180,16 +173,7 @@ public class AiModelServiceImpl implements AiModelService {
     }
 
     /**
-     * 校验操作者必须具备超级管理员权限，否则抛出 403
-     */
-    private void requireSuperAdmin(String operator) {
-        if (!adminUserService.isSuperAdmin(operator)) {
-            throw new ForbiddenException("无权限访问");
-        }
-    }
-
-    /**
-     * 校验模型参数，返回第一条错误信息
+     * 模型参数校验，返回第一条错误信息
      */
     private String validate(AiModel body, Long selfId) {
         String key = trim(body.getModelKey());

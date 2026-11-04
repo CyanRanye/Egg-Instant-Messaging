@@ -5,7 +5,6 @@ import com.im.pivot.service.*;
 import com.im.common.result.PageResult;
 import com.im.pivot.entity.AiRole;
 import com.im.pivot.handler.GlobalExceptionHandler.BusinessException;
-import com.im.pivot.handler.GlobalExceptionHandler.ForbiddenException;
 import com.im.pivot.handler.GlobalExceptionHandler.NotFoundException;
 import com.im.pivot.repository.AiRoleRepository;
 import lombok.RequiredArgsConstructor;
@@ -40,12 +39,10 @@ public class AiRoleServiceImpl implements AiRoleService {
     private final AiRoleRepository repository;
     private final AiRoleRegistry registry;
     private final ArkStreamClient arkStreamClient;
-    private final AdminUserService adminUserService;
 
     /** 分页（含停用角色，仅超级管理员）。 */
     @Override
     public PageResult<AiRole> page(String operator, int page, int size) {
-        requireSuperAdmin(operator);
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), 100);
         Page<AiRole> result = repository.findAll(
@@ -57,7 +54,6 @@ public class AiRoleServiceImpl implements AiRoleService {
     /** 新增。 */
     @Override
     public AiRole create(String operator, AiRole body) {
-        requireSuperAdmin(operator);
         if (body == null) {
             throw new BusinessException("参数不能为空");
         }
@@ -79,7 +75,6 @@ public class AiRoleServiceImpl implements AiRoleService {
     /** 编辑（roleCode 允许变更，唯一性会重新校验）。 */
     @Override
     public AiRole update(String operator, Long id, AiRole body) {
-        requireSuperAdmin(operator);
         if (body == null) {
             throw new BusinessException("参数不能为空");
         }
@@ -107,7 +102,6 @@ public class AiRoleServiceImpl implements AiRoleService {
     /** 启用 / 停用；停用后用户侧立即不可用（缓存同步失效）。 */
     @Override
     public AiRole setStatus(String operator, Long id, int status) {
-        requireSuperAdmin(operator);
         if (status != AiRole.STATUS_ENABLED && status != AiRole.STATUS_DISABLED) {
             throw new BusinessException("状态值只能是 0 或 1");
         }
@@ -126,7 +120,6 @@ public class AiRoleServiceImpl implements AiRoleService {
     /** 删除；内置私聊小助手不允许删，避免前端调用点直接失效。 */
     @Override
     public void delete(String operator, Long id) {
-        requireSuperAdmin(operator);
         Optional<AiRole> existing = repository.findById(id);
         if (existing.isEmpty()) {
             throw new NotFoundException("角色不存在");
@@ -138,15 +131,6 @@ public class AiRoleServiceImpl implements AiRoleService {
         repository.delete(entity);
         registry.invalidate(entity.getRoleCode());
         log.info("[AI角色] 删除 id={}, code={}", id, entity.getRoleCode());
-    }
-
-    /**
-     * 校验操作者必须具备超级管理员权限，否则抛出 403
-     */
-    private void requireSuperAdmin(String operator) {
-        if (!adminUserService.isSuperAdmin(operator)) {
-            throw new ForbiddenException("无权限访问");
-        }
     }
 
     /**

@@ -71,9 +71,6 @@ public class User {
     @Column(columnDefinition = "TEXT")
     private String blacklist; // 黑名单字段，存储JSON格式的被拉黑用户
 
-    @Column(name = "is_super_admin")
-    private Boolean isSuperAdmin = null; // 默认为null
-
     @Column(name = "is_banned", nullable = false)
     private Boolean isBanned = false; // 是否被封禁
 
