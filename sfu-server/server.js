@@ -21,12 +21,58 @@
 import mediasoup from 'mediasoup';
 import { WebSocketServer } from 'ws';
 import { timingSafeEqual } from 'node:crypto';
+import os from 'node:os';
 
 const INTERNAL_WS_PORT = Number(process.env.SFU_WS_PORT || 3350);
-const LISTEN_IP = process.env.SFU_LISTEN_IP || '127.0.0.1';// 绑定媒体 UDP 端口的网卡,局域网\公网环境必填真实IP
-const ANNOUNCED_IP = process.env.SFU_ANNOUNCED_IP || ''; // 局域网\公网环境必填真实IP
+const ENV_LISTEN_IP = process.env.SFU_LISTEN_IP || '';
+const ENV_ANNOUNCED_IP = process.env.SFU_ANNOUNCED_IP || '';
 const RTC_MIN_PORT = Number(process.env.SFU_RTC_MIN_PORT || 40000);
 const RTC_MAX_PORT = Number(process.env.SFU_RTC_MAX_PORT || 49999);
+
+/**
+ * 选择一个可用的局域网 IPv4。
+ * 跳过 Docker/虚拟网卡，避免把 172.17.x（容器内地址）或 WSL/VMware 地址当成对外 IP。
+ */
+function detectLanIpv4() {
+  const virtualName = /(loopback|docker|veth|br-|virbr|vmnet|vbox|vEthernet|hyper-?v|wsl|tailscale|zerotier|utun|tun|tap|ppp)/i;
+  const preferred = [];
+  const all = [];
+  const interfaces = os.networkInterfaces();
+  for (const [name, addrs] of Object.entries(interfaces)) {
+    for (const addr of addrs || []) {
+      if (addr.family !== 'IPv4' || addr.internal) continue;
+      all.push(`${addr.address}(${name})`);
+      if (!virtualName.test(name)) preferred.push(addr.address);
+    }
+  }
+  return { ip: preferred[0] || '', all };
+}
+
+const { ip: LAN_IP, all: ALL_IPV4 } = detectLanIpv4();
+
+/**
+ * mediasoup 的 listenIps：
+ *  - 显式配置 SFU_LISTEN_IP 时以配置为准
+ */
+function buildListenIps() {
+  if (ENV_LISTEN_IP) {
+    if (ENV_LISTEN_IP === '0.0.0.0' && !ENV_ANNOUNCED_IP) {
+      console.warn('[sfu] SFU_LISTEN_IP=0.0.0.0 但未设置 SFU_ANNOUNCED_IP，拿不到可用候选，回退 127.0.0.1');
+      return [{ ip: '127.0.0.1' }];
+    }
+    const item = { ip: ENV_LISTEN_IP };
+    if (ENV_ANNOUNCED_IP) item.announcedIp = ENV_ANNOUNCED_IP;
+    return [item];
+  }
+  if (ENV_ANNOUNCED_IP) {
+    return [{ ip: LAN_IP || '127.0.0.1', announcedIp: ENV_ANNOUNCED_IP }];
+  }
+  const items = [{ ip: '127.0.0.1' }];
+  if (LAN_IP) items.push({ ip: LAN_IP });
+  return items;
+}
+
+const LISTEN_IPS = buildListenIps();
 /**
  * 内部信令通道共享密钥。
  * 本服务的管理类信令（close_room）不做业务鉴权，只要连上通道即可关闭任意房间，
@@ -120,8 +166,7 @@ async function handleCreateWebRtcTransport(room, payload, username) {
   // initialAvailableOutgoingBitrate 是带宽估计的**起点**，不是上限：
   const initialBitrate = role === 'consumer' ? 6000000 : 8000000
   const transport = await room.router.createWebRtcTransport({
-    // listenIps: [{ ip: '127.0.0.1' }],
-    listenIps: ANNOUNCED_IP ? [{ ip: LISTEN_IP, announcedIp: ANNOUNCED_IP }] : [{ ip: LISTEN_IP }],
+    listenIps: LISTEN_IPS,
     enableUdp: true,
     enableTcp: true,
     preferUdp: true,
@@ -136,6 +181,8 @@ async function handleCreateWebRtcTransport(room, payload, username) {
   bindTransportEvents(room, transport.id, transport);
   room.transports.set(transport.id, transport);
   console.log(`[sfu] ${username} 创建 transport ${transport.id.slice(0, 8)} (房间 ${room.roomId})`);
+  // 关键诊断：ICE 候选里是否是 127.0.0.1。若全是 127.0.0.1，跨机观众一定黑屏。
+  console.log(`[sfu]   ICE 候选: ${transport.iceCandidates.map(c => `${c.protocol}:${c.ip}:${c.port}`).join(', ')}`);
   return {
     transportId: transport.id,
     iceParameters: transport.iceParameters,
@@ -454,4 +501,9 @@ process.on('SIGINT', async () => {
   process.exit(0);
 });
 
+console.log(`[sfu] 本机 IPv4: ${ALL_IPV4.join(', ') || '(未检测到)'}`);
+console.log(`[sfu] 媒体 listenIps: ${LISTEN_IPS.map(x => x.ip + (x.announcedIp ? '→' + x.announcedIp : '')).join(', ')}`);
+if (!ENV_ANNOUNCED_IP) {
+  console.log('[sfu] 局域网跨机直播：若浏览器仍连不上，请设置 SFU_ANNOUNCED_IP=浏览器可达的本机 IP，并在防火墙放行 UDP 40000-49999');
+}
 console.log('[sfu] EIM SFU 服务启动完成');

@@ -90,7 +90,9 @@ export async function createSendTransport(sfu, device) {
   })
 
   transport.on('connectionstatechange', (state) => {
-    if (state === 'failed') console.warn('[sfu] 发送 transport 连接失败')
+    if (state === 'failed' || state === 'disconnected') {
+      console.warn(`[sfu] 发送 transport 状态: ${state}（若跨机，检查 SFU_ANNOUNCED_IP 是否为可达 IP、UDP 40000-49999 是否放行）`)
+    }
   })
 
   return transport
@@ -106,6 +108,14 @@ export async function createRecvTransport(sfu, device) {
       await sfu.request('connect_transport', { transportId: transport.id, dtlsParameters })
       callback()
     } catch (e) { errback(e) }
+  })
+
+  // 接收 transport 若一直连不上，video 元素会永远 readyState=0（黑屏）：
+  // 绝大多数是 SFU 的 ICE 候选是 127.0.0.1（只配了同机）或 UDP 端口被防火墙拦了
+  transport.on('connectionstatechange', (state) => {
+    if (state === 'failed' || state === 'disconnected') {
+      console.warn(`[sfu] 接收 transport 状态: ${state}（若跨机，检查 SFU_ANNOUNCED_IP 是否为可达 IP、UDP 40000-49999 是否放行）`)
+    }
   })
 
   return transport

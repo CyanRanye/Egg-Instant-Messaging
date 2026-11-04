@@ -323,6 +323,7 @@ let sfu = null
 let sfuDevice = null
 let sfuRecvTransport = null
 let sfuConsumers = new Map() // producerId -> consumer
+let sfuMediaHintShown = false
 // 观众合流：video + audio 统一挂到同一个 MediaStream，避免各自覆盖 srcObject 造成黑屏
 let sfuRemoteStream = null
 let sfuInitialized = false
@@ -951,6 +952,11 @@ async function consumeSfuProducer(info) {
           bytesReceived = first ? first.bytesReceived ?? first.bytesSent ?? -1 : -1
         } catch (e) {}
         console.warn(`[sfu] video 元素无帧 (readyState=${v.readyState}, paused=${v.paused}, display=${v.style.display}, videoW=${v.videoWidth}, srcObject 有 videoTrack=${!!(v.srcObject && v.srcObject.getVideoTracks().length > 0)}, consumerBytes=${bytesReceived}, consumerTrackMuted=${consumer.track.muted})`)
+        // 一条 track 但没收到任何媒体字节 = 媒体面没通（典型是 SFU ICE 候选为 127.0.0.1 或 UDP 被防火墙拦）
+        if (!sfuMediaHintShown && bytesReceived <= 0 && consumer.track.muted) {
+          sfuMediaHintShown = true
+          showNotice('未收到直播媒体数据：请确认 SFU 的 SFU_ANNOUNCED_IP 是服务器局域网 IP，并放行 UDP 40000-49999')
+        }
       }
     }, 3000)
     startBandwidthMonitoring()
