@@ -105,7 +105,6 @@
           <span class="nav-label">{{ sidebarCollapsed ? '展开菜单' : '收起菜单' }}</span>
         </button>
 
-        <div class="sidebar-version">EIM Pivot · V{{ versionStore.version }}</div>
       </footer>
     </aside>
 
@@ -144,7 +143,6 @@ import { api } from '@/js/common/api-client.js'
 import { getAccessToken, refreshAccessToken, ensureAccessToken, clearTokens } from '@/js/common/token-manager.js'
 import { probeSession } from '@/js/common/session-probe.js'
 import { resetWsSession } from '@/utils/wsHeartbeat.js'
-import { useVersionStore } from '@/stores/version.js'
 import { useMessagePopupStore } from '@/stores/messagePopup.js'
 import { useUserStore } from '@/stores/user.js'
 import WorldChat from '@/views/WorldChat.vue'
@@ -167,7 +165,6 @@ import ReportCenter from '@/views/ReportCenter.vue'
 import ElectronSettings from '@/views/ElectronSettings.vue'
 import DownloadManager from '@/views/DownloadManager.vue'
 
-const versionStore = useVersionStore()
 const popupStore = useMessagePopupStore()
 const userStore = useUserStore()
 const { connectVoiceSocket, disconnectVoiceSocket, hangUp: hangUpVoiceCall } = useVoiceCall()
@@ -1012,19 +1009,13 @@ onUnmounted(() => {
    统一用 .sidebar.is-collapsed 提升优先级，避免被后面的
    .foot-btn .nav-label{flex:1} 之类规则反向覆盖导致图标偏左 */
 .sidebar.is-collapsed .user-meta,
-.sidebar.is-collapsed .nav-label,
-.sidebar.is-collapsed .sidebar-version {
+.sidebar.is-collapsed .nav-label {
   opacity: 0;
   flex: 0 0 0;
   width: 0;
   padding: 0;
   overflow: hidden;
   pointer-events: none;
-}
-
-.sidebar.is-collapsed .sidebar-version {
-  height: 0;
-  margin-top: 0;
 }
 
 .sidebar.is-collapsed .nav-group-title {
@@ -1159,16 +1150,6 @@ onUnmounted(() => {
 
 .foot-switch.on i {
   transform: translateX(12px);
-}
-
-.sidebar-version {
-  margin-top: 6px;
-  padding: 0 10px;
-  font-size: 10.5px;
-  color: #b6bcc8;
-  white-space: nowrap;
-  overflow: hidden;
-  transition: opacity 0.2s ease;
 }
 
 /* ============ 弹窗 ============ */

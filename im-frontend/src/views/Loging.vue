@@ -45,11 +45,6 @@
       <div class="progress-bar"></div>
     </div>
 
-    <div class="version-info">
-      <span>EIM即时通讯平台</span>&nbsp;&nbsp;
-      <i class="fas fa-code-branch"></i>
-      <span>版本:v{{ versionStore.version }} (Build {{ versionStore.buildNumber }})</span>
-    </div>
   </div>
 </template>
 
@@ -58,10 +53,8 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
-import { useVersionStore } from '@/stores/version.js'
 import { useUserStore } from '@/stores/user.js'
 
-const versionStore = useVersionStore()
 const userStore = useUserStore()
 
 const router = useRouter()
@@ -489,20 +482,6 @@ onBeforeUnmount(() => {
   100% {
     width: 100%;
   }
-}
-
-.version-info {
-  position: absolute;
-  bottom: 20px;
-  right: 20px;
-  font-size: 12px;
-  color: #a0aec0;
-  display: flex;
-  align-items: center;
-}
-
-.version-info i {
-  margin-right: 5px;
 }
 
 /* 小屏适配 */
