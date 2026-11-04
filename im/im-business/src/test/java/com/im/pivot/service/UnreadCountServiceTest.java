@@ -1,5 +1,7 @@
 package com.im.pivot.service;
 
+import com.im.pivot.service.impl.UnreadCountServiceImpl;
+
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -26,7 +28,7 @@ class UnreadCountServiceTest {
         ConversationUnreadService unread = mock(ConversationUnreadService.class);
         when(unread.totalOf(1L)).thenReturn(7L);
 
-        UnreadCountService service = new UnreadCountService(unread);
+        UnreadCountService service = new UnreadCountServiceImpl(unread);
 
         assertEquals(7L, service.getTotal(1L));
     }
@@ -36,7 +38,7 @@ class UnreadCountServiceTest {
         ConversationUnreadService unread = mock(ConversationUnreadService.class);
         when(unread.countOf(1L, 2L)).thenReturn(3L);
 
-        UnreadCountService service = new UnreadCountService(unread);
+        UnreadCountService service = new UnreadCountServiceImpl(unread);
 
         assertEquals(3L, service.getConversation(1L, 2L));
     }
@@ -46,7 +48,7 @@ class UnreadCountServiceTest {
         ConversationUnreadService unread = mock(ConversationUnreadService.class);
         when(unread.countsOf(1L, List.of(2L, 3L))).thenReturn(Map.of(2L, 5L));
 
-        UnreadCountService service = new UnreadCountService(unread);
+        UnreadCountService service = new UnreadCountServiceImpl(unread);
 
         Map<Long, Long> counts = service.getConversations(1L, List.of(2L, 3L));
         assertEquals(5L, counts.get(2L));
@@ -60,7 +62,7 @@ class UnreadCountServiceTest {
                 new ConversationUnreadService.Delta(1L, 2L, 3));
         when(unread.totalOf(1L)).thenReturn(9L);
 
-        UnreadCountService service = new UnreadCountService(unread);
+        UnreadCountService service = new UnreadCountServiceImpl(unread);
         Map<Long, Long> totals = service.incrementBatch(deltas);
 
         verify(unread).incrementBatch(deltas);
@@ -74,7 +76,7 @@ class UnreadCountServiceTest {
                 new ConversationUnreadService.Delta(1L, 2L, 3));
         doThrow(new IllegalStateException("db down")).when(unread).incrementBatch(anyList());
 
-        UnreadCountService service = new UnreadCountService(unread);
+        UnreadCountService service = new UnreadCountServiceImpl(unread);
 
         assertThrows(IllegalStateException.class, () -> service.incrementBatch(deltas));
         // 落库失败时不应再读总数
@@ -85,9 +87,10 @@ class UnreadCountServiceTest {
     void clearConversationOnlyTouchesConversationTable() {
         ConversationUnreadService unread = mock(ConversationUnreadService.class);
 
-        UnreadCountService service = new UnreadCountService(unread);
+        UnreadCountService service = new UnreadCountServiceImpl(unread);
         service.clearConversation(1L, 2L);
 
         verify(unread).clearConversation(1L, 2L);
     }
 }
+

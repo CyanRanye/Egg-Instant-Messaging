@@ -1,14 +1,7 @@
 package com.im.pivot.service;
 
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.redis.core.RedisTemplate;
-import org.springframework.stereotype.Service;
-
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 /**
  * 在线用户服务
@@ -28,23 +21,9 @@ import java.util.concurrent.TimeUnit;
  * 导致：① 后续登录判定为「未在线」从而不触发顶号；② 好友列表里该账号显示离线。
  * 按设备计数后，非权威设备的连接关闭永远不会动到 online 键。</p>
  */
-@Slf4j
-@Service
-@RequiredArgsConstructor
-public class OnlineUserService {
-
-    private static final String USER_ONLINE_PREFIX = "user:online:";
-    private static final String USER_CONN_PREFIX = "user:conn:";
-
-    /** 在线标记与连接计数的 TTL。连接存活期间持续续期，TTL 仅用于兜底清理 */
-    private static final long ONLINE_TTL_SECONDS = 900;
-
-    private final RedisTemplate<String, Object> redisTemplate;
-    private final UserNodeRegistry userNodeRegistry;
-    private final UserKickService userKickService;
-
+public interface OnlineUserService {
     /** 心跳续期结果：OK=正常；DEVICE_MISMATCH=当前连接属于被顶掉的旧设备，调用方应立即踢掉 */
-    public enum HeartbeatResult {
+    enum HeartbeatResult {
         OK,
         DEVICE_MISMATCH,
         UNKNOWN
@@ -59,41 +38,7 @@ public class OnlineUserService {
      *
      * @return true 表示该账号此前已在线（发生了顶号）
      */
-    public boolean userOnline(String username, String deviceId) {
-        String onlineKey = onlineKey(username);
-        Object previous = redisTemplate.opsForValue().get(onlineKey);
-        String oldDeviceId = previous == null ? null : previous.toString();
-        boolean alreadyOnline = oldDeviceId != null;
-        boolean deviceChanged = alreadyOnline && deviceId != null && !deviceId.equals(oldDeviceId);
-
-        if (deviceChanged) {
-            /**
-             * 关键：旧设备的连接计数立即作废。
-             * 它的连接随后会被 UserKickService 踢掉并回调 markOffline，
-             * 若计数还在，就会把「新设备的 online 标记」误删（顶号第二次失效的根因）。
-             */
-            redisTemplate.delete(connKey(username, oldDeviceId));
-            /**
-             * 注意：这里**不要**调用 eimTokenService.invalidate(username)。
-             * 该操作按账号维度删除 eim:refresh 记录，而调用方是在这之后才签发并
-             * storeTokens 的，中间存在 Feign 调用窗口 —— 窗口内该账号所有 WebSocket
-             * （包括新设备自己的）都会因「会话记录不存在」被握手校验拒绝；
-             * 若登录在 Feign 之后中断，记录更是永久丢失。
-             * 旧设备的令牌吊销由 storeTokens 的「整串比对轮换」语义天然完成：
-             * 记录被覆盖后，旧 refreshToken 不匹配，isRefreshTokenValid 直接返回 false。
-             */
-        }
-
-        redisTemplate.opsForValue().set(onlineKey, deviceId, ONLINE_TTL_SECONDS, TimeUnit.SECONDS);
-
-        if (deviceChanged) {
-            /**
-             * 事件驱动顶号：本地摘连接 + 跨节点广播
-             */
-            userKickService.kick(username, deviceId);
-        }
-        return alreadyOnline;
-    }
+    boolean userOnline(String username, String deviceId);
 
     /**
      * 建立一条连接：按设备计数 +1，并确保账号处于在线状态。
@@ -103,51 +48,7 @@ public class OnlineUserService {
      *
      * @param deviceId 握手 URL 上的 {@code did} 参数；为空表示该连接无法归属设备
      */
-    public void markOnline(String username, String deviceId) {
-        if (username == null || username.isBlank()) {
-            return;
-        }
-        boolean hasDevice = deviceId != null && !deviceId.isBlank();
-        if (!hasDevice) {
-            /**
-             * 无法归属设备的连接不参与计数，也不影响 online 键
-             * （online 由登录写入、登出/顶号删除，缺 did 不会把账号拖成离线）
-             */
-            log.warn("[在线状态] 连接缺少设备标识，跳过计数: username={}", username);
-            return;
-        }
-
-        String currentDevice = getDeviceId(username);
-
-        /**
-         * 兜底：当前连接属于被顶掉的旧设备 —— 覆盖「登录时踢人推送丢失 + 旧设备重连」的情况
-         */
-        if (currentDevice != null && !deviceId.equals(currentDevice)) {
-            com.im.pivot.monitor.SessionRegistry.get()
-                    .kickUser(username, UserKickService.REASON);
-            return;
-        }
-
-        /**
-         * 无基线（典型场景：业务服务重启清理过 user:online，但客户端还握着有效 token 重连）。
-         * 此时必须补写 online 键，否则会出现「连得上、能发消息，但好友看到离线」。
-         */
-        if (currentDevice == null) {
-            redisTemplate.opsForValue()
-                    .set(onlineKey(username), deviceId, ONLINE_TTL_SECONDS, TimeUnit.SECONDS);
-        }
-
-        String connKey = connKey(username, deviceId);
-        redisTemplate.opsForValue().increment(connKey);
-        redisTemplate.expire(connKey, ONLINE_TTL_SECONDS, TimeUnit.SECONDS);
-        /**
-         * 无论这是第几条连接都要续期 online：只靠「第一条」写入时，
-         * 计数一旦残留就再也写不回去，账号会长期卡在离线态。
-         */
-        redisTemplate.expire(onlineKey(username), ONLINE_TTL_SECONDS, TimeUnit.SECONDS);
-
-        userNodeRegistry.refresh(username);
-    }
+    void markOnline(String username, String deviceId);
 
     /**
      * 关闭一条连接：按设备计数 -1，该设备归零则判定它离线。
@@ -155,37 +56,7 @@ public class OnlineUserService {
      * <p>只有「该设备就是当前权威设备」时才删除 online 键 ——
      * 被顶掉的旧设备连接全部断开，绝不能影响新设备的在线状态。</p>
      */
-    public void markOffline(String username, String deviceId) {
-        if (username == null || username.isBlank()) {
-            return;
-        }
-        if (deviceId == null || deviceId.isBlank()) {
-            return;
-        }
-        String connKey = connKey(username, deviceId);
-        /**
-         * 只有确实计过数的连接才递减：连接建立时被拒（未认证 / 被顶号）就关闭的情况下，
-         * DECR 会把不存在的 key 建成 -1，并误删同一账号其他设备的在线标记。
-         */
-        if (!Boolean.TRUE.equals(redisTemplate.hasKey(connKey))) {
-            return;
-        }
-        Long remaining = redisTemplate.opsForValue().decrement(connKey);
-        if (remaining == null || remaining <= 0) {
-            redisTemplate.delete(connKey);
-            /**
-             * 关键：仅当断开的是「当前权威设备」的最后一条连接，才算账号离线
-             */
-            if (deviceId.equals(getDeviceId(username))) {
-                redisTemplate.delete(onlineKey(username));
-            }
-        } else {
-            /**
-             * 该设备仍有其他连接，续期避免计数在长连接期间过期
-             */
-            redisTemplate.expire(connKey, ONLINE_TTL_SECONDS, TimeUnit.SECONDS);
-        }
-    }
+    void markOffline(String username, String deviceId);
 
     /**
      * 续期（WS 心跳时调用）：延长 TTL，并校验这条连接是否仍属于当前权威设备。
@@ -195,51 +66,13 @@ public class OnlineUserService {
      * {@link HeartbeatResult#DEVICE_MISMATCH}，由调用方下发 kick 帧并关连接，
      * 让设备校验从「建连那一刻」扩展到「每次心跳」，漏踢可以自愈。</p>
      */
-    public HeartbeatResult refreshHeartbeat(String username, String deviceId) {
-        if (username == null || username.isBlank()) {
-            return HeartbeatResult.UNKNOWN;
-        }
-        if (deviceId == null || deviceId.isBlank()) {
-            /**
-             * 未提供设备标识：退化为无判定行为，只续期
-             */
-            redisTemplate.expire(onlineKey(username), ONLINE_TTL_SECONDS, TimeUnit.SECONDS);
-            userNodeRegistry.refresh(username);
-            return HeartbeatResult.UNKNOWN;
-        }
-
-        String currentDevice = getDeviceId(username);
-        if (currentDevice != null && !currentDevice.equals(deviceId)) {
-            return HeartbeatResult.DEVICE_MISMATCH;
-        }
-
-        if (currentDevice == null) {
-            /**
-             * 无基线（如重启后清理过）：重新认领，避免长期卡在离线
-             */
-            redisTemplate.opsForValue()
-                    .set(onlineKey(username), deviceId, ONLINE_TTL_SECONDS, TimeUnit.SECONDS);
-        } else {
-            redisTemplate.expire(onlineKey(username), ONLINE_TTL_SECONDS, TimeUnit.SECONDS);
-        }
-        redisTemplate.expire(connKey(username, deviceId), ONLINE_TTL_SECONDS, TimeUnit.SECONDS);
-        userNodeRegistry.refresh(username);
-        return HeartbeatResult.OK;
-    }
+    HeartbeatResult refreshHeartbeat(String username, String deviceId);
 
     /** HTTP 心跳接口入口（无设备标识） */
-    public void refreshHeartbeat(String username) {
-        refreshHeartbeat(username, null);
-    }
+    void refreshHeartbeat(String username);
 
     /** 用户主动登出：清空在线标记与当前设备的连接计数 */
-    public void userOffline(String username) {
-        String currentDevice = getDeviceId(username);
-        redisTemplate.delete(onlineKey(username));
-        if (currentDevice != null && !currentDevice.isBlank()) {
-            redisTemplate.delete(connKey(username, currentDevice));
-        }
-    }
+    void userOffline(String username);
 
     /**
      * 是否在线。
@@ -247,47 +80,13 @@ public class OnlineUserService {
      * <p>判定依据是 {@code user:online:{username}}：登录时写入，
      * 权威设备最后一条 WebSocket 连接关闭时被顶号 / 登出时删除。</p>
      */
-    public boolean isUserOnline(String username) {
-        if (username == null || username.isBlank()) {
-            return false;
-        }
-        return Boolean.TRUE.equals(redisTemplate.hasKey(onlineKey(username)));
-    }
+    boolean isUserOnline(String username);
 
     /** 获取用户当前设备 ID */
-    public String getDeviceId(String username) {
-        Object deviceId = redisTemplate.opsForValue().get(onlineKey(username));
-        return deviceId != null ? deviceId.toString() : null;
-    }
+    String getDeviceId(String username);
 
     /**
      * 批量检查在线状态（联系人列表），逐个 EXISTS，成本与联系人数量成正比。
      */
-    public Map<String, Boolean> batchCheckOnline(Collection<String> usernames) {
-        Map<String, Boolean> result = new HashMap<>();
-        if (usernames == null || usernames.isEmpty()) {
-            return result;
-        }
-        for (String username : usernames) {
-            result.put(username, isUserOnline(username));
-        }
-        return result;
-    }
-
-    /**
-     * 构造在线状态 Redis 键
-     */
-    private static String onlineKey(String username) {
-        return USER_ONLINE_PREFIX + username;
-    }
-
-    /**
-     * 按设备的连接计数键。
-     *
-     * <p>注意前缀 {@code user:conn:} 同时被 {@code RedisCacheCleaner} 用于启动清理，
-     * 改动键结构时两边要一起改。</p>
-     */
-    private static String connKey(String username, String deviceId) {
-        return USER_CONN_PREFIX + username + ":" + deviceId;
-    }
+    Map<String, Boolean> batchCheckOnline(Collection<String> usernames);
 }

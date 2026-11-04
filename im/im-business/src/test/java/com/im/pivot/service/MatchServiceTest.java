@@ -3,6 +3,7 @@ package com.im.pivot.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.config.AnonymousMatchProperties;
 import com.im.pivot.config.NodeIdentity;
+import com.im.pivot.service.impl.MatchServiceImpl;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
@@ -22,7 +23,7 @@ import static org.mockito.Mockito.when;
 class MatchServiceTest {
 
     private MatchService newService(StringRedisTemplate redis) {
-        return new MatchService(redis, new ObjectMapper(), mock(NodeIdentity.class),
+        return new MatchServiceImpl(redis, new ObjectMapper(), mock(NodeIdentity.class),
                 new AnonymousMatchProperties());
     }
 
@@ -143,9 +144,9 @@ class MatchServiceTest {
 
     @Test
     void evictOutcomeParsesLuaJson() throws Exception {
-        MatchService.EvictOutcome outcome = new ObjectMapper().readValue(
+        MatchServiceImpl.EvictOutcome outcome = new ObjectMapper().readValue(
                 "{\"expired\":[\"x\"],\"poolRemoved\":2,\"queueRemoved\":1}",
-                MatchService.EvictOutcome.class);
+                MatchServiceImpl.EvictOutcome.class);
 
         assertEquals(1, outcome.expired().size());
         assertEquals("x", outcome.expired().get(0));

@@ -1,5 +1,6 @@
 package com.im.pivot.service;
 
+import com.im.pivot.service.impl.FileUploadServiceImpl;
 import com.im.pivot.storage.ObjectStorageService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,7 +36,7 @@ class FileUploadServiceTest {
     @BeforeEach
     void setUp() {
         storage = mock(ObjectStorageService.class);
-        service = new FileUploadService(storage);
+        service = new FileUploadServiceImpl(storage);
     }
 
     @Test

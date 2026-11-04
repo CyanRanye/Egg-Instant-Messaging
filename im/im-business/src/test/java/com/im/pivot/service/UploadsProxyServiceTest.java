@@ -1,5 +1,7 @@
 package com.im.pivot.service;
 
+import com.im.pivot.service.impl.UploadsProxyServiceImpl;
+
 import com.im.pivot.storage.LocalObjectStorageService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,7 +42,7 @@ class UploadsProxyServiceTest {
         LocalObjectStorageService storage = new LocalObjectStorageService(tempDir.toString());
         storage.put("chat-mp4/video_1.mp4",
                 new MockMultipartFile("file", "video_1.mp4", "video/mp4", CONTENT));
-        proxy = new UploadsProxyService(storage);
+        proxy = new UploadsProxyServiceImpl(storage);
     }
 
     @Test
@@ -132,3 +134,4 @@ class UploadsProxyServiceTest {
         return response.getBody().getInputStream().readAllBytes();
     }
 }
+

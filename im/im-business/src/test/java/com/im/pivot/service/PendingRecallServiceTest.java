@@ -1,5 +1,7 @@
 package com.im.pivot.service;
 
+import com.im.pivot.service.impl.PendingRecallServiceImpl;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.SetOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -28,7 +30,7 @@ class PendingRecallServiceTest {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         SetOperations<String, String> ops = setOps(redis);
 
-        new PendingRecallService(redis).mark(123L);
+        new PendingRecallServiceImpl(redis).mark(123L);
 
         verify(ops).add(KEY, "123");
         verify(redis).expire(KEY, Duration.ofSeconds(60));
@@ -40,7 +42,7 @@ class PendingRecallServiceTest {
         SetOperations<String, String> ops = setOps(redis);
         when(ops.remove(KEY, "123")).thenReturn(1L);
 
-        assertTrue(new PendingRecallService(redis).consumeIfPending(123L));
+        assertTrue(new PendingRecallServiceImpl(redis).consumeIfPending(123L));
     }
 
     @Test
@@ -49,6 +51,7 @@ class PendingRecallServiceTest {
         SetOperations<String, String> ops = setOps(redis);
         when(ops.remove(KEY, "123")).thenReturn(0L);
 
-        assertFalse(new PendingRecallService(redis).consumeIfPending(123L));
+        assertFalse(new PendingRecallServiceImpl(redis).consumeIfPending(123L));
     }
 }
+

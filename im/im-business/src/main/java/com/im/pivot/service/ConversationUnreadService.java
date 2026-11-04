@@ -1,19 +1,6 @@
 package com.im.pivot.service;
 
-import com.im.pivot.entity.ConversationUnread;
-import com.im.pivot.entity.User;
-import com.im.pivot.handler.GlobalExceptionHandler.BusinessException;
-import com.im.pivot.repository.ConversationUnreadRepository;
-import com.im.pivot.repository.UserRepository;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -32,99 +19,35 @@ import java.util.Map;
  *
  * <p>Redis（{@link UnreadCountService}）仍然是读缓存，这里才是持久化事实源。</p>
  */
-@Slf4j
-@Service
-@RequiredArgsConstructor
-public class ConversationUnreadService {
-
-    private final ConversationUnreadRepository repository;
-    private final UserRepository userRepository;
+public interface ConversationUnreadService {
+    /** 一次未读增量：某接收者在某个会话上新增的未读数 */
+    record Delta(Long receiverId, Long senderId, long count) {
+    }
 
     /** 当前用户还有未读的会话列表，按未读数降序 */
-    public List<Map<String, Object>> listByUsername(String username) {
-        Long userId = resolveUserId(username);
-        if (userId == null) {
-            throw new BusinessException("用户不存在");
-        }
-        return listUnreadConversations(userId);
-    }
+    List<Map<String, Object>> listByUsername(String username);
 
     /** 当前用户总未读 */
-    public long totalByUsername(String username) {
-        Long userId = resolveUserId(username);
-        if (userId == null) {
-            throw new BusinessException("用户不存在");
-        }
-        return totalOf(userId);
-    }
-
-    /**
-     * 按账户号解析用户 ID
-     */
-    private Long resolveUserId(String username) {
-        return userRepository.findByUsername(username).map(User::getId).orElse(null);
-    }
-
-    /** 一次未读增量：某接收者在某个会话上新增的未读数 */
-    public record Delta(Long receiverId, Long senderId, long count) {
-    }
+    long totalByUsername(String username);
 
     /**
      * 批量累加未读。同一批里同一会话只会有一条 Delta（调用方已聚合）。
      *
      * <p>整批共用一个事务：500 条消息只产生一次提交，而不是每条一次。</p>
      */
-    @Transactional
-    public void incrementBatch(List<Delta> deltas) {
-        if (deltas == null || deltas.isEmpty()) {
-            return;
-        }
-        for (Delta delta : deltas) {
-            if (delta.receiverId() == null || delta.senderId() == null || delta.count() <= 0) {
-                continue;
-            }
-            repository.increase(delta.receiverId(), delta.senderId(), delta.count());
-        }
-    }
+    void incrementBatch(List<Delta> deltas);
 
     /** 接收者总未读：一次 SUM，走主键前缀 (receiver_id) */
-    public long totalOf(Long receiverId) {
-        if (receiverId == null) {
-            return 0;
-        }
-        return Math.max(0, repository.sumUnreadCount(receiverId));
-    }
+    long totalOf(Long receiverId);
 
     /** 单会话未读：主键点查 */
-    public long countOf(Long receiverId, Long senderId) {
-        if (receiverId == null || senderId == null) {
-            return 0;
-        }
-        return repository.findByReceiverIdAndSenderId(receiverId, senderId)
-                .map(row -> (long) Math.max(0, row.getUnreadCount()))
-                .orElse(0L);
-    }
+    long countOf(Long receiverId, Long senderId);
 
     /** 批量会话未读：一条 IN 查询，替代逐个联系人 COUNT */
-    public Map<Long, Long> countsOf(Long receiverId, Collection<Long> senderIds) {
-        Map<Long, Long> result = new HashMap<>();
-        if (receiverId == null || senderIds == null || senderIds.isEmpty()) {
-            return result;
-        }
-        for (ConversationUnread row : repository.findByReceiverIdAndSenderIdIn(receiverId, senderIds)) {
-            result.put(row.getSenderId(), (long) Math.max(0, row.getUnreadCount()));
-        }
-        return result;
-    }
+    Map<Long, Long> countsOf(Long receiverId, Collection<Long> senderIds);
 
     /** 清单个会话：只改一行，避免按 30 条一批回写主表 */
-    @Transactional
-    public void clearConversation(Long receiverId, Long senderId) {
-        if (receiverId == null || senderId == null) {
-            return;
-        }
-        repository.clearConversation(receiverId, senderId);
-    }
+    void clearConversation(Long receiverId, Long senderId);
 
     /**
      * 消息被撤回（物理删除）后，把接收方该会话的未读数减 1，最低减到 0。
@@ -132,36 +55,11 @@ public class ConversationUnreadService {
      * <p>未读是按会话聚合的计数，没有逐条已读标记，所以无法精确判断"被撤回的这条是否还在未读里"。
      * 实际影响很小：一旦接收方打开过会话，计数已经归零，这里 GREATEST 会保持在 0。</p>
      */
-    @Transactional
-    public void decrementConversation(Long receiverId, Long senderId) {
-        if (receiverId == null || senderId == null) {
-            return;
-        }
-        repository.decrease(receiverId, senderId, 1);
-    }
+    void decrementConversation(Long receiverId, Long senderId);
 
     /** 一键已读：只动该接收者的会话行（数量级 = 会话数） */
-    @Transactional
-    public void clearAll(Long receiverId) {
-        if (receiverId == null) {
-            return;
-        }
-        repository.clearAll(receiverId);
-    }
+    void clearAll(Long receiverId);
 
     /** 还有未读的会话列表，供控制层展示 */
-    public List<Map<String, Object>> listUnreadConversations(Long receiverId) {
-        List<Map<String, Object>> result = new ArrayList<>();
-        if (receiverId == null) {
-            return result;
-        }
-        for (ConversationUnread row : repository
-                .findByReceiverIdAndUnreadCountGreaterThanOrderByUnreadCountDesc(receiverId, 0)) {
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("senderId", row.getSenderId());
-            item.put("unreadCount", row.getUnreadCount());
-            result.add(item);
-        }
-        return result;
-    }
+    List<Map<String, Object>> listUnreadConversations(Long receiverId);
 }

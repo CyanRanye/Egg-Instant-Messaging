@@ -8,13 +8,7 @@ import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.method.support.ModelAndViewContainer;
 
-/**
- * 把 {@link AdminAuthInterceptor} 写入的 {@link AdminPrincipal} 注入到
- * {@code @CurrentAdmin} 参数上。
- *
- * <p>缺失时直接抛错而不是注入 null：能走到这里说明路径挂在 {@code /api/admin/**} 下，
- * 拦截器本该已经放好 principal，缺了就是配置错误，宁可 500 也不要静默放行。</p>
- */
+
 @Component
 public class CurrentAdminArgumentResolver implements HandlerMethodArgumentResolver {
 

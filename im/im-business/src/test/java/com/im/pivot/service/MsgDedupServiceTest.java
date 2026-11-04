@@ -1,5 +1,7 @@
 package com.im.pivot.service;
 
+import com.im.pivot.service.impl.MsgDedupServiceImpl;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
@@ -40,7 +42,7 @@ class MsgDedupServiceTest {
         when(ops.multiGet(List.of("im:pmsg:done:c-1", "im:pmsg:done:c-2")))
                 .thenReturn(Arrays.asList("1", null));
 
-        MsgDedupService service = new MsgDedupService(redis);
+        MsgDedupService service = new MsgDedupServiceImpl(redis);
         Set<String> processed = service.filterProcessed(List.of("c-1", "c-2"));
 
         assertEquals(Set.of("c-1"), processed);
@@ -52,7 +54,7 @@ class MsgDedupServiceTest {
         ValueOperations<String, String> ops = valueOps(redis);
         when(ops.multiGet(anyList())).thenThrow(new IllegalStateException("redis down"));
 
-        MsgDedupService service = new MsgDedupService(redis);
+        MsgDedupService service = new MsgDedupServiceImpl(redis);
 
         // Redis 故障全量放行：宁可极小概率重复，不能丢消息
         assertTrue(service.filterProcessed(List.of("c-1", "c-2")).isEmpty());
@@ -64,7 +66,7 @@ class MsgDedupServiceTest {
         ValueOperations<String, String> ops = valueOps(redis);
         when(ops.multiGet(anyList())).thenReturn(null);
 
-        MsgDedupService service = new MsgDedupService(redis);
+        MsgDedupService service = new MsgDedupServiceImpl(redis);
 
         assertTrue(service.filterProcessed(List.of("c-1")).isEmpty());
     }
@@ -72,7 +74,7 @@ class MsgDedupServiceTest {
     @Test
     void filterProcessedHandlesEmptyInput() {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
-        MsgDedupService service = new MsgDedupService(redis);
+        MsgDedupService service = new MsgDedupServiceImpl(redis);
 
         assertTrue(service.filterProcessed(List.of()).isEmpty());
         assertTrue(service.filterProcessed(null).isEmpty());
@@ -83,7 +85,7 @@ class MsgDedupServiceTest {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         when(redis.execute(any(RedisScript.class), anyList(), anyString())).thenReturn(2L);
 
-        MsgDedupService service = new MsgDedupService(redis);
+        MsgDedupService service = new MsgDedupServiceImpl(redis);
         service.markProcessed(List.of("c-1", "c-2"));
 
         verify(redis).execute(any(RedisScript.class),
@@ -97,7 +99,7 @@ class MsgDedupServiceTest {
         when(redis.execute(any(RedisScript.class), anyList(), anyString()))
                 .thenThrow(new IllegalStateException("redis down"));
 
-        MsgDedupService service = new MsgDedupService(redis);
+        MsgDedupService service = new MsgDedupServiceImpl(redis);
         // 不抛出即通过：标记失败不能打断落库主流程
         service.markProcessed(List.of("c-1"));
     }
@@ -105,10 +107,11 @@ class MsgDedupServiceTest {
     @Test
     void markProcessedSkipsEmptyInput() {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
-        MsgDedupService service = new MsgDedupService(redis);
+        MsgDedupService service = new MsgDedupServiceImpl(redis);
 
         service.markProcessed(List.of());
 
         verify(redis, never()).execute(any(RedisScript.class), anyList(), anyString());
     }
 }
+

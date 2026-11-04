@@ -1,5 +1,7 @@
 package com.im.pivot.service;
 
+import com.im.pivot.service.impl.SensitiveWordServiceImpl;
+
 import com.im.pivot.entity.SensitiveWord;
 import com.im.pivot.repository.SensitiveWordRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,7 +24,7 @@ class SensitiveWordServiceTest {
     @BeforeEach
     void setUp() {
         repository = mock(SensitiveWordRepository.class);
-        service = new SensitiveWordService(repository);
+        service = new SensitiveWordServiceImpl(repository);
     }
 
     @Test
@@ -158,3 +160,4 @@ class SensitiveWordServiceTest {
         return entity;
     }
 }
+

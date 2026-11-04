@@ -2,6 +2,7 @@ package com.im.pivot.service;
 
 import com.im.pivot.entity.FileTransfer;
 import com.im.pivot.repository.FileTransferRepository;
+import com.im.pivot.service.impl.FileTransferServiceImpl;
 import com.im.pivot.storage.ObjectStorageService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,7 +40,7 @@ class FileTransferServiceTest {
         repository = mock(FileTransferRepository.class);
         storage = mock(ObjectStorageService.class);
         when(repository.save(any(FileTransfer.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        service = new FileTransferService(repository, storage, "500MB");
+        service = new FileTransferServiceImpl(repository, storage, "500MB");
     }
 
     @Test

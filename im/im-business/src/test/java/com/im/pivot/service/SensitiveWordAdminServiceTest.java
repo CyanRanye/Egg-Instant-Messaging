@@ -1,5 +1,7 @@
 package com.im.pivot.service;
 
+import com.im.pivot.service.impl.SensitiveWordAdminServiceImpl;
+
 import com.im.pivot.entity.SensitiveWord;
 import com.im.pivot.handler.GlobalExceptionHandler.BusinessException;
 import com.im.pivot.handler.GlobalExceptionHandler.ConflictException;
@@ -37,7 +39,7 @@ class SensitiveWordAdminServiceTest {
         sensitiveWordService = mock(SensitiveWordService.class);
         publisher = mock(SensitiveWordRefreshPublisher.class);
         adminUserService = mock(AdminUserService.class);
-        service = new SensitiveWordAdminService(repository, sensitiveWordService, publisher, adminUserService);
+        service = new SensitiveWordAdminServiceImpl(repository, sensitiveWordService, publisher, adminUserService);
     }
 
     @Test
@@ -152,3 +154,4 @@ class SensitiveWordAdminServiceTest {
         return entity;
     }
 }
+

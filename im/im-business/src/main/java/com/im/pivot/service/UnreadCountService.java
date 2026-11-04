@@ -1,10 +1,5 @@
 package com.im.pivot.service;
 
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Service;
-
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -19,22 +14,9 @@ import java.util.Map;
  * 而数据库里明明是 0；且 TTL 过期、清零路径遗漏都要逐处排查。读写全部收敛到
  * 小表后，这类双源不一致从结构上消失。</p>
  */
-@Slf4j
-@Service
-@RequiredArgsConstructor
-public class UnreadCountService {
-    private final ConversationUnreadService conversationUnreadService;
-
+public interface UnreadCountService {
     /** 单会话未读 +1，返回该接收者的新总未读；落库失败返回 -1 */
-    public long increment(Long receiverId, Long senderId) {
-        if (receiverId == null || senderId == null) {
-            return -1;
-        }
-        Map<Long, Long> totals = incrementBatch(
-                List.of(new ConversationUnreadService.Delta(receiverId, senderId, 1)));
-        Long total = totals.get(receiverId);
-        return total == null ? -1 : total;
-    }
+    long increment(Long receiverId, Long senderId);
 
     /**
      * 批量累加未读：小表 UPSERT（事实源），返回每个接收者的最新总未读（小表 SUM）。
@@ -42,35 +24,10 @@ public class UnreadCountService {
      * <p>DB 写失败直接抛出，交给消费端触发 MQ 重试；重投时主表 INSERT IGNORE 返回 0 行，
      * 调用方不会再生成增量，所以不会重复计数。</p>
      */
-    public Map<Long, Long> incrementBatch(List<ConversationUnreadService.Delta> deltas) {
-        Map<Long, Long> totals = new HashMap<>();
-        if (deltas == null || deltas.isEmpty()) {
-            return totals;
-        }
-        try {
-            conversationUnreadService.incrementBatch(deltas);
-        } catch (Exception e) {
-            throw new IllegalStateException("未读计数落库失败, size=" + deltas.size(), e);
-        }
-        for (ConversationUnreadService.Delta delta : deltas) {
-            if (!totals.containsKey(delta.receiverId())) {
-                totals.put(delta.receiverId(), conversationUnreadService.totalOf(delta.receiverId()));
-            }
-        }
-        return totals;
-    }
+    Map<Long, Long> incrementBatch(List<ConversationUnreadService.Delta> deltas);
 
     /** 清单个会话：小表改一行 */
-    public void clearConversation(Long receiverId, Long senderId) {
-        if (receiverId == null || senderId == null) {
-            return;
-        }
-        try {
-            conversationUnreadService.clearConversation(receiverId, senderId);
-        } catch (Exception e) {
-            log.warn("清除会话未读失败: receiver={}, sender={}, error={}", receiverId, senderId, e.getMessage());
-        }
-    }
+    void clearConversation(Long receiverId, Long senderId);
 
     /**
      * 消息撤回后调用：接收方该会话未读 -1（最低 0）。
@@ -78,66 +35,24 @@ public class UnreadCountService {
      * <p>撤回只发生在发送后的短时间内，接收方多数还没打开会话；若已打开过，
      * 计数本就是 0，GREATEST 会保持在 0。</p>
      */
-    public void decrementByRecall(Long receiverId, Long senderId) {
-        if (receiverId == null || senderId == null) {
-            return;
-        }
-        try {
-            conversationUnreadService.decrementConversation(receiverId, senderId);
-        } catch (Exception e) {
-            log.warn("撤回扣减未读失败: receiver={}, sender={}, error={}",
-                    receiverId, senderId, e.getMessage());
-        }
-    }
+    void decrementByRecall(Long receiverId, Long senderId);
 
     /** 一键已读：小表按接收者批量清零 */
-    public void clearAll(Long receiverId) {
-        if (receiverId == null) {
-            return;
-        }
-        try {
-            conversationUnreadService.clearAll(receiverId);
-        } catch (Exception e) {
-            log.warn("清空未读失败: receiver={}, error={}", receiverId, e.getMessage());
-        }
-    }
+    void clearAll(Long receiverId);
 
     /**
      * 读取用户总未读（小表 SUM）
      */
-    public long getTotal(Long receiverId) {
-        if (receiverId == null) {
-            return 0;
-        }
-        return conversationUnreadService.totalOf(receiverId);
-    }
+    long getTotal(Long receiverId);
 
     /** 用户上线时读取总未读（小表 SUM）。方法名保持不变，供既有调用方使用 */
-    public long rebuildTotal(Long receiverId) {
-        return getTotal(receiverId);
-    }
+    long rebuildTotal(Long receiverId);
 
     /**
      * 读取单会话未读（Redis 优先，回源 DB）
      */
-    public long getConversation(Long receiverId, Long senderId) {
-        if (receiverId == null || senderId == null) {
-            return 0;
-        }
-        return conversationUnreadService.countOf(receiverId, senderId);
-    }
+    long getConversation(Long receiverId, Long senderId);
 
     /** 批量读取多个会话的未读数：一条 IN 查询查小表 */
-    public Map<Long, Long> getConversations(Long receiverId, List<Long> senderIds) {
-        Map<Long, Long> result = new HashMap<>();
-        if (receiverId == null || senderIds == null || senderIds.isEmpty()) {
-            return result;
-        }
-        Map<Long, Long> fromDb = conversationUnreadService.countsOf(receiverId, senderIds);
-        for (Long senderId : senderIds) {
-            Long count = fromDb.get(senderId);
-            result.put(senderId, count == null ? 0L : Math.max(0, count));
-        }
-        return result;
-    }
+    Map<Long, Long> getConversations(Long receiverId, List<Long> senderIds);
 }
