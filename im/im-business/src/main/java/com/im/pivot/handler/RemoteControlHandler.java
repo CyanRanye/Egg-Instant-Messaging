@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.im.pivot.service.NicknameService;
 import com.im.pivot.service.RedisMessagePublisher;
 import com.im.pivot.service.RedisMessageSubscriber;
+import com.im.pivot.service.RtcConfigService;
 import com.im.pivot.monitor.WsChannelMonitor;
 import com.im.pivot.monitor.SessionRegistry;
 import jakarta.annotation.PostConstruct;
@@ -20,11 +21,21 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 远程控屏 WebSocket 信令处理器
- * 独立模块，负责好友间远程控制连接的建立、WebRTC 信令中转、控制状态管理
+ *
+ * <p>负责好友间远程控制连接的建立、控制配对与输入事件转发。媒体面有两种形态，
+ * 由 {@code im.rtc.mode} 在服务端决定并随配对消息下发给双方，保证两端一致：</p>
+ * <ul>
+ *   <li><b>native（内网生产）</b>：原 WebRTC P2P + DataChannel，ICE 服务器由服务端下发，
+ *       不需要公网 STUN，也不加载任何云 SDK；</li>
+ *   <li><b>trtc（公网生产）</b>：屏幕视频走 TRTC 房间中转，只使用进房/推拉流等基础能力，
+ *       不使用云端录制、混流、旁路直播、自定义消息/SEI 等增值功能。
+ *       键鼠输入始终走本信令通道，不经过 TRTC。</li>
+ * </ul>
  */
 @Slf4j
 @Component
@@ -46,10 +57,22 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
      */
     private static final String PAIR_KEY_PREFIX = "rc:pair:";
     private static final Duration PAIR_TTL = Duration.ofHours(2);
+    /**
+     * 一次控制会话的服务端凭据：rc:session:{sessionId} -> "controller|target"。
+     * sessionId 只由服务端生成，用于 TRTC 房间号映射与输入注入校验；
+     * 跨节点部署时控制端与被控端可能落在不同节点，所以必须写 Redis。
+     */
+    private static final String SESSION_KEY_PREFIX = "rc:session:";
+    private static final Duration SESSION_TTL = Duration.ofHours(2);
+    /** sessionId -> "controller|target" 的本节点缓存，避免高频输入事件反复读 Redis */
+    private static final Map<String, String> localSessions = new ConcurrentHashMap<>();
+    /** 单条控制指令的 WS 帧上限，防止畸形大包占满 8KB 缓冲区 */
+    private static final int MAX_INPUT_FRAME_BYTES = 4096;
     private final RedisMessagePublisher redisMessagePublisher;
     private final RedisMessageSubscriber redisMessageSubscriber;
     private final RedisTemplate<String, Object> redisTemplate;
     private final NicknameService nicknameService;
+    private final RtcConfigService rtcConfigService;
 
     @PostConstruct
     public void registerCrossNodeHandler() {
@@ -118,6 +141,10 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
                 case "control_end":
                     handleControlEnd(username, json);
                     break;
+                case "control_input":
+                    // TRTC 形态下的键鼠输入：严格校验配对方向后转发给被控端
+                    handleControlInput(username, json);
+                    break;
                 case "offer":
                 case "answer":
                 case "ice_candidate":
@@ -165,33 +192,97 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
             return;
         }
 
+        // 会话标识只由服务端生成：它既是 TRTC 数字房间号的映射键，也是输入注入的校验凭据，
+        // 客户端不能自己指定（否则可以伪造 accepted 或挤进别人的控制会话）
+        String sessionId = newSession(controller, target);
+
         // 转发控制请求给被控端
         ObjectNode requestMsg = createMsg("control_request", controller);
         requestMsg.put("from", controller);
+        requestMsg.put("sessionId", sessionId);
         sendMessage(target, requestMsg);
     }
 
     /**
      * 处理控制响应
-     * 被控端 -> 服务器 -> 控制端
+     * 被控端 -> 服务器 -> 控制端 + 被控端
+     *
+     * <p>配对成功后由服务端统一决定媒体形态并把参数分别下发给两端：
+     * 两端拿到的 mode 一定相同；trtc 形态下 userSig 按各自 userId 签发，
+     * roomId 由同一个 sessionId 映射，因此必然进同一个房间。</p>
      */
     private void handleControlResponse(String target, JsonNode json) throws IOException {
         boolean accepted = json.get("accepted").asBoolean();
         String controller = json.get("target").asText();
+        String sessionId = json.has("sessionId") ? json.get("sessionId").asText() : null;
 
-        if (accepted) {
-            // 建立控制配对
-            controlPairs.put(controller, target);
-            controlPairs.put(target, controller);
-            controllerToTarget.put(controller, target);
-            targetToController.put(target, controller);
-            // 配对关系写入 Redis，让另一个节点也能在 control_end / 连接关闭时找到对端
-            rememberPair(controller, target);
-
-            sendMessage(controller, createMsg("control_accepted", target));
-        } else {
-            sendMessage(controller, createMsg("control_rejected", target));
+        // 会话必须是服务端签发的，且 controller/target 与签发时完全一致。
+        // 否则任意在线用户都能伪造 accepted 让控制端进入"已被接受"的状态。
+        // 旧版前端不带 sessionId 时回落到原有行为（纯 native P2P），保证平滑升级。
+        String owner = sessionOwner(sessionId);
+        boolean validSession = owner != null && owner.equals(controller + "|" + target);
+        if (sessionId != null && !validSession) {
+            log.warn("[rc] 忽略无效的 control_response, session={}, controller={}, target={}",
+                    sessionId, controller, target);
+            sendMessage(controller, createMsg("control_error", null).put("reason", "控制会话已失效，请重新发起"));
+            return;
         }
+
+        if (!accepted) {
+            if (sessionId != null) forgetSession(sessionId);
+            sendMessage(controller, createMsg("control_rejected", target));
+            return;
+        }
+
+        // 建立控制配对
+        controlPairs.put(controller, target);
+        controlPairs.put(target, controller);
+        controllerToTarget.put(controller, target);
+        targetToController.put(target, controller);
+        // 配对关系写入 Redis，让另一个节点也能在 control_end / 连接关闭时找到对端
+        rememberPair(controller, target);
+
+        // 媒体形态：仅当服务端配置为 trtc 且两端凭证都签发成功才走 TRTC；
+        // 配置缺失/异常一律回落内网 P2P，绝不因为云凭证问题让远程控屏不可用。
+        String mediaMode = "native";
+        Map<String, Object> controllerCfg = null;
+        Map<String, Object> hostCfg = null;
+        if (validSession) {
+            try {
+                controllerCfg = rtcConfigService.config("remote", sessionId, null, controller);
+                hostCfg = rtcConfigService.config("remote", sessionId, null, target);
+                if ("trtc".equals(controllerCfg.get("mode")) && "trtc".equals(hostCfg.get("mode"))) {
+                    mediaMode = "trtc";
+                }
+            } catch (Exception e) {
+                log.warn("[rc] RTC 配置下发失败，回落内网 P2P: {}", e.getMessage());
+            }
+        }
+
+        boolean trtc = "trtc".equals(mediaMode);
+        ObjectNode acceptedMsg = createMsg("control_accepted", target);
+        ObjectNode startMsg = createMsg("control_start", controller);
+        if (sessionId != null) {
+            acceptedMsg.put("sessionId", sessionId);
+            startMsg.put("sessionId", sessionId);
+        }
+        acceptedMsg.put("mediaMode", mediaMode);
+        startMsg.put("mediaMode", mediaMode);
+        // TRTC 形态没有 offer/answer，屏幕尺寸改为在配对时带给控制端做坐标映射
+        if (json.has("screenWidth")) acceptedMsg.put("screenWidth", json.get("screenWidth").asInt());
+        if (json.has("screenHeight")) acceptedMsg.put("screenHeight", json.get("screenHeight").asInt());
+        if (trtc) {
+            acceptedMsg.set("rtcConfig", objectMapper.valueToTree(controllerCfg));
+            startMsg.set("rtcConfig", objectMapper.valueToTree(hostCfg));
+        } else {
+            // 内网生产：ICE 服务器由 Nacos 下发，未配置即空数组（只用 host candidate 直连）
+            acceptedMsg.set("iceServers", iceServersNode(controllerCfg));
+            startMsg.set("iceServers", iceServersNode(hostCfg));
+        }
+
+        // 先通知控制端，再通知被控端；两端都在收到消息之后才开始建媒体链路
+        sendMessage(controller, acceptedMsg);
+        sendMessage(target, startMsg);
     }
 
     /**
@@ -199,6 +290,11 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
      */
     private void handleControlEnd(String username, JsonNode json) throws IOException {
         String reason = json.has("reason") ? json.get("reason").asText() : "";
+        String sessionId = json.has("sessionId") ? json.get("sessionId").asText() : null;
+        // 会话凭据先失效，避免结束后还有迟到的控制指令被当作有效输入转发
+        if (sessionId != null) forgetSession(sessionId);
+        forgetSessionsOf(username);
+
         // 本地 Map 优先，跨节点回落到 Redis 配对；两者都没有才认为没有会话
         String peer = peerOf(username);
         if (peer == null) return;
@@ -207,6 +303,7 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
         if (!reason.isEmpty()) {
             msg.put("reason", reason);
         }
+        if (sessionId != null) msg.put("sessionId", sessionId);
         sendMessage(peer, msg);
         cleanupPair(username, peer);
     }
@@ -290,6 +387,111 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
         }
     }
 
+    /** 生成一次控制会话的服务端凭据，写本地缓存 + Redis（供跨节点校验） */
+    private String newSession(String controller, String target) {
+        String sessionId = UUID.randomUUID().toString().replace("-", "");
+        String owner = controller + "|" + target;
+        localSessions.put(sessionId, owner);
+        try {
+            redisTemplate.opsForValue().set(SESSION_KEY_PREFIX + sessionId, owner, SESSION_TTL);
+        } catch (Exception e) {
+            log.warn("远程控屏会话写入 Redis 失败: {}", e.getMessage());
+        }
+        return sessionId;
+    }
+
+    /** 查询会话归属 "controller|target"；本节点缓存优先，跨节点回落到 Redis */
+    private String sessionOwner(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) return null;
+        String local = localSessions.get(sessionId);
+        if (local != null) return local;
+        try {
+            Object value = redisTemplate.opsForValue().get(SESSION_KEY_PREFIX + sessionId);
+            if (value == null) return null;
+            String owner = value.toString();
+            localSessions.put(sessionId, owner);
+            return owner;
+        } catch (Exception e) {
+            log.warn("远程控屏会话读取 Redis 失败: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /** 让会话凭据失效 */
+    private void forgetSession(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) return;
+        localSessions.remove(sessionId);
+        try {
+            redisTemplate.delete(SESSION_KEY_PREFIX + sessionId);
+        } catch (Exception e) {
+            log.warn("远程控屏会话清理 Redis 失败: {}", e.getMessage());
+        }
+    }
+
+    /** 连接关闭等无法带上 sessionId 的场景：按用户名清理本节点已知的所有会话 */
+    private void forgetSessionsOf(String username) {
+        if (username == null) return;
+        localSessions.forEach((sessionId, owner) -> {
+            if (owner.startsWith(username + "|") || owner.endsWith("|" + username)) {
+                forgetSession(sessionId);
+            }
+        });
+    }
+
+    /** native 形态下发 ICE 服务器；未配置时给空数组，前端不再硬编码公网 STUN */
+    private JsonNode iceServersNode(Map<String, Object> cfg) {
+        Object servers = cfg == null ? null : cfg.get("iceServers");
+        return servers == null ? objectMapper.createArrayNode() : objectMapper.valueToTree(servers);
+    }
+
+    /**
+     * 转发 TRTC 形态下的键鼠输入。
+     *
+     * <p>这是三条校验都不能少的高风险通道：一旦放行任意用户，等于允许远程操作他人电脑。</p>
+     * <ol>
+     *   <li>目标必须是当前配对的对端（本地 Map / Redis 双向索引）；</li>
+     *   <li>sessionId 必须是服务端签发且未过期的会话；</li>
+     *   <li>发送方必须是该会话的 controller，被控端不能反向注入。</li>
+     * </ol>
+     *
+     * <p>不使用 createMsg（它会查昵称）：鼠标移动是高频消息，帧里只带最小字段。</p>
+     */
+    private void handleControlInput(String sender, JsonNode json) {
+        if (!json.has("target") || !json.has("sessionId") || !json.has("input")) return;
+        String target = json.get("target").asText();
+        String sessionId = json.get("sessionId").asText();
+        JsonNode input = json.get("input");
+        if (!input.isObject()) return;
+
+        String peer = peerOf(sender);
+        if (peer == null || !peer.equals(target)) return;
+
+        String owner = sessionOwner(sessionId);
+        if (owner == null) return;
+        String[] parts = owner.split("\\|", 2);
+        if (parts.length != 2 || !parts[0].equals(sender) || !parts[1].equals(target)) return;
+
+        ObjectNode out = objectMapper.createObjectNode();
+        out.put("type", "control_input");
+        out.put("from", sender);
+        out.put("sessionId", sessionId);
+        out.set("input", input);
+        String payload = out.toString();
+        if (payload.length() > MAX_INPUT_FRAME_BYTES) return;
+
+        WebSocketSession targetSession = userSessions.get(target);
+        if (targetSession != null && targetSession.isOpen()) {
+            try {
+                synchronized (targetSession) {
+                    targetSession.sendMessage(new TextMessage(payload));
+                }
+            } catch (IOException ignored) {
+            }
+        }
+        // 被控端可能在另一个业务节点
+        redisMessagePublisher.publishToUser("remote_control", target, payload);
+    }
+
     private ObjectNode createMsg(String type, String from) {
         ObjectNode msg = objectMapper.createObjectNode();
         msg.put("type", type);
@@ -317,6 +519,8 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
         if (username == null) return;
 
         userSessions.remove(username);
+        // 会话凭据也要失效，否则该用户重连后仍可能拿到旧 sessionId 发输入
+        forgetSessionsOf(username);
 
         // 清理控制关系：本地 Map 优先，跨节点回落到 Redis 配对
         String peer = peerOf(username);

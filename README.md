@@ -94,7 +94,7 @@
 | 语音聊天室 | 多人语音房间，媒体面同样有自建与 TRTC 两种 |
 | 视频直播 | 主播推流、观众观看；自建形态为 SFU simulcast 三层推流，观众按带宽选层 |
 | 位置共享 | 实时位置共享，接百度地图 |
-| 远程控屏 | 远程控制信令转发 |
+| 远程控屏 | 屏幕画面公网走 TRTC 基础音视频通道、内网走 WebRTC P2P；键鼠输入公网走自建 WSS、内网走 DataChannel |
 | 屏幕录制 | 浏览器 / Electron 端录制屏幕与系统音频 |
 
 ### 4. 效率工具
@@ -233,7 +233,7 @@ flowchart TB
 - **世界频道**：上行经 `WorldFanoutEngine` 的 `world` 频道本地扇出 + Redis 跨节点广播；不保留历史，新连接不补发。
 - **直播 / 临时聊天室**：`live:{roomId}`、`lts:lobby`、`lts:room:{name}` 频道隔离，一条房间消息只投递给订阅该房间的连接。
 - **匿名匹配**：新用户进入全局排队队列，按容量补入匹配池（默认 3000 / 队列 200，由 Nacos 下发）；入池、退池、断开、超时均触发贪心扫描，池人数 1 分钟不变时主动扫描，单次最多配对 500 对。状态存 Redis，匹配通知经跨节点频道投递。
-- **媒体**：直播媒体流经 `sfu-server` 中转；语音通话为 WebRTC P2P，仅 SDP / ICE 经 WebSocket 转发。
+- **媒体**：直播媒体流经 `sfu-server` 中转；语音通话为 WebRTC P2P，仅 SDP / ICE 经 WebSocket 转发；远程控屏公网形态由 TRTC 中转屏幕视频、内网形态走 P2P，键鼠输入公网经 `/wss/remote-control` 转发、内网走 P2P DataChannel。
 
 ### WebSocket 端点
 
@@ -834,7 +834,7 @@ sequenceDiagram
 
 ### 5.10 RTC 双模式与开关
 
-视频直播、语音通话、匿名语音聊天室共用媒体面开关 `im.rtc.mode`。
+视频直播、语音通话、匿名语音聊天室与远程控屏共用媒体面开关 `im.rtc.mode`。
 
 <p align="center">
   <img src="docs/flow-rtc-mode.svg" alt="RTC 双模式开关" width="900">
@@ -848,7 +848,7 @@ flowchart LR
     N["Nacos<br/>im.rtc.mode"] --> B["im-business 启动"]
     B -->|"mode = native"| N1["连接 sfu-server<br/>P2P / mediasoup"]
     B -->|"mode = trtc"| N2["不建立 SFU 内部通道<br/>仅签发进房参数"]
-    B --> API["/api/rtc/config<br/>返回当前生效模式"]
+    B --> API["/api/rtc/config<br/>返回当前生效模式 + iceServers"]
     API --> F["前端按 mode 选择媒体实现"]
     F -->|native| I1["mediasoup-client / RTCPeerConnection"]
     F -->|trtc| I2["trtc-sdk-v5(按需加载)"]
@@ -858,8 +858,8 @@ flowchart LR
 
 - **启动时读取**：`im.rtc.mode` 在服务启动时决定，运行期不切换；开关只影响下一次进房，进行中的会话保持原形态。
 - **服务端行为**：`mode=trtc` 时 `SfuInternalClient` 不建连、不重连，`sfu-server` 可以不启动。
-- **前端实现选择**：媒体实现按场景拆成 `liveHostRtc.js`、`liveViewerRtc.js`、`callRtc.js`、`voiceRoomRtc.js`，由 `mode` 分支决定加载哪一个；TRTC SDK 体积较大，用动态 `import()` 按需加载。
-- **凭证与房间号**：`userSig` 全部由后端按 `userId` 实时签发，`secret-key` 不出服务端；业务房间号经 Redis 映射为 TRTC 数字房间号，三类场景号段独立。
+- **前端实现选择**：媒体实现按场景拆成 `liveHostRtc.js`、`liveViewerRtc.js`、`callRtc.js`、`voiceRoomRtc.js`、`remoteControlRtc.js`，由 `mode` 分支决定加载哪一个；TRTC SDK 体积较大，用动态 `import()` 按需加载。
+- **凭证与房间号**：`userSig` 全部由后端按 `userId` 实时签发，`secret-key` 不出服务端；业务房间号经 Redis 映射为 TRTC 数字房间号，四类场景号段独立（`live` / `call` / `voiceroom` / `remote`）。
 - **计费口径**：TRTC 按用户在房间内的时长计费，与是否开麦、是否推流无关；异常掉线时服务端 90 秒后才清理，这段时间仍计入在房时长。
 
 ### 5.11 MQ 发送反压与过载保护
@@ -1149,7 +1149,7 @@ EIM即时通讯平台/
 │       ├── components/             #   公共组件(VoiceCallOverlay 全局来电层、ReplyAssistant AI 助手弹窗)
 │       ├── composables/            #   组合式逻辑(useVoiceCall、useSfuSession、useAiAssist)
 │       ├── rtc/                    #   自建媒体面(capture / config / contract)
-│       ├── rtc-trtc/               #   TRTC 实现(liveHost / liveViewer / call / voiceRoom)
+│       ├── rtc-trtc/               #   TRTC 实现(liveHost / liveViewer / call / voiceRoom / remoteControlRtc)
 │       ├── stores/                 #   Pinia 状态
 │       ├── router/                 #   路由
 │       ├── js/                     #   加密、Token、IP、录制、远程控制等
@@ -1468,10 +1468,10 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 | `im.mq.backpressure.*` | MQ 反压总开关与三通道配额；`enabled=false` 退化为直通，指标照常采集 |
 | `im.mq.backpressure.lag.*` | 消费 lag 背压：采样间隔、SOFT / HARD 阈值、SOFT 档限速 |
 | `contact.cache.*` | 私聊好友关系 Caffeine 缓存：`max-size=200000`、`ttl-seconds=60` |
-| `im.rtc.mode` | 媒体面模式：`native`（自建 WebRTC）或 `trtc`（腾讯云 TRTC）；启动时读取 |
-| `im.rtc.sdk-app-id` / `secret-key` | TRTC 应用凭证，仅服务端使用，`secret-key` 不下发前端 |
+| `im.rtc.mode` | 媒体面模式：`native`（内网自建 WebRTC，默认）或 `trtc`（公网腾讯云 TRTC 基础音视频通道）；启动时读取，运行期不切换。远程控屏、直播、语音共用 |
+| `im.rtc.sdk-app-id` / `secret-key` | TRTC 应用凭证，仅服务端使用，`secret-key` 不下发前端；缺失自动降级为 native |
 | `im.rtc.sig-expire-seconds` | `userSig` 有效期，默认 7200s |
-| `im.rtc.room-id-base.*` | 各场景数字房间号基址（`live` / `call` / `voiceroom`），三者不可重叠 |
+| `im.rtc.room-id-base.*` | 各场景数字房间号基址（`live` / `call` / `voiceroom` / `remote`），四者不可重叠 |
 | `im.sfu.url` / `im.sfu.token` | 自建 SFU 内部通道地址与共享密钥；`mode=trtc` 时不建立连接 |
 | `ws.max-text-buffer-size` / `ws.max-binary-buffer-size` | WS 单连接缓冲区，同时也是单条消息上限。必填，代码不提供默认值，缺失直接启动失败；模板 8192 / 8192（每连接约 119KB）。超限消息以关闭码 1009 断开 |
 | `auth.service.url` | `im-auth` 地址，默认 `http://localhost:8081` |

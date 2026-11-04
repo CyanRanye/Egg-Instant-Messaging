@@ -21,7 +21,7 @@ server:
     key-alias: xxxxxxx
 # JWT 本地验签密钥(必须与 im-auth 的 jwt.secret-key 完全一致,HS512)
 jwt:
-  secret-key: ${JWT_SECRET}
+  secret-key: xxxxxxxx
 # Redis配置（IP黑名单缓存）
 spring:
   data:
@@ -313,7 +313,7 @@ auth:
   internal-secret: xxxxxxxxxxxxx
 # JWT 本地验签密钥(必须与 im-auth 的 jwt.secret-key 完全一致,HS512)
 jwt:
-  secret-key: ${JWT_SECRET}
+  secret-key: xxxxxxxx
 # RocketMQ 配置
 rocketmq:
   name-server: 127.0.0.1:9876
@@ -329,9 +329,9 @@ rocketmq:
 rsa-key:
   private-key: xxxxxxxxxxx
 im:
-  # RTC 媒体面模式（决定前端走哪套音视频实现）
-  # native: 内网自建 WebRTC
-  # trtc:   公网腾讯云 TRTC
+  # RTC 媒体面模式
+  # native: 内网模式，自建 WebRTC
+  # trtc:   公网模式，腾讯云 TRTC
   rtc:
     mode: native
     # TRTC 应用凭证（腾讯云控制台 > 应用管理），仅 trtc 模式生效
@@ -339,11 +339,12 @@ im:
     secret-key: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
     # userSig 有效期（秒）不要设太长
     sig-expire-seconds: 7200
-    # 各场景的数字房间号基址（TRTC roomId 必须是 uint32，三个场景必须互不重叠）
+    # 各场景的数字房间号基址（TRTC roomId 必须是 uint32，四个场景必须互不重叠）
     room-id-base:
       live: 100000000
       call: 200000000
       voiceroom: 300000000
+      remote: 400000000
   # SFU 媒体服务地址（Node.js mediasoup 服务）
   # 必须与 sfu-server/server.js 里 INTERNAL_TOKEN 常量的值完全相同，否则握手被拒。
   sfu:

@@ -103,6 +103,16 @@ export class RemoteControl {
         this._connectedOnce = false         // 当前 PeerConnection 是否成功连过（避免初始化阶段误触发 ICE 重启）
         this._restoreDelayTimer = null
 
+        // ===== 媒体面双模式 =====
+        // native：原 WebRTC P2P + DataChannel（内网生产，默认）
+        // trtc  ：屏幕视频经 TRTC 基础音视频通道中转（公网生产），键鼠输入仍走 WSS
+        // 取值只由服务端的配对消息下发，两端一定一致；客户端不能自行指定。
+        this.mediaMode = 'native'
+        this.sessionId = null               // 服务端签发的一次会话凭据（TRTC 房间号映射键）
+        this.rtcConfig = null               // 服务端为本人签发的 TRTC 进房参数
+        this.rcRtc = null                   // TRTC 媒体实例（动态 import 后创建）
+        this._rcEpoch = 0                   // 异步进房回来时会话可能已结束，用它作废过期结果
+
         this.peerConfig = {
             iceServers: RC_ICE_SERVERS, iceTransportPolicy: 'all',
             bundlePolicy: 'max-bundle', rtcpMuxPolicy: 'require', iceCandidatePoolSize: 0
@@ -122,6 +132,7 @@ export class RemoteControl {
         this.onStatusChange = null
         this.onRemoteVideoReady = null
         this.onNetworkQualityChange = null
+        this.onMediaModeChange = null
     }
 
     setVideoElement(videoEl) { this.remoteVideo = videoEl }
@@ -250,12 +261,25 @@ export class RemoteControl {
     handleSocketMessage(msg) {
         switch (msg.type) {
             case 'control_request':
-                this.onControlRequest && this.onControlRequest(msg.from)
+                // sessionId 由服务端签发，被控端接受/拒绝时要原样带回
+                this.onControlRequest && this.onControlRequest(msg.from, msg.sessionId || null)
                 break
             case 'control_accepted':
                 this.log('对方已接受控制请求')
                 this.clearOfferTimeout()
-                this.onControlAccepted && this.onControlAccepted(msg.from)
+                this.applySessionConfig(msg)
+                this.onControlAccepted && this.onControlAccepted(msg.from, msg)
+                break
+            case 'control_start':
+                // 被控端：配对完成，服务端统一下发媒体形态与本人进房参数
+                if (this.role === 'host') this.handleControlStart(msg)
+                break
+            case 'control_input':
+                // TRTC 形态下的键鼠输入：native 形态走 DataChannel，不会收到这个类型
+                if (this.role === 'host' && this.sessionId &&
+                    msg.sessionId === this.sessionId && msg.input) {
+                    this.handleDataChannelMessage(msg.input)
+                }
                 break
             case 'control_rejected':
                 this.log('对方已拒绝控制请求')
@@ -276,6 +300,8 @@ export class RemoteControl {
                 this.cleanup()
                 break
             case 'offer':
+                // TRTC 形态没有 SDP 协商，迟到的 offer 一律丢弃，避免污染状态机
+                if (this.mediaMode === 'trtc') break
                 if (this.role === 'host') {
                     this.handleOffer(msg)
                 } else if (this.role === 'controller') {
@@ -283,6 +309,7 @@ export class RemoteControl {
                 }
                 break
             case 'answer':
+                if (this.mediaMode === 'trtc') break
                 if (this.role === 'controller') {
                     if (msg.screenWidth) this.hostScreenWidth = msg.screenWidth
                     if (msg.screenHeight) this.hostScreenHeight = msg.screenHeight
@@ -291,9 +318,11 @@ export class RemoteControl {
                 }
                 break
             case 'ice_candidate':
+                if (this.mediaMode === 'trtc') break
                 this.handleRemoteICE(msg)
                 break
             case 'request_offer':
+                if (this.mediaMode === 'trtc') break
                 if (this.role === 'host' && this.peerConnection) {
                     this.handleOfferRequest()
                 } else if (this.role === 'controller') {
@@ -306,12 +335,153 @@ export class RemoteControl {
         }
     }
 
+    /**
+     * 应用服务端统一下发的会话参数。
+     * mode 由服务端决定（两端必然一致），客户端不能自行切换；
+     * native 时 ICE 服务器同样来自服务端，内网生产不依赖公网 STUN。
+     */
+    applySessionConfig(msg) {
+        if (msg.sessionId) this.sessionId = msg.sessionId
+        this.mediaMode = msg.mediaMode === 'trtc' ? 'trtc' : 'native'
+        this.rtcConfig = msg.rtcConfig || null
+        if (Array.isArray(msg.iceServers)) this.peerConfig.iceServers = msg.iceServers
+        if (msg.screenWidth) this.hostScreenWidth = msg.screenWidth
+        if (msg.screenHeight) this.hostScreenHeight = msg.screenHeight
+        this._rectCache = null
+        this.log('媒体通道: ' + (this.mediaMode === 'trtc'
+            ? 'TRTC 基础音视频（公网中继）'
+            : '内网 WebRTC P2P'))
+        this.onMediaModeChange && this.onMediaModeChange(this.mediaMode)
+    }
+
+    /** 控制端：进 TRTC 房间拉被控端的屏幕流（SDK 只在 trtc 形态下按需加载） */
+    async startTrtcController() {
+        const config = this.rtcConfig
+        if (!config || config.mode !== 'trtc') throw new Error('缺少 TRTC 进房参数')
+        const myEpoch = ++this._rcEpoch
+        const { createRcControllerRtc } = await import('../rtc-trtc/remoteControlRtc.js')
+        if (myEpoch !== this._rcEpoch || !this.isActive) return
+
+        const rtc = createRcControllerRtc()
+        this.rcRtc = rtc
+        await rtc.start({
+            config,
+            onVideoTrack: (track) => {
+                if (myEpoch !== this._rcEpoch || !this.isActive || this.role !== 'controller') return
+                const stream = new MediaStream([track])
+                if (this.remoteVideo) {
+                    this.remoteVideo.srcObject = stream
+                    this.remoteVideo.style.display = 'block'
+                }
+                this._rectCache = null
+                this.log('已接收远程屏幕流（TRTC）')
+                this.onRemoteVideoReady && this.onRemoteVideoReady(stream)
+            },
+            onVideoGone: () => this.log('远端屏幕流已停止'),
+            onStateChange: (state) => this.log('TRTC 状态: ' + state),
+            onFatal: (err) => {
+                if (myEpoch === this._rcEpoch && this.isActive) {
+                    this.stopControl(err?.message || '媒体连接已断开')
+                }
+            },
+            onError: (err) => this.log('TRTC 提示: ' + (err?.message || '')),
+        })
+        if (myEpoch !== this._rcEpoch || !this.isActive) return
+        this.onStatusChange && this.onStatusChange('connected')
+    }
+
+    /** 被控端：把采集到的屏幕视频轨推给 TRTC（自定义采集，不用 SDK 的辅流屏幕分享） */
+    async startTrtcHost() {
+        const config = this.rtcConfig
+        const track = this.localStream && this.localStream.getVideoTracks()[0]
+        if (!config || config.mode !== 'trtc') throw new Error('缺少 TRTC 进房参数')
+        if (!track) throw new Error('缺少屏幕视频轨')
+        const myEpoch = ++this._rcEpoch
+        const { createRcHostRtc } = await import('../rtc-trtc/remoteControlRtc.js')
+        if (myEpoch !== this._rcEpoch || !this.isActive) return
+
+        const rtc = createRcHostRtc()
+        this.rcRtc = rtc
+        // 用户在系统层停止共享时立即结束，避免对方对着定格画面继续操作
+        track.addEventListener('ended', () => {
+            if (myEpoch === this._rcEpoch && this.isActive) this.stopControl('屏幕共享已停止')
+        }, { once: true })
+        await rtc.start({
+            config,
+            videoTrack: track,
+            screenWidth: this.hostScreenWidth,
+            screenHeight: this.hostScreenHeight,
+            frameRate: this.frameRate,
+            onStateChange: (state) => this.log('TRTC 状态: ' + state),
+            onFatal: (err) => {
+                if (myEpoch === this._rcEpoch && this.isActive) {
+                    this.stopControl(err?.message || '媒体连接已断开')
+                }
+            },
+            onError: (err) => this.log('TRTC 提示: ' + (err?.message || '')),
+        })
+    }
+
+    /** 被控端：配对完成后才知道该建哪种媒体链路 */
+    async handleControlStart(msg) {
+        if (!this.isActive || this.role !== 'host') return
+        if (msg.sessionId && this.sessionId && msg.sessionId !== this.sessionId) return
+        this.applySessionConfig(msg)
+        if (this.mediaMode === 'trtc') {
+            try {
+                await this.startTrtcHost()
+            } catch (err) {
+                console.error('[远程控屏] 启动 TRTC 推流失败:', err)
+                this.stopControl('连接建立失败')
+            }
+            return
+        }
+        // native：直到配对确认后才创建 PeerConnection，TRTC 形态不会留下无用的 PC。
+        // offer 可能比 control_start 早到，createPeerConnection 内部会取出 _pendingOffer 补处理。
+        this.createPeerConnection()
+        this.peerConnection.ondatachannel = (event) => {
+            this.dataChannel = event.channel
+            this.setupDataChannel()
+        }
+        if (this.localStream) {
+            this.localStream.getVideoTracks().forEach(track => {
+                this.peerConnection.addTrack(track, this.localStream)
+            })
+        }
+    }
+
+    /**
+     * 统一的控制输入出口。
+     * native → WebRTC DataChannel；trtc → 项目自建 WSS 信令。
+     * 键鼠事件绝不经过 TRTC 的自定义消息 / SEI 通道（不使用任何消息类增值能力）。
+     */
+    sendControlInput(msg) {
+        if (!this.remoteUser) return
+        if (this.mediaMode === 'trtc') {
+            if (!this.sessionId) return
+            this.sendSignal({
+                type: 'control_input', target: this.remoteUser,
+                sessionId: this.sessionId, input: msg
+            })
+            return
+        }
+        if (this.dataChannel && this.dataChannel.readyState === 'open') {
+            try { this.dataChannel.send(JSON.stringify(msg)) } catch (e) {}
+        }
+    }
+
     async requestControl(targetUsername) {
         this.role = 'controller'
         this.remoteUser = targetUsername
         this._controllerOfferSent = false
         this._connectedOnce = false
         this._mapLogged = false
+        // 新会话开始前复位上一轮的媒体面状态，等服务端在 control_accepted 里统一下发
+        this._rcEpoch++
+        this.mediaMode = 'native'
+        this.sessionId = null
+        this.rtcConfig = null
+        this.peerConfig.iceServers = RC_ICE_SERVERS
         if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
             throw new Error('信令连接未建立')
         }
@@ -326,6 +496,18 @@ export class RemoteControl {
             return
         }
         this._controllerOfferSent = true
+        if (this.mediaMode === 'trtc') {
+            // 公网形态：不做 SDP 协商、不建 DataChannel，直接进 TRTC 房间拉流。
+            // 控制输入改走 WSS（见 sendControlInput）。
+            try {
+                this.isActive = true
+                await this.startTrtcController()
+            } catch (err) {
+                console.error('[远程控屏] 建立 TRTC 连接失败:', err)
+                this.stopControl('连接建立失败: ' + (err?.message || ''))
+            }
+            return
+        }
         try {
             this.createPeerConnection()
             this.dataChannel = this.peerConnection.createDataChannel('remote-control', { ordered: true })
@@ -424,35 +606,49 @@ export class RemoteControl {
         }
     }
 
-    async acceptControl(controllerUsername) {
+    async acceptControl(controllerUsername, sessionId = null) {
         this.role = 'host'
         this.remoteUser = controllerUsername
-        // 先把屏幕采集和 track 准备好，再回复 accepted，
-        // 否则控制端可能在 addTrack 之前就发出 Offer，导致 Answer 里没有视频轨（只能靠重协商补救）
+        this.sessionId = sessionId
+        this._rcEpoch++
+        // 先把屏幕采集和 track 准备好，再回复 accepted：
+        // 采集之后才知道真实屏幕尺寸，TRTC 形态没有 answer，尺寸必须随 response 带给控制端做坐标映射
         try {
-            this.createPeerConnection()
-            this.peerConnection.ondatachannel = (event) => {
-                this.dataChannel = event.channel
-                this.setupDataChannel()
+            // 旧版服务端没有 sessionId，也不会发 control_start，沿用"立即建 PC 等 offer"的原流程
+            if (!sessionId) {
+                this.createPeerConnection()
+                this.peerConnection.ondatachannel = (event) => {
+                    this.dataChannel = event.channel
+                    this.setupDataChannel()
+                }
             }
             await this.startScreenCapture()
-            if (this.localStream) {
+            if (!sessionId && this.localStream) {
                 this.localStream.getVideoTracks().forEach(track => {
                     this.peerConnection.addTrack(track, this.localStream)
                 })
             }
             this.isActive = true
-            this.sendSignal({ type: 'control_response', target: controllerUsername, accepted: true })
+            const response = {
+                type: 'control_response', target: controllerUsername, accepted: true,
+                screenWidth: this.hostScreenWidth, screenHeight: this.hostScreenHeight
+            }
+            if (sessionId) response.sessionId = sessionId
+            this.sendSignal(response)
             this.log('已接受控制，等待连接...')
         } catch (err) {
             console.error('[远程控屏] 接受控制失败:', err)
             this.cleanupPeerConnection()
-            this.sendSignal({ type: 'control_response', target: controllerUsername, accepted: false })
+            const rejected = { type: 'control_response', target: controllerUsername, accepted: false }
+            if (sessionId) rejected.sessionId = sessionId
+            this.sendSignal(rejected)
         }
     }
 
-    rejectControl(controllerUsername) {
-        this.sendSignal({ type: 'control_response', target: controllerUsername, accepted: false })
+    rejectControl(controllerUsername, sessionId = null) {
+        const msg = { type: 'control_response', target: controllerUsername, accepted: false }
+        if (sessionId) msg.sessionId = sessionId
+        this.sendSignal(msg)
         this.log('已拒绝控制请求')
     }
 
@@ -679,6 +875,8 @@ export class RemoteControl {
     }
 
     async tryRestoreConnection() {
+        // TRTC 形态没有 PeerConnection，断线恢复由 SDK 自己处理；彻底断开走 onFatal 结束会话
+        if (this.mediaMode === 'trtc') return
         if (!this.isActive || this.connectionState === RC_ConnectionState.RECONNECTING) return
         if (!this._connectedOnce) return
         if (!this.peerConnection || this.peerConnection.signalingState !== 'stable') {
@@ -1025,11 +1223,9 @@ export class RemoteControl {
         } catch (e) { /* ignore */ }
     }
 
-    /** 控制端：在关闭数据通道之前通知被控端释放输入 */
+    /** 控制端：结束前通知被控端释放所有按下的键与鼠标按钮（两种形态都走统一入口） */
     sendReleaseAll() {
-        if (this.dataChannel && this.dataChannel.readyState === 'open') {
-            try { this.dataChannel.send(JSON.stringify({ type: 'release_all' })) } catch (e) {}
-        }
+        this.sendControlInput({ type: 'release_all' })
     }
 
     stopControl(reason) {
@@ -1044,7 +1240,9 @@ export class RemoteControl {
         this._restoreTimeout = null
         this.stopHeartbeat()
         this.stopNetworkMonitoring()
-        this.sendSignal({ type: 'control_end', reason: reason || '' })
+        const endMsg = { type: 'control_end', reason: reason || '' }
+        if (this.sessionId) endMsg.sessionId = this.sessionId
+        this.sendSignal(endMsg)
         this.log('已停止: ' + (reason || ''))
         this.onControlEnded && this.onControlEnded(reason)
         this.cleanup()
@@ -1079,6 +1277,13 @@ export class RemoteControl {
 
     cleanup() {
         this.cleanupPeerConnection()
+        // 作废所有还在进行的异步进房与回调，避免会话结束后才把 TRTC 房间建起来（孤儿在房）
+        this._rcEpoch++
+        if (this.rcRtc) {
+            const rtc = this.rcRtc
+            this.rcRtc = null
+            Promise.resolve(rtc.leave()).catch(() => {})
+        }
         if (this.localStream) {
             this.localStream.getTracks().forEach(t => t.stop())
             this.localStream = null
@@ -1104,9 +1309,17 @@ export class RemoteControl {
         }
         this.role = null
         this.remoteUser = null
+        this.mediaMode = 'native'
+        this.sessionId = null
+        this.rtcConfig = null
+        this.peerConfig.iceServers = RC_ICE_SERVERS
     }
 
     disconnect() {
+        // 页面卸载时不等待 leave() 的异步退房，直接把退出信令尽量发出去
+        if (this.rcRtc) {
+            try { this.rcRtc.leaveOnUnload() } catch (e) { /* ignore */ }
+        }
         this.stopControl('主动断开')
         if (this.socket) {
             this.socket.onclose = null

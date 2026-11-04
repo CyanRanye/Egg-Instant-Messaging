@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -42,10 +43,12 @@ public class RtcConfigServiceImpl implements RtcConfigService {
         data.put("scene", normalizedScene);
 
         /**
-         * 内网模式：前端继续用组件内原有的 mediasoup / P2P 实现
+         * 内网模式：前端继续用组件内原有的 mediasoup / P2P 实现。
+         * ICE 服务器由服务端下发，内网生产不需要公网 STUN（留空即只走 host candidate）。
          */
         if (!rtcProperties.isTrtc()) {
             data.put("mode", "native");
+            data.put("iceServers", safeIceServers());
             return data;
         }
 
@@ -57,6 +60,7 @@ public class RtcConfigServiceImpl implements RtcConfigService {
         if (isBlank(rtcProperties.getSdkAppId()) || isBlank(rtcProperties.getSecretKey())) {
             log.error("[rtc] im.rtc.sdk-app-id / secret-key 缺失，降级为 native 模式");
             data.put("mode", "native");
+            data.put("iceServers", safeIceServers());
             data.put("degraded", true);
             return data;
         }
@@ -72,9 +76,11 @@ public class RtcConfigServiceImpl implements RtcConfigService {
             data.put("roomId", roomId);
             data.put("expireAt", System.currentTimeMillis() + expireSeconds * 1000L);
             /**
-             * 直播/语音房走 live 场景（角色分明），通话走 rtc 场景
+             * 直播/语音房走 live 场景（角色分明），通话与远程控屏走 rtc 场景（1v1，无主播/观众之分）。
+             * 远程控屏只用最基础的实时音视频通道，不涉及旁路直播/混流/录制等增值能力。
              */
-            data.put("trtcScene", "call".equals(normalizedScene) ? "rtc" : "live");
+            data.put("trtcScene",
+                    ("call".equals(normalizedScene) || "remote".equals(normalizedScene)) ? "rtc" : "live");
             /**
              * 直播场景：主播可上行，观众只下行。其余场景双方都是主播（可开麦）
              */
@@ -83,9 +89,16 @@ public class RtcConfigServiceImpl implements RtcConfigService {
         } catch (Exception e) {
             log.error("[rtc] 配置下发失败，降级为 native 模式，scene={}", normalizedScene, e);
             data.put("mode", "native");
+            data.put("iceServers", safeIceServers());
             data.put("degraded", true);
             return data;
         }
+    }
+
+    /** 避免配置里显式写 null 时把 null 下发成前端 JSON 字段 */
+    private List<Map<String, Object>> safeIceServers() {
+        List<Map<String, Object>> servers = rtcProperties.getIceServers();
+        return servers == null ? List.of() : servers;
     }
 
     /**
@@ -121,6 +134,7 @@ public class RtcConfigServiceImpl implements RtcConfigService {
         return switch (scene.toLowerCase()) {
             case "live" -> "live";
             case "voiceroom" -> "voiceroom";
+            case "remote" -> "remote";   // 远程控屏：独立的 TRTC 房间号段
             default -> "call";
         };
     }

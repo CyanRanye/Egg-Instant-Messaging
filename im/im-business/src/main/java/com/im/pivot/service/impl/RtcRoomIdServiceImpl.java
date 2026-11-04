@@ -51,7 +51,10 @@ public class RtcRoomIdServiceImpl implements RtcRoomIdService {
             return Long.parseLong(cached);
         }
 
-        long base = rtcProperties.getRoomIdBase().getOrDefault(normalizedScene, 1_000_000L);
+        // 旧 Nacos 配置可能只配了 live/call/voiceroom 三个号段（没有 remote）：
+        // 这里给 remote 一个固定兜底基址，避免回落到 1_000_000 这个通用号段与其它场景撞号。
+        long base = rtcProperties.getRoomIdBase().getOrDefault(normalizedScene,
+                "remote".equals(normalizedScene) ? 400_000_000L : 1_000_000L);
         Long seq = redis.opsForValue().increment(String.format(KEY_SEQ, normalizedScene));
         if (seq == null) {
             throw new IllegalStateException("TRTC 房间号分配失败：Redis INCR 无返回，scene=" + normalizedScene);
@@ -93,6 +96,7 @@ public class RtcRoomIdServiceImpl implements RtcRoomIdService {
         return switch (scene.toLowerCase()) {
             case "live" -> "live";
             case "voiceroom" -> "voiceroom";
+            case "remote" -> "remote";   // 远程控屏独占号段，避免与通话串房
             default -> "call";
         };
     }

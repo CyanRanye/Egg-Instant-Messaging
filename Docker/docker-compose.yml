@@ -240,6 +240,11 @@ services:
       S3_SECRET_KEY: ${S3_SECRET_KEY:-eim-secret-change-me}
       S3_BUCKET: ${S3_BUCKET:-eim-uploads}
       S3_REGION: ${S3_REGION:-us-east-1}
+      # RTC 媒体面：native(内网生产，默认) | trtc(公网生产，仅用 TRTC 基础音视频能力)
+      # 内网部署保持 native 即可，不填任何云凭证；凭证缺失时服务端自动降级为 native
+      RTC_MODE: ${RTC_MODE:-native}
+      TRTC_SDK_APP_ID: ${TRTC_SDK_APP_ID:-}
+      TRTC_SECRET_KEY: ${TRTC_SECRET_KEY:-}
     volumes:
       # 本地盘目录（仅 STORAGE_TYPE=local 时写入，S3 模式下新文件不落这里）
       - im-uploads:/app/uploads

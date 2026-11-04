@@ -18,6 +18,8 @@ export const RtcScene = Object.freeze({
   LIVE: 'live',
   CALL: 'call',
   VOICE_ROOM: 'voiceroom',
+  /** 远程控屏：独占 TRTC 房间号段，媒体只走基础 1v1 音视频通道 */
+  REMOTE: 'remote',
 })
 
 /**

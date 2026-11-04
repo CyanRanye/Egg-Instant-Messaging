@@ -328,6 +328,8 @@ watchDebounced(contactSearch, () => { reloadContacts() }, 300)
 const toasts = reactive([])
 let toastIdCounter = 0
 let pendingController = null
+/** 服务端签发的控制会话凭据，接受/拒绝时原样带回 */
+let pendingSessionId = null
 let isControlling = false
 const btnMap = { 0: 'left', 1: 'middle', 2: 'right' }
 
@@ -391,14 +393,15 @@ async function init() {
     loadContacts()
   }
 
-  rcInstance.onControlRequest = (from) => {
+  rcInstance.onControlRequest = (from, sessionId) => {
     const isElectron = !!(window.electronAPI && window.electronAPI.rcMouseMove)
     if (!isElectron) {
       showToast('Web 端无法作为被控端，已自动拒绝', 'warning', 5000)
-      rcInstance.rejectControl(from)
+      rcInstance.rejectControl(from, sessionId)
       return
     }
     pendingController = from
+    pendingSessionId = sessionId || null
     requestorName.value = nameOf(from) + ' 请求远程控制你的屏幕'
     requestorAvatar.value = getAvatarLetter(from)
     fetchAvatar(from)
@@ -407,7 +410,10 @@ async function init() {
 
   rcInstance.onControlAccepted = () => {
     showToast('对方已接受控制请求', 'success')
-    rcInstance.startControllerConnection()
+    rcInstance.startControllerConnection().catch(err => {
+      showToast('建立连接失败: ' + (err?.message || '未知错误'), 'error')
+      resetUI()
+    })
     switchToControlView()
   }
 
@@ -453,6 +459,13 @@ async function init() {
         showOverlay.value = true
       }
     }
+  }
+
+  // 顶部状态徽标直接显示当前媒体形态，便于内网/公网部署时排查
+  rcInstance.onMediaModeChange = (mode) => {
+    connectionStatusText.value = mode === 'trtc'
+      ? '服务器已连接 · TRTC 中继'
+      : '服务器已连接 · 内网直连'
   }
 
   rcInstance.connectSocket(accessToken)
@@ -503,7 +516,7 @@ function requestRemoteControl(username) {
 function acceptControl() {
   showRequestModal.value = false
   if (pendingController && rcInstance) {
-    rcInstance.acceptControl(pendingController)
+    rcInstance.acceptControl(pendingController, pendingSessionId)
     showBanner.value = true
     controllerInfo.value = nameOf(pendingController) + ' 正在控制你的屏幕'
     showPreview.value = true
@@ -515,14 +528,16 @@ function acceptControl() {
     switchToHostView()
   }
   pendingController = null
+  pendingSessionId = null
 }
 
 function rejectControl() {
   showRequestModal.value = false
   if (pendingController && rcInstance) {
-    rcInstance.rejectControl(pendingController)
+    rcInstance.rejectControl(pendingController, pendingSessionId)
   }
   pendingController = null
+  pendingSessionId = null
 }
 
 function emergencyStop() {
@@ -608,9 +623,9 @@ function updateRoleDisplay() {
 }
 
 function sendControl(msg) {
-  if (rcInstance && rcInstance.dataChannel && rcInstance.dataChannel.readyState === 'open') {
-    try { rcInstance.dataChannel.send(JSON.stringify(msg)) } catch (e) {}
-  }
+  // 统一输入通道：内网 native 走 WebRTC DataChannel，公网 TRTC 走自建 WSS 信令。
+  // 页面不感知媒体形态，也不需要判断 dataChannel 是否打开。
+  if (rcInstance) rcInstance.sendControlInput(msg)
 }
 
 function canControl() {

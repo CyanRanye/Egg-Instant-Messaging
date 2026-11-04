@@ -150,18 +150,34 @@ rsa-key:
 
 # SFU 媒体服务(容器内通过服务名)
 im:
-  # RTC 媒体面模式: native(自建 WebRTC) | trtc(腾讯云,本轮未接入)
-  # 可用环境变量 RTC_MODE 覆盖,缺省 native
+  # RTC 媒体面模式（服务启动时读取，运行期不切换，缺省 native）
+  #   native: 内网生产。直播/语音用自建 WebRTC；远程控屏用 P2P + 下发的 ICE 服务器，
+  #           不依赖公网 STUN、不加载任何云 SDK
+  #   trtc  : 公网生产。屏幕/音视频经腾讯云 TRTC 基础音视频通道中转，
+  #           不使用云端录制/混流/旁路推流/自定义消息等任何增值功能；
+  #           远程控屏公网形态的键鼠输入走自建 /wss/remote-control，
+  #           内网形态走 P2P DataChannel，均不经过 TRTC 消息通道
+  # 可用环境变量 RTC_MODE 覆盖；凭证缺失或签发失败会自动降级为 native
   rtc:
     mode: ${RTC_MODE:native}
     # TRTC 凭证走环境变量注入，不要把密钥写进配置文件
     sdk-app-id: ${TRTC_SDK_APP_ID:}
     secret-key: ${TRTC_SECRET_KEY:}
     sig-expire-seconds: 7200
+    # 各场景独立的 TRTC 数字房间号基址，四者不可重叠；remote 为远程控屏专用
     room-id-base:
       live: 100000000
       call: 200000000
       voiceroom: 300000000
+      remote: 400000000
+    # native 模式下下发给远程控屏的 ICE 服务器。
+    # 留空（缺省）= iceServers: []，只用 host candidate 直连，纯内网生产不依赖公网 STUN。
+    # 跨网段 / 跨 NAT 的内网请配置自建 STUN/TURN，例如：
+    # ice-servers:
+    #   - urls: stun:10.0.0.5:3478
+    #   - urls: turn:10.0.0.5:3478?transport=udp
+    #     username: eim
+    #     credential: CHANGE_ME
   sfu:
     url: ws://sfu-server:3350
     # 内部信令通道密钥,直接写值。
