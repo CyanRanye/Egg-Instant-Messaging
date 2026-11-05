@@ -19,6 +19,19 @@
             </select>
           </div>
         </div>
+
+        <div class="setting-item">
+          <div class="setting-info">
+            <span class="setting-label">接收异地登录提醒</span>
+            <span class="setting-desc">登录城市发生变化时向账号绑定邮箱发送提醒；关闭后不记录登录属地快照</span>
+          </div>
+          <div class="setting-control">
+            <label class="switch">
+              <input type="checkbox" v-model="remoteLoginAlert" @change="onRemoteLoginAlertChange">
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+        </div>
       </section>
 
       <!-- 直播与弹幕 -->
@@ -121,16 +134,20 @@
 
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { api } from '@/js/common/api-client.js'
 import {
   START_PAGE_OPTIONS,
   readStartPage,
   writeStartPage,
   readDanmakuDefault,
   writeDanmakuDefault,
+  readRemoteLoginAlert,
+  writeRemoteLoginAlert,
 } from '@/js/common/settings.js'
 
 const startPage = ref(readStartPage())
 const danmakuDefault = ref(readDanmakuDefault())
+const remoteLoginAlert = ref(readRemoteLoginAlert())
 
 function onStartPageChange() {
   writeStartPage(startPage.value)
@@ -140,6 +157,18 @@ function onStartPageChange() {
 function onDanmakuDefaultChange() {
   writeDanmakuDefault(danmakuDefault.value)
   showToast('已保存')
+}
+
+async function onRemoteLoginAlertChange() {
+  writeRemoteLoginAlert(remoteLoginAlert.value)
+  if (!remoteLoginAlert.value) {
+    try {
+      await api.post('/users/remote-login/snapshot', {})
+    } catch (e) {
+      console.error('清除异地登录快照失败:', e)
+    }
+  }
+  showToast(remoteLoginAlert.value ? '异地登录提醒已开启' : '异地登录提醒已关闭')
 }
 
 // ==================== 浏览器权限 ====================
@@ -257,6 +286,7 @@ function clearSiteData() {
   showClearConfirm.value = false
   startPage.value = readStartPage()
   danmakuDefault.value = readDanmakuDefault()
+  remoteLoginAlert.value = readRemoteLoginAlert()
   showToast('已清除本地数据')
 }
 

@@ -53,6 +53,7 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
+import { readRemoteLoginAlert } from '@/js/common/settings.js'
 import { useUserStore } from '@/stores/user.js'
 
 const userStore = useUserStore()
@@ -177,11 +178,24 @@ async function fetchUserAvatar() {
   }
 }
 
+// 登录成功后触发异地登录检测（即使用户快速关闭页面也不影响后续登录流程）
+function checkLoginLocation() {
+  if (!getAccessToken()) return
+  // 优先读取 Web / Electron 的设置；关闭时不调用检测接口，并清除可能残留的快照
+  if (!readRemoteLoginAlert()) {
+    api.post('/users/remote-login/snapshot', {}).catch(() => {})
+    return
+  }
+  api.post('/users/remote-login/check', {}).catch(() => {})
+}
+
 onMounted(async () => {
   document.body.style.overflow = 'hidden'
   document.body.style.background = THEMES[theme.value].bg
 
   displayUserInfo()
+  // 登录成功后触发异地登录检测：失败静默，不影响预加载与跳转
+  checkLoginLocation()
   getGreeting()
 
   userStore.setPreloaded(true)

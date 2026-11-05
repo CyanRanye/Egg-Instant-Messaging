@@ -21,8 +21,21 @@ public class IpRegionUtil {
     /** 缓存上限，超出后整体清空（简单策略，防止内存无限增长） */
     private static final int CACHE_LIMIT = 20000;
 
+    /** 查询失败的缓存占位，避免未收录 IP 反复查库 */
+    private static final IpLocation UNRESOLVED = new IpLocation(null, null, null, null, null);
+
     private Searcher searcher;
-    private final ConcurrentHashMap<String, String> cache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, IpLocation> cache = new ConcurrentHashMap<>();
+
+    /**
+     * 结构化 IP 属地。
+     * country 为中国时 province/city 为中文行政区划；cityKey 仅在省市都可用时存在。
+     */
+    public record IpLocation(String country, String province, String city, String cityKey, String displayName) {
+        public boolean isChina() {
+            return "中国".equals(country);
+        }
+    }
 
     @PostConstruct
     public void init() {
@@ -39,7 +52,7 @@ public class IpRegionUtil {
      * 查询 IP 属地，如 "广东深圳"、"美国"。
      *
      * @param ip 客户端 IP（IPv4）
-     * @return 属地字符串；IP 无效/查询失败返回 null；内网/保留地址返回 "局域网"
+     * @return 省级属地字符串；IP 无效/查询失败返回 null；内网/保留地址返回 "局域网"
      */
     public String getRegion(String ip) {
         if (ip == null || ip.isBlank()) {
@@ -48,14 +61,33 @@ public class IpRegionUtil {
         if (!IpUtils.isPublicIpv4(ip)) {
             return "局域网";
         }
-        String cached = cache.get(ip);
-        if (cached != null) {
-            return cached.isEmpty() ? null : cached;
+        IpLocation location = resolve(ip);
+        if (location == null) {
+            return null;
         }
-        String region = null;
+        if (location.isChina()) {
+            return location.province() == null ? "中国" : location.province();
+        }
+        return location.country();
+    }
+
+    /**
+     * 解析 IP 为结构化属地（到市级），供登录异地检测使用。
+     *
+     * @return 公网 IPv4 且库中有记录时返回属地；内网/保留地址、IPv6、未收录 IP 返回 null
+     */
+    public IpLocation resolve(String ip) {
+        if (ip == null || ip.isBlank() || !IpUtils.isPublicIpv4(ip)) {
+            return null;
+        }
+        IpLocation cached = cache.get(ip);
+        if (cached != null) {
+            return cached == UNRESOLVED ? null : cached;
+        }
+        IpLocation location = null;
         try {
             if (searcher != null) {
-                region = formatRegion(searcher.search(ip));
+                location = parse(searcher.search(ip));
             }
         } catch (Exception e) {
             // 查询失败（如未收录的 IP 段），返回 null
@@ -63,65 +95,93 @@ public class IpRegionUtil {
         if (cache.size() >= CACHE_LIMIT) {
             cache.clear();
         }
-        cache.put(ip, region == null ? "" : region);
-        return region;
+        cache.put(ip, location == null ? UNRESOLVED : location);
+        return location;
     }
 
     /**
      * ip2region 返回格式有两种：
-     * - 新库 v4.xdb："国家|省份|城市|ISP|CN"，如 "中国|广西|南宁市|联通|CN"（省份在 parts[1]）
-     * - 老库格式  ："国家|区域|省份|城市|ISP"，如 "中国|0|广西|南宁市|联通"（区域为 0，省份在 parts[2]）
-     * 统一整理为省级属地，如 "广西" / "美国"。直辖市（如 "北京市"）去后缀后为 "北京"。
+     * - 新库 v4.xdb："国家|省份|城市|ISP|CN"，如 "中国|广西|南宁市|联通|CN"
+     * - 老库格式  ："国家|区域|省份|城市|ISP"，如 "中国|0|广西|南宁市|联通"
+     * 统一解析为国家/省/市；港澳台按要求输出"中国台湾/中国香港/中国澳门"。
      */
-    private String formatRegion(String raw) {
+    private IpLocation parse(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
         }
         String[] parts = raw.split("\\|");
-        String country = parts.length > 0 ? parts[0].trim() : "";
-        if (country.isEmpty() || "0".equals(country)) {
+        String countryRaw = parts.length > 0 ? parts[0].trim() : "";
+        if (countryRaw.isEmpty() || "0".equals(countryRaw)) {
             return null;
         }
-        // 合规映射：库中港澳台可能出现在国家字段或省份字段，统一输出"中国台湾/中国香港/中国澳门"
-        if (isHkMacauTaiwan(country)) {
-            return normalizeHkMacauTaiwan(country);
+        // 库中港澳台可能直接出现在国家字段
+        if (isHkMacauTaiwan(countryRaw)) {
+            String name = normalizeHkMacauTaiwan(countryRaw);
+            return new IpLocation("中国", name, null, null, name);
         }
-        if (!"中国".equals(country)) {
-            return country;
+
+        boolean legacy = parts.length > 1 && trimToNull(parts[1]) == null;
+        int provinceIndex = legacy ? 2 : 1;
+        int cityIndex = provinceIndex + 1;
+        String provinceRaw = parts.length > provinceIndex ? trimToNull(parts[provinceIndex]) : null;
+        String cityRaw = parts.length > cityIndex ? trimToNull(parts[cityIndex]) : null;
+
+        if ("中国".equals(countryRaw)) {
+            String province = provinceRaw == null ? null : normalizeProvince(provinceRaw);
+            String city = cityRaw == null ? null : stripCitySuffix(cityRaw);
+            String cityKey = province != null && city != null ? province + "|" + city : null;
+            return new IpLocation("中国", province, city, cityKey, buildChinaDisplay(province, city));
         }
-        // 库格式差异：parts[1] 是省份；若为区域占位（通常为 0），省份在 parts[2]
-        String province = "0";
-        if (parts.length > 1 && !parts[1].trim().isEmpty() && !"0".equals(parts[1].trim())) {
-            province = parts[1].trim();
-        } else if (parts.length > 2) {
-            province = parts[2].trim();
-        }
-        if ("0".equals(province) || province.isEmpty()) {
-            return "中国";
-        }
-        String name = stripSuffix(province);
-        if (isHkMacauTaiwan(name)) {
-            return normalizeHkMacauTaiwan(name);
-        }
-        return name;
+
+        String cityKey = provinceRaw != null && cityRaw != null ? provinceRaw + "|" + cityRaw : null;
+        return new IpLocation(countryRaw, provinceRaw, cityRaw, cityKey,
+                buildOverseasDisplay(countryRaw, provinceRaw, cityRaw));
     }
 
-    /** 是否港澳台（含带行政区划后缀的写法） */
+    private String buildChinaDisplay(String province, String city) {
+        if (province == null) {
+            return "中国";
+        }
+        if (city == null || city.equals(province)) {
+            return province;
+        }
+        return province + " " + city;
+    }
+
+    private String buildOverseasDisplay(String country, String province, String city) {
+        StringBuilder display = new StringBuilder(country);
+        if (province != null && !"0".equals(province)) {
+            display.append(' ').append(province);
+        }
+        if (city != null && !"0".equals(city)) {
+            display.append(' ').append(city);
+        }
+        return display.toString();
+    }
+
+    /** 是否港澳台（含带行政区划后缀、带"中国"前缀的写法） */
     private boolean isHkMacauTaiwan(String name) {
-        return "台湾".equals(name) || "台湾省".equals(name)
-                || "香港".equals(name) || "香港特别行政区".equals(name)
-                || "澳门".equals(name) || "澳门特别行政区".equals(name);
+        return name.startsWith("台湾") || name.startsWith("香港") || name.startsWith("澳门")
+                || name.startsWith("中国台湾") || name.startsWith("中国香港") || name.startsWith("中国澳门");
     }
 
     /** 港澳台合规名称 */
     private String normalizeHkMacauTaiwan(String name) {
-        if (name.startsWith("台湾")) return "中国台湾";
-        if (name.startsWith("香港")) return "中国香港";
-        if (name.startsWith("澳门")) return "中国澳门";
+        if (name.contains("台")) return "中国台湾";
+        if (name.contains("香")) return "中国香港";
+        if (name.contains("澳")) return "中国澳门";
         return name;
     }
 
-    /** 去掉行政区划后缀，如 "广东省" -> "广东"、"广西壮族自治区" -> "广西" */
+    private String normalizeProvince(String name) {
+        String stripped = stripSuffix(name);
+        if (isHkMacauTaiwan(stripped)) {
+            return normalizeHkMacauTaiwan(stripped);
+        }
+        return stripped;
+    }
+
+    /** 去掉省级行政区划后缀，如 "广东省" -> "广东"、"广西壮族自治区" -> "广西" */
     private String stripSuffix(String name) {
         for (String suffix : new String[]{"维吾尔自治区", "壮族自治区", "回族自治区", "特别行政区", "自治区", "省", "市"}) {
             if (name.endsWith(suffix)) {
@@ -129,5 +189,24 @@ public class IpRegionUtil {
             }
         }
         return name;
+    }
+
+    /** 去掉城市级后缀，如 "南宁市" -> "南宁"、"阿拉善盟" -> "阿拉善" */
+    private String stripCitySuffix(String name) {
+        String stripped = stripSuffix(name);
+        for (String suffix : new String[]{"自治州", "地区", "盟"}) {
+            if (stripped.endsWith(suffix)) {
+                return stripped.substring(0, stripped.length() - suffix.length());
+            }
+        }
+        return stripped;
+    }
+
+    private String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() || "0".equals(trimmed) ? null : trimmed;
     }
 }

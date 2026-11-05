@@ -35,6 +35,8 @@ public class RedisCacheCleaner {
     // 邮箱验证码相关 Key
     private static final String EMAIL_VERIFY_PREFIX = "email:verify:";
     private static final String EMAIL_DAILY_PREFIX = "email:daily:";
+    // 异地登录提醒每日额度 Key（重启后清空全部额度缓存）
+    private static final String LOGIN_ALERT_DAILY_PREFIX = "login:alert:daily:";
     // Token 记录 Key（EIM 启动时全部清除，使存量会话失效）
     private static final String EIM_TOKEN_PREFIX = "eim:token:";
     private static final String EIM_REFRESH_PREFIX = "eim:refresh:";
@@ -82,6 +84,8 @@ public class RedisCacheCleaner {
             cleanOnlineUsersSet();
             // 清理邮箱验证码缓存
             cleanEmailVerifyCache();
+            // 清理异地登录提醒每日额度
+            cleanByPrefix(LOGIN_ALERT_DAILY_PREFIX, "异地登录提醒额度");
             // 清理 EIM Token 缓存
             cleanTokenCaches();
             // 清理登录失败计数缓存

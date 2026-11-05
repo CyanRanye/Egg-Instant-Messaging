@@ -12,6 +12,9 @@ export const START_PAGE_KEY = 'eim_start_page'
 /** 进入直播间时是否默认开启飘屏弹幕 */
 export const DANMAKU_DEFAULT_KEY = 'eim.live.danmaku.default'
 
+/** 是否接收异地登录提醒 */
+export const REMOTE_LOGIN_ALERT_KEY = 'eim.security.remote_login_alert'
+
 /** 起始界面可选项：key 与 MainLayout 的 serviceList 一一对应 */
 export const START_PAGE_OPTIONS = [
   { key: 'world-chat', label: '世界频道' },
@@ -55,6 +58,23 @@ export function readDanmakuDefault() {
 export function writeDanmakuDefault(enabled) {
   try {
     localStorage.setItem(DANMAKU_DEFAULT_KEY, enabled ? '1' : '0')
+  } catch (e) {
+    // 同上
+  }
+}
+
+/** 异地登录提醒开关，未设置时为开启 */
+export function readRemoteLoginAlert() {
+  try {
+    return localStorage.getItem(REMOTE_LOGIN_ALERT_KEY) !== '0'
+  } catch (e) {
+    return true
+  }
+}
+
+export function writeRemoteLoginAlert(enabled) {
+  try {
+    localStorage.setItem(REMOTE_LOGIN_ALERT_KEY, enabled ? '1' : '0')
   } catch (e) {
     // 同上
   }

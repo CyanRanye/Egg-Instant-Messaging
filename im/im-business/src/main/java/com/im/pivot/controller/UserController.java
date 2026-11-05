@@ -6,6 +6,7 @@ import com.im.pivot.dto.BanCheckRequest;
 import com.im.pivot.dto.LoginRequest;
 import com.im.pivot.dto.RecommendUsersRequest;
 import com.im.pivot.entity.User;
+import com.im.pivot.service.LoginLocationAlertService;
 import com.im.pivot.service.UserService;
 import com.im.pivot.util.IpUtils;
 import jakarta.servlet.http.HttpServletRequest;
@@ -23,6 +24,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class UserController {
     private final UserService userService;
+    private final LoginLocationAlertService loginLocationAlertService;
 
     /**
      * 修改验证凭证接口，使用BCrypt验证（支持用户名和邮箱）
@@ -60,6 +62,27 @@ public class UserController {
     @EncryptedApi
     public R<Map<String, Object>> checkLogin(@RequestBody Map<String, String> request) {
         return R.ok(userService.checkLogin(request));
+    }
+
+    /**
+     * 登录异地检测接口（登录成功后由前端预加载页触发）
+     */
+    @PostMapping("/remote-login/check")
+    @EncryptedApi
+    public R<Map<String, Object>> checkLoginLocation(@RequestHeader("X-Username") String username,
+                                                     HttpServletRequest request) {
+        return R.ok(loginLocationAlertService.checkAfterLogin(username,
+                IpUtils.getClientIp(request), request.getHeader("User-Agent")));
+    }
+
+    /**
+     * 清除异地登录快照（关闭异地登录提醒时调用）
+     */
+    @PostMapping("/remote-login/snapshot")
+    @EncryptedApi
+    public R<?> clearRemoteLoginSnapshot(@RequestHeader("X-Username") String username) {
+        loginLocationAlertService.clearSnapshot(username);
+        return R.ok();
     }
 
     /**

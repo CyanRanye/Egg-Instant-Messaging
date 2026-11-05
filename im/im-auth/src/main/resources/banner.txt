@@ -4,15 +4,13 @@ ${AnsiColor.BRIGHT_MAGENTA}${AnsiStyle.BOLD}
                   :       :
                   :       :
                    `.___,'
-      ______               _____ _                 _
-     |  ____|             / ____| |               | |
-     | |__   __ _  __ _  | |    | | ___  _   _  __| |
-     |  __| / _` |/ _` | | |    | |/ _ \| | | |/ _` |
-     | |___| (_| | (_| | | |____| | (_) | |_| | (_| |
-     |______\__,_|\__, |  \_____|_|\___/ \__,_|\__,_|
-             __/ | __/ |
-            |___ /|___/
+
+  _____ ___ __  __   ____  _            _
+ | ____|_ _|  \/  | |  _ \(_)_   _____ | |_
+ |  _|  | || |\/| | | |_) | \ \ / / _ \| __|
+ | |___ | || |  | | |  __/| |\ V / (_) | |_
+ |_____|___|_|  |_| |_|   |_| \_/ \___/ \__|
 
 ${AnsiColor.BRIGHT_WHITE}
-  ${AnsiColor.MAGENTA}:: Authentication Center ::${AnsiColor.WHITE}  ${AnsiStyle.FAINT}Powered by EggCloud${AnsiStyle.NORMAL}
+  ${AnsiColor.MAGENTA}:: Authentication Center ::${AnsiColor.WHITE}  ${AnsiStyle.FAINT}Powered by EIM Pivot${AnsiStyle.NORMAL}
 ${AnsiColor.DEFAULT}
