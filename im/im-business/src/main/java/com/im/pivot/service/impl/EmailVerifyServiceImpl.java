@@ -57,79 +57,97 @@ public class EmailVerifyServiceImpl implements EmailVerifyService {
 
     private static final String VERIFY_CODE_TEMPLATE = """
             <!DOCTYPE html>
-                               <html>
-                               <head>
-                                 <meta charset="UTF-8">
-                                 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                               </head>
-                               <body style="margin:0;padding:0;background-color:#f4f6f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;">
-                                 <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f6f9;padding:30px 0;">
-                                   <tr>
-                                     <td align="center">
-                                       <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background-color:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);">
-                                         <tr>
-                                           <td style="background:linear-gradient(135deg,#67c23a,#52b82e);padding:48px 30px 36px;text-align:center;">
-                                             <table width="100%" cellpadding="0" cellspacing="0">
-            
-                                                 <td align="center" style="font-size:26px;font-weight:700;color:#ffffff;letter-spacing:2px;padding-top:12px;">
-                                                   邮箱验证
-                                                 </td>
-                                               </tr>
-                                               <tr>
-                                                 <td align="center" style="font-size:14px;color:rgba(255,255,255,0.85);padding-top:8px;font-weight:400;">
-                                                   请使用以下验证码完成操作
-                                                 </td>
-                                               </tr>
-                                             </table>
-                                           </td>
-                                         </tr>
-                                         <tr>
-                                           <td style="padding:40px 36px;">
-                                             <table width="100%" cellpadding="0" cellspacing="0">
-                                               <tr>
-                                                 <td style="font-size:15px;color:#333333;line-height:1.8;padding-bottom:8px;">
-                                                   尊敬的用户，您好！
-                                                 </td>
-                                               </tr>
-                                               <tr>
-                                                 <td style="font-size:14px;color:#666666;line-height:1.8;padding-bottom:8px;">
-                                                   您正在进行邮箱验证操作，以下是您的验证码：
-                                                 </td>
-                                               </tr>
-                                               <tr>
-                                                 <td align="center" style="padding:32px 0 28px;">
-                                                   <table cellpadding="0" cellspacing="0" style="display:inline-block;background:linear-gradient(135deg,#67c23a,#52b82e);border-radius:12px;box-shadow:0 4px 16px rgba(103,194,58,0.3);">
-                                                     <tr>
-                                                       <td style="padding:18px 48px;font-size:38px;font-weight:800;color:#ffffff;letter-spacing:10px;font-family:'Courier New',Consolas,monospace;">
-                                                         {{VerifyCode}}
-                                                       </td>
-                                                     </tr>
-                                                   </table>
-                                                 </td>
-                                               </tr>
-                                               <tr>
-                                                 <td style="font-size:13px;color:#999999;line-height:1.8;text-align:center;padding-bottom:16px;">
-                                                   验证码有效期为 <strong style="color:#67c23a;">5 分钟</strong>，请勿泄露给他人
-                                                 </td>
-                                               </tr>
-                                               <tr>
-                                                 <td style="height:1px;background-color:#eeeeee;margin:0;font-size:0;">&nbsp;</td>
-                                               </tr>
-                                               <tr>
-                                                 <td style="font-size:13px;color:#999999;line-height:1.8;padding-top:16px;">
-                                                   如果您没有进行此操作，请忽略此邮件。<br>
-                                                   如遇问题，请联系我们的客服团队。
-                                                 </td>
-                                               </tr>
-                                             </table>
-                                           </td>
-                                         </tr>
-                                       </table>
-                                     </td>
-                                   </tr>
-                                 </table>
-                               </body>
-                               </html>""";
+            <html>
+            <head>
+              <meta charset="UTF-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            </head>
+            <body style="margin:0;padding:0;background-color:#f5f7fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',Arial,sans-serif;">
+              <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f5f7fb;padding:36px 16px;">
+                <tr>
+                  <td align="center">
+                    <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background-color:#ffffff;border:1px solid #e6ebf4;border-radius:12px;overflow:hidden;">
+                      <tr>
+                        <td style="height:4px;background-color:#2563eb;font-size:0;line-height:0;">&nbsp;</td>
+                      </tr>
+                      <tr>
+                        <td style="padding:26px 40px 0;">
+                          <table width="100%" cellpadding="0" cellspacing="0">
+                            <tr>
+                              <td align="left">
+                                <table cellpadding="0" cellspacing="0">
+                                  <tr>
+                                    <td style="width:30px;height:30px;background-color:#2563eb;border-radius:6px;color:#ffffff;font-size:16px;font-weight:700;text-align:center;line-height:30px;">E</td>
+                                    <td style="padding-left:10px;font-size:15px;font-weight:600;color:#0f172a;letter-spacing:0.5px;">EIM 即时通讯</td>
+                                  </tr>
+                                </table>
+                              </td>
+                              <td align="right" style="font-size:12px;color:#94a3b8;letter-spacing:1px;">邮箱登录验证</td>
+                            </tr>
+                          </table>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td style="padding:34px 40px 0;">
+                          <table width="100%" cellpadding="0" cellspacing="0">
+                            <tr>
+                              <td style="font-size:23px;font-weight:700;color:#0f172a;line-height:1.4;">验证你的邮箱</td>
+                            </tr>
+                            <tr>
+                              <td style="font-size:14px;color:#64748b;line-height:1.9;padding-top:10px;">
+                                你正在通过邮箱验证码登录 EIM 账号，请在页面中输入下方验证码以完成验证。
+                              </td>
+                            </tr>
+                          </table>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td align="center" style="padding:32px 40px 0;">
+                          <table cellpadding="0" cellspacing="0" style="background-color:#f2f7ff;border:1px solid #d7e4ff;border-radius:10px;">
+                            <tr>
+                              <td style="padding:20px 44px;font-size:34px;font-weight:700;color:#1d4ed8;letter-spacing:8px;font-family:'Courier New',Consolas,monospace;text-align:center;white-space:nowrap;">{{VerifyCode}}</td>
+                            </tr>
+                          </table>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td align="center" style="padding:16px 40px 0;font-size:13px;color:#64748b;line-height:1.8;">
+                          验证码 <strong style="color:#2563eb;">5 分钟内有效</strong>，请勿转发或泄露给他人。
+                        </td>
+                      </tr>
+                      <tr>
+                        <td style="padding:32px 40px 0;">
+                          <table width="100%" cellpadding="0" cellspacing="0">
+                            <tr>
+                              <td style="height:1px;background-color:#eef2f7;font-size:0;line-height:0;">&nbsp;</td>
+                            </tr>
+                          </table>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td style="padding:24px 40px 0;">
+                          <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f8fafc;border-left:3px solid #bfdbfe;">
+                            <tr>
+                              <td style="padding:14px 16px;font-size:13px;color:#64748b;line-height:1.8;">
+                                如果这不是你本人的操作，请忽略此邮件
+                              </td>
+                            </tr>
+                          </table>
+                        </td>
+                      </tr>
+                      <br>
+                      <tr>
+                        <td style="background-color:#f8fafc;border-top:1px solid #eef2f7;padding:18px 40px;text-align:center;font-size:12px;color:#94a3b8;line-height:1.9;">
+                          本邮件由系统自动发送，请勿直接回复。<br>
+                          EIM 即时通讯 · 让沟通更简单
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+            </body>
+            </html>""";
 
     /** 下发邮箱验证码。 */
     @Override

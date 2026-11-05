@@ -123,7 +123,6 @@
                   <input type="checkbox" id="rememberMe" v-model="rememberMe">
                   <span>记住我</span>
                 </label>
-                <a href="javascript:;" class="link" @click="goToOfficialSite" v-if="!isElectron">平台官网</a>
               </div>
 
               <label class="check agree">
@@ -146,18 +145,21 @@
 
             <div class="alt-divider"><span>其他方式登录</span></div>
             <div class="alt-actions">
-              <button type="button" class="alt-btn" title="邮箱登录" @click="switchTo('email')">
-                <i class="fas fa-envelope"></i><em>邮箱验证码</em>
-              </button>
               <button type="button" class="alt-btn" title="进入控制台" @click="switchTo('admin')">
                 <i class="fas fa-tachometer-alt"></i><em>控制台</em>
               </button>
             </div>
 
-            <p class="switch-line">
-              还没有账号？
-              <a href="javascript:;" @click="switchTo('register')">立即注册</a>
-            </p>
+            <div class="switch-row">
+              <p class="switch-line">
+                还没有账号？
+                <a href="javascript:;" @click="switchTo('register')">立即注册</a>
+              </p>
+              <p class="switch-line" v-if="!isElectron">
+                <a href="javascript:;" @click="goToOfficialSite">平台官网</a>
+                <span class="site-hint">查看官网首页</span>
+              </p>
+            </div>
           </template>
 
           <!-- ===== 注册 ===== -->
@@ -1985,6 +1987,25 @@ onUnmounted(() => {
 .switch-line a:hover {
   color: var(--accent-strong);
   text-decoration: underline;
+}
+
+.switch-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-top: 20px;
+}
+
+.switch-row .switch-line {
+  margin: 0;
+}
+
+.site-hint {
+  margin-left: 6px;
+  font-size: 11.5px;
+  color: var(--text-3);
 }
 
 .switch-line i {

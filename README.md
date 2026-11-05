@@ -130,6 +130,12 @@
   <a href="docs/img/登录页.png"><img src="docs/img/登录页.png" alt="登录页" width="760"></a>
 </p>
 
+### 邮件验证码
+
+<p align="center">
+  <a href="docs/img/邮箱验证码.jpg"><img src="docs/img/邮箱验证码.jpg" alt="验证码" width="760"></a>
+</p>
+
 ### 世界大厅
 
 <p align="center">
@@ -228,6 +234,12 @@
 
 <p align="center">
   <a href="docs/img/勿扰模式.png"><img src="docs/img/勿扰模式.png" alt="勿扰模式" width="760"></a>
+</p>
+
+### 控制台
+
+<p align="center">
+  <a href="docs/img/控制台.png"><img src="docs/img/控制台.png" alt="控制台" width="760"></a>
 </p>
 
 ---

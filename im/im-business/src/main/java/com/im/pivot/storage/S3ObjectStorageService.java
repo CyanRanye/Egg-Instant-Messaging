@@ -17,14 +17,21 @@ import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
+import software.amazon.awssdk.services.s3.model.CommonPrefix;
+import software.amazon.awssdk.services.s3.model.Delete;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
+import software.amazon.awssdk.services.s3.model.ObjectIdentifier;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
+import software.amazon.awssdk.services.s3.model.S3Object;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -34,6 +41,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -306,6 +315,112 @@ public class S3ObjectStorageService implements ObjectStorageService {
                 .build());
     }
 
+    /**
+     * 按目录列举：{@code delimiter="/"} 让对象存储把深层 key 折叠成公共前缀，
+     * 返回的 folders 是子目录 key（以 / 结尾），files 是当前目录下的对象。
+     */
+    public OssListing list(String prefix, String continuationToken, int maxKeys) {
+        requireValidPrefix(prefix);
+        ListObjectsV2Request.Builder builder = ListObjectsV2Request.builder()
+                .bucket(properties.getS3().getBucket())
+                .prefix(prefix)
+                .delimiter("/")
+                .maxKeys(maxKeys);
+        if (!isBlank(continuationToken)) {
+            builder.continuationToken(continuationToken);
+        }
+
+        ListObjectsV2Response response = client().listObjectsV2(builder.build());
+        List<String> folders = new ArrayList<>();
+        for (CommonPrefix common : response.commonPrefixes()) {
+            folders.add(common.prefix());
+        }
+
+        List<OssListing.OssEntry> files = new ArrayList<>();
+        for (S3Object object : response.contents()) {
+            String key = object.key();
+            // 目录占位对象（以 / 结尾）不是可下载文件，跳过
+            if (key.endsWith("/")) {
+                continue;
+            }
+            files.add(new OssListing.OssEntry(
+                    key,
+                    StorageKeys.basename(key),
+                    object.size() == null ? -1 : object.size(),
+                    object.lastModified()));
+        }
+
+        String nextToken = Boolean.TRUE.equals(response.isTruncated())
+                ? response.nextContinuationToken()
+                : null;
+        return new OssListing(properties.getS3().getBucket(), prefix,
+                List.copyOf(folders), List.copyOf(files), nextToken);
+    }
+
+    /**
+     * 新建文件夹：写入一个 0 字节、以 / 结尾的占位对象，
+     * 这样列举时会被 delimiter 折叠成公共前缀。
+     */
+    public void createFolder(String key) {
+        requireValidKey(key);
+        if (!key.endsWith("/")) {
+            throw new IllegalArgumentException("文件夹 key 必须以 / 结尾: " + key);
+        }
+        client().putObject(PutObjectRequest.builder()
+                        .bucket(properties.getS3().getBucket())
+                        .key(key)
+                        .contentType("application/x-directory")
+                        .contentLength(0L)
+                        .build(),
+                RequestBody.empty());
+    }
+
+    /**
+     * 递归删除目录下的全部对象（含目录占位对象），返回删除数量。
+     * 根前缀留空会清空整个桶，这里直接拒绝。
+     */
+    public int deletePrefix(String prefix) {
+        requireValidPrefix(prefix);
+        if (isBlank(prefix)) {
+            throw new IllegalArgumentException("不允许删除整个存储桶");
+        }
+
+        List<String> keys = new ArrayList<>();
+        String token = null;
+        do {
+            ListObjectsV2Request.Builder builder = ListObjectsV2Request.builder()
+                    .bucket(properties.getS3().getBucket())
+                    .prefix(prefix)
+                    .maxKeys(1000);
+            if (token != null) {
+                builder.continuationToken(token);
+            }
+            ListObjectsV2Response response = client().listObjectsV2(builder.build());
+            for (S3Object object : response.contents()) {
+                keys.add(object.key());
+            }
+            token = Boolean.TRUE.equals(response.isTruncated())
+                    ? response.nextContinuationToken()
+                    : null;
+        } while (token != null);
+
+        // DeleteObjects 单次最多 1000 个 key，按批提交
+        int deleted = 0;
+        for (int i = 0; i < keys.size(); i += 1000) {
+            List<ObjectIdentifier> batch = keys
+                    .subList(i, Math.min(i + 1000, keys.size()))
+                    .stream()
+                    .map(key -> ObjectIdentifier.builder().key(key).build())
+                    .toList();
+            client().deleteObjects(DeleteObjectsRequest.builder()
+                    .bucket(properties.getS3().getBucket())
+                    .delete(Delete.builder().objects(batch).build())
+                    .build());
+            deleted += batch.size();
+        }
+        return deleted;
+    }
+
     @PreDestroy
     void close() {
         if (client != null) {
@@ -324,6 +439,13 @@ public class S3ObjectStorageService implements ObjectStorageService {
     private static void requireValidKey(String key) {
         if (!StorageKeys.isValidKey(key)) {
             throw new IllegalArgumentException("非法对象 key: " + key);
+        }
+    }
+
+    /** 前缀可以为空（列举根目录），非空时与 key 一样禁止绝对路径和 ../ */
+    private static void requireValidPrefix(String prefix) {
+        if (!isBlank(prefix)) {
+            requireValidKey(prefix);
         }
     }
 

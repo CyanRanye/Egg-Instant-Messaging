@@ -102,6 +102,7 @@ import AdminUserManagement from '@/views/AdminUserManagement.vue'
 import AdminReportManagement from '@/views/AdminReportManagement.vue'
 import AdminIpBlacklist from '@/views/AdminIpBlacklist.vue'
 import AdminSensitiveWordManagement from '@/views/AdminSensitiveWordManagement.vue'
+import AdminOssFileManagement from '@/views/AdminOssFileManagement.vue'
 import AdminAiRoleManagement from '@/views/AdminAiRoleManagement.vue'
 import AdminAiModelManagement from '@/views/AdminAiModelManagement.vue'
 import AdminServerMonitor from '@/views/AdminServerMonitor.vue'
@@ -120,6 +121,7 @@ const navItems = [
   { key: 'admin-jb', type: 'vue', component: AdminReportManagement, icon: 'fas fa-exclamation-triangle', label: '举报处理' },
   { key: 'ip-blacklist', type: 'vue', component: AdminIpBlacklist, icon: 'fas fa-ban', label: 'IP黑名单' },
   { key: 'sensitive-words', type: 'vue', component: AdminSensitiveWordManagement, icon: 'fas fa-filter', label: '敏感词管理' },
+  { key: 'oss-files', type: 'vue', component: AdminOssFileManagement, icon: 'fas fa-folder-open', label: 'OSS 文件管理' },
   { key: 'ai-roles', type: 'vue', component: AdminAiRoleManagement, icon: 'fas fa-wand-magic-sparkles', label: 'AI 角色管理' },
   { key: 'ai-models', type: 'vue', component: AdminAiModelManagement, icon: 'fas fa-microchip', label: 'AI 模型管理' },
   { key: 'menu-management', type: 'vue', component: AdminMenuManagement, icon: 'fas fa-sitemap', label: '菜单管理' },

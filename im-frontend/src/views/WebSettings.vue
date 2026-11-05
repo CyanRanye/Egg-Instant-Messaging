@@ -11,7 +11,7 @@
         <div class="setting-item">
           <div class="setting-info">
             <span class="setting-label">起始界面</span>
-            <span class="setting-desc">登录后进入主界面时打开的页面，默认为世界频道</span>
+            <span class="setting-desc">登录后进入主界面时打开的页面</span>
           </div>
           <div class="setting-control">
             <select v-model="startPage" class="setting-select" @change="onStartPageChange">
