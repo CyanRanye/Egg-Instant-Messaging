@@ -2,25 +2,21 @@
   <div class="viewer-page">
     <div class="top-bar" v-if="!isFullscreen">
       <div class="top-bar-left">
-        <button class="top-btn" @click="$emit('back')" title="返回">
+        <button class="top-btn back-btn" @click="$emit('back')" title="返回">
           <i class="fas fa-arrow-left"></i>
         </button>
         <div class="room-info">
-          <span class="live-badge">
-            <span class="live-dot"></span>
-            直播
-          </span>
           <span class="room-title">{{ roomTitle }}</span>
           <span class="stream-desc" v-if="streamDesc">{{ streamDesc }}</span>
-          <span class="room-divider">|</span>
-          <span class="host-name">{{ hostUsername }}</span>
+          <span class="room-divider"></span>
+          <span class="host-name"><i class="fas fa-user-circle"></i>{{ hostUsername }}</span>
         </div>
       </div>
 
       <div class="top-bar-right">
-        <div class="metric-item" title="观看人数">
+        <div class="metric-item viewers" title="观看人数">
           <i class="fas fa-user"></i>
-          <span>{{ formattedViewerCount }}</span>
+          <span class="metric-value" :key="formattedViewerCount">{{ formattedViewerCount }}</span>
         </div>
 
         <div class="metric-item" :title="networkQualityTooltip">
@@ -64,13 +60,30 @@
           <i :class="isStreamPaused ? 'fas fa-play' : 'fas fa-pause'"></i>
         </button>
 
+        <button
+          class="top-btn"
+          :class="{ active: danmakuEnabled }"
+          @click="toggleDanmaku"
+          :title="danmakuEnabled ? '关闭弹幕' : '开启弹幕'"
+        >
+          <i class="fas fa-comment-dots"></i>
+        </button>
+
         <div class="volume-wrapper">
           <button class="top-btn" @click="toggleMute" :title="isMuted ? '取消静音' : '静音'">
             <i :class="volumeIcon"></i>
           </button>
-          <div class="volume-slider-container" :style="{ width: volumeSliderVisible ? '72px' : '0' }">
-            <input type="range" class="volume-slider" v-model.number="volumeLevel" min="0" max="1" step="0.01" @input="onVolumeChange">
-          </div>
+          <input
+            type="range"
+            class="volume-slider"
+            v-model.number="volumeLevel"
+            min="0"
+            max="1"
+            step="0.01"
+            :style="{ '--vol': Math.round(volumeLevel * 100) + '%' }"
+            title="音量"
+            @input="onVolumeChange"
+          >
         </div>
 
         <button class="top-btn" @click="toggleStretchMode" :title="stretchTitle">
@@ -85,7 +98,14 @@
 
     <div class="main-content" ref="mainContentRef" :class="{ 'fullscreen-mode': isFullscreen }">
       <div class="video-container" ref="videoContainerRef">
-        <video ref="remoteVideoRef" playsinline autoplay :class="stretchClass" @click="handleClickVideo"></video>
+        <video ref="remoteVideoRef" playsinline autoplay :class="stretchClass"></video>
+
+        <!-- 弹幕飘屏层：盖在画面上、不挡交互，控件层级更高 -->
+        <DanmakuOverlay
+          ref="danmakuRef"
+          :max-on-screen="DANMAKU_MAX_ON_SCREEN"
+          :speed="DANMAKU_SPEED"
+        />
 
         <div class="loading-indicator" v-if="showLoading">
           <div class="spinner">
@@ -112,18 +132,35 @@
         <button class="exit-fullscreen-btn" v-if="isFullscreen" @click="toggleFullscreen" title="退出全屏">
           <i class="fas fa-compress"></i>
         </button>
+
+        <!-- 全屏时顶栏隐藏，用悬浮 HUD 保留直播标识与人气 -->
+        <div class="fullscreen-hud" v-if="isFullscreen">
+          <span class="hud-title">{{ roomTitle }}</span>
+          <span class="hud-count">
+            <i class="fas fa-user"></i>{{ formattedViewerCount }}
+          </span>
+        </div>
       </div>
 
       <div class="chat-container" v-if="!isFullscreen">
         <div class="chat-header">
           <h3><i class="fas fa-comment-dots"></i> 直播互动</h3>
+          <span class="chat-online">
+            <i class="fas fa-circle"></i>{{ formattedViewerCount }} 人在看
+          </span>
         </div>
 
         <div class="chat-messages" ref="chatMessagesRef">
           <div v-if="chatMessages.length === 0" class="no-messages">
-            <i class="fas fa-comment"></i> 发送消息与主播和其他观众互动
+            <i class="fas fa-comment"></i>
+            <span>发送消息与主播和其他观众互动</span>
           </div>
-          <div v-for="(msg, idx) in chatMessages" :key="idx" class="message" :class="{ 'my-message': msg.isMyMessage }">
+          <div
+            v-for="(msg, idx) in chatMessages"
+            :key="msg.clientId || 'idx-' + idx"
+            class="message"
+            :class="{ 'my-message': msg.isMyMessage }"
+          >
             <div
               class="message-avatar"
               :class="{ 'host-message': msg.isHost }"
@@ -141,8 +178,10 @@
         </div>
 
         <div class="chat-input-area">
-          <input type="text" v-model="chatInput" placeholder="按下Enter发送消息..." maxlength="200" @keypress="onChatKeypress">
-          <button class="send-btn" @click="sendChatMessage"><i class="fas fa-paper-plane"></i></button>
+          <input type="text" v-model="chatInput" placeholder="说点什么，和大家聊聊…" maxlength="200" @keypress="onChatKeypress">
+          <button class="send-btn" @click="sendChatMessage" title="发送">
+            <i class="fas fa-paper-plane"></i>
+          </button>
         </div>
       </div>
     </div>
@@ -153,7 +192,7 @@
 </template>
 
 <script setup>
-import { ref, computed, reactive, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { startHeartbeat, stopHeartbeat } from '@/js/common/online.js'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken as _getAccessToken, ensureAccessToken } from '@/js/common/token-manager.js'
@@ -162,6 +201,9 @@ import { RtcMode, RtcScene } from '@/rtc/contract.js'
 import { loadRtcConfig } from '@/rtc/config.js'
 import { attachHeartbeat } from '../../utils/wsHeartbeat'
 import { buildWsUrl } from '../../js/common/ws-url.js'
+import { createAvatarCache } from '../../js/common/avatar-cache.js'
+import DanmakuOverlay from './DanmakuOverlay.vue'
+import { readDanmakuDefault } from '../../js/common/settings.js'
 
 const props = defineProps({
   roomId: String
@@ -253,7 +295,6 @@ const isStreamPaused = ref(false)
 const isMuted = ref(false)
 const lastVolume = ref(1)
 const volumeLevel = ref(1)
-const volumeSliderVisible = ref(false)
 // 清晰度挡位（SFU 拉流）
 const qualityMenuOpen = ref(false)
 const qualityIndex = ref(0)
@@ -264,7 +305,75 @@ const streamEnded = ref(false)
 const showReconnectBtn = ref(false)
 const chatInput = ref('')
 const chatMessages = ref([])
-const avatarCache = reactive({})
+// 弹幕洪流下限制消息条数：避免 DOM 与内存随直播时长无限增长
+const MAX_CHAT_MESSAGES = 200
+
+const danmakuRef = ref(null)
+// 飘屏只开放两个可调项：同屏上限与速度
+const DANMAKU_MAX_ON_SCREEN = 20
+const DANMAKU_SPEED = 120
+// 单帧上屏节流：服务端一帧最多 20 条，全塞进去会让同屏瞬间挤爆、每条只闪一下。
+// 正常弹幕量远低于这个值，不丢；洪峰时前端再抽一次样，保证飘屏可读。
+const DANMAKU_MAX_PER_FRAME = 3
+// 进入直播间时按系统设置里的「默认开启弹幕」初始化；页面内切换只影响本次会话
+const danmakuEnabled = ref(readDanmakuDefault())
+
+/**
+ * 对齐服务端下发的弹幕状态。关闭时立刻清场，
+ * 避免已上屏的弹幕继续飞完 —— 用户点关闭的预期是「现在就没了」。
+ */
+function syncDanmakuState(enabled) {
+  if (typeof enabled !== 'boolean') return
+  danmakuEnabled.value = enabled
+  if (!enabled) {
+    danmakuRef.value?.clear()
+  }
+}
+
+/**
+ * 弹幕飘屏帧。
+ * 服务端已做房间级采样，这里不再二次抽样，只负责上屏；
+ * 同屏上限由飘屏组件兜底（超出直接丢弃）。
+ */
+function handleDanmakuBatch(message) {
+  if (!danmakuEnabled.value) return
+  const items = Array.isArray(message.items) ? message.items : []
+  let rendered = 0
+  for (const item of items) {
+    // 帧内节流：洪峰时只让前几条上屏，其余丢弃（服务端已采样，这里是为了渲染平滑）
+    if (rendered >= DANMAKU_MAX_PER_FRAME) break
+    if (!item || !item.message) continue
+    danmakuRef.value?.push({
+      text: item.message,
+      clientId: item.clientId || null,
+      isHost: item.isHost === true
+    })
+    rendered++
+  }
+}
+
+/**
+ * 开关弹幕：本地立即生效，同时通知服务端退订 / 订阅弹幕频道。
+ * 关闭后后端不再为这条连接投递弹幕帧，不是前端隐藏。
+ * 300ms 节流：连点只让第一次生效，避免连续退订/订阅把服务端打乱。
+ */
+let danmakuToggleLockedUntil = 0
+function toggleDanmaku() {
+  const now = Date.now()
+  if (now < danmakuToggleLockedUntil) return
+  danmakuToggleLockedUntil = now + 300
+
+  const next = !danmakuEnabled.value
+  syncDanmakuState(next)
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({
+      type: 'set_danmaku',
+      roomId: props.roomId,
+      danmakuEnabled: next
+    }))
+  }
+}
+const { cache: avatarCache, fetchAvatar } = createAvatarCache()
 
 function getAvatarStyle(username) {
   if (avatarCache[username]) {
@@ -281,21 +390,68 @@ function getAvatarLetter(username) {
   return (username || '?').charAt(0).toUpperCase()
 }
 
-async function fetchAvatar(username) {
-  if (!username || avatarCache[username] !== undefined) return avatarCache[username]
-  try {
-    const response = await api.get('/profile/by-username?username=' + encodeURIComponent(username))
-    if (response.ok) {
-      const profile = await response.json()
-      const url = profile.avatar ? '/uploads/' + profile.avatar : null
-      avatarCache[username] = url
-      return url
-    }
-  } catch (e) {
-    console.error('获取头像失败:', e)
+function trimChatMessages() {
+  const overflow = chatMessages.value.length - MAX_CHAT_MESSAGES
+  if (overflow > 0) {
+    chatMessages.value.splice(0, overflow)
   }
-  avatarCache[username] = null
-  return null
+}
+
+function scrollChatToBottom() {
+  nextTick(() => {
+    if (chatMessagesRef.value) {
+      chatMessagesRef.value.scrollTop = chatMessagesRef.value.scrollHeight
+    }
+  })
+}
+
+/** 帧内消息仍然逐条渲染，但只滚一次、只裁一次 */
+function handleChatBatch(message) {
+  const items = Array.isArray(message.items) ? message.items : []
+  for (const item of items) {
+    appendChatMessage(item)
+  }
+  scrollChatToBottom()
+}
+
+/**
+ * 追加一条弹幕。
+ * 自己发的已经在发送时本地插入，帧回显按 clientId 去重 ——
+ * 这也是「自己的弹幕必见」的实现基础：即使被服务端采样丢弃，本地那条仍然在。
+ */
+function appendChatMessage(message) {
+  if (!message || !message.message) return
+  if (message.clientId) {
+    const existing = chatMessages.value.find((item) => item.clientId === message.clientId)
+    if (existing) {
+      existing.text = message.message
+      existing.pending = false
+      return
+    }
+  }
+  fetchAvatar(message.username)
+  chatMessages.value.push({
+    clientId: message.clientId || null,
+    username: message.username,
+    nickname: message.nickname || '',
+    text: message.message,
+    isHost: message.isHost || false,
+    isMyMessage: false,
+    pending: false,
+    failed: false
+  })
+  trimChatMessages()
+}
+
+/** 服务端受理回执：确认发送成功并同步打码后的文本 */
+function handleChatAck(message) {
+  if (!message || !message.clientId) return
+  const existing = chatMessages.value.find((item) => item.clientId === message.clientId)
+  if (!existing) return
+  if (message.message) {
+    existing.text = message.message
+  }
+  existing.pending = false
 }
 const noticeMessage = ref('')
 const errorMessage = ref('')
@@ -550,6 +706,8 @@ function joinRoom() {
       type: 'join_room',
       roomId: props.roomId,
       username: currentUsername.value,
+      // 偏好随 join 一起带回：服务端据此决定是否订阅弹幕频道（关闭后不再投递）
+      danmakuEnabled: danmakuEnabled.value,
       reconnect: connectionState === ConnectionState.RECONNECTING
     }))
     socket.send(JSON.stringify({
@@ -758,6 +916,21 @@ function handleLiveMessage(message) {
       case 'chat_message':
         handleChatMessage(message)
         break
+      case 'danmaku_batch':
+        // 飘屏通道：已被服务端采样裁剪，这里只负责上屏
+        handleDanmakuBatch(message)
+        break
+      case 'chat_batch':
+        // 聊天列表通道：高保真，不参与飘屏采样
+        handleChatBatch(message)
+        break
+      case 'danmaku_state':
+        // 服务端确认的弹幕状态，与本地偏好对齐（例如多标签页同时切换）
+        syncDanmakuState(message.danmakuEnabled)
+        break
+      case 'chat_ack':
+        handleChatAck(message)
+        break
       case 'stream_state':
         handleStreamState(message)
         break
@@ -779,6 +952,10 @@ function handleJoinedRoom(message) {
   streamDesc.value = message.description || ''
   if (message.viewers !== undefined) {
     updateViewerCount(message.viewers)
+  }
+  // 服务端记录的是这条连接的实际订阅状态，重连后以它为准
+  if (typeof message.danmakuEnabled === 'boolean') {
+    syncDanmakuState(message.danmakuEnabled)
   }
   if (isStreamPaused.value) {
     showLoading.value = false
@@ -1055,47 +1232,62 @@ function updateViewerCount(count) {
 }
 
 function handleChatMessage(message) {
-  if (message.username === currentUsername.value) return
-  fetchAvatar(message.username)
-  chatMessages.value.push({
-    username: message.username,
-    text: message.message,
-    isHost: message.isHost || false,
-    isMyMessage: false
-  })
-  nextTick(() => {
-    if (chatMessagesRef.value) {
-      chatMessagesRef.value.scrollTop = chatMessagesRef.value.scrollHeight
-    }
-  })
+  appendChatMessage(message)
+  scrollChatToBottom()
 }
 
+function newClientId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `c_${Date.now()}_${Math.random().toString(16).slice(2)}`
+}
+
+let lastChatSentAt = 0
 function sendChatMessage() {
+  // 200ms 节流：回车与发送按钮并发、双击连点都只发一条
+  const now = Date.now()
+  if (now - lastChatSentAt < 200) return
   const text = chatInput.value.trim()
   if (!text) return
+  lastChatSentAt = now
+  const clientId = newClientId()
   const message = {
     type: 'chat_message',
     roomId: props.roomId,
     message: text,
-    username: currentUsername.value
+    username: currentUsername.value,
+    clientId
   }
-  if (socket && socket.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify(message))
-    fetchAvatar(currentUsername.value)
-    chatMessages.value.push({
-      username: currentUsername.value,
-      text: text,
-      isHost: false,
-      isMyMessage: true
-    })
-    chatInput.value = ''
-    nextTick(() => {
-      if (chatMessagesRef.value) {
-        chatMessagesRef.value.scrollTop = chatMessagesRef.value.scrollHeight
-      }
-    })
-  } else {
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
     showError('连接已断开，无法发送消息')
+    return
+  }
+  socket.send(JSON.stringify(message))
+  fetchAvatar(currentUsername.value)
+  // 乐观渲染：自己的弹幕先落地。服务端可能把这条采样掉，其他人看不到，
+  // 但自己必须看得到 —— 这是弹幕洪峰下唯一可靠的「必见」保证
+  chatMessages.value.push({
+    clientId,
+    username: currentUsername.value,
+    nickname: '',
+    text,
+    isHost: false,
+    isMyMessage: true,
+    pending: true,
+    failed: false
+  })
+  trimChatMessages()
+  chatInput.value = ''
+  scrollChatToBottom()
+  // 自己的弹幕本地先飘一条：服务端可能把它采样掉，但发送者必须看得见。
+  // 带 clientId 是为了和服务端回显去重；飘屏不显示昵称，只显示正文。
+  if (danmakuEnabled.value) {
+    danmakuRef.value?.push({
+      text,
+      clientId,
+      isHost: false
+    })
   }
 }
 
@@ -1271,19 +1463,6 @@ function handleOffline() {
   showError('网络连接已断开')
 }
 
-function handleClickVideo() {
-  if (!showLoading.value) {
-    toggleStreamPause()
-  }
-}
-
-function handleClickOutsideVolume(e) {
-  const volumeWrapper = document.querySelector('.volume-wrapper')
-  if (volumeWrapper && !volumeWrapper.contains(e.target)) {
-    volumeSliderVisible.value = false
-  }
-}
-
 onMounted(async () => {
   // accessToken 仅存内存，刷新后为空；需经 refreshToken(HttpOnly Cookie) 静默换取
   if (!getAccessToken() && !await ensureAccessToken()) {
@@ -1304,12 +1483,7 @@ onMounted(async () => {
   document.addEventListener('keydown', handleKeydown)
   window.addEventListener('online', handleOnline)
   window.addEventListener('offline', handleOffline)
-  document.addEventListener('click', handleClickOutsideVolume)
   document.addEventListener('click', handleClickOutsideQuality)
-
-  if ('ontouchstart' in window) {
-    volumeSliderVisible.value = true
-  }
 })
 
 onUnmounted(() => {
@@ -1329,55 +1503,56 @@ onUnmounted(() => {
   document.removeEventListener('keydown', handleKeydown)
   window.removeEventListener('online', handleOnline)
   window.removeEventListener('offline', handleOffline)
-  document.removeEventListener('click', handleClickOutsideVolume)
   document.removeEventListener('click', handleClickOutsideQuality)
 })
 </script>
 
 <style scoped>
 .viewer-page {
-  --primary-color: #00b578;
-  --primary-dark: #009a64;
-  --primary-light: #e8f5e9;
-  --primary-bg: #f0faf4;
-  --accent-color: #00c853;
-  --bg-body: #f5f9f5;
-  --bg-white: #ffffff;
-  --bg-hover: #f0f0f0;
-  --text-primary: #333333;
-  --text-secondary: #666666;
-  --text-light: #999999;
-  --border-color: #e0e0e0;
-  --border-light: #f0f0f0;
-  --error-color: #f44336;
-  --success-color: #4caf50;
-  --warning-color: #ff9800;
-  --shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-  --shadow-hover: 0 4px 16px rgba(0, 0, 0, 0.1);
-  --transition: all 0.3s ease;
-  --radius: 8px;
-
-  font-family: 'Segoe UI', 'Noto Sans SC', -apple-system, sans-serif;
-  background-color: var(--bg-body);
-  color: var(--text-primary);
+  --blue-600: #2563eb;
+  --blue-500: #3b82f6;
+  --blue-100: #dbeafe;
+  --blue-50: #eff6ff;
+  --ink: #1e293b;
+  --ink-soft: #475569;
+  --muted: #7c8db5;
+  position: relative;
   height: 100%;
-  overflow: hidden;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+  color: var(--ink);
+  background: linear-gradient(165deg, #f5f9ff 0%, #eef4ff 48%, #f8fbff 100%);
 }
 
+/* ==================== 顶栏 ==================== */
+
 .top-bar {
+  flex-shrink: 0;
+  height: 64px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 56px;
-  padding: 0 16px;
-  background: var(--bg-white);
-  border-bottom: 1px solid var(--border-color);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
-  z-index: 100;
-  flex-shrink: 0;
-  user-select: none;
+  gap: 18px;
+  padding: 0 20px;
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  border-bottom: 1px solid rgba(219, 234, 254, 0.9);
+  box-shadow: 0 2px 16px rgba(37, 99, 235, 0.06);
+  z-index: 20;
+  animation: bar-in 0.4s ease both;
+}
+
+@keyframes bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .top-bar-left {
@@ -1391,271 +1566,296 @@ onUnmounted(() => {
 .top-bar-right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
-}
-
-.top-btn {
-  background: none;
-  border: none;
-  width: 34px;
-  height: 34px;
-  border-radius: var(--radius);
-  color: var(--text-secondary);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: var(--transition);
-  font-size: 0.95rem;
-}
-
-.top-btn:hover {
-  background: var(--bg-hover);
-  color: var(--primary-color);
-}
-
-.top-btn.active {
-  color: var(--primary-color);
-  background: var(--primary-light);
 }
 
 .room-info {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
-  overflow: hidden;
-}
-
-.live-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: 3px;
-  background: #fa3c3c;
-  color: #fff;
-  font-size: 0.75rem;
-  font-weight: 600;
-  flex-shrink: 0;
-  letter-spacing: 0.5px;
-}
-
-.live-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #fff;
-  animation: livePulse 1.5s infinite;
-}
-
-@keyframes livePulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.3; }
 }
 
 .room-title {
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .stream-desc {
-  font-size: 0.8rem;
-  color: var(--text-light);
+  font-size: 12px;
+  color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 200px;
+  max-width: 260px;
 }
 
 .room-divider {
-  color: var(--border-color);
-  font-size: 0.85rem;
+  width: 1px;
+  height: 14px;
+  background: rgba(148, 163, 184, 0.4);
   flex-shrink: 0;
 }
 
 .host-name {
-  font-size: 0.85rem;
-  color: var(--text-light);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--blue-600);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
+.host-name i {
+  font-size: 13px;
+  opacity: 0.75;
+}
+
+/* 顶栏按钮 */
+.top-btn {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: #5b6b86;
+  background: rgba(255, 255, 255, 0.6);
+  border: 1px solid transparent;
+  border-radius: 11px;
+  cursor: pointer;
+  transition: background 0.18s, color 0.18s, transform 0.18s, box-shadow 0.18s;
+}
+
+.top-btn:hover {
+  color: var(--blue-600);
+  background: var(--blue-50);
+  transform: translateY(-1px);
+}
+
+.top-btn:active {
+  transform: translateY(0) scale(0.96);
+}
+
+.top-btn.active {
+  color: var(--blue-600);
+  background: rgba(37, 99, 235, 0.1);
+  border-color: rgba(37, 99, 235, 0.18);
+}
+
+.back-btn {
+  background: rgba(255, 255, 255, 0.75);
+  border-color: rgba(219, 234, 254, 0.9);
+}
+
+/* 指标 */
 .metric-item {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 10px;
-  border-radius: var(--radius);
-  font-size: 0.8rem;
-  color: var(--text-secondary);
-  cursor: default;
-  transition: var(--transition);
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12px;
+  color: #5b6b86;
+  background: rgba(255, 255, 255, 0.66);
+  border: 1px solid rgba(219, 234, 254, 0.9);
+  border-radius: 999px;
+  white-space: nowrap;
 }
 
 .metric-item i {
-  font-size: 0.8rem;
-  color: var(--text-light);
+  font-size: 11px;
+  color: #93a5c4;
+}
+
+.metric-item.viewers {
+  color: var(--blue-600);
+  font-weight: 700;
+}
+
+.metric-item.viewers i {
+  color: var(--blue-500);
+}
+
+.metric-value {
+  display: inline-block;
+  animation: num-pop 0.32s ease;
+}
+
+@keyframes num-pop {
+  0% {
+    opacity: 0.4;
+    transform: translateY(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .quality-dot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  transition: var(--transition);
+  background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.16);
 }
 
 .quality-dot.good {
-  background: var(--success-color);
-  box-shadow: 0 0 6px var(--success-color);
+  background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.16);
 }
 
 .quality-dot.average {
-  background: var(--warning-color);
-  box-shadow: 0 0 6px var(--warning-color);
+  background: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.16);
+  animation: dot-blink 1.4s ease-in-out infinite;
 }
 
 .quality-dot.poor {
-  background: var(--error-color);
-  box-shadow: 0 0 6px var(--error-color);
+  background: #ef4444;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.18);
+  animation: dot-blink 0.9s ease-in-out infinite;
 }
 
-.bitrate-metric {
-  font-family: 'Courier New', monospace;
-  font-size: 0.78rem;
+@keyframes dot-blink {
+  50% { opacity: 0.45; }
 }
 
-.bitrate-metric .unit {
-  font-size: 0.65rem;
-  opacity: 0.6;
+.bitrate-value {
+  color: var(--ink-soft);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
+.unit {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+/* 清晰度菜单 */
 .quality-wrapper {
   position: relative;
-  display: flex;
-  align-items: center;
 }
 
 .quality-btn {
   width: auto;
-  padding: 0 10px;
-  gap: 5px;
+  gap: 6px;
+  padding: 0 12px;
 }
 
 .quality-label {
-  font-size: 0.8rem;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .quality-menu {
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% + 10px);
   right: 0;
-  min-width: 134px;
-  padding: 4px;
-  background: var(--bg-white);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-hover);
-  z-index: 200;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  min-width: 176px;
+  padding: 6px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(18px);
+  border: 1px solid rgba(219, 234, 254, 0.95);
+  border-radius: 14px;
+  box-shadow: 0 18px 40px rgba(37, 99, 235, 0.16);
+  z-index: 30;
+  animation: menu-in 0.18s ease both;
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .quality-item {
+  width: 100%;
   display: flex;
   align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 7px 10px;
+  gap: 10px;
+  padding: 9px 11px;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  background: transparent;
   border: none;
-  border-radius: 6px;
-  background: none;
-  color: var(--text-secondary);
-  font-size: 0.82rem;
-  font-family: inherit;
+  border-radius: 9px;
   cursor: pointer;
-  text-align: left;
-  transition: var(--transition);
+  transition: background 0.15s, color 0.15s;
 }
 
 .quality-item:hover {
-  background: var(--bg-hover);
-  color: var(--primary-color);
+  color: var(--blue-600);
+  background: var(--blue-50);
 }
 
 .quality-item.active {
-  background: var(--primary-light);
-  color: var(--primary-color);
+  color: var(--blue-600);
+  font-weight: 700;
+  background: rgba(37, 99, 235, 0.08);
 }
 
-/* TRTC 模式下不支持的档位：置灰且不可点 */
 .quality-item.disabled {
-  opacity: 0.45;
+  opacity: 0.42;
   cursor: not-allowed;
-}
-
-.quality-item.disabled:hover {
-  background: transparent;
-  color: inherit;
 }
 
 .quality-item-label {
   flex: 1;
+  text-align: left;
 }
 
 .quality-item-res {
-  font-size: 0.72rem;
-  color: var(--text-light);
-}
-
-.quality-item.active .quality-item-res {
-  color: var(--primary-dark);
+  font-size: 11px;
+  color: var(--muted);
 }
 
 .quality-item-check {
-  font-size: 0.72rem;
+  font-size: 11px;
+  color: var(--blue-500);
 }
 
+/* 音量 */
 .volume-wrapper {
   display: flex;
   align-items: center;
-  position: relative;
-}
-
-.volume-slider-container {
-  width: 0;
-  overflow: hidden;
-  transition: width 0.25s ease;
-  margin-left: 4px;
-}
-
-.volume-wrapper:hover .volume-slider-container {
-  width: 72px;
+  gap: 4px;
+  padding-right: 4px;
 }
 
 .volume-slider {
   -webkit-appearance: none;
   appearance: none;
-  width: 100%;
+  width: 76px;
   height: 4px;
-  border-radius: 2px;
-  background: var(--border-color);
+  border-radius: 999px;
   outline: none;
-  opacity: 0;
-  transition: opacity 0.2s ease;
+  cursor: pointer;
+  /* 已填充部分跟随音量变蓝，剩余部分浅蓝底 */
+  background: linear-gradient(
+    90deg,
+    #3b82f6 0%,
+    #2563eb var(--vol, 100%),
+    #dbeafe var(--vol, 100%),
+    #dbeafe 100%
+  );
+  transition: filter 0.16s;
 }
 
-.volume-wrapper:hover .volume-slider {
-  opacity: 1;
+.volume-slider:hover {
+  filter: brightness(1.06);
 }
 
 .volume-slider::-webkit-slider-thumb {
@@ -1664,55 +1864,97 @@ onUnmounted(() => {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: var(--primary-color);
+  background: #ffffff;
+  border: 2px solid #2563eb;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.35);
   cursor: pointer;
-  transition: var(--transition);
-  box-shadow: 0 0 4px rgba(0, 181, 120, 0.4);
+  transition: transform 0.15s, box-shadow 0.15s;
 }
 
 .volume-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.2);
-  box-shadow: 0 0 8px rgba(0, 181, 120, 0.6);
+  transform: scale(1.18);
+  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.45);
 }
 
 .volume-slider::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
-  background: var(--primary-color);
+  background: #ffffff;
+  border: 2px solid #2563eb;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.35);
   cursor: pointer;
-  border: none;
-  transition: var(--transition);
 }
 
+.volume-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: #dbeafe;
+}
+
+/* ==================== 主内容 ==================== */
+
 .main-content {
-  display: flex;
-  height: calc(100% - 56px);
-  position: relative;
   flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 16px;
+  padding: 16px;
 }
 
 .main-content.fullscreen-mode {
-  height: 100%;
+  grid-template-columns: 1fr;
+  gap: 0;
+  padding: 0;
 }
 
 .video-container {
-  flex: 1;
   position: relative;
-  background-color: #000;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  min-width: 0;
+  border-radius: 18px;
+  background: #0b1220;
+  box-shadow:
+    0 18px 46px rgba(37, 99, 235, 0.18),
+    0 2px 8px rgba(15, 23, 42, 0.08);
+  animation: card-in 0.5s ease both;
+}
+
+.video-container::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(147, 197, 253, 0.22);
+  pointer-events: none;
+}
+
+.fullscreen-mode .video-container {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 video {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  background-color: #000;
-  transition: all 0.3s ease;
+  background-color: #0b1220;
+  transition: object-fit 0.3s ease;
   display: block;
 }
 
@@ -1724,420 +1966,560 @@ video.stretch-cover {
   object-fit: cover;
 }
 
+/* 加载 */
 .loading-indicator {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  inset: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.85);
-  z-index: 5;
-}
-
-.loading-text {
-  margin-top: 20px;
-  color: #ccc;
-  font-size: 1rem;
-  animation: fadeInOut 1.5s infinite alternate;
-}
-
-@keyframes fadeInOut {
-  0% { opacity: 0.6; }
-  100% { opacity: 1; }
+  background: rgba(11, 18, 32, 0.82);
+  backdrop-filter: blur(4px);
+  z-index: 6;
 }
 
 .spinner {
-  width: 48px;
-  height: 48px;
   position: relative;
+  width: 46px;
+  height: 46px;
 }
 
-.double-bounce1, .double-bounce2 {
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  background-color: var(--primary-color);
-  opacity: 0.5;
+.double-bounce1,
+.double-bounce2 {
   position: absolute;
-  top: 0;
-  left: 0;
-  animation: sk-bounce 2.0s infinite ease-in-out;
+  inset: 0;
+  border-radius: 50%;
+  border: 3px solid transparent;
+  border-top-color: #60a5fa;
+  border-right-color: rgba(96, 165, 250, 0.45);
+  animation: ring-spin 0.9s linear infinite;
 }
 
 .double-bounce2 {
-  animation-delay: -1.0s;
+  inset: 7px;
+  border-top-color: rgba(191, 219, 254, 0.9);
+  border-right-color: rgba(191, 219, 254, 0.25);
+  animation-duration: 1.4s;
+  animation-direction: reverse;
 }
 
-@keyframes sk-bounce {
-  0%, 100% { transform: scale(0); }
-  50% { transform: scale(1); }
+@keyframes ring-spin {
+  to { transform: rotate(360deg); }
 }
 
+.loading-text {
+  margin-top: 18px;
+  font-size: 13px;
+  color: #c7d7f5;
+  letter-spacing: 0.3px;
+  animation: fadeInOut 1.5s ease-in-out infinite alternate;
+}
+
+@keyframes fadeInOut {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+
+/* 暂停 / 结束 / 重连 */
 .pause-overlay {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.5);
-  z-index: 6;
-  pointer-events: none;
+  background: rgba(11, 18, 32, 0.45);
+  backdrop-filter: blur(2px);
+  z-index: 7;
+  animation: fade-in 0.2s ease both;
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .pause-overlay i {
-  font-size: 4rem;
-  color: rgba(255, 255, 255, 0.7);
-  animation: fadeIn 0.3s ease;
+  font-size: 56px;
+  color: rgba(255, 255, 255, 0.85);
+  animation: soft-pop 0.3s ease both;
 }
 
-@keyframes fadeIn {
-  from { opacity: 0; transform: scale(0.8); }
-  to { opacity: 1; transform: scale(1); }
+@keyframes soft-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 .stream-ended {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  inset: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.88);
-  color: white;
-  z-index: 20;
-  text-align: center;
-  padding: 20px;
+  gap: 8px;
+  background: rgba(248, 251, 255, 0.94);
+  backdrop-filter: blur(10px);
+  z-index: 8;
+  animation: fade-in 0.3s ease both;
 }
 
 .stream-ended h2 {
-  font-size: 1.4rem;
-  margin-bottom: 8px;
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--ink);
 }
 
 .stream-ended p {
-  margin-bottom: 20px;
-  color: #aaa;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
 }
 
 .stream-ended button {
-  background: var(--primary-color);
-  border: none;
+  margin-top: 14px;
   padding: 10px 24px;
-  border-radius: var(--radius);
-  color: white;
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+  background: linear-gradient(135deg, #3b82f6, #2563eb);
+  border: none;
+  border-radius: 999px;
   cursor: pointer;
-  transition: var(--transition);
+  box-shadow: 0 10px 22px rgba(37, 99, 235, 0.28);
+  transition: transform 0.18s, box-shadow 0.18s;
 }
 
 .stream-ended button:hover {
-  background: var(--primary-dark);
-  transform: translateY(-1px);
-  box-shadow: var(--shadow);
+  transform: translateY(-2px);
+  box-shadow: 0 14px 28px rgba(37, 99, 235, 0.34);
 }
 
 .reconnect-btn {
   position: absolute;
-  bottom: 60px;
   left: 50%;
+  bottom: 22px;
   transform: translateX(-50%);
-  padding: 8px 20px;
-  background: var(--primary-color);
-  color: white;
-  border: none;
-  border-radius: 20px;
-  cursor: pointer;
-  z-index: 30;
-  font-size: 0.85rem;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  padding: 9px 20px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #ffffff;
+  background: rgba(37, 99, 235, 0.9);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 999px;
+  cursor: pointer;
+  z-index: 9;
+  box-shadow: 0 10px 24px rgba(37, 99, 235, 0.3);
+  transition: background 0.18s, transform 0.18s;
+  animation: hud-in 0.3s ease both;
 }
 
 .reconnect-btn:hover {
-  background: var(--primary-dark);
+  background: #2563eb;
+  transform: translateX(-50%) translateY(-1px);
 }
 
 .exit-fullscreen-btn {
   position: absolute;
-  top: 12px;
-  right: 12px;
-  width: 40px;
-  height: 40px;
-  background: rgba(0, 0, 0, 0.5);
-  color: white;
-  border: none;
-  border-radius: 8px;
+  top: 18px;
+  right: 18px;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 11px;
   cursor: pointer;
-  z-index: 30;
-  font-size: 1rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: var(--transition);
-  opacity: 0;
-}
-
-.video-container:hover .exit-fullscreen-btn {
-  opacity: 1;
+  z-index: 12;
+  opacity: 0.7;
+  transition: opacity 0.18s, background 0.18s;
 }
 
 .exit-fullscreen-btn:hover {
-  background: rgba(0, 0, 0, 0.75);
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.26);
 }
 
+/* 全屏 HUD */
+.fullscreen-hud {
+  position: absolute;
+  top: 18px;
+  left: 18px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px 7px 8px;
+  font-size: 12px;
+  color: #ffffff;
+  background: rgba(11, 18, 32, 0.42);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  z-index: 12;
+  animation: hud-in 0.36s 0.15s ease both;
+}
+
+@keyframes hud-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.hud-title {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.hud-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-left: 10px;
+  border-left: 1px solid rgba(255, 255, 255, 0.22);
+  color: #dbeafe;
+}
+
+.hud-count i {
+  font-size: 10px;
+}
+
+/* ==================== 聊天面板 ==================== */
+
 .chat-container {
-  width: 340px;
-  background: var(--bg-body);
   display: flex;
   flex-direction: column;
-  border-left: 1px solid var(--border-color);
-  flex-shrink: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(18px) saturate(170%);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  border: 1px solid rgba(219, 234, 254, 0.95);
+  border-radius: 18px;
+  box-shadow: 0 16px 38px rgba(37, 99, 235, 0.1);
+  animation: card-in 0.5s 0.06s ease both;
 }
 
 .chat-header {
-  padding: 12px 16px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
-  border-bottom: 1px solid var(--border-light);
-  background: var(--bg-white);
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid rgba(226, 232, 240, 0.9);
+  background: linear-gradient(180deg, rgba(239, 246, 255, 0.85), rgba(255, 255, 255, 0));
 }
 
 .chat-header h3 {
-  font-size: 0.95rem;
-  font-weight: 600;
-  color: var(--text-primary);
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
 }
 
 .chat-header h3 i {
-  color: var(--primary-color);
+  font-size: 13px;
+  color: var(--blue-500);
+}
+
+.chat-online {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.chat-online i {
+  font-size: 6px;
+  color: #22c55e;
+  animation: dot-blink 2s ease-in-out infinite;
 }
 
 .chat-messages {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 12px 16px;
+  padding: 12px 12px 6px;
   scroll-behavior: smooth;
-  background: var(--bg-body);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .chat-messages::-webkit-scrollbar {
-  width: 5px;
+  width: 6px;
+}
+
+.chat-messages::-webkit-scrollbar-thumb {
+  background: rgba(147, 197, 253, 0.55);
+  border-radius: 3px;
+}
+
+.chat-messages::-webkit-scrollbar-thumb:hover {
+  background: rgba(96, 165, 250, 0.8);
 }
 
 .chat-messages::-webkit-scrollbar-track {
   background: transparent;
 }
 
-.chat-messages::-webkit-scrollbar-thumb {
-  background: #ccc;
-  border-radius: 10px;
-}
-
 .no-messages {
-  color: var(--text-light);
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 20px;
   text-align: center;
-  padding: 40px 0;
-  font-size: 0.85rem;
+  font-size: 12px;
+  color: #a8b6cf;
 }
 
 .no-messages i {
-  display: block;
-  font-size: 2rem;
-  margin-bottom: 8px;
-  opacity: 0.4;
+  font-size: 26px;
+  color: #cfe0fb;
 }
 
 .message {
   display: flex;
-  margin-bottom: 14px;
-  animation: msgIn 0.25s ease-out;
+  gap: 9px;
+  padding: 7px 8px;
+  border-radius: 12px;
+  transition: background 0.16s;
+  animation: msg-in 0.22s ease both;
 }
 
-@keyframes msgIn {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
+@keyframes msg-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.message:hover {
+  background: rgba(239, 246, 255, 0.75);
+}
+
+.message.my-message {
+  background: rgba(37, 99, 235, 0.07);
 }
 
 .message-avatar {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, var(--primary-color), var(--primary-dark));
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--blue-600);
+  background: var(--blue-100);
   background-size: cover;
   background-position: center;
-  color: white;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.8rem;
-  font-weight: 600;
-  margin-right: 8px;
-  flex-shrink: 0;
+  border-radius: 9px;
 }
 
 .message-avatar.host-message {
-  background: linear-gradient(135deg, #ff9800, #f57c00);
+  color: #ffffff;
+  background: linear-gradient(135deg, #60a5fa, #2563eb);
 }
 
 .message-content {
-  flex: 1;
   min-width: 0;
+  flex: 1;
 }
 
 .message-username {
-  font-size: 0.78rem;
-  font-weight: 500;
   margin-bottom: 2px;
-  color: var(--text-light);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .message-username.host-message {
-  color: #ff9800;
+  color: var(--blue-600);
 }
 
 .message-text {
-  background: var(--bg-white);
-  padding: 7px 12px;
-  border-radius: 16px;
-  font-size: 0.85rem;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-soft);
   word-break: break-word;
-  display: inline-block;
-  max-width: 100%;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
-  border: 1px solid var(--border-light);
+  white-space: pre-wrap;
 }
 
-.my-message {
-  flex-direction: row-reverse;
+.message.my-message .message-text {
+  color: #1e3a8a;
 }
 
-.my-message .message-avatar {
-  background: linear-gradient(135deg, #2196F3, #1976D2);
-  margin-right: 0;
-  margin-left: 8px;
-}
-
-.my-message .message-text {
-  background: var(--primary-color);
-  color: white;
-  border-color: var(--primary-color);
-}
-
-.my-message .message-content {
-  text-align: right;
-}
-
+/* 输入区 */
 .chat-input-area {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
-  padding: 10px 12px;
-  border-top: 1px solid var(--border-light);
-  background: var(--bg-white);
-  gap: 8px;
+  gap: 9px;
+  padding: 12px 14px;
+  border-top: 1px solid rgba(226, 232, 240, 0.9);
+  background: rgba(255, 255, 255, 0.7);
 }
 
 .chat-input-area input {
   flex: 1;
-  padding: 8px 14px;
-  border: 1px solid var(--border-color);
-  border-radius: 20px;
-  background: var(--bg-body);
-  color: var(--text-primary);
-  font-size: 0.85rem;
+  min-width: 0;
+  height: 40px;
+  padding: 0 16px;
+  font-size: 13px;
+  color: var(--ink);
+  background: #f2f6fd;
+  border: 1px solid transparent;
+  border-radius: 999px;
   outline: none;
-  transition: var(--transition);
+  transition: background 0.18s, border-color 0.18s, box-shadow 0.18s;
 }
 
 .chat-input-area input::placeholder {
-  color: var(--text-light);
+  color: #a8b6cf;
 }
 
 .chat-input-area input:focus {
-  border-color: var(--primary-color);
-  box-shadow: 0 0 0 2px rgba(0, 181, 120, 0.15);
+  background: #ffffff;
+  border-color: rgba(59, 130, 246, 0.55);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12);
 }
 
 .send-btn {
-  background: var(--primary-color);
-  border: none;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  color: white;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: var(--transition);
   flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  color: #ffffff;
+  background: linear-gradient(135deg, #3b82f6, #2563eb);
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  box-shadow: 0 8px 18px rgba(37, 99, 235, 0.28);
+  transition: transform 0.18s, box-shadow 0.18s, filter 0.18s;
 }
 
 .send-btn:hover {
-  background: var(--primary-dark);
-  transform: scale(1.05);
+  transform: translateY(-2px) scale(1.04);
+  box-shadow: 0 12px 24px rgba(37, 99, 235, 0.36);
+}
+
+.send-btn:active {
+  transform: translateY(0) scale(0.96);
+}
+
+/* ==================== 全局提示 ==================== */
+
+.stream-notice,
+.error-message {
+  position: absolute;
+  top: 78px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 9px 18px;
+  font-size: 12.5px;
+  border-radius: 999px;
+  z-index: 50;
+  pointer-events: none;
+  animation: notice-in 0.26s ease both;
+}
+
+@keyframes notice-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
 }
 
 .stream-notice {
-  position: fixed;
-  top: 70px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: rgba(0, 0, 0, 0.8);
-  color: #fff;
-  padding: 8px 20px;
-  border-radius: 20px;
-  font-size: 0.85rem;
-  z-index: 1000;
-  pointer-events: none;
-  animation: fadeIn 0.3s ease;
+  color: #1e3a8a;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(191, 219, 254, 0.95);
+  box-shadow: 0 10px 26px rgba(37, 99, 235, 0.16);
 }
 
 .error-message {
-  position: fixed;
-  top: 20px;
-  right: 20px;
-  background: #f44336;
-  color: white;
-  padding: 12px 24px;
-  border-radius: 8px;
-  font-size: 0.9rem;
-  z-index: 1000;
-  box-shadow: 0 4px 12px rgba(244, 67, 54, 0.3);
-  animation: fadeIn 0.3s ease;
+  color: #b91c1c;
+  background: rgba(254, 242, 242, 0.96);
+  border: 1px solid rgba(252, 165, 165, 0.9);
+  box-shadow: 0 10px 26px rgba(220, 38, 38, 0.14);
 }
 
-@media (max-width: 768px) {
+/* ==================== 窄屏 ==================== */
+
+@media (max-width: 1080px) {
   .main-content {
-    flex-direction: column;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: 12px;
+    padding: 12px;
   }
+
+  .stream-desc,
+  .bitrate-metric {
+    display: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .main-content {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr) 42%;
+  }
+
   .chat-container {
-    width: 100%;
-    height: 40%;
+    border-radius: 16px;
   }
-  .video-container {
-    height: 60%;
-  }
-  .top-bar-right .metric-item {
+
+  .room-divider,
+  .host-name {
     display: none;
   }
-  .top-bar-right .bitrate-metric {
-    display: none;
+
+  .volume-slider {
+    width: 56px;
   }
 }
 </style>

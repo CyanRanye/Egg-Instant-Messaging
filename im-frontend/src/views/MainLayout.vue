@@ -163,7 +163,9 @@ import Profile from '@/views/Profile.vue'
 import AIChat from '@/views/AIChat.vue'
 import ReportCenter from '@/views/ReportCenter.vue'
 import ElectronSettings from '@/views/ElectronSettings.vue'
+import WebSettings from '@/views/WebSettings.vue'
 import DownloadManager from '@/views/DownloadManager.vue'
+import { readStartPage } from '@/js/common/settings.js'
 
 const popupStore = useMessagePopupStore()
 const userStore = useUserStore()
@@ -242,7 +244,9 @@ const serviceList = [
   { key: 'profile', group: 'mine', type: 'vue', component: Profile, icon: 'fas fa-address-card', label: '个人中心' },
   { key: 'report-center', group: 'mine', type: 'vue', component: ReportCenter, icon: 'fas fa-exclamation-triangle', label: '不良行为举报' },
   { key: 'download-manager', group: 'mine', type: 'vue', component: DownloadManager, icon: 'fas fa-download', label: '下载管理', hidden: !window.electronAPI },
-  { key: 'electron-settings', group: 'mine', type: 'vue', component: ElectronSettings, icon: 'fas fa-cog', label: '系统设置', hidden: !window.electronAPI }
+  { key: 'electron-settings', group: 'mine', type: 'vue', component: ElectronSettings, icon: 'fas fa-cog', label: '系统设置', hidden: !window.electronAPI },
+  // Web 端设置页：浏览器权限与站点数据清理是 Web 专有能力，桌面端不显示
+  { key: 'web-settings', group: 'mine', type: 'vue', component: WebSettings, icon: 'fas fa-cog', label: '系统设置', hidden: !!window.electronAPI }
 ]
 
 const groupOrder = [
@@ -611,7 +615,8 @@ onMounted(async () => {
     destroyAllIframes()
     navigateTo('private-chat', { user: pendingUser })
   } else {
-    navigateTo('world-chat')
+    // 起始界面由系统设置决定，默认世界频道；非法值在 readStartPage 内已回落
+    navigateTo(readStartPage())
   }
 
   await nextTick()

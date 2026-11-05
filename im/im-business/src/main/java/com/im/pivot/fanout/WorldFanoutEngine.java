@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * 通用 WebSocket 扇出引擎（世界频道 / 群聊 / 直播间 / 临时聊天室共用）。
+ * 通用 WebSocket 扇出引擎
  *
  * 设计要点：
  * 1. 每个连接一个 {@link SessionSink}，有界队列 + 丢弃策略，广播线程只做非阻塞 offer；
@@ -35,11 +35,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *    一条频道消息只投递给该频道的连接，不会串到其他房间；
  * 4. 固定数量的虚拟线程 worker 从 readyQueue 取连接，串行 drain 该连接的发送队列；
  * 5. 慢客户端只会阻塞一个 worker，且队列溢出后会关闭该连接，不影响其他连接。
- *
- * <p><b>批量投递（2026-10-28）</b>：{@link #broadcastBatch(String, List)} 允许把
- * 一批消息作为<b>一个</b>扇出任务处理 —— 连接集合只遍历一次、每个连接只入队一次，
- * 由 {@link SessionSink#offerAll} 一次性写入多条。群聊 fanout 消费者按群分组后调用它，
- * 把“N 条消息 × M 个连接”的 N 次遍历压缩成 1 次。</p>
+
  */
 @Slf4j
 @Component
@@ -60,6 +56,10 @@ public class WorldFanoutEngine {
     private final int queueCapacity;
     private final int maxDropsBeforeClose;
     private final int batchSize;
+    /**
+     * 直播频道（{@code live:{roomId}}）专用的队列容量。
+     */
+    private volatile int liveQueueCapacity;
 
     @Autowired
     public WorldFanoutEngine(
@@ -67,15 +67,21 @@ public class WorldFanoutEngine {
             @Value("${ws.world.max-drops-before-close:500}") int maxDropsBeforeClose,
             @Value("${ws.world.fanout-workers:128}") int workerCount,
             @Value("${ws.world.fanout-shards:16}") int shardCount) {
-        this(queueCapacity, maxDropsBeforeClose, workerCount, DEFAULT_BATCH_SIZE, shardCount);
+        this(queueCapacity, maxDropsBeforeClose, workerCount, DEFAULT_BATCH_SIZE, shardCount, queueCapacity);
     }
 
     /** 供测试使用，可控制分片数、worker 数和 batchSize */
     WorldFanoutEngine(int queueCapacity, int maxDropsBeforeClose,
                       int workerCount, int batchSize, int shardCount) {
+        this(queueCapacity, maxDropsBeforeClose, workerCount, batchSize, shardCount, queueCapacity);
+    }
+
+    WorldFanoutEngine(int queueCapacity, int maxDropsBeforeClose,
+                      int workerCount, int batchSize, int shardCount, int liveQueueCapacity) {
         this.queueCapacity = Math.max(1, queueCapacity);
         this.maxDropsBeforeClose = Math.max(1, maxDropsBeforeClose);
         this.batchSize = Math.max(1, batchSize);
+        this.liveQueueCapacity = Math.max(1, liveQueueCapacity);
 
         int actualShards = Math.max(1, shardCount);
         this.shards = new Shard[actualShards];
@@ -96,6 +102,15 @@ public class WorldFanoutEngine {
         }
     }
 
+    /**
+     * 直播频道队列容量由配置覆盖：构造完成后再注入，
+     * 避免把「测试用的 batchSize」和「线上新增参数」挤在同一个构造签名里。
+     */
+    @Autowired
+    void configureLiveQueueCapacity(@Value("${ws.live.outbound-queue-capacity:4}") int capacity) {
+        this.liveQueueCapacity = Math.max(1, capacity);
+    }
+
     /** 注册到世界频道 */
     public void register(WebSocketSession session) {
         register(session, WORLD_CHANNEL);
@@ -109,7 +124,7 @@ public class WorldFanoutEngine {
                 sinks.remove(sessionId, sink);
                 removeFromChannels(sink);
             }
-            sink = new SessionSink(session, queueCapacity, maxDropsBeforeClose);
+            sink = new SessionSink(session, capacityFor(channel), maxDropsBeforeClose);
             sinks.put(sessionId, sink);
         }
 
@@ -237,6 +252,11 @@ public class WorldFanoutEngine {
 
     private Shard shardFor(String sessionId) {
         return shards[Math.floorMod(sessionId.hashCode(), shards.length)];
+    }
+
+    /** 直播频道用更浅的队列（帧级消息，允许丢弃迟到帧），其余频道沿用默认容量 */
+    private int capacityFor(String channel) {
+        return channel != null && channel.startsWith("live:") ? liveQueueCapacity : queueCapacity;
     }
 
     /** 一次把一批消息写入某个连接的有界队列，返回实际入队条数 */
@@ -376,6 +396,7 @@ public class WorldFanoutEngine {
         result.put("sinks", sinks.size());
         result.put("deliveredFrames", deliveredFrames.get());
         result.put("readyQueueDepth", readyQueue.size());
+        result.put("liveQueueCapacity", liveQueueCapacity);
 
         long shardTasksDropped = 0;
         for (Shard shard : shards) {

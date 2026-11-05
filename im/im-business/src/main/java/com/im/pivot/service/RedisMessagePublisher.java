@@ -38,6 +38,33 @@ public class RedisMessagePublisher {
             new ThreadPoolExecutor.DiscardOldestPolicy());
 
     /**
+     * 直播间跨节点发布执行器：按房间哈希分片。
+     *
+     * <p>弹幕合批后每个房间 20 帧/秒，如果和世界频道共用同一条发布线程，
+     * 房间一多（上百个）单线程就成瓶颈，还会让不同房间互相排队。
+     * 这里用「分片 + 每片单线程」：同一房间固定落在同一条线程上，房间内帧序不乱，
+     * 不同房间之间并行。</p>
+     */
+    private static final int GROUP_PUBLISH_SHARDS = 4;
+    private final ExecutorService[] groupPublishers = buildGroupPublishers();
+
+    private static ExecutorService[] buildGroupPublishers() {
+        ExecutorService[] publishers = new ExecutorService[GROUP_PUBLISH_SHARDS];
+        for (int i = 0; i < GROUP_PUBLISH_SHARDS; i++) {
+            publishers[i] = new ThreadPoolExecutor(
+                    1, 1, 0L, TimeUnit.MILLISECONDS,
+                    new ArrayBlockingQueue<>(2048),
+                    Thread.ofVirtual().name("redis-group-publish-" + i + "-").factory(),
+                    new ThreadPoolExecutor.DiscardOldestPolicy());
+        }
+        return publishers;
+    }
+
+    private ExecutorService groupExecutor(String targetGroup) {
+        return groupPublishers[Math.floorMod(targetGroup == null ? 0 : targetGroup.hashCode(), groupPublishers.length)];
+    }
+
+    /**
      * 广播消息到所有节点
      */
     public void publishBroadcast(String handlerType, String messagePayload) {
@@ -76,6 +103,28 @@ public class RedisMessagePublisher {
     }
 
     /**
+     * 异步投递消息给指定群。
+     *
+     * <p>直播弹幕按帧发布（每 50ms 一次）后，如果仍在合批线程里同步 {@code convertAndSend}，
+     * 一次 Redis 抖动就会拖住所有房间的帧。这里复用单线程有界队列执行器：
+     * 单线程保证同节点发布顺序，队列满则丢最旧任务——弹幕帧本身就是可丢弃的。</p>
+     */
+    public void publishToGroupAsync(String handlerType, String targetGroup, String messagePayload) {
+        try {
+            groupExecutor(targetGroup).execute(() -> {
+                try {
+                    publishToGroup(handlerType, targetGroup, messagePayload);
+                } catch (Exception e) {
+                    log.warn("Redis 跨节点群组广播失败: handlerType={}, group={}, error={}",
+                            handlerType, targetGroup, e.getMessage());
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            log.warn("Redis 跨节点群组广播任务被拒绝，发布器可能正在关闭: handlerType={}", handlerType);
+        }
+    }
+
+    /**
      * 发布跨节点消息
      */
     private void publish(String handlerType, String targetUser, String targetGroup, String messagePayload) {
@@ -96,5 +145,8 @@ public class RedisMessagePublisher {
     @PreDestroy
     public void shutdown() {
         broadcastExecutor.shutdownNow();
+        for (ExecutorService publisher : groupPublishers) {
+            publisher.shutdownNow();
+        }
     }
 }

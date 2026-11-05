@@ -152,7 +152,7 @@
 </template>
 
 <script setup>
-import { ref, computed, reactive, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { startHeartbeat as startHttpHeartbeat, stopHeartbeat as stopHttpHeartbeat } from '@/js/common/online.js'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken as _getAccessToken, ensureAccessToken } from '@/js/common/token-manager.js'
@@ -161,6 +161,7 @@ import { RtcMode, RtcScene } from '@/rtc/contract.js'
 import { loadRtcConfig } from '@/rtc/config.js'
 import { attachHeartbeat } from '../../utils/wsHeartbeat'
 import { buildWsUrl } from '../../js/common/ws-url.js'
+import { createAvatarCache } from '../../js/common/avatar-cache.js'
 
 const props = defineProps({
   roomId: String
@@ -244,7 +245,9 @@ const currentBitrateDisplay = ref('0 kbps')
 const audienceList = ref([])
 const chatMessages = ref([])
 const chatInput = ref('')
-const avatarCache = reactive({})
+// 弹幕洪流下限制消息条数：避免 DOM 与内存随直播时长无限增长
+const MAX_CHAT_MESSAGES = 200
+const { cache: avatarCache, fetchAvatar } = createAvatarCache()
 
 function getAvatarStyle(username) {
   if (avatarCache[username]) {
@@ -261,21 +264,64 @@ function getAvatarLetter(username) {
   return (username || '?').charAt(0).toUpperCase()
 }
 
-async function fetchAvatar(username) {
-  if (!username || avatarCache[username] !== undefined) return avatarCache[username]
-  try {
-    const response = await api.get('/profile/by-username?username=' + encodeURIComponent(username))
-    if (response.ok) {
-      const profile = await response.json()
-      const url = profile.avatar ? '/uploads/' + profile.avatar : null
-      avatarCache[username] = url
-      return url
-    }
-  } catch (e) {
-    console.error('获取头像失败:', e)
+function trimChatMessages() {
+  const overflow = chatMessages.value.length - MAX_CHAT_MESSAGES
+  if (overflow > 0) {
+    chatMessages.value.splice(0, overflow)
   }
-  avatarCache[username] = null
-  return null
+}
+
+function scrollChatToBottom() {
+  nextTick(() => {
+    if (chatMessagesRef.value) {
+      chatMessagesRef.value.scrollTop = chatMessagesRef.value.scrollHeight
+    }
+  })
+}
+
+/** 帧内消息逐条渲染，但只滚一次、只裁一次 */
+function handleChatBatch(message) {
+  const items = Array.isArray(message.items) ? message.items : []
+  for (const item of items) {
+    appendChatMessage(item)
+  }
+  scrollChatToBottom()
+}
+
+/** 追加一条弹幕，按 clientId 与自己刚发出的那条去重 */
+function appendChatMessage(message) {
+  if (!message || !message.message) return
+  if (message.clientId) {
+    const existing = chatMessages.value.find((item) => item.clientId === message.clientId)
+    if (existing) {
+      existing.text = message.message
+      existing.pending = false
+      return
+    }
+  }
+  fetchAvatar(message.username)
+  chatMessages.value.push({
+    clientId: message.clientId || null,
+    username: message.username,
+    nickname: message.nickname || '',
+    text: message.message,
+    isHost: message.isHost || false,
+    isMyMessage: false,
+    pending: false,
+    failed: false
+  })
+  trimChatMessages()
+}
+
+/** 服务端受理回执：确认发送成功并同步打码后的文本 */
+function handleChatAck(message) {
+  if (!message || !message.clientId) return
+  const existing = chatMessages.value.find((item) => item.clientId === message.clientId)
+  if (!existing) return
+  if (message.message) {
+    existing.text = message.message
+  }
+  existing.pending = false
 }
 
 let socket = null
@@ -820,6 +866,16 @@ function handleLiveMessage(message) {
       case 'chat_message':
         handleChatMessage(message)
         break
+      case 'chat_batch':
+        // 直播间消息帧：主播只看聊天列表，不进任何飘屏层
+        handleChatBatch(message)
+        break
+      case 'danmaku_batch':
+        // 主播不订阅弹幕频道，正常收不到；即使收到也不上屏（主播侧不应看见弹幕）
+        break
+      case 'chat_ack':
+        handleChatAck(message)
+        break
       case 'viewer_count':
         updateViewerCount(message.count)
         break
@@ -1059,13 +1115,12 @@ function handleAudienceJoined(username, nickname) {
     audienceList.value.push({ username, nickname })
     fetchAvatar(username)
   }
-  viewerCount.value = audienceList.value.length
-  // 观众经 SFU 订阅媒体，主播侧无需任何连接或信令动作
+  // 观众数以服务端汇总为准（viewer_count 每秒推送），这里不再用本地列表长度覆盖：
+  // 观众分散在多个节点时，本地列表只包含部分人。
 }
 
 function handleAudienceLeft(username) {
   audienceList.value = audienceList.value.filter(a => a.username !== username)
-  viewerCount.value = audienceList.value.length
 }
 
 function updateViewerCount(count) {
@@ -1073,60 +1128,55 @@ function updateViewerCount(count) {
 }
 
 function handleChatMessage(message) {
-  if (message.username === currentUsername.value) return
-  fetchAvatar(message.username)
-  chatMessages.value.push({
-    username: message.username,
-    text: message.message,
-    isHost: message.isHost || false,
-    isMyMessage: false
-  })
-  nextTick(() => {
-    if (chatMessagesRef.value) {
-      chatMessagesRef.value.scrollTop = chatMessagesRef.value.scrollHeight
-    }
-  })
+  appendChatMessage(message)
+  scrollChatToBottom()
+}
+
+function newClientId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `c_${Date.now()}_${Math.random().toString(16).slice(2)}`
 }
 
 function sendChatMessage() {
   const text = chatInput.value.trim()
   if (!text) return
+  const clientId = newClientId()
   const message = {
     type: 'chat_message',
     roomId: props.roomId,
     message: text,
     username: currentUsername.value,
-    isHost: true
+    isHost: true,
+    clientId
   }
-  try {
-    if (socket && socket.readyState === WebSocket.OPEN) {
-      if (connectionState !== 2) {
-        showError('连接已断开，正在尝试重新连接...')
-        handleReconnect()
-        return
-      }
-      socket.send(JSON.stringify(message))
-      fetchAvatar(currentUsername.value)
-      chatMessages.value.push({
-        username: currentUsername.value,
-        text: text,
-        isHost: true,
-        isMyMessage: true
-      })
-      chatInput.value = ''
-      nextTick(() => {
-        if (chatMessagesRef.value) {
-          chatMessagesRef.value.scrollTop = chatMessagesRef.value.scrollHeight
-        }
-      })
-    } else {
-      showError('连接已断开，无法发送消息')
-      handleReconnect()
-    }
-  } catch (error) {
-    showError('发送消息失败，正在尝试重新连接...')
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
+    showError('连接已断开，无法发送消息')
     handleReconnect()
+    return
   }
+  if (connectionState !== 2) {
+    showError('连接已断开，正在尝试重新连接...')
+    handleReconnect()
+    return
+  }
+  socket.send(JSON.stringify(message))
+  fetchAvatar(currentUsername.value)
+  // 乐观渲染：主播消息绕过采样，但本地先插入可避免等待合批窗口
+  chatMessages.value.push({
+    clientId,
+    username: currentUsername.value,
+    nickname: '',
+    text,
+    isHost: true,
+    isMyMessage: true,
+    pending: true,
+    failed: false
+  })
+  trimChatMessages()
+  chatInput.value = ''
+  scrollChatToBottom()
 }
 
 function onChatKeypress(e) {

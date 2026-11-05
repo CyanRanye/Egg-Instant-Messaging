@@ -62,7 +62,7 @@ final class SessionSink {
             if (droppedMessage != null) {
                 long totalDropped = dropped.incrementAndGet();
                 if (totalDropped == 1 || totalDropped % 100 == 0) {
-                    log.warn("世界频道发送队列已满，丢弃最旧消息: session={}, dropped={}", id(), totalDropped);
+                    log.warn("发送队列已满，丢弃最旧消息: session={}, dropped={}", id(), totalDropped);
                 }
                 if (totalDropped >= maxDropsBeforeClose) {
                     closeRequested.set(true);
@@ -144,7 +144,7 @@ final class SessionSink {
                     session.sendMessage(message);
                 }
             } catch (Exception e) {
-                log.warn("世界频道发送失败，关闭会话: session={}, error={}", id(), e.getMessage());
+                log.warn("消息发送失败，关闭会话: session={}, error={}", id(), e.getMessage());
                 closeSlowly();
                 return;
             }

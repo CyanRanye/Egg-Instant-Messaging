@@ -420,6 +420,26 @@ ws:
     fanout-workers: 128
     # 连接分片数,把遍历连接入队的开销拆到多个线程
     fanout-shards: 16
+  live:
+    # 直播频道专用的每连接队列容量
+    outbound-queue-capacity: 4
+# 直播弹幕洪峰控制(DanmakuBatcher) —— 飘屏通道,只有开启弹幕的观众订阅
+live:
+  danmaku:
+    # 合批窗口(ms):窗口内的弹幕合并成一帧下发。
+    flush-interval-ms: 50
+    # 每房间每秒最多进入帧的弹幕条数;超出部分随机采样丢弃(主播消息不受此限)。
+    max-msg-per-sec: 300
+    # 单帧最多携带条数,兜底防止一帧过大
+    max-per-frame: 20
+    # 每房间缓冲硬上限,内存保护:超出直接丢弃,不进入合批
+    max-buffered-per-window: 256
+  # 直播间消息通道(ChatBatcher) —— 聊天列表用,房间内所有人(含主播)都订阅。
+  chat:
+    flush-interval-ms: 50
+    max-msg-per-sec: 600
+    max-per-frame: 40
+    max-buffered-per-window: 512
 # 私聊好友关系本地缓存(每条私聊消息热路径)
 contact:
   cache:

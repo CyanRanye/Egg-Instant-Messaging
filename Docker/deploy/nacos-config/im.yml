@@ -247,7 +247,7 @@ im:
         # SOFT 档每通道每秒准入上限; <=0 表示 SOFT 只做在途限制、不额外限速
         soft-admit-per-second: 3500
 
-# WebSocket 扇出参数(世界频道/群聊/直播/临时聊天室共用)
+# WebSocket 扇出参数
 ws:
   # 单条消息上限 + 每连接预分配的缓冲区大小(字节)。
   max-text-buffer-size: 8192
@@ -261,6 +261,28 @@ ws:
     fanout-workers: 128
     # 连接分片数,把遍历连接入队的开销拆到多个线程
     fanout-shards: 16
+  live:
+    # 直播房间两条频道(live:{roomId}:chat / live:{roomId}:danmaku)共用的每连接队列容量。
+    # 两条通道各 20 帧/秒 => 合计 40 帧/秒,8 深约等于 200ms 缓冲;
+    # 超出后丢最旧帧(弹幕可丢、聊天有前端 200 条兜底,延迟帧没有保留价值)。
+    outbound-queue-capacity: 8
+# 直播弹幕洪峰控制(DanmakuBatcher) —— 飘屏通道,只有开启弹幕的观众订阅
+live:
+  danmaku:
+    # 合批窗口(ms):窗口内的弹幕合并成一帧下发。
+    flush-interval-ms: 50
+    # 每房间每秒最多进入帧的弹幕条数;超出部分随机采样丢弃(主播消息不受此限)。
+    max-msg-per-sec: 300
+    # 单帧最多携带条数,兜底防止一帧过大
+    max-per-frame: 20
+    # 每房间缓冲硬上限,内存保护:超出直接丢弃,不进入合批
+    max-buffered-per-window: 256
+  # 直播间消息通道(ChatBatcher) —— 聊天列表用,房间内所有人(含主播)都订阅。
+  chat:
+    flush-interval-ms: 50
+    max-msg-per-sec: 600
+    max-per-frame: 40
+    max-buffered-per-window: 512
 
 # 私聊好友关系本地缓存(每条私聊消息热路径)
 contact:

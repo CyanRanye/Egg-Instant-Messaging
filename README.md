@@ -92,7 +92,7 @@
 | --- | --- |
 | 语音通话 | 一对一通话，信令连接为账号级常驻，先拨先占；媒体面为 WebRTC P2P 直连或腾讯云 TRTC 中转 |
 | 语音聊天室 | 多人语音房间，媒体面同样有自建与 TRTC 两种 |
-| 视频直播 | 主播推流、观众观看；自建形态为 SFU simulcast 三层推流，观众按带宽选层 |
+| 视频直播 | 主播推流、观众观看；自建形态为 SFU simulcast 三层推流，观众按带宽选层；弹幕与直播间消息分通道投递，弹幕从右向左飘屏、可按用户关闭 |
 | 位置共享 | 实时位置共享，接百度地图 |
 | 远程控屏 | 屏幕画面公网走 TRTC 基础音视频通道、内网走 WebRTC P2P；键鼠输入公网走自建 WSS、内网走 DataChannel |
 | 屏幕录制 | 浏览器 / Electron 端录制屏幕与系统音频 |
@@ -231,7 +231,7 @@ flowchart TB
 - **私聊**：发送方 WS → 好友关系校验 → Snowflake ID + `client_id` → 在途闸门 → RocketMQ `PRIVATE_CHAT_PERSIST` → 消费者批量 `INSERT IGNORE` → 会话未读 UPSERT → 按 `user → node` 路由投递。ACK 在落库之后由消费端批量回推，「已送达」等于「已入库」；过载时闸门直接回 `SERVER_BUSY`，不排队。
 - **群聊**：`GROUP_CHAT` 批量落库（500 条 / 事务）→ 事务提交后发 `GROUP_FANOUT`（32 条合并为一条消息）→ 消费端按群分组批量投递到 `group:{id}` 频道。
 - **世界频道**：上行经 `WorldFanoutEngine` 的 `world` 频道本地扇出 + Redis 跨节点广播；不保留历史，新连接不补发。
-- **直播 / 临时聊天室**：`live:{roomId}`、`lts:lobby`、`lts:room:{name}` 频道隔离，一条房间消息只投递给订阅该房间的连接。
+- **直播 / 临时聊天室**：`live:{roomId}:chat`、`live:{roomId}:danmaku`、`lts:lobby`、`lts:room:{name}` 频道隔离，一条房间消息只投递给订阅该频道的连接。
 - **匿名匹配**：新用户进入全局排队队列，按容量补入匹配池（默认 3000 / 队列 200，由 Nacos 下发）；入池、退池、断开、超时均触发贪心扫描，池人数 1 分钟不变时主动扫描，单次最多配对 500 对。状态存 Redis，匹配通知经跨节点频道投递。
 - **媒体**：直播媒体流经 `sfu-server` 中转；语音通话为 WebRTC P2P，仅 SDP / ICE 经 WebSocket 转发；远程控屏公网形态由 TRTC 中转屏幕视频、内网形态走 P2P，键鼠输入公网经 `/wss/remote-control` 转发、内网走 P2P DataChannel。
 
@@ -477,7 +477,7 @@ sequenceDiagram
 
 世界频道、群聊、直播、临时聊天室共用 `WorldFanoutEngine`：
 
-- **频道隔离**：`world`、`group:{id}`、`live:{roomId}`、`lts:lobby`、`lts:room:{name}`，一条消息只投递给订阅该频道的连接。
+- **频道隔离**：`world`、`group:{id}`、`live:{roomId}:chat`、`live:{roomId}:danmaku`、`lts:lobby`、`lts:room:{name}`，一条消息只投递给订阅该频道的连接。
 - **每连接有界队列**：`SessionSink` 使用 `ArrayBlockingQueue`（默认 64），满时丢最旧消息，连续丢弃达到 `max-drops-before-close`（默认 500）后异步关闭慢客户端。
 - **分片 + worker**：连接按 `sessionId` 哈希分片（默认 16），每分片一个 dispatcher；固定数量虚拟线程 worker（默认 128）从 `readyQueue` 取 sink，`drainBatch(32)` 后让出。
 - **批量投递**：`broadcastBatch(channel, payloads)` 把同一频道的一批消息作为一次扇出任务处理，连接集合只遍历一次、每个连接只入队一次，把「N 条消息 × M 个连接」的遍历压缩为 1 次。
@@ -505,7 +505,7 @@ flowchart TB
 
     subgraph SIG["信令面(WebSocket)"]
         NG["nginx :8443<br/>WSS 终结 · /wss 透传"]
-        LSH["im-business :8080<br/>LiveStreamHandler<br/>房间 / 聊天 / 频道扇出"]
+        LSH["im-business :8080<br/>LiveStreamHandler<br/>房间 / 双通道扇出"]
         SFU["sfu-server :3350<br/>内部通道 SfuInternalClient<br/>(指数退避自动重连)"]
     end
 
@@ -518,6 +518,7 @@ flowchart TB
     H -->|"create_room / sfu_* 信令"| NG
     V -->|"join_room / sfu_* 信令"| NG
     NG -->|"透传"| LSH
+    LSH -.->|"danmaku_batch / chat_batch 帧"| V
     LSH <-->|"sfu_* 请求-响应信封<br/>{requestId, sessionId, roomId, type, payload}"| SFU
     SFU -->|"createRouter / createWebRtcTransport<br/>connectTransport / produce / consume"| RT
     H ==>|"① 三层 simulcast 推流上行"| RT
@@ -533,6 +534,11 @@ flowchart TB
 - **观众选层**：观众端提供 `自动 / 1080P / 720P / 480P`，切换时下发 `sfu_set_preferred_layers`，由 `sfu-server` 调用 `consumer.setPreferredLayers()` 并立即请求关键帧，避免等下一个 I 帧造成花屏。该值是码率上限而非硬锁，弱网时仍会自动降层。
 - **媒体中继**：主播经 `Producer` 推流到房间 Router，每个观众各自建立 `Consumer` 并独立选层；SFU 只转发不混流。
 - **生命周期**：房间元数据以 Redis 为权威，主播心跳续期，断线 5s 内可重连；`close_room` 销毁全部媒体链路并删除元数据，`leave_room` 清理该观众的 transport / producer / consumer。
+- **双通道投递**：一条发言同时进入 `live:{roomId}:danmaku` 与 `live:{roomId}:chat`。前者为飘屏，按房间做窗口采样后每 50ms 合帧，只投递给开启弹幕的观众；后者为直播间消息列表，保留率高于弹幕，房间内所有人（含主播）订阅。主播不订阅飘屏频道；关闭弹幕即退订该频道，服务端不再为该连接投递。
+- **窗口采样**：每个房间独立计算保留概率 `min(1, 预算 / 上一窗口到达量)`，不区分刷屏与正常互动，超过阈值即随机保留；主播消息不参与采样。另有单帧条数与房间缓冲两层上限。
+- **弹幕渲染**：观众端在视频画面上覆盖一层飘屏，白色粗体自右向左匀速飞行，只显示正文、不带昵称与账户号；同屏上限 20 条，超出时挤掉最早一条；单帧最多上屏 3 条。自己发送的弹幕在本地先上屏，服务端回显按 `clientId` 去重。
+- **进房时序**：`join_room` 立即订阅聊天频道，飘屏频道延迟 2s 订阅；服务端不保留历史，延迟窗口内产生的弹幕不补发。
+- **弹幕跨节点**：两种帧分别经 `websocket:cross-node:live_danmaku` / `live_chat` 按房间发布，各节点只扇出给本地订阅者；订阅端跳过发送节点，不会自投重复。
 
 **TRTC 形态**
 
@@ -1465,6 +1471,9 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 | `spring.servlet.multipart.max-file-size` | 单文件上限，默认 `500MB`；业务层另有更小的限制：图片 8MB、语音 4MB、视频 100MB，ZIP 沿用该值 |
 | `logging` / `logback-spring.xml` / `LogConfig.LOG_FILE_ENABLED` | 日志级别与 8 小时窗口滚动；文件日志默认关闭，开启后只写本地 `los/` |
 | `ws.world.*` | 扇出参数：`outbound-queue-capacity=64`、`max-drops-before-close=500`、`fanout-workers=128`、`fanout-shards=16` |
+| `ws.live.outbound-queue-capacity` | 直播两条频道共用的每连接出站队列容量，默认 `8` |
+| `live.danmaku.*` | 弹幕通道：`flush-interval-ms=50`、`max-msg-per-sec=300`、`max-per-frame=20`、`max-buffered-per-window=256` |
+| `live.chat.*` | 直播间消息通道：`flush-interval-ms=50`、`max-msg-per-sec=600`、`max-per-frame=40`、`max-buffered-per-window=512` |
 | `im.mq.backpressure.*` | MQ 反压总开关与三通道配额；`enabled=false` 退化为直通，指标照常采集 |
 | `im.mq.backpressure.lag.*` | 消费 lag 背压：采样间隔、SOFT / HARD 阈值、SOFT 档限速 |
 | `contact.cache.*` | 私聊好友关系 Caffeine 缓存：`max-size=200000`、`ttl-seconds=60` |

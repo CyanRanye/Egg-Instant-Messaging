@@ -49,6 +49,35 @@
             </label>
           </div>
         </div>
+
+        <div class="setting-item">
+          <div class="setting-info">
+            <span class="setting-label">起始界面</span>
+            <span class="setting-desc">登录后进入主界面时打开的页面，默认为世界频道</span>
+          </div>
+          <div class="setting-control">
+            <select v-model="startPage" class="setting-select" @change="onStartPageChange">
+              <option v-for="opt in START_PAGE_OPTIONS" :key="opt.key" :value="opt.key">{{ opt.label }}</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <!-- 直播与弹幕 -->
+      <section class="settings-section">
+        <h3 class="section-title"><i class="fas fa-comment-dots"></i> 直播与弹幕</h3>
+        <div class="setting-item">
+          <div class="setting-info">
+            <span class="setting-label">默认开启弹幕</span>
+            <span class="setting-desc">进入直播间时是否显示飘屏弹幕；直播间内仍可单独关闭</span>
+          </div>
+          <div class="setting-control">
+            <label class="switch">
+              <input type="checkbox" v-model="danmakuDefault" @change="onDanmakuDefaultChange">
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+        </div>
       </section>
 
       <!-- 通知设置 -->
@@ -316,8 +345,29 @@ import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '@/js/common/api-client.js'
 import { clearTokens } from '@/js/common/token-manager.js'
+import {
+  START_PAGE_OPTIONS,
+  readStartPage,
+  writeStartPage,
+  readDanmakuDefault,
+  writeDanmakuDefault,
+} from '@/js/common/settings.js'
 
 const router = useRouter()
+
+/** 起始界面与弹幕默认开关：与 Web 端同一组键，两端各存各的 */
+const startPage = ref(readStartPage())
+const danmakuDefault = ref(readDanmakuDefault())
+
+function onStartPageChange() {
+  writeStartPage(startPage.value)
+  showToast('起始界面已保存')
+}
+
+function onDanmakuDefaultChange() {
+  writeDanmakuDefault(danmakuDefault.value)
+  showToast('弹幕默认开关已保存')
+}
 
 const settings = reactive({
   rememberWindowBounds: true,
