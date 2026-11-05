@@ -38,27 +38,28 @@
 **入门**
 
 - [功能总览](#一功能总览)
-- [技术栈](#二技术栈)
-- [快速开始](#九快速开始)
+- [效果展示](#二效果展示)
+- [技术栈](#三技术栈)
+- [快速开始](#十快速开始)
 
 </td><td valign="top" width="33%">
 
 **架构设计**
 
-- [系统架构](#三系统架构)
-- [微服务模块](#四微服务模块)
-- [核心流程设计](#五核心流程设计)
-- [数据库设计](#六数据库设计)
+- [系统架构](#四系统架构)
+- [微服务模块](#五微服务模块)
+- [核心流程设计](#六核心流程设计)
+- [数据库设计](#七数据库设计)
 
 </td><td valign="top" width="33%">
 
 **部署与运维**
 
-- [目录结构](#七目录结构)
-- [Docker 一键部署](#八docker-一键部署)
-- [配置说明](#十配置说明)
-- [安全设计](#十一安全设计)
-- [常见问题](#十二常见问题)
+- [目录结构](#八目录结构)
+- [Docker 一键部署](#九docker-一键部署)
+- [配置说明](#十一配置说明)
+- [安全设计](#十二安全设计)
+- [常见问题](#十三常见问题)
 
 </td></tr>
 </table>
@@ -119,7 +120,119 @@
 
 ---
 
-## 二、技术栈
+## 二、效果展示
+
+截图均为 Electron 桌面端界面，点击可查看原图。
+
+### 登录页
+
+<p align="center">
+  <a href="docs/img/登录页.png"><img src="docs/img/登录页.png" alt="登录页" width="760"></a>
+</p>
+
+### 世界大厅
+
+<p align="center">
+  <a href="docs/img/世界大厅.png"><img src="docs/img/世界大厅.png" alt="世界大厅" width="760"></a>
+</p>
+
+### 好友聊天
+
+<p align="center">
+  <a href="docs/img/私聊.png"><img src="docs/img/私聊.png" alt="好友聊天" width="760"></a>
+</p>
+
+### 多人群聊
+
+<p align="center">
+  <a href="docs/img/群聊.png"><img src="docs/img/群聊.png" alt="多人群聊" width="760"></a>
+</p>
+
+### 通讯录与群组
+
+<p align="center">
+  <a href="docs/img/通讯录.png"><img src="docs/img/通讯录.png" alt="通讯录与群组" width="760"></a>
+</p>
+
+### 广场
+
+<p align="center">
+  <a href="docs/img/广场.png"><img src="docs/img/广场.png" alt="广场" width="760"></a>
+</p>
+
+### 灵魂匹配
+
+<p align="center">
+  <a href="docs/img/灵魂匹配.png"><img src="docs/img/灵魂匹配.png" alt="灵魂匹配" width="760"></a>
+</p>
+
+### 语音通话
+
+<p align="center">
+  <a href="docs/img/语音通话.png"><img src="docs/img/语音通话.png" alt="语音通话" width="760"></a>
+</p>
+
+### 语音聊天室
+
+<p align="center">
+  <a href="docs/img/匿名聊天室.png"><img src="docs/img/匿名聊天室.png" alt="语音聊天室" width="760"></a>
+</p>
+
+### 实时直播
+
+<p align="center">
+  <a href="docs/img/直播-主播视角.png"><img src="docs/img/直播-主播视角.png" alt="实时直播（主播视角）" width="760"></a>
+</p>
+
+<p align="center">主播视角</p>
+
+<p align="center">
+  <a href="docs/img/直播-观众视角.png"><img src="docs/img/直播-观众视角.png" alt="实时直播（观众视角）" width="760"></a>
+</p>
+
+<p align="center">观众视角</p>
+
+### 视频录制
+
+<p align="center">
+  <a href="docs/img/屏幕录制控制台.png"><img src="docs/img/屏幕录制控制台.png" alt="视频录制" width="760"></a>
+</p>
+
+### 远程控制
+
+<p align="center">
+  <a href="docs/img/远程控屏-主控方视角.jpg"><img src="docs/img/远程控屏-主控方视角.jpg" alt="远程控制（主控方）" width="760"></a>
+</p>
+
+<p align="center">主控方</p>
+
+<p align="center">
+  <a href="docs/img/远程控制-被控方页面提示视角.png"><img src="docs/img/远程控制-被控方页面提示视角.png" alt="远程控制（被控方）" width="760"></a>
+</p>
+
+<p align="center">被控方</p>
+
+### 智能对话助手
+
+<p align="center">
+  <a href="docs/img/AI模型对话.png"><img src="docs/img/AI模型对话.png" alt="智能对话助手" width="760"></a>
+</p>
+
+### 个人资料
+
+<p align="center">
+  <a href="docs/img/个人资料.png"><img src="docs/img/个人资料.png" alt="个人资料" width="760"></a>
+</p>
+
+### 勿扰模式
+
+<p align="center">
+  <a href="docs/img/勿扰模式.png"><img src="docs/img/勿扰模式.png" alt="勿扰模式" width="760"></a>
+</p>
+
+---
+
+## 三、技术栈
 
 ### 后端
 
@@ -161,7 +274,7 @@
 
 ---
 
-## 三、系统架构
+## 四、系统架构
 
 <p align="center">
   <img src="docs/architecture.svg" alt="EIM 系统架构" width="880">
@@ -277,7 +390,7 @@ flowchart TB
 
 ---
 
-## 四、微服务模块
+## 五、微服务模块
 
 | 模块 | 端口 | 职责 |
 | --- | --- | --- |
@@ -292,9 +405,9 @@ flowchart TB
 
 ---
 
-## 五、核心流程设计
+## 六、核心流程设计
 
-### 5.1 认证、Token 与控制台身份
+### 6.1 认证、Token 与控制台身份
 
 <p align="center">
   <img src="docs/seq-auth.svg" alt="认证与 Token 刷新" width="900">
@@ -356,7 +469,7 @@ sequenceDiagram
 - **约束**：系统至少保留一个启用的超管；不能停用、降级或移除当前登录的管理员；被授权引用的菜单不可删除。
 - **边界**：控制台权限作用于页面与菜单，管理接口只校验「是否管理员」，不按菜单逐接口鉴权。
 
-### 5.2 接口加密（RSA + AES）
+### 6.2 接口加密（RSA + AES）
 
 <p align="center">
   <img src="docs/seq-crypto.svg" alt="接口加密" width="900">
@@ -386,7 +499,7 @@ sequenceDiagram
 - **响应加密**：`EncryptResponseBodyAdvice` 统一对响应体加密，前端用会话密钥解密。
 - **密钥保管**：RSA 私钥只存于服务端配置（`rsa-key.private-key`），公钥经 `/api/crypto/publicKey` 下发；AES 密钥为一次性会话密钥，不落库。
 
-### 5.3 私聊消息链路（异步持久化 + 节点路由）
+### 6.3 私聊消息链路（异步持久化 + 节点路由）
 
 <p align="center">
   <img src="docs/seq-private.svg" alt="私聊消息链路" width="900">
@@ -433,7 +546,7 @@ sequenceDiagram
 - **时间字段**：`sent_time` 以 `yyyy-MM-dd HH:mm:ss` 字符串绑定，规避 JDBC `serverTimezone=UTC` 与 JPA 读取之间的 8 小时偏移。
 - **无已读回执**：`private_messages` 不含 `is_read` 列，每条消息只维护 4 棵 B-tree。
 
-### 5.4 群聊消息链路（异步持久化 + 广播扩散）
+### 6.4 群聊消息链路（异步持久化 + 广播扩散）
 
 <p align="center">
   <img src="docs/seq-group.svg" alt="群聊消息链路" width="900">
@@ -473,7 +586,7 @@ sequenceDiagram
 - **乐观渲染与离线兜底**：前端发送后按 `clientId` 插入占位，广播回来后替换为真实 id；离线用户上线后以最后一条消息为锚点拉取历史补齐。
 - **频道化扇出**：`GroupChatFanoutConsumer` 投递到 `WorldFanoutEngine` 的 `group:{id}` 频道，只遍历该群连接；worker 异步写 socket，慢客户端丢弃或关闭。
 
-### 5.5 多频道扇出引擎
+### 6.5 多频道扇出引擎
 
 世界频道、群聊、直播、临时聊天室共用 `WorldFanoutEngine`：
 
@@ -485,7 +598,7 @@ sequenceDiagram
 - **不阻塞上游**：MQ 消费线程、Redis 订阅线程、WS 广播线程只做非阻塞 `offer`，真正的 `sendMessage` 由 fanout worker 执行。
 - **参数**：`ws.world.outbound-queue-capacity`、`ws.world.max-drops-before-close`、`ws.world.fanout-workers`、`ws.world.fanout-shards`。
 
-### 5.6 SFU 直播链路
+### 6.6 SFU 直播链路
 
 直播采用 **SFU（Selective Forwarding Unit）中继架构**：浏览器与 `im-business` 之间是 WebSocket 信令（经 Nginx 透传到业务节点，不经过网关），媒体流经 `sfu-server`（mediasoup）中转；`im-business` 与 `sfu-server` 之间通过内部 WebSocket 长连接承载「请求-响应」媒体信令与事件推送。
 
@@ -585,7 +698,7 @@ flowchart TB
 - **观众挡位**：TRTC 房间只有大流与小流两档，菜单为 `自动 / 高清 / 流畅`；`720P` 一项置灰，该档属于自建 SFU 形态。
 - **断线恢复**：连接彻底断开时复位在房状态，按 3s / 6s / 9s 退避重新进房；每次进房重新签发 `userSig`。
 
-### 5.7 语音通话链路
+### 6.7 语音通话链路
 
 语音通话采用 **P2P 架构**：WebSocket 只转发 SDP / ICE 信令，协商完成后媒体流在双方之间点对点直连，服务器不中转任何音视频数据。
 
@@ -689,7 +802,7 @@ sequenceDiagram
 - **进房失败重签**：进房失败会销毁实例、重新签发 `userSig` 后再试一次；进房途中被挂断立即退房释放。
 - **语音聊天室同构**：匿名语音房以主播角色进房、开麦才真正上行，角色与数字房间号同样由后端下发。
 
-### 5.8 敏感词过滤（Aho-Corasick 多模式匹配）
+### 6.8 敏感词过滤（Aho-Corasick 多模式匹配）
 
 内容合规采用 **Aho-Corasick 多模式匹配**，词表以 MySQL 为唯一事实来源，在全部文本消息通道的后端入口统一过滤。
 
@@ -750,7 +863,7 @@ flowchart LR
 - **重叠与嵌套**：命中按 mask 回填为等长 `*`，重叠时优先覆盖最长词；`fail` 链上继承词尾标记，嵌套词不漏。
 - **部署**：建表与初始化数据随 `数据库表文件/im.sql` 一并执行。
 
-### 5.9 文件存储链路（SeaweedFS + 本地回退）
+### 6.9 文件存储链路（SeaweedFS + 本地回退）
 
 文件读写统一走 `ObjectStorageService`，业务代码不直接操作磁盘或 S3 SDK。`ResilientObjectStorageService` 作为 `@Primary` 实现，启动时检查对象存储连通性，失败则整个进程切到本地。
 
@@ -838,7 +951,7 @@ sequenceDiagram
 - **私有文件**：ZIP 有独立鉴权下载接口，不经公开的 `/uploads/**` 暴露。
 - **日志不落对象存储**：文件日志由 `LogConfig.LOG_FILE_ENABLED` 控制（默认 `false`），开启后写本地 `los/`，Docker 部署挂 `im-logs:/app/los`。
 
-### 5.10 RTC 双模式与开关
+### 6.10 RTC 双模式与开关
 
 视频直播、语音通话、匿名语音聊天室与远程控屏共用媒体面开关 `im.rtc.mode`。
 
@@ -868,7 +981,7 @@ flowchart LR
 - **凭证与房间号**：`userSig` 全部由后端按 `userId` 实时签发，`secret-key` 不出服务端；业务房间号经 Redis 映射为 TRTC 数字房间号，四类场景号段独立（`live` / `call` / `voiceroom` / `remote`）。
 - **计费口径**：TRTC 按用户在房间内的时长计费，与是否开麦、是否推流无关；异常掉线时服务端 90 秒后才清理，这段时间仍计入在房时长。
 
-### 5.11 MQ 发送反压与过载保护
+### 6.11 MQ 发送反压与过载保护
 
 所有 `asyncSend` 先过 `MqSendGate`，让过载表现为**明确拒绝**而不是无限排队。
 
@@ -900,7 +1013,7 @@ flowchart LR
 - **重试安全**：客户端复用原 `clientId` 重发，`(sender_id, client_id)` 唯一索引保证不重复。
 - **可观测与降级**：`GET /api/admin/monitor/mq` 输出各通道指标；`im.mq.backpressure.enabled=false` 退化为直通，指标照常采集。
 
-### 5.12 AI 能力链路（模型与角色配置）
+### 6.12 AI 能力链路（模型与角色配置）
 
 通用对话、私聊小助手、群聊助手共用一条链路，区别只在用哪个模型、挂哪段角色提示词，两者都来自数据库。
 
@@ -914,13 +1027,13 @@ flowchart LR
 
 ---
 
-## 六、数据库设计
+## 七、数据库设计
 
 数据库为 MySQL 8.0，库名 `im`，全量建表脚本见 [`数据库表文件/im.sql`](数据库表文件/im.sql)。
 
 > 所有表统一使用 InnoDB 引擎与 `utf8mb4_0900_ai_ci` 字符集，不使用物理外键；核心表之间是逻辑外键 + 应用层校验，索引覆盖高频查询路径。
 
-### 6.1 ER 图（核心表）
+### 7.1 ER 图（核心表）
 
 ```mermaid
 erDiagram
@@ -1121,7 +1234,7 @@ erDiagram
 
 ---
 
-## 七、目录结构
+## 八、目录结构
 
 ```text
 EIM即时通讯平台/
@@ -1174,13 +1287,13 @@ EIM即时通讯平台/
 
 ---
 
-## 八、Docker 一键部署
+## 九、Docker 一键部署
 
 > 一条命令拉起基础设施（MySQL / Redis / Nacos / RocketMQ / SeaweedFS）、后端微服务、SFU 流媒体与 Web 前端，无需手工安装中间件或发布 Nacos 配置。后端 / 前端 / 网关镜像由项目内置 Dockerfile 多阶段构建，SeaweedFS 使用官方镜像。
 >
 > 入口拓扑在容器编排与裸机部署下一致：Nginx 承担 TLS 终结、IP 黑名单、每 IP 连接数限制与静态托管；`/wss/**` 以 TCP 透传直达业务节点，`/api/**`、`/uploads/**` 转发到网关（`:8444`，内网明文）。容器编排中该 Nginx 由 `im-frontend` 容器兼任（对外 `:8443`）。
 
-### 8.1 部署文件说明
+### 9.1 部署文件说明
 
 | 文件 | 说明 |
 | --- | --- |
@@ -1192,7 +1305,7 @@ EIM即时通讯平台/
 | `Docker/ssl/` | 对外 TLS 证书（`server.crt` / `server.key`），挂载给入口 Nginx |
 | `im-frontend/nginx.conf` | 入口 Nginx 配置：TLS 终结、SPA 托管、`/wss` 直达业务、`/api` `/uploads` 转发网关 |
 
-### 8.2 前置要求
+### 9.2 前置要求
 
 | 组件 | 说明 |
 | --- | --- |
@@ -1216,7 +1329,7 @@ EIM即时通讯平台/
 | 3350 | SFU 信令 |
 | 40000-49999/UDP | SFU 媒体流（直播） |
 
-### 8.3 一键启动
+### 9.3 一键启动
 
 ```bash
 # 1. 进入部署目录
@@ -1237,7 +1350,7 @@ docker compose logs -f
 
 > 首次启动时，MySQL 容器自动导入 `数据库表文件/im.sql`；`nacos-init` 在 Nacos 就绪后创建命名空间并发布配置与 Sentinel 规则；SeaweedFS 按 `S3_BUCKET` 自动创建 `eim-uploads` 桶。`im-business` 会等 SeaweedFS 健康检查通过后再启动。
 
-### 8.4 访问入口
+### 9.4 访问入口
 
 | 入口 | 地址 | 说明 |
 | --- | --- | --- |
@@ -1248,7 +1361,7 @@ docker compose logs -f
 | SeaweedFS Filer UI | `http://127.0.0.1:8888/buckets/eim-uploads/` | 仅本机，未鉴权 |
 | SeaweedFS Admin UI | `http://127.0.0.1:12535` | 仅本机，用户名 `admin`，密码见 `S3_ADMIN_PASSWORD` |
 
-### 8.5 密钥要点（`.env`）
+### 9.5 密钥要点（`.env`）
 
 | 变量 | 建议生成方式 |
 | --- | --- |
@@ -1263,7 +1376,7 @@ docker compose logs -f
 
 可选：`MAIL_USERNAME` / `MAIL_PASSWORD`（163 SMTP）、`AI_API_KEY`（AI 对话）、`BAIDU_AK`（位置共享）、`SFU_ANNOUNCED_IP`。
 
-### 8.6 注意事项
+### 9.6 注意事项
 
 - **直播 / 语音可用性**：浏览器直连 `SFU_ANNOUNCED_IP` 的 UDP 40000-49999 端口接收媒体流——本机演示填 `127.0.0.1`，局域网填宿主机局域网 IP。
 - **8443 固定暴露**：前端部分 JS 的 WebSocket 与资源地址指向 `主机名:8443`；网关仅在容器内网提供 `8444` 明文服务，不映射到宿主机。
@@ -1282,11 +1395,11 @@ docker compose logs -f
 
 ---
 
-## 九、快速开始
+## 十、快速开始
 
-> 需要一条命令拉起全部组件时使用[第八章 Docker 一键部署](#八docker-一键部署)。本节为手动源码部署。
+> 需要一条命令拉起全部组件时使用[第九章 Docker 一键部署](#九docker-一键部署)。本节为手动源码部署。
 
-### 9.1 环境要求
+### 10.1 环境要求
 
 | 组件 | 版本 |
 | --- | --- |
@@ -1299,7 +1412,7 @@ docker compose logs -f
 | Nacos | 2.x / 3.x（注册 + 配置中心） |
 | SeaweedFS | 4.51（S3 协议；可用官方二进制或 Docker，也可用 `STORAGE_TYPE=local` 跳过） |
 
-### 9.2 初始化基础设施
+### 10.2 初始化基础设施
 
 1. 启动 MySQL，创建数据库并导入脚本：
 
@@ -1365,7 +1478,7 @@ docker compose logs -f
 
    > 若 `im-business` 在 Docker 中、SeaweedFS 在宿主机，`endpoint` 改为 `http://host.docker.internal:8333`。
 
-### 9.3 启动后端
+### 10.3 启动后端
 
 ```bash
 # ===== 1. 启动 SFU 流媒体服务 (Node.js + mediasoup) =====
@@ -1419,7 +1532,7 @@ cd <nginx安装目录>
 - Nginx 入口：`https://localhost:8443/nginx-health` 返回 `ok`
 - 服务注册：Nacos 控制台服务列表出现 `im-auth`、`im`、`im-gateway`
 
-### 9.4 启动前端（Web）
+### 10.4 启动前端（Web）
 
 ```bash
 cd im-frontend
@@ -1429,7 +1542,7 @@ npm run dev
 
 浏览器访问 `https://localhost:5173`（开发环境已启用 HTTPS 与代理）。
 
-### 9.5 启动桌面端（Electron）
+### 10.5 启动桌面端（Electron）
 
 ```bash
 cd electron
@@ -1440,7 +1553,7 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 
 ---
 
-## 十、配置说明
+## 十一、配置说明
 
 所有服务配置托管在 Nacos 配置中心。
 
@@ -1487,7 +1600,7 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 
 ---
 
-## 十一、安全设计
+## 十二、安全设计
 
 1. **认证与传输加密**：accessToken 30min、refreshToken 7d，前端在剩余不足 10min 时主动预刷新；请求体用随机 AES 密钥加密，密钥再由 RSA 公钥护送，响应体同样加密返回；密码以 BCrypt 散列存储。
 2. **分层验签与内部密钥**：HTTP 由网关 `AuthGlobalFilter` 本地验签并注入 `X-Username`，WS 握手由业务 `AuthHandshakeInterceptor` 验签，文件与 AI 接口再经业务拦截器自验并核对身份头；任一步失败即 401 或拒绝握手，校验不产生网络调用。网关同时剥离外部请求伪造的 `X-Internal-Secret`。
@@ -1501,7 +1614,7 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 
 ---
 
-## 十二、常见问题
+## 十三、常见问题
 
 | 问题 | 排查建议 |
 | --- | --- |
