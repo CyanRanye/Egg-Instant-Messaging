@@ -2,6 +2,7 @@ package com.im.pivot.handler;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.config.NodeIdentity;
+import com.im.pivot.mq.MqLocalLagRegistry;
 import com.im.pivot.fanout.WorldFanoutEngine;
 import org.apache.rocketmq.common.message.MessageExt;
 import org.junit.jupiter.api.Test;
@@ -25,7 +26,8 @@ class GroupChatFanoutConsumerTest {
 
     private final WorldFanoutEngine fanoutEngine = mock(WorldFanoutEngine.class);
     private final GroupChatFanoutConsumer consumer =
-            new GroupChatFanoutConsumer(fanoutEngine, new ObjectMapper(), mock(NodeIdentity.class));
+            new GroupChatFanoutConsumer(fanoutEngine, new ObjectMapper(), mock(NodeIdentity.class),
+                    new MqLocalLagRegistry());
 
     private static MessageExt ext(String body) {
         MessageExt message = new MessageExt();

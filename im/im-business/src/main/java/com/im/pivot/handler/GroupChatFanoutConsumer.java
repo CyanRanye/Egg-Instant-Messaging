@@ -4,12 +4,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.config.NodeIdentity;
 import com.im.pivot.config.RocketMQConfig;
 import com.im.pivot.fanout.WorldFanoutEngine;
+import com.im.pivot.mq.MqLocalLagRegistry;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.rocketmq.client.consumer.DefaultMQPushConsumer;
 import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyStatus;
 import org.apache.rocketmq.client.consumer.listener.MessageListenerConcurrently;
+import org.apache.rocketmq.client.consumer.store.OffsetStore;
+import org.apache.rocketmq.client.consumer.store.ReadOffsetType;
+import org.apache.rocketmq.client.impl.factory.MQClientInstance;
+import org.apache.rocketmq.common.message.MessageQueue;
 import org.apache.rocketmq.common.consumer.ConsumeFromWhere;
 import org.apache.rocketmq.common.message.MessageExt;
 import org.apache.rocketmq.remoting.protocol.heartbeat.MessageModel;
@@ -23,10 +28,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 群聊消息扩散消费者。
@@ -54,6 +61,7 @@ public class GroupChatFanoutConsumer {
     private final WorldFanoutEngine fanoutEngine;
     private final ObjectMapper objectMapper;
     private final NodeIdentity nodeIdentity;
+    private final MqLocalLagRegistry localLagRegistry;
 
     @Value("${rocketmq.name-server:}")
     private String nameServer;
@@ -61,6 +69,12 @@ public class GroupChatFanoutConsumer {
     private final AtomicBoolean running = new AtomicBoolean(false);
     private volatile DefaultMQPushConsumer consumer;
     private ScheduledExecutorService starter;
+    /** 积压刷新调度，与启动重试分开，避免查询 broker 位点时拖慢启动重试 */
+    private ScheduledExecutorService lagRefresher;
+    /** 积压刷新周期（秒），与 lag 采集周期保持一致 */
+    private static final long LAG_REFRESH_SECONDS = 10;
+    /** 本节点相对队列最大位点的未消费条数；-1 表示尚未算出来（未知） */
+    private final AtomicLong localLag = new AtomicLong(-1);
 
     @EventListener(ApplicationReadyEvent.class)
     public void start() {
@@ -74,6 +88,61 @@ public class GroupChatFanoutConsumer {
         });
         // 立即尝试启动；RocketMQ 未就绪时每 10 秒重试
         starter.scheduleWithFixedDelay(this::tryStart, 0, 10, TimeUnit.SECONDS);
+
+        // 本节点积压单独一条调度：要查 broker 的最大位点，不能和启动重试抢同一条线程
+        lagRefresher = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "group-fanout-lag");
+            t.setDaemon(true);
+            return t;
+        });
+        lagRefresher.scheduleWithFixedDelay(this::refreshLocalLag, 10, LAG_REFRESH_SECONDS, TimeUnit.SECONDS);
+    }
+
+    /**
+     * 刷新本节点积压：Σ(队列最大位点 − 本地位点)。
+     *
+     * <p>BROADCASTING 的位点写在消费端本地文件，broker 的消费统计看不到它推进了多少，
+     * 所以这条通道的 lag 只能由消费者自己算，再通过 {@link MqLocalLagRegistry} 交给准入闸门。</p>
+     *
+     * <p>位点为 -1 的队列（尚未提交过进度）不参与求和：{@code maxOffset - (-1)} 会把整个
+     * 队列的历史量都算成积压，正是之前把通道锁死在 HARD 的那个错误口径。</p>
+     */
+    void refreshLocalLag() {
+        DefaultMQPushConsumer current = consumer;
+        if (current == null) {
+            localLag.set(-1);
+            return;
+        }
+        try {
+            var impl = current.getDefaultMQPushConsumerImpl();
+            OffsetStore store = impl.getOffsetStore();
+            MQClientInstance factory = impl.getmQClientFactory();
+            if (store == null || factory == null) {
+                localLag.set(-1);
+                return;
+            }
+            Set<MessageQueue> queues = impl.getRebalanceImpl().getProcessQueueTable().keySet();
+            if (queues.isEmpty()) {
+                localLag.set(-1);
+                return;
+            }
+            long total = 0;
+            boolean any = false;
+            for (MessageQueue queue : new ArrayList<>(queues)) {
+                long local = store.readOffset(queue, ReadOffsetType.READ_FROM_MEMORY);
+                if (local < 0) {
+                    continue;
+                }
+                long max = factory.getMQAdminImpl().maxOffset(queue);
+                total += Math.max(0, max - local);
+                any = true;
+            }
+            localLag.set(any ? total : -1);
+        } catch (Exception e) {
+            // 取不到就按未知处理，闸门会放行，不能因为监控失败把聊天链路卡住
+            localLag.set(-1);
+            log.debug("刷新群扇出积压失败: {}", e.getMessage());
+        }
     }
 
     private synchronized void tryStart() {
@@ -106,6 +175,7 @@ public class GroupChatFanoutConsumer {
             });
             next.start();
             consumer = next;
+            localLagRegistry.register(RocketMQConfig.GROUP_FANOUT_CONSUMER_GROUP, localLag::get);
             log.info("群聊扩散消费者已启动: group={}, node={}, mode=BROADCASTING, batchSize={}",
                     RocketMQConfig.GROUP_FANOUT_CONSUMER_GROUP, nodeIdentity.getNodeId(), BATCH_SIZE);
         } catch (Exception e) {
@@ -232,6 +302,11 @@ public class GroupChatFanoutConsumer {
     @PreDestroy
     public synchronized void stop() {
         running.set(false);
+        localLagRegistry.unregister(RocketMQConfig.GROUP_FANOUT_CONSUMER_GROUP);
+        if (lagRefresher != null) {
+            lagRefresher.shutdownNow();
+            lagRefresher = null;
+        }
         if (starter != null) {
             starter.shutdownNow();
             starter = null;

@@ -18,6 +18,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * MQ 闸门准入测试：快速失败、有界等待被唤醒、超时拒绝、名额不泄漏。
@@ -140,5 +141,74 @@ class MqSendGateTest {
         assertTrue(!waiter.isAlive(), "中断后应立即结束等待");
         assertTrue(failure.get() instanceof MqBusyException,
                 "中断后应按拒绝处理，实际: " + failure.get());
+    }
+
+    /**
+     * 广播通道（群扇出）的 lag 由消费者按本地位点自报。消费者还没启动、或刷新失败时
+     * 取不到值，必须按放行处理，不能因为监控缺失把聊天写链路卡住。
+     */
+    @Test
+    void 广播通道lag未知时放行() {
+        properties.getLag().setEnabled(true);
+        properties.getLag().setHardThreshold(200_000);
+        when(lagMonitor.lagOf(MqChannel.GROUP_FANOUT.consumerGroup())).thenReturn(-1L);
+
+        gate.sampleAndAdjust();
+
+        assertEquals(MqSendGate.LagMode.NORMAL, gate.modeOf(MqChannel.GROUP_FANOUT));
+        gate.sendAsync(MqChannel.GROUP_FANOUT, "topic", "payload", null);
+        assertEquals(1L, gate.inFlight(MqChannel.GROUP_FANOUT));
+    }
+
+    /** 广播通道自报的真实积压同样要能触发 HARD：背压没有因为换了数据来源而失效。 */
+    @Test
+    void 广播通道自报真实积压时进入HARD() {
+        properties.getLag().setEnabled(true);
+        properties.getLag().setSoftThreshold(50_000);
+        properties.getLag().setHardThreshold(200_000);
+        when(lagMonitor.lagOf(MqChannel.GROUP_FANOUT.consumerGroup())).thenReturn(250_000L);
+
+        gate.sampleAndAdjust();
+
+        assertEquals(MqSendGate.LagMode.HARD, gate.modeOf(MqChannel.GROUP_FANOUT));
+        MqBusyException rejected = assertThrows(MqBusyException.class,
+                () -> gate.sendAsync(MqChannel.GROUP_FANOUT, "topic", "payload", null));
+        assertEquals(MqBusyException.Reason.CONSUME_LAG, rejected.getReason());
+    }
+
+    /** 积压回落到 hard 阈值以下但仍在 soft 之上时保持 HARD（迟滞），继续压住上游。 */
+    @Test
+    void 广播通道积压回落后仍保持HARD迟滞() {
+        properties.getLag().setEnabled(true);
+        properties.getLag().setSoftThreshold(50_000);
+        properties.getLag().setHardThreshold(200_000);
+        when(lagMonitor.lagOf(MqChannel.GROUP_FANOUT.consumerGroup())).thenReturn(250_000L);
+        gate.sampleAndAdjust();
+        assertEquals(MqSendGate.LagMode.HARD, gate.modeOf(MqChannel.GROUP_FANOUT));
+
+        when(lagMonitor.lagOf(MqChannel.GROUP_FANOUT.consumerGroup())).thenReturn(120_000L);
+        gate.sampleAndAdjust();
+        assertEquals(MqSendGate.LagMode.HARD, gate.modeOf(MqChannel.GROUP_FANOUT),
+                "回落到 soft 与 hard 之间时应保持 HARD，避免阈值附近来回抖动");
+
+        when(lagMonitor.lagOf(MqChannel.GROUP_FANOUT.consumerGroup())).thenReturn(10_000L);
+        gate.sampleAndAdjust();
+        assertEquals(MqSendGate.LagMode.NORMAL, gate.modeOf(MqChannel.GROUP_FANOUT),
+                "回落到 soft 以下应恢复 NORMAL");
+    }
+
+    /** 聚集消费通道的 lag 背压保持不变。 */
+    @Test
+    void 聚集消费通道仍按lag进入HARD() {
+        properties.getLag().setEnabled(true);
+        properties.getLag().setHardThreshold(200_000);
+        when(lagMonitor.lagOf(CHANNEL.consumerGroup())).thenReturn(999_999L);
+
+        gate.sampleAndAdjust();
+
+        assertEquals(MqSendGate.LagMode.HARD, gate.modeOf(CHANNEL));
+        MqBusyException rejected = assertThrows(MqBusyException.class,
+                () -> gate.sendAsync(CHANNEL, "topic", "payload", null));
+        assertEquals(MqBusyException.Reason.CONSUME_LAG, rejected.getReason());
     }
 }

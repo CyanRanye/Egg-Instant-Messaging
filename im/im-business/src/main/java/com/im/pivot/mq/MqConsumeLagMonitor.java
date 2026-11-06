@@ -5,8 +5,10 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.rocketmq.common.message.MessageQueue;
 import org.apache.rocketmq.remoting.RPCHook;
 import org.apache.rocketmq.remoting.protocol.admin.ConsumeStats;
+import org.apache.rocketmq.remoting.protocol.admin.OffsetWrapper;
 import org.apache.rocketmq.tools.admin.DefaultMQAdminExt;
 import org.apache.rocketmq.tools.admin.MQAdminExt;
 import org.springframework.beans.factory.annotation.Value;
@@ -35,6 +37,7 @@ public class MqConsumeLagMonitor {
 
     private final MqBackpressureProperties properties;
     private final NodeIdentity nodeIdentity;
+    private final MqLocalLagRegistry localLagRegistry;
 
     @Value("${rocketmq.name-server:}")
     private String nameServer;
@@ -60,8 +63,8 @@ public class MqConsumeLagMonitor {
         });
         // 首次延迟一个周期，避开启动阶段的连接与预热
         scheduler.scheduleWithFixedDelay(this::poll, interval, interval, TimeUnit.MILLISECONDS);
-        log.info("消费 lag 采集已启动: interval={}ms, soft={}, hard={}",
-                interval, cfg.getSoftThreshold(), cfg.getHardThreshold());
+        log.info("消费 lag 采集已启动: interval={}ms, soft={}, hard={}, 改用消费端自报的通道={}",
+                interval, cfg.getSoftThreshold(), cfg.getHardThreshold(), localReportedChannels());
     }
 
     @PreDestroy
@@ -92,6 +95,21 @@ public class MqConsumeLagMonitor {
                 && System.currentTimeMillis() - last <= cfg * 3;
     }
 
+    /** 日志用：列出位点保存在消费端本地、改由消费者自报积压的通道 */
+    private static String localReportedChannels() {
+        StringBuilder sb = new StringBuilder();
+        for (MqChannel channel : MqChannel.values()) {
+            if (channel.brokerLagTrustworthy()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append(',');
+            }
+            sb.append(channel.key());
+        }
+        return sb.length() == 0 ? "无" : sb.toString();
+    }
+
     // ==================== 采集 ====================
 
     private void poll() {
@@ -100,10 +118,26 @@ public class MqConsumeLagMonitor {
             boolean anySuccess = false;
             for (MqChannel channel : MqChannel.values()) {
                 String group = channel.consumerGroup();
+                // 广播模式（群扇出）的位点在消费端本地，broker 侧算出来的差值不是积压。
+                // 它的真实积压由消费者自己按本地位点算出后登记进来。
+                if (!channel.brokerLagTrustworthy()) {
+                    long local = localLagRegistry.lagOf(group);
+                    if (local >= 0) {
+                        lagByGroup.put(group, local);
+                        anySuccess = true;
+                    } else {
+                        lagByGroup.remove(group);
+                    }
+                    continue;
+                }
                 try {
                     ConsumeStats stats = current.examineConsumeStats(group);
-                    long diff = stats == null ? 0 : stats.computeTotalDiff();
-                    lagByGroup.put(group, Math.max(0, diff));
+                    long diff = totalDiff(stats);
+                    if (diff < 0) {
+                        lagByGroup.remove(group);
+                        continue;
+                    }
+                    lagByGroup.put(group, diff);
                     anySuccess = true;
                 } catch (Exception e) {
                     // 单个组查不到（未上线/无消费位点）不影响其它组
@@ -118,6 +152,30 @@ public class MqConsumeLagMonitor {
             log.warn("消费 lag 采集失败，下个周期重建 admin 客户端: {}", e.getMessage());
             shutdownAdmin();
         }
+    }
+
+    /**
+     * 累计未消费条数。
+     *
+     * <p>只统计「消费位点已提交」的队列：位点为 -1 表示该队列从未提交过位点，
+     * 此时 {@code brokerOffset - (-1)} 等于整个队列的历史消息数，会造出一条
+     * 只涨不落的假积压。一个可用队列都没有时返回 -1（未知），由调用方按放行处理。</p>
+     */
+    static long totalDiff(ConsumeStats stats) {
+        if (stats == null || stats.getOffsetTable() == null || stats.getOffsetTable().isEmpty()) {
+            return -1;
+        }
+        long total = 0;
+        boolean any = false;
+        for (Map.Entry<MessageQueue, OffsetWrapper> entry : stats.getOffsetTable().entrySet()) {
+            OffsetWrapper offset = entry.getValue();
+            if (offset == null || offset.getConsumerOffset() < 0) {
+                continue;
+            }
+            total += Math.max(0, offset.getBrokerOffset() - offset.getConsumerOffset());
+            any = true;
+        }
+        return any ? total : -1;
     }
 
     private MQAdminExt ensureAdmin() throws Exception {

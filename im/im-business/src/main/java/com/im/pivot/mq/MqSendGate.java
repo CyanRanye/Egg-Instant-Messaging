@@ -233,6 +233,7 @@ public class MqSendGate {
             item.put("consumerGroup", channel.consumerGroup());
             item.put("consumeLag", lagMonitor.lagOf(channel.consumerGroup()));
             item.put("lagMode", modeOf(channel).name());
+            item.put("lagSource", channel.lagSource());
             item.put("admitPerSecond", properties.getLag().getSoftAdmitPerSecond());
             channels.put(channel.key(), item);
         }
@@ -242,7 +243,12 @@ public class MqSendGate {
 
     // ==================== 采样 / lag 档位调整 ====================
 
-    private void sampleAndAdjust() {
+    /**
+     * 采样并调整准入档位。
+     *
+     * <p>包可见是为了让单测能直接驱动一次采样，不必等到 10 秒的调度周期。</p>
+     */
+    void sampleAndAdjust() {
         long now = System.currentTimeMillis();
         boolean lagEnabled = properties.getLag().isEnabled() && properties.isEnabled();
         MqBackpressureProperties.Lag lagCfg = properties.getLag();
@@ -254,6 +260,9 @@ public class MqSendGate {
             }
             m.sample();
 
+            // 三个通道一视同仁地按 lag 分档；区别只在数据来源——
+            // BROADCASTING 通道的 lag 由消费者按本地位点算出并登记（见 MqLocalLagRegistry），
+            // 取不到时 lagOf 返回 -1，decideMode 按放行处理。
             if (lagEnabled) {
                 applyMode(channel, decideMode(lagMonitor.lagOf(channel.consumerGroup()), lagCfg, modeOf(channel)));
             } else if (modeOf(channel) != LagMode.NORMAL) {
