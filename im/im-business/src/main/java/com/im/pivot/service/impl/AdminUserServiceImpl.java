@@ -2,6 +2,7 @@ package com.im.pivot.service.impl;
 
 import com.im.pivot.service.*;
 
+import com.im.common.result.PageResult;
 import com.im.common.result.R;
 import com.im.pivot.client.AuthClient;
 import com.im.pivot.entity.AdminAccount;
@@ -24,6 +25,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 import java.util.*;
@@ -35,6 +37,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class AdminUserServiceImpl implements AdminUserService {
+    /** 管理端列表单页上限：防止一次拉全表 */
+    private static final int MAX_PAGE_SIZE = 100;
+
     private final UserRepository userRepository;
     private final AdminAccountRepository adminAccountRepository;
     private final AdminAccountMenuRepository adminAccountMenuRepository;
@@ -102,10 +107,25 @@ public class AdminUserServiceImpl implements AdminUserService {
         return responseBody;
     }
 
-    /** 管理端：获取所有用户信息（含权限校验）。 */
+    /** 管理端：服务端分页获取用户信息（在线状态/属地批量预取）。 */
     @Override
-    public List<Map<String, Object>> listUsersForAdmin(String operator) {
-        return getAllUsers();
+    public PageResult<Map<String, Object>> listUsersForAdmin(String operator, int page, int size,
+                                                             String keyword, String sortField,
+                                                             String sortDirection) {
+        int safePage = Math.max(page, 1);
+        int safeSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
+        String safeKeyword = keyword == null ? null : keyword.trim();
+        if (safeKeyword != null && safeKeyword.isEmpty()) {
+            safeKeyword = null;
+        }
+
+        PageRequest pageable = PageRequest.of(safePage - 1, safeSize, resolveSort(sortField, sortDirection));
+        Page<User> userPage = safeKeyword == null
+                ? userRepository.findAll(pageable)
+                : userRepository.searchUsersByKeyword(safeKeyword, pageable);
+
+        return new PageResult<>(buildUserMaps(userPage.getContent()), userPage.getTotalElements(),
+                safePage, safeSize, userPage.getTotalPages());
     }
 
     /** 管理端：添加新员工。 */
@@ -156,31 +176,66 @@ public class AdminUserServiceImpl implements AdminUserService {
         return getDashboardData();
     }
 
-    /** 获取所有用户信息（排除敏感字段）。 */
-    @Override
-    public List<Map<String, Object>> getAllUsers() {
-        List<Map<String, Object>> result = new ArrayList<>();
-        Pageable pageable = PageRequest.of(0, 500);
-        Page<User> page;
-        do {
-            page = userRepository.findAll(pageable);
-            for (User user : page.getContent()) {
-                result.add(toUserMap(user));
-            }
-            pageable = pageable.next();
-        } while (page.hasNext());
+    /**
+     * 本页用户转展示 Map：在线状态与 IP 属地各一次批量 Redis 读取
+     */
+    private List<Map<String, Object>> buildUserMaps(List<User> users) {
+        if (users.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<String> usernames = users.stream().map(User::getUsername).collect(Collectors.toList());
+        Map<String, Boolean> onlineCache = onlineUserService.batchCheckOnline(usernames);
+        Map<String, String> regionCache = ipRegionService.batchGetByUsernames(usernames);
+
+        List<Map<String, Object>> result = new ArrayList<>(users.size());
+        for (User user : users) {
+            result.add(toUserMap(user,
+                    Boolean.TRUE.equals(onlineCache.get(user.getUsername())),
+                    regionCache.get(user.getUsername())));
+        }
         return result;
+    }
+
+    /**
+     * 排序字段白名单：非法字段名会直接打穿分页查询，这里统一收敛到固定字段
+     */
+    private Sort resolveSort(String sortField, String sortDirection) {
+        String field;
+        switch (sortField == null ? "" : sortField) {
+            case "username":
+            case "nickname":
+                // 前端列头叫「用户」，实际展示的是昵称：两种入参都归一到 nickname
+                field = "nickname";
+                break;
+            case "level":
+                field = "level";
+                break;
+            case "joinDate":
+                field = "joinDate";
+                break;
+            default:
+                field = "id";
+        }
+        Sort.Direction direction = "desc".equalsIgnoreCase(sortDirection)
+                ? Sort.Direction.DESC : Sort.Direction.ASC;
+        if ("id".equals(field)) {
+            return Sort.by(direction, "id");
+        }
+        /**
+         * 追加 id 兜底，避免非唯一字段排序时同值记录跨页漂移
+         */
+        return Sort.by(direction, field).and(Sort.by(Sort.Direction.ASC, "id"));
     }
 
     /**
      * 用户实体转管理端展示用的 Map（排除敏感字段）
      */
-    private Map<String, Object> toUserMap(User user) {
+    private Map<String, Object> toUserMap(User user, boolean isOnline, String ipRegion) {
         Map<String, Object> userMap = new HashMap<>();
         userMap.put("id", user.getId());
         userMap.put("username", user.getUsername());
         userMap.put("nickname", user.getDisplayName());
-        userMap.put("isOnline", onlineUserService.isUserOnline(user.getUsername()));
+        userMap.put("isOnline", isOnline);
         userMap.put("age", user.getAge());
         userMap.put("region", user.getRegion());
         userMap.put("bio", user.getBio());
@@ -193,9 +248,9 @@ public class AdminUserServiceImpl implements AdminUserService {
         userMap.put("phone", user.getPhone());
         userMap.put("email", user.getEmail());
         /**
-         * IP 属地（最近登录时记录在 Redis）
+         * IP 属地（最近登录时记录在 Redis，与在线状态一起批量预取）
          */
-        userMap.put("ipRegion", ipRegionService.getByUsername(user.getUsername()));
+        userMap.put("ipRegion", ipRegion);
         return userMap;
     }
 

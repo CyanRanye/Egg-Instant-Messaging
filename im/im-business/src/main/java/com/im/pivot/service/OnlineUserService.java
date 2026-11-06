@@ -86,7 +86,10 @@ public interface OnlineUserService {
     String getDeviceId(String username);
 
     /**
-     * 批量检查在线状态（联系人列表），逐个 EXISTS，成本与联系人数量成正比。
+     * 批量检查在线状态（联系人列表 / 管理后台）。
+     *
+     * <p>内部一次 {@code MGET} 取回整批在线键，调用次数与用户数量无关；
+     * 空白用户名按离线处理。</p>
      */
     Map<String, Boolean> batchCheckOnline(Collection<String> usernames);
 }

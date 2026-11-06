@@ -43,10 +43,11 @@ public class PrivateMessageQueryServiceImpl implements PrivateMessageQueryServic
 
         Page<PrivateMessage> messagePage = messageRepository.findConversationByPage(userId, contactId, pageable);
         Map<Long, User> userCache = buildUserCache(messagePage.getContent());
+        Map<String, String> regionCache = buildRegionCache(userCache);
 
         Map<String, Object> response = new HashMap<>();
         response.put("content", messagePage.getContent().stream()
-                .map(msg -> convertToMap(msg, userCache)).collect(Collectors.toList()));
+                .map(msg -> convertToMap(msg, userCache, regionCache)).collect(Collectors.toList()));
         response.put("totalElements", messagePage.getTotalElements());
         response.put("totalPages", messagePage.getTotalPages());
         response.put("currentPage", messagePage.getNumber());
@@ -77,10 +78,11 @@ public class PrivateMessageQueryServiceImpl implements PrivateMessageQueryServic
         }
 
         Map<Long, User> userCache = buildUserCache(olderMessages);
+        Map<String, String> regionCache = buildRegionCache(userCache);
 
         Map<String, Object> response = new HashMap<>();
         response.put("content", olderMessages.stream()
-                .map(msg -> convertToMap(msg, userCache)).collect(Collectors.toList()));
+                .map(msg -> convertToMap(msg, userCache, regionCache)).collect(Collectors.toList()));
         response.put("hasMore", olderMessages.size() == size);
 
         return response;
@@ -94,9 +96,10 @@ public class PrivateMessageQueryServiceImpl implements PrivateMessageQueryServic
 
         List<PrivateMessage> messages = messageRepository.findConversationAfterTime(userId, contactId, afterTime);
         Map<Long, User> userCache = buildUserCache(messages);
+        Map<String, String> regionCache = buildRegionCache(userCache);
 
         return messages.stream()
-                .map(msg -> convertToMap(msg, userCache)).collect(Collectors.toList());
+                .map(msg -> convertToMap(msg, userCache, regionCache)).collect(Collectors.toList());
     }
 
     /** 获取对话消息总数。 */
@@ -228,9 +231,25 @@ public class PrivateMessageQueryServiceImpl implements PrivateMessageQueryServic
     }
 
     /**
+     * 批量取本页发送者的 IP 属地：一次 MGET
+     * 将「每条消息一次 GET」降为「每页一次 MGET」
+     */
+    private Map<String, String> buildRegionCache(Map<Long, User> userCache) {
+        if (userCache.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Set<String> senders = userCache.values().stream()
+                .map(User::getUsername)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        return ipRegionService.batchGetByUsernames(senders);
+    }
+
+    /**
      * 消息实体转前端视图 Map
      */
-    private Map<String, Object> convertToMap(PrivateMessage msg, Map<Long, User> userCache) {
+    private Map<String, Object> convertToMap(PrivateMessage msg, Map<Long, User> userCache,
+                                             Map<String, String> regionCache) {
         Map<String, Object> map = new HashMap<>();
         User sender = userCache.get(msg.getSenderId());
         User receiver = userCache.get(msg.getReceiverId());
@@ -254,9 +273,9 @@ public class PrivateMessageQueryServiceImpl implements PrivateMessageQueryServic
         map.put("voiceDuration", msg.getVoiceDuration() != null ? msg.getVoiceDuration() : 0);
         map.put("sentTime", msg.getSentTime());
         /**
-         * 历史消息显示发送者当前 IP 属地
+         * 历史消息显示发送者当前 IP 属地（本页一次批量取回）
          */
-        map.put("ipRegion", sender != null ? ipRegionService.getByUsername(senderUsername) : null);
+        map.put("ipRegion", sender != null ? regionCache.get(senderUsername) : null);
         return map;
     }
 }

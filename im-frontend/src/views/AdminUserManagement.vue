@@ -15,7 +15,7 @@
             class="adm-input"
             type="text"
             v-model="searchQuery"
-            placeholder="输入 ID、账户号或昵称搜索..."
+            placeholder="输入账户号或昵称搜索..."
             autocomplete="off"
             @input="handleSearch"
           >
@@ -94,6 +94,12 @@
               </tr>
             </tbody>
           </table>
+        </div>
+
+        <div class="adm-pager" v-if="totalPages > 1">
+          <button class="adm-btn adm-btn-sm" :disabled="page <= 1" @click="loadPage(page - 1)">上一页</button>
+          <span class="adm-pager-info">第 {{ page }} / {{ totalPages }} 页（共 {{ total }} 条）</span>
+          <button class="adm-btn adm-btn-sm" :disabled="page >= totalPages" @click="loadPage(page + 1)">下一页</button>
         </div>
       </div>
     </div>
@@ -202,6 +208,14 @@ const searchQuery = ref('')
 const tableLoading = ref(false)
 const refreshTime = ref('')
 
+/**
+ * 服务端分页（接口默认每页 50 条，上限 100）
+ */
+const page = ref(1)
+const total = ref(0)
+const totalPages = ref(0)
+const PAGE_SIZE = 50
+
 const showFormModal = ref(false)
 const showDeleteModal = ref(false)
 const isEditing = ref(false)
@@ -226,52 +240,17 @@ const form = ref({
 })
 
 let refreshInterval = null
+let searchTimer = null
+/**
+ * 请求去重：上一次请求未返回时不再发下一次（轮询与搜索共用同一把闸）。
+ * 被拦下的请求不丢弃，而是记成 queuedPage，等当前请求结束后补发一次，
+ * 避免「轮询在途时用户搜索被静默吞掉」。
+ */
+let inFlight = false
+let queuedPage = null
 
-const filteredEmployees = computed(() => {
-  const term = searchQuery.value.toLowerCase().trim()
-  if (!term) return [...employees.value]
-
-  return employees.value.filter(e =>
-    String(e.id).includes(term) ||
-    (e.username || '').toLowerCase().includes(term) ||
-    (e.nickname || '').toLowerCase().includes(term)
-  )
-})
-
-const displayEmployees = computed(() => {
-  const list = [...filteredEmployees.value]
-  const field = sortField.value
-  const dir = sortDirection.value
-
-  list.sort((a, b) => {
-    let valA, valB
-    switch (field) {
-      case 'id':
-        valA = a.id
-        valB = b.id
-        break
-      case 'username':
-        valA = (a.nickname || a.username || '').toLowerCase()
-        valB = (b.nickname || b.username || '').toLowerCase()
-        break
-      case 'level':
-        valA = a.level
-        valB = b.level
-        break
-      case 'joinDate':
-        valA = new Date(a.joinDate).getTime()
-        valB = new Date(b.joinDate).getTime()
-        break
-      default:
-        return 0
-    }
-    if (valA < valB) return dir === 'asc' ? -1 : 1
-    if (valA > valB) return dir === 'asc' ? 1 : -1
-    return 0
-  })
-
-  return list
-})
+/** 当前页数据由服务端按 sortField/sortDirection 排好序，前端不再本地重排 */
+const displayEmployees = computed(() => employees.value)
 
 function sortClass(field) {
   return {
@@ -288,6 +267,7 @@ function toggleSort(field) {
     sortField.value = field
     sortDirection.value = 'asc'
   }
+  loadPage(1)
 }
 
 function formatDate(dateStr) {
@@ -317,10 +297,25 @@ function updateRefreshTime() {
   refreshTime.value = `最后刷新: ${now.toLocaleTimeString('zh-CN', { hour12: false })}`
 }
 
-async function loadEmployees() {
+async function loadEmployees(targetPage = page.value) {
+  if (inFlight) {
+    // 在途请求结束后补发最新的目标页（只保留最后一次，避免连点堆积）
+    queuedPage = targetPage
+    return
+  }
+  inFlight = true
   try {
     tableLoading.value = true
-    const response = await api.get('/admin/users')
+    const term = searchQuery.value.trim()
+    const query = new URLSearchParams({
+      page: String(targetPage),
+      size: String(PAGE_SIZE),
+      sortField: sortField.value,
+      sortDirection: sortDirection.value
+    })
+    if (term) query.set('keyword', term)
+
+    const response = await api.get(`/admin/users?${query.toString()}`)
 
     if (!response.ok) {
       if (response.status === 401) {
@@ -329,22 +324,47 @@ async function loadEmployees() {
       throw new Error('获取用户数据失败')
     }
 
-    employees.value = await response.json()
+    const data = (await response.json()) || {}
+    employees.value = data.records || []
+    total.value = data.total || 0
+    totalPages.value = data.totalPages || 0
+    page.value = data.page || targetPage
     updateRefreshTime()
   } catch (error) {
     showToast(error.message, true)
     console.error('加载用户数据错误:', error)
   } finally {
     tableLoading.value = false
+    inFlight = false
+  }
+
+  // 补发被拦下的请求；与刚完成的页相同则跳过，避免无意义重复请求
+  if (queuedPage != null) {
+    const next = queuedPage
+    queuedPage = null
+    if (next !== targetPage) {
+      return loadEmployees(next)
+    }
   }
 }
 
+function loadPage(targetPage) {
+  const lastPage = Math.max(totalPages.value, 1)
+  const safePage = Math.min(Math.max(targetPage, 1), lastPage)
+  return loadEmployees(safePage)
+}
+
+/** 搜索改为服务端过滤：输入停顿 400ms 后才发请求，且回到第一页 */
 function handleSearch() {
-  // reactively handled by computed
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    loadPage(1)
+  }, 400)
 }
 
 function clearSearch() {
   searchQuery.value = ''
+  loadPage(1)
 }
 
 function resetForm() {
@@ -469,7 +489,12 @@ async function deleteEmployee() {
 
     showToast('用户删除成功')
     closeDeleteModal()
-    loadEmployees()
+    // 删掉的是本页最后一条且不在第一页时回退一页，避免停留在空列表
+    if (employees.value.length <= 1 && page.value > 1) {
+      loadPage(page.value - 1)
+    } else {
+      loadEmployees()
+    }
   } catch (error) {
     showToast(error.message, true)
     console.error('删除用户错误:', error)
@@ -487,18 +512,22 @@ function handleVisibilityChange() {
 onMounted(() => {
   if (!checkAdminLogin()) return
 
-  loadEmployees()
+  loadPage(1)
+  /**
+   * 轮询 60s（原 15s）：列表已分页，刷新只为感知在线状态变化，无需高频
+   */
   refreshInterval = setInterval(() => {
     if (!document.hidden) {
       loadEmployees()
     }
-  }, 15000)
+  }, 60000)
 
   document.addEventListener('visibilitychange', handleVisibilityChange)
 })
 
 onUnmounted(() => {
   if (refreshInterval) clearInterval(refreshInterval)
+  if (searchTimer) clearTimeout(searchTimer)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
 </script>

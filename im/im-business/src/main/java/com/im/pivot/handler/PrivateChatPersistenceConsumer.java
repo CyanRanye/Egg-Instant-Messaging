@@ -194,7 +194,20 @@ public class PrivateChatPersistenceConsumer {
         }
 
         persistenceService.persistBatch(parsed);
-        // 先落库、后标记：崩溃窗口宁可极小概率重复（前端按 id 去重），不可丢失
+
+        // 待撤回判定：整批一次 Redis 往返（原实现是每条消息一次 SREM，
+        // 500 条一批就是 500 次串行往返，把 MQ 批量消费的收益全部抵消）。
+        java.util.Set<Long> recalledIds = pendingRecallService.filterPending(
+                parsed.stream().map(PrivateChatMqMessage::getId).toList());
+        for (PrivateChatMqMessage message : parsed) {
+            if (recalledIds.contains(message.getId())) {
+                deleteWithRecallGuard(message.getId(), recalledIds);
+            }
+        }
+
+        // 撤回删除成功后才标记已处理。
+        // 若先标记再删除，删除失败触发 MQ 重投时会被幂等标记整批过滤，
+        // 已撤回的消息将永久残留在历史里；放到删除之后，重投还能再删一次。
         dedupService.markProcessed(clientIds);
 
         Map<String, List<String>> payloadsByReceiver = new java.util.LinkedHashMap<>();
@@ -204,11 +217,9 @@ public class PrivateChatPersistenceConsumer {
         // ack 语义是"确实进库了"，同时把逐条 ack 压成批量
         Map<String, List<Map<String, Object>>> acksBySender = new java.util.LinkedHashMap<>();
 
-        for (int i = 0; i < parsed.size(); i++) {
-            PrivateChatMqMessage message = parsed.get(i);
-
-            if (pendingRecallService.consumeIfPending(message.getId())) {
-                deleteWithRecallGuard(message.getId());
+        for (PrivateChatMqMessage message : parsed) {
+            // 撤回删除已在上面的独立循环里完成，这里只跳过投递
+            if (recalledIds.contains(message.getId())) {
                 continue;
             }
 
@@ -371,12 +382,13 @@ public class PrivateChatPersistenceConsumer {
         increments.merge(new ConversationKey(receiverId, senderId), 1L, Long::sum);
     }
 
-    private void deleteWithRecallGuard(long messageId) throws Exception {
+    private void deleteWithRecallGuard(long messageId, java.util.Set<Long> recalledIds) throws Exception {
         try {
             persistenceService.deleteById(messageId);
         } catch (Exception e) {
-            // 删除失败时重新标记，交给 MQ 重试
-            pendingRecallService.mark(messageId);
+            // 整批判定已经把命中 ID 从 pending 集合移除，删除失败要把本批全部重新登记：
+            // 否则同一批里尚未删除的撤回消息在重投时会当成正常消息投递出去
+            recalledIds.forEach(pendingRecallService::mark);
             throw e;
         }
     }

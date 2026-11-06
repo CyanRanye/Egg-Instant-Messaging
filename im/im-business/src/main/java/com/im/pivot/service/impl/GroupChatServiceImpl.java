@@ -131,9 +131,10 @@ public class GroupChatServiceImpl implements GroupChatService {
 
         List<ChatGroupMessage> messages = messagePage.getContent();
         Map<Long, User> userCache = buildUserCache(messages);
+        Map<String, String> regionCache = buildRegionCache(userCache);
 
         List<Map<String, Object>> content = messages.stream()
-                .map(msg -> convertToMap(msg, userCache, groupName))
+                .map(msg -> convertToMap(msg, userCache, regionCache, groupName))
                 .collect(Collectors.toList());
 
         Map<String, Object> response = new HashMap<>();
@@ -174,10 +175,11 @@ public class GroupChatServiceImpl implements GroupChatService {
         }
 
         Map<Long, User> userCache = buildUserCache(olderMessages);
+        Map<String, String> regionCache = buildRegionCache(userCache);
 
         Map<String, Object> response = new HashMap<>();
         response.put("content", olderMessages.stream()
-                .map(msg -> convertToMap(msg, userCache, groupName)).collect(Collectors.toList()));
+                .map(msg -> convertToMap(msg, userCache, regionCache, groupName)).collect(Collectors.toList()));
         response.put("hasMore", olderMessages.size() == size);
 
         return response;
@@ -195,10 +197,11 @@ public class GroupChatServiceImpl implements GroupChatService {
         List<ChatGroupMessage> messages = messageRepository.findConversationAfterTime(groupId, afterTime);
 
         Map<Long, User> userCache = buildUserCache(messages);
+        Map<String, String> regionCache = buildRegionCache(userCache);
 
         Map<String, Object> response = new HashMap<>();
         response.put("content", messages.stream()
-                .map(msg -> convertToMap(msg, userCache, groupName)).collect(Collectors.toList()));
+                .map(msg -> convertToMap(msg, userCache, regionCache, groupName)).collect(Collectors.toList()));
         response.put("hasMore", false);
 
         return response;
@@ -234,9 +237,25 @@ public class GroupChatServiceImpl implements GroupChatService {
     }
 
     /**
+     * 批量取本页发送者的 IP 属地：一次 MGET
+     * 将「每条消息一次 GET」降为「每页一次 MGET」，且同一发送者只查一次
+     */
+    private Map<String, String> buildRegionCache(Map<Long, User> userCache) {
+        if (userCache.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Set<String> senders = userCache.values().stream()
+                .map(User::getUsername)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        return ipRegionService.batchGetByUsernames(senders);
+    }
+
+    /**
      * 消息实体转Map（带用户缓存，避免N+1）
      */
-    private Map<String, Object> convertToMap(ChatGroupMessage msg, Map<Long, User> userCache, String groupName) {
+    private Map<String, Object> convertToMap(ChatGroupMessage msg, Map<Long, User> userCache,
+                                             Map<String, String> regionCache, String groupName) {
         Map<String, Object> map = new HashMap<>();
         User sender = userCache.get(msg.getSenderId());
         String senderUsername = sender != null ? sender.getUsername() : "未知用户";
@@ -258,9 +277,9 @@ public class GroupChatServiceImpl implements GroupChatService {
         map.put("voiceDuration", msg.getVoiceDuration() != null ? msg.getVoiceDuration() : 0);
         map.put("sentTime", msg.getSentTime().toString());
         /**
-         * 历史消息显示发送者当前 IP 属地（登录时记录在 Redis，无需改库）
+         * 历史消息显示发送者当前 IP 属地（登录时记录在 Redis，本页一次批量取回）
          */
-        map.put("ipRegion", sender != null ? ipRegionService.getByUsername(senderUsername) : null);
+        map.put("ipRegion", sender != null ? regionCache.get(senderUsername) : null);
         return map;
     }
 }

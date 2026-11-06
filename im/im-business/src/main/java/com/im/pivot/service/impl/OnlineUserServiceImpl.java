@@ -7,9 +7,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -231,15 +235,39 @@ public class OnlineUserServiceImpl implements OnlineUserService {
         return deviceId != null ? deviceId.toString() : null;
     }
 
-    /** 批量检查在线状态（联系人列表），逐个 EXISTS，成本与联系人数量成正比。 */
+    /** 批量检查在线状态（联系人列表 / 管理后台），一次 MGET，成本与用户数量无关。 */
     @Override
     public Map<String, Boolean> batchCheckOnline(Collection<String> usernames) {
         Map<String, Boolean> result = new HashMap<>();
         if (usernames == null || usernames.isEmpty()) {
             return result;
         }
+
+        Set<String> validNames = new LinkedHashSet<>();
         for (String username : usernames) {
-            result.put(username, isUserOnline(username));
+            if (username == null || username.isBlank()) {
+                result.put(username, false);
+            } else {
+                validNames.add(username);
+            }
+        }
+        if (validNames.isEmpty()) {
+            return result;
+        }
+
+        List<String> keys = new ArrayList<>(validNames.size());
+        for (String username : validNames) {
+            keys.add(onlineKey(username));
+        }
+        List<Object> values = redisTemplate.opsForValue().multiGet(keys);
+        int index = 0;
+        for (String username : validNames) {
+            Object value = values != null && index < values.size() ? values.get(index) : null;
+            /**
+             * 在线键存的是权威设备 ID：有值即在线，null 表示键不存在
+             */
+            result.put(username, value != null);
+            index++;
         }
         return result;
     }

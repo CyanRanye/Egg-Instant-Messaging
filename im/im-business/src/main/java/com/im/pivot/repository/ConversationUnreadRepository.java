@@ -14,25 +14,15 @@ import java.util.Optional;
 /**
  * 私聊会话未读计数仓库。
  *
- * <p>累加与回退用原生 SQL：JPA 表达不了 `ON DUPLICATE KEY UPDATE` 和 `GREATEST(x-1, 0)`，
- * 而这两句正好是"一行一句话"解决未读增减的关键。</p>
+ * <p>回退与清零用原生 SQL：JPA 表达不了 {@code GREATEST(x-1, 0)}，
+ * 而这句正好是"一行一句话"解决未读回退的关键。</p>
+ *
+ * <p>未读累加不在这里：整批会话数可能是几百，逐条走 JPA 会变成几百次往返，
+ * 由 {@code ConversationUnreadServiceImpl} 用 {@code JdbcTemplate.batchUpdate} 统一批量写入。</p>
  *
  * <p>写方法需要调用方提供事务（{@link com.im.pivot.service.ConversationUnreadService} 已加）。</p>
  */
 public interface ConversationUnreadRepository extends JpaRepository<ConversationUnread, ConversationUnreadId> {
-
-    /**
-     * 未读累加：无行则插入，有行则加上增量。
-     * 单条语句完成，避免"先查再插/改"的竞态。
-     */
-    @Modifying
-    @Query(value = "INSERT INTO conversation_unread (receiver_id, sender_id, unread_count) "
-            + "VALUES (:receiverId, :senderId, :count) "
-            + "ON DUPLICATE KEY UPDATE unread_count = unread_count + VALUES(unread_count)",
-            nativeQuery = true)
-    void increase(@Param("receiverId") Long receiverId,
-                  @Param("senderId") Long senderId,
-                  @Param("count") long count);
 
     /** 未读回退（消息被撤回时），最低减到 0 */
     @Modifying

@@ -261,6 +261,11 @@ spring:
       hibernate:
         jdbc:
           time_zone: Asia/Shanghai
+          # 批量写入：配合 datasource 的 rewriteBatchedStatements=true 生效。
+          batch_size: 200
+        # 同一事务内把同类 INSERT/UPDATE 排到一起，提升批量命中率
+        order_inserts: true
+        order_updates: true
         globally_quoted_identifiers: true
         dialect: org.hibernate.dialect.MySQLDialect
   servlet:

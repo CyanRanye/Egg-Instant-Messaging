@@ -1,6 +1,7 @@
 package com.im.pivot.controller;
 
 import com.im.common.crypto.EncryptedApi;
+import com.im.common.result.PageResult;
 import com.im.common.result.R;
 import com.im.pivot.entity.User;
 import com.im.pivot.security.AdminPrincipal;
@@ -10,7 +11,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -34,12 +34,20 @@ public class AdminUserController {
     }
 
     /**
-     * 获取所有用户信息（排除敏感字段）
+     * 分页获取用户信息（排除敏感字段）
+     *
+     * <p>默认每页 50 条、上限 100；keyword 为空表示不过滤。</p>
      */
     @GetMapping
     @EncryptedApi
-    public R<List<Map<String, Object>>> getAllUsers(@CurrentAdmin AdminPrincipal admin) {
-        return R.ok(adminUserService.listUsersForAdmin(admin.username()));
+    public R<PageResult<Map<String, Object>>> getAllUsers(@CurrentAdmin AdminPrincipal admin,
+                                                          @RequestParam(defaultValue = "1") int page,
+                                                          @RequestParam(defaultValue = "50") int size,
+                                                          @RequestParam(required = false) String keyword,
+                                                          @RequestParam(required = false) String sortField,
+                                                          @RequestParam(required = false) String sortDirection) {
+        return R.ok(adminUserService.listUsersForAdmin(admin.username(), page, size, keyword,
+                sortField, sortDirection));
     }
 
     /**

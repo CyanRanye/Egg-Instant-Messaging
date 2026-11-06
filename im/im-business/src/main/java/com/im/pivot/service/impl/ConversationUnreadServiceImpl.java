@@ -9,6 +9,7 @@ import com.im.pivot.repository.ConversationUnreadRepository;
 import com.im.pivot.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,6 +42,20 @@ public class ConversationUnreadServiceImpl implements ConversationUnreadService 
 
     private final ConversationUnreadRepository repository;
     private final UserRepository userRepository;
+    private final JdbcTemplate jdbcTemplate;
+
+    /**
+     * 未读累加的原生 UPSERT。
+     *
+     * <p>走 {@link JdbcTemplate#batchUpdate} 而不是逐条调 repository：配合
+     * {@code rewriteBatchedStatements=true}，整批 N 个会话被合并成一条 SQL 下发，
+     * 往返次数与会话数无关。</p>
+     */
+    private static final String INCREASE_SQL = """
+            INSERT INTO conversation_unread (receiver_id, sender_id, unread_count)
+            VALUES (?, ?, ?)
+            ON DUPLICATE KEY UPDATE unread_count = unread_count + VALUES(unread_count)
+            """;
 
     /** 当前用户还有未读的会话列表，按未读数降序。 */
     @Override
@@ -76,12 +91,18 @@ public class ConversationUnreadServiceImpl implements ConversationUnreadService 
         if (deltas == null || deltas.isEmpty()) {
             return;
         }
+        List<Object[]> args = new ArrayList<>(deltas.size());
         for (Delta delta : deltas) {
             if (delta.receiverId() == null || delta.senderId() == null || delta.count() <= 0) {
                 continue;
             }
-            repository.increase(delta.receiverId(), delta.senderId(), delta.count());
+            args.add(new Object[]{delta.receiverId(), delta.senderId(), delta.count()});
         }
+        if (args.isEmpty()) {
+            return;
+        }
+        // 整批一次 batchUpdate：300 个会话只产生一次批量执行，而不是 300 次往返
+        jdbcTemplate.batchUpdate(INCREASE_SQL, args);
     }
 
     /** 接收者总未读：一次 SUM，走主键前缀 (receiver_id)。 */

@@ -1,5 +1,6 @@
 package com.im.pivot.service;
 
+import com.im.common.result.PageResult;
 import com.im.pivot.entity.User;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -22,9 +23,17 @@ public interface AdminUserService {
                                      HttpServletResponse response);
 
     /**
-     * 管理端：获取所有用户信息（含权限校验）
+     * 管理端：服务端分页获取用户信息。
+     *
+     * <p>只查当前页，在线状态与 IP 属地各用一次批量 Redis 读取，
+     * 避免「全表 × 每用户 2 次 Redis」的固定开销。</p>
+     *
+     * @param keyword      账户号/昵称模糊搜索，空表示不过滤
+     * @param sortField    排序字段白名单：id / username(昵称) / level / joinDate
+     * @param sortDirection asc / desc
      */
-    List<Map<String, Object>> listUsersForAdmin(String operator);
+    PageResult<Map<String, Object>> listUsersForAdmin(String operator, int page, int size, String keyword,
+                                                      String sortField, String sortDirection);
 
     /**
      * 管理端：添加新员工
@@ -46,11 +55,6 @@ public interface AdminUserService {
      * 管理端：控制台统计数据
      */
     Map<String, Object> dashboardForAdmin(String operator);
-
-    /**
-     * 获取所有用户信息（排除敏感字段）
-     */
-    List<Map<String, Object>> getAllUsers();
 
     /**
      * 添加新用户

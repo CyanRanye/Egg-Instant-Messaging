@@ -23,7 +23,8 @@ spring:
     virtual:
       enabled: true
   datasource:
-    url: jdbc:mysql://mysql:3306/im?useUnicode=true&characterEncoding=UTF-8&serverTimezone=UTC
+
+    url: jdbc:mysql://mysql:3306/im?useUnicode=true&characterEncoding=UTF-8&serverTimezone=UTC&rewriteBatchedStatements=true
     username: ${MYSQL_USER}
     password: ${MYSQL_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver
@@ -74,6 +75,10 @@ spring:
       hibernate:
         jdbc:
           time_zone: Asia/Shanghai
+          # 批量写入，配合 datasource 的 rewriteBatchedStatements=true
+          batch_size: 200
+        order_inserts: true
+        order_updates: true
         globally_quoted_identifiers: true
         dialect: org.hibernate.dialect.MySQLDialect
   servlet:

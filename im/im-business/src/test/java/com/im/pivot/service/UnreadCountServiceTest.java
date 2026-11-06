@@ -1,8 +1,13 @@
 package com.im.pivot.service;
 
+import com.im.pivot.repository.ConversationUnreadRepository;
+import com.im.pivot.repository.UserRepository;
+import com.im.pivot.service.impl.ConversationUnreadServiceImpl;
 import com.im.pivot.service.impl.UnreadCountServiceImpl;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.List;
 import java.util.Map;
@@ -11,9 +16,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -91,6 +98,41 @@ class UnreadCountServiceTest {
         service.clearConversation(1L, 2L);
 
         verify(unread).clearConversation(1L, 2L);
+    }
+
+    /** 多会话同批累加：一次 batchUpdate 覆盖所有会话行，不是每个会话一次 UPDATE */
+    @SuppressWarnings("unchecked")
+    @Test
+    void incrementBatchWritesAllConversationsInOneBatchUpdate() {
+        ConversationUnreadRepository repository = mock(ConversationUnreadRepository.class);
+        UserRepository userRepository = mock(UserRepository.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        ConversationUnreadServiceImpl service =
+                new ConversationUnreadServiceImpl(repository, userRepository, jdbcTemplate);
+        service.incrementBatch(List.of(
+                new ConversationUnreadService.Delta(1L, 2L, 3),
+                new ConversationUnreadService.Delta(1L, 3L, 1),
+                new ConversationUnreadService.Delta(4L, 5L, 2)));
+
+        ArgumentCaptor<List<Object[]>> captor = ArgumentCaptor.forClass(List.class);
+        verify(jdbcTemplate, times(1)).batchUpdate(anyString(), captor.capture());
+        assertEquals(3, captor.getValue().size());
+    }
+
+    /** 同一批同一会话只有一条 Delta：聚合后不应产生重复的 UPSERT 行 */
+    @Test
+    void incrementBatchSkipsInvalidDeltas() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        ConversationUnreadServiceImpl service = new ConversationUnreadServiceImpl(
+                mock(ConversationUnreadRepository.class), mock(UserRepository.class), jdbcTemplate);
+        service.incrementBatch(List.of(
+                new ConversationUnreadService.Delta(null, 2L, 1),
+                new ConversationUnreadService.Delta(1L, null, 1),
+                new ConversationUnreadService.Delta(1L, 2L, 0)));
+
+        verify(jdbcTemplate, never()).batchUpdate(anyString(), anyList());
     }
 }
 
