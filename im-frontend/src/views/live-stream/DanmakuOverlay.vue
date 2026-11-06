@@ -50,7 +50,8 @@ let trackCount = 8
 /** 每条轨道的「空闲时间点」（performance.now() 基准） */
 let tracks = new Array(trackCount).fill(0)
 let measureCtx = null
-const timers = new Set()
+/** 每条弹幕的兜底定时器：id → timerId；弹幕移除时同步清理，避免长直播下句柄只增不减 */
+const timers = new Map()
 /** 已上屏的 clientId，用于去重；Map 保证插入顺序，超量时淘汰最早的 */
 const seenClients = new Map()
 
@@ -104,9 +105,11 @@ function push(message) {
 
   // 同屏上限：满了挤掉最早的一条，保证新弹幕还能进来。
   // 直接丢弃新消息会让洪峰下的飘屏整体卡住（一帧 20 条全被丢），反而更糟。
+  // 走 remove() 而不是 shift()，顺便把该条的兜底定时器一起清掉
   while (items.value.length >= props.maxOnScreen) {
-    const oldest = items.value.shift()
+    const oldest = items.value[0]
     if (!oldest) break
+    remove(oldest.id)
   }
 
   const now = performance.now()
@@ -139,11 +142,19 @@ function push(message) {
   tracks[track] = now + duration * 1000
 
   // 后台标签页动画可能被节流、animationend 不触发，定时器兜底清理
-  const timer = setTimeout(() => remove(id), duration * 1000 + 300)
-  timers.add(timer)
+  timers.set(id, setTimeout(() => remove(id), duration * 1000 + 300))
 }
 
+/**
+ * 移除一条弹幕：先清理它的兜底定时器，再从列表摘除。
+ * 幂等 —— animationend 与兜底定时器同时触发时，第二次找不到 id 直接返回。
+ */
 function remove(id) {
+  const timer = timers.get(id)
+  if (timer !== undefined) {
+    clearTimeout(timer)
+    timers.delete(id)
+  }
   const index = items.value.findIndex((item) => item.id === id)
   if (index >= 0) {
     items.value.splice(index, 1)

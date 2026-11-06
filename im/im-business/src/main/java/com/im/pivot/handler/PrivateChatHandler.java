@@ -94,7 +94,8 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
         sessions.add(session);
         userNodeRegistry.register(username);
 
-        // 未读计数走 Redis：建连时把当前真实未读推给客户端（红点的服务端事实源）。
+        // 未读计数以 conversation_unread 小表为唯一事实源：建连时 SUM 一次推给客户端
+        // （不再走 Redis 计数缓存，避免缓存与事实源脱节出现脏红点）。
         // 历史消息不在此处补发：会话内容由客户端拉历史接口加载，
         // 会话摘要由 conversation-summaries 批量接口填充；
         // 若补发「最近 200 条」，客户端会把历史当新消息逐条上屏/响铃/累加未读，

@@ -17,7 +17,8 @@ import java.util.Map;
  * <p>未读按「会话一行」存放，行数等于会话数而不是消息数：
  * 新消息一次累加，清未读改一行，总未读一次 SUM。</p>
  *
- * <p>Redis（{@link UnreadCountService}）仍然是读缓存，这里才是持久化事实源。</p>
+ * <p>这张小表是未读计数的唯一事实源：{@link UnreadCountService} 不维护 Redis 计数缓存，
+ * 读写全部直接落在本表，避免双源不一致。</p>
  */
 public interface ConversationUnreadService {
     /** 一次未读增量：某接收者在某个会话上新增的未读数 */

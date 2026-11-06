@@ -214,7 +214,8 @@ public class AnonymousChatHandler extends TextWebSocketHandler implements WsChan
             closeSession(session, "match_timeout");
             return;
         }
-        redisMessagePublisher.publishToUser(HANDLER_TYPE, userId, CLOSE_PREFIX + MATCH_TIMEOUT);
+        // 不在本节点：经 Redis 通知持有连接的节点（异步投递，不阻塞扫描/WS 线程）
+        redisMessagePublisher.publishToUserAsync(HANDLER_TYPE, userId, CLOSE_PREFIX + MATCH_TIMEOUT);
     }
 
     /**
@@ -240,11 +241,11 @@ public class AnonymousChatHandler extends TextWebSocketHandler implements WsChan
             }
             return;
         }
-        try {
-            redisMessagePublisher.publishToUser(HANDLER_TYPE, userId, message);
-        } catch (Exception e) {
-            log.warn("[匿名匹配] 跨节点投递失败: userId={}, error={}", userId, e.getMessage());
-        }
+        /**
+         * 跨节点投递走异步：同步 convertAndSend 会让 WS 线程等一次 Redis RTT，
+         * 匹配风暴时整条连接的处理都会被拖慢；异常由发布器内部记录，不影响匹配主流程
+         */
+        redisMessagePublisher.publishToUserAsync(HANDLER_TYPE, userId, message);
     }
 
     /**

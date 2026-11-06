@@ -276,15 +276,32 @@ public class ContactServiceImpl implements ContactService {
         int size = request.getSize() == null || request.getSize() < 1
                 ? DEFAULT_PAGE_SIZE : Math.min(request.getSize(), MAX_PAGE_SIZE);
 
-        Set<String> currentContacts = new HashSet<>(userContactRepository.findContactUsernamesByUsername(safeUser));
-
-        Page<User> userPage = userRepository.searchUsersByKeyword(
-                query == null ? "" : query,
-                PageRequest.of(page - 1, size, Sort.by(Sort.Direction.ASC, "username")));
+        String keyword = query == null ? "" : query.trim();
+        PageRequest pageable = PageRequest.of(page - 1, size, Sort.by(Sort.Direction.ASC, "username"));
+        Page<User> userPage = userRepository.searchUsersByPrefix(keyword, pageable);
+        /**
+         * 前缀搜索命中不了时回退到「包含匹配」，保留“搜昵称中间字”的旧用法。
+         *
+         * <p>只对第一页、且关键词至少 2 个字符时回退：
+         * 单字包含匹配没有任何索引可用，会退化成全表扫描，高频下容易打满 DB；
+         * 单字场景用前缀匹配即可（同样能命中名字开头的字）。</p>
+         */
+        if (userPage.isEmpty() && page == 1 && keyword.length() >= 2) {
+            userPage = userRepository.searchUsersByKeyword(keyword,
+                    PageRequest.of(0, size, Sort.by(Sort.Direction.ASC, "username")));
+        }
 
         List<String> pageUsernames = userPage.getContent().stream()
                 .map(User::getUsername)
                 .collect(Collectors.toList());
+
+        /**
+         * 只查本页候选人的好友关系：原实现先把全部好友拉进 HashSet，
+         * 好友数量越多，搜索接口的内存与查询代价越大，而实际只用到本页几十条
+         */
+        Set<String> currentContacts = pageUsernames.isEmpty()
+                ? Set.of()
+                : new HashSet<>(userContactRepository.findFriendUsernamesIn(safeUser, pageUsernames));
 
         /**
          * 从Redis批量查询在线状态

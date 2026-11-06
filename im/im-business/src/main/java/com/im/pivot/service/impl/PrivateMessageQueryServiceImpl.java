@@ -133,7 +133,7 @@ public class PrivateMessageQueryServiceImpl implements PrivateMessageQueryServic
         }
 
         /**
-         * 从 Redis 批量读取各联系人未读数，miss 时回源 DB 批量统计
+         * 从 conversation_unread 小表一次 IN 查询读出各联系人未读数（无 Redis 缓存层）
          */
         Map<Long, Long> unreadBySender = unreadCountService.getConversations(
                 userId, new ArrayList<>(contactUserIds.values()));
@@ -148,7 +148,7 @@ public class PrivateMessageQueryServiceImpl implements PrivateMessageQueryServic
         return counts;
     }
 
-    /** 标记与某个联系人的会话未读清零：小表改一行 + 清 Redis 缓存。 */
+    /** 标记与某个联系人的会话未读清零：只改 conversation_unread 一行，没有 Redis 缓存需要清理。 */
     @Override
     public Map<String, Object> markAllAsRead(String username, Long contactId) {
         Long userId = getUserId(username);

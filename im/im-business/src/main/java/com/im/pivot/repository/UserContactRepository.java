@@ -7,6 +7,9 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -20,6 +23,16 @@ public interface UserContactRepository extends JpaRepository<UserContact, Long> 
 
     @Query("SELECT u.contactUsername FROM UserContact u WHERE u.username = ?1")
     List<String> findContactUsernamesByUsername(String username);
+
+    /**
+     * 只查「本页候选人」是否是好友：搜索接口原先用
+     * {@link #findContactUsernamesByUsername} 把全部好友拉进内存，
+     * 好友越多内存与查询代价越大，而实际只需要给当前页几十条打标。
+     */
+    @Query("SELECT c.contactUsername FROM UserContact c "
+            + "WHERE c.username = :username AND c.contactUsername IN :candidates")
+    List<String> findFriendUsernamesIn(@Param("username") String username,
+                                       @Param("candidates") Collection<String> candidates);
 
     /** 联系人列表分页版：配合联系人列表滚动触底加载 */
     @Query(value = "SELECT u.contactUsername FROM UserContact u WHERE u.username = ?1",

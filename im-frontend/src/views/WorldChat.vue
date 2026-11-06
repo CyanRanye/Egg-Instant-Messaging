@@ -10,7 +10,7 @@
       </div>
     </div>
     <div class="chat-messages" ref="chatMessagesRef">
-      <div v-for="(msg, index) in messages" :key="index" class="message-wrap">
+      <div v-for="msg in messages" :key="msg.id" class="message-wrap">
         <div v-if="msg.ipRegion" class="message-ip-region" :class="msg.type">IP属地：{{ msg.ipRegion }}</div>
         <div class="message" :class="msg.type">
           <div class="message-content">
@@ -59,6 +59,11 @@ const MAX_RECONNECT_ATTEMPTS = 10
 const INITIAL_RECONNECT_DELAY = 1000
 const MAX_RECONNECT_DELAY = 60000
 
+/** 消息列表上限：长时间停留时只保留最近 200 条，避免内存与 DOM 无限增长 */
+const MAX_MESSAGES = 200
+/** 每条消息的稳定 id，作为 v-for 的 key（裁剪后仍唯一，不会错位） */
+let messageSeq = 0
+
 function getAccessToken() {
     return _getAccessToken()
 }
@@ -81,6 +86,19 @@ function scrollToBottom() {
       chatMessagesRef.value.scrollTop = chatMessagesRef.value.scrollHeight
     }
   })
+}
+
+/**
+ * 追加一条消息：分配稳定 id，超出上限时裁掉最旧的若干条，再滚到底。
+ * 只裁剪不重建数组，配合 :key="msg.id" 可避免整表重渲染。
+ */
+function appendMessage(message) {
+  messages.value.push({ id: ++messageSeq, ...message })
+  const overflow = messages.value.length - MAX_MESSAGES
+  if (overflow > 0) {
+    messages.value.splice(0, overflow)
+  }
+  scrollToBottom()
 }
 
 // 尝试解析世界频道的 JSON 消息（含 IP 属地），失败返回 null
@@ -123,13 +141,12 @@ function addMessage(rawMessage) {
       const senderLabel = parsed.senderNickname || parsed.sender
       messageContent = `<strong>${sanitizeText(senderLabel)}:</strong> ${content}`
     }
-    messages.value.push({
+    appendMessage({
       type: isSystem ? 'system' : (isCurrentUser ? 'sent' : 'received'),
       content: messageContent,
       ipRegion: parsed.ipRegion || '',
       time: parsed.time || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     })
-    scrollToBottom()
     return
   }
 
@@ -165,12 +182,11 @@ function addMessage(rawMessage) {
     messageContent = `<strong>${sanitizeText(senderName)}:</strong> ${finalMessage.replace(/^[^:]+:\s*/, '')}`
   }
 
-  messages.value.push({
+  appendMessage({
     type: isSystemMessage ? 'system' : (isCurrentUser ? 'sent' : 'received'),
     content: messageContent,
     time: timeString
   })
-  scrollToBottom()
 }
 
 function connectWebSocket() {

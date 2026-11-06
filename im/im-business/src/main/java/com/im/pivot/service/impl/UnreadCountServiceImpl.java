@@ -114,7 +114,7 @@ public class UnreadCountServiceImpl implements UnreadCountService {
         return getTotal(receiverId);
     }
 
-    /** 读取单会话未读（Redis 优先，回源 DB）。 */
+    /** 读取单会话未读：直接点查 conversation_unread 小表（主键点查，无 Redis 缓存层）。 */
     @Override
     public long getConversation(Long receiverId, Long senderId) {
         if (receiverId == null || senderId == null) {

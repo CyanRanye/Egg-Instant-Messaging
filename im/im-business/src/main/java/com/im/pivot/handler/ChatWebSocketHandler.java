@@ -21,6 +21,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -105,10 +106,17 @@ public class ChatWebSocketHandler extends TextWebSocketHandler implements WsChan
         return nicknameService.of(username);
     }
 
+    /**
+     * 危险片段：{@code escapeHtml4} 之后标签外壳已经变成 {@code &lt;script&gt;}，
+     * 只剩协议与事件属性还能匹配，因此不再保留 {@code <script.*?>} 分支（转义后永不命中）。
+     * 预编译一次，避免每条消息都重新编译正则。
+     */
+    private static final Pattern DANGEROUS = Pattern.compile("(?i)javascript:|onerror=|onload=");
+
     // XSS过滤方法
-    private String sanitizeMessage(String input) {
+    static String sanitizeMessage(String input) {
         String escaped = StringEscapeUtils.escapeHtml4(input);
-        return escaped.replaceAll("(?i)<script.*?>|</script>|javascript:|onerror=|onload=", "");
+        return DANGEROUS.matcher(escaped).replaceAll("");
     }
 
     /**

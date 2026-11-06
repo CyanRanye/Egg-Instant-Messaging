@@ -48,6 +48,19 @@ public class RedisMessagePublisher {
     private static final int GROUP_PUBLISH_SHARDS = 4;
     private final ExecutorService[] groupPublishers = buildGroupPublishers();
 
+    /**
+     * 单个用户跨节点投递的执行器（匿名匹配等场景）。
+     *
+     * <p>WS 处理线程里同步 {@code convertAndSend} 会被 Redis RTT 直接拖住；
+     * 这里同样用「单线程 + 有界队列」：单线程保证同一目标的消息顺序，
+     * 队列满时丢弃最旧任务——匹配指令本身允许在极端洪峰下牺牲最旧的那条。</p>
+     */
+    private final ExecutorService userExecutor = new ThreadPoolExecutor(
+            1, 1, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(1024),
+            Thread.ofVirtual().name("redis-user-publish-").factory(),
+            new ThreadPoolExecutor.DiscardOldestPolicy());
+
     private static ExecutorService[] buildGroupPublishers() {
         ExecutorService[] publishers = new ExecutorService[GROUP_PUBLISH_SHARDS];
         for (int i = 0; i < GROUP_PUBLISH_SHARDS; i++) {
@@ -125,6 +138,28 @@ public class RedisMessagePublisher {
     }
 
     /**
+     * 异步投递消息给指定用户（匿名匹配等 WS 场景）。
+     *
+     * <p>不在调用线程里等 Redis：任务进有界单线程队列后立即返回，
+     * 同一目标的多条指令保持提交顺序；队列满时丢最旧任务并只记日志，不抛异常。</p>
+     */
+    public void publishToUserAsync(String handlerType, String targetUser, String messagePayload) {
+        try {
+            userExecutor.execute(() -> {
+                try {
+                    publishToUser(handlerType, targetUser, messagePayload);
+                } catch (Exception e) {
+                    log.warn("Redis 跨节点用户投递失败: handlerType={}, user={}, error={}",
+                            handlerType, targetUser, e.getMessage());
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            log.warn("Redis 跨节点用户投递任务被拒绝，发布器可能正在关闭: handlerType={}, user={}",
+                    handlerType, targetUser);
+        }
+    }
+
+    /**
      * 发布跨节点消息
      */
     private void publish(String handlerType, String targetUser, String targetGroup, String messagePayload) {
@@ -145,6 +180,7 @@ public class RedisMessagePublisher {
     @PreDestroy
     public void shutdown() {
         broadcastExecutor.shutdownNow();
+        userExecutor.shutdownNow();
         for (ExecutorService publisher : groupPublishers) {
             publisher.shutdownNow();
         }

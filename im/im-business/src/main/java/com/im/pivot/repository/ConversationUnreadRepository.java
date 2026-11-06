@@ -52,7 +52,7 @@ public interface ConversationUnreadRepository extends JpaRepository<Conversation
 
     Optional<ConversationUnread> findByReceiverIdAndSenderId(Long receiverId, Long senderId);
 
-    /** 批量查多个会话的未读数（Redis miss 时回源） */
+    /** 批量查多个会话的未读数：一条 IN 查询直接查小表（没有 Redis 缓存层） */
     List<ConversationUnread> findByReceiverIdAndSenderIdIn(Long receiverId, Collection<Long> senderIds);
 
     /** 还有未读的会话列表，按未读数降序 */

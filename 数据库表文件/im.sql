@@ -301,6 +301,7 @@ CREATE TABLE `users`  (
   `is_banned` tinyint(1) NOT NULL DEFAULT 0 COMMENT '是否被封禁',
   PRIMARY KEY (`id`) USING BTREE,
   UNIQUE INDEX `uk_username`(`username`) USING BTREE,
+  INDEX `idx_users_nickname`(`nickname`) USING BTREE,
   INDEX `idx_phone`(`phone`) USING BTREE,
   INDEX `idx_email`(`email`) USING BTREE
 ) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;

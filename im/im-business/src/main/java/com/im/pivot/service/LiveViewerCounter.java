@@ -35,7 +35,10 @@ public class LiveViewerCounter {
 
     private static final String KEY_PREFIX = "live:viewers:";
     private static final Duration TTL = Duration.ofSeconds(180);
-    /** 汇总结果缓存 1s：与观众数广播节拍对齐，避免每次进房都打一次 HGETALL */
+    /**
+     * 汇总结果缓存 1s：与观众数广播节拍对齐。
+     * 进房读取与每秒广播都走缓存，只有缓存缺失或显式 {@link #refresh} 才回源 HGETALL。
+     */
     private static final long CACHE_MILLIS = 1000L;
 
     private final StringRedisTemplate redisTemplate;

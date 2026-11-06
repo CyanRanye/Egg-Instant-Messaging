@@ -49,7 +49,7 @@ public interface UnreadCountService {
     long rebuildTotal(Long receiverId);
 
     /**
-     * 读取单会话未读（Redis 优先，回源 DB）
+     * 读取单会话未读：直接点查 conversation_unread 小表（无 Redis 缓存层）
      */
     long getConversation(Long receiverId, Long senderId);
 

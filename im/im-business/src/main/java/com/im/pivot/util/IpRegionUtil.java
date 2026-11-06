@@ -1,5 +1,7 @@
 package com.im.pivot.util;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import jakarta.annotation.PostConstruct;
 import org.lionsoul.ip2region.xdb.Searcher;
 import org.slf4j.Logger;
@@ -7,25 +9,39 @@ import org.slf4j.LoggerFactory;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 import java.io.InputStream;
-import java.util.concurrent.ConcurrentHashMap;
+import java.time.Duration;
 
 /**
  * IP 属地查询工具（基于 ip2region 离线库）
- * 查询为纯内存二分查找（微秒级），结果按 IP 做简单缓存。
+ * 查询为纯内存二分查找（微秒级），结果按 IP 做缓存。
  * 完全离线，无外部 API 依赖，无次数限制。
  */
 @Component
 public class IpRegionUtil {
     private static final Logger log = LoggerFactory.getLogger(IpRegionUtil.class);
 
-    /** 缓存上限，超出后整体清空（简单策略，防止内存无限增长） */
-    private static final int CACHE_LIMIT = 20000;
+    /** 缓存条目上限：超出后由 Caffeine 按访问频率淘汰，不再整体清空 */
+    private static final int CACHE_LIMIT = 20_000;
+    /** 缓存条目空闲过期时间：长期不用的 IP 自然退场 */
+    private static final Duration CACHE_EXPIRE = Duration.ofMinutes(30);
 
     /** 查询失败的缓存占位，避免未收录 IP 反复查库 */
     private static final IpLocation UNRESOLVED = new IpLocation(null, null, null, null, null);
 
     private Searcher searcher;
-    private final ConcurrentHashMap<String, IpLocation> cache = new ConcurrentHashMap<>();
+    private final Cache<String, IpLocation> cache;
+
+    public IpRegionUtil() {
+        this(CACHE_LIMIT);
+    }
+
+    /** 供测试用小容量缓存验证淘汰行为 */
+    IpRegionUtil(int maximumSize) {
+        this.cache = Caffeine.newBuilder()
+                .maximumSize(Math.max(1, maximumSize))
+                .expireAfterAccess(CACHE_EXPIRE)
+                .build();
+    }
 
     /**
      * 结构化 IP 属地。
@@ -80,7 +96,7 @@ public class IpRegionUtil {
         if (ip == null || ip.isBlank() || !IpUtils.isPublicIpv4(ip)) {
             return null;
         }
-        IpLocation cached = cache.get(ip);
+        IpLocation cached = cache.getIfPresent(ip);
         if (cached != null) {
             return cached == UNRESOLVED ? null : cached;
         }
@@ -92,9 +108,10 @@ public class IpRegionUtil {
         } catch (Exception e) {
             // 查询失败（如未收录的 IP 段），返回 null
         }
-        if (cache.size() >= CACHE_LIMIT) {
-            cache.clear();
-        }
+        /**
+         * 未收录的 IP 也写入 UNRESOLVED 占位：Caffeine 有界淘汰 + 空闲过期，
+         * 不会再出现「缓存满 → 整体清空 → 瞬间大量回源」的抖动
+         */
         cache.put(ip, location == null ? UNRESOLVED : location);
         return location;
     }

@@ -40,6 +40,23 @@ public interface UserRepository extends JpaRepository<User, Long> {
                     "OR LOWER(COALESCE(NULLIF(u.nickname, ''), u.username)) LIKE CONCAT('%', LOWER(:query), '%')")
     Page<User> searchUsersByKeyword(@Param("query") String query, Pageable pageable);
 
+    /**
+     * 用户搜索的「前缀」版本：`username LIKE :query%` 或 `nickname LIKE :query%`。
+     *
+     * <p>与 {@link #searchUsersByKeyword} 的区别是<b>不使用前导通配符</b>，因此可以走
+     * `uk_username` 与 `idx_users_nickname` 索引，适合用户量大的主搜索入口；
+     * 表字段使用 {@code utf8mb4_0900_ai_ci}（大小写不敏感），无需再包 {@code LOWER()}，
+     * 否则函数会让索引失效。</p>
+     *
+     * <p>前缀没有命中时由调用方回退到 {@link #searchUsersByKeyword}（包含匹配），
+     * 兼顾「搜昵称中间字」的老用法。</p>
+     */
+    @Query(value = "SELECT u FROM User u WHERE u.username LIKE CONCAT(:query, '%') " +
+            "OR u.nickname LIKE CONCAT(:query, '%')",
+            countQuery = "SELECT COUNT(u) FROM User u WHERE u.username LIKE CONCAT(:query, '%') " +
+                    "OR u.nickname LIKE CONCAT(:query, '%')")
+    Page<User> searchUsersByPrefix(@Param("query") String query, Pageable pageable);
+
     @Query("SELECT u.age, COUNT(u) FROM User u WHERE u.age IS NOT NULL GROUP BY u.age")
     List<Object[]> getAgeDistribution();
 

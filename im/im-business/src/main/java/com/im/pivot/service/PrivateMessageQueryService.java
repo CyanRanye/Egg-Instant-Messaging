@@ -36,8 +36,8 @@ public interface PrivateMessageQueryService {
     Map<String, Long> getUnreadCounts(String username);
 
     /**
-     * 标记与某个联系人的会话未读清零：小表改一行 + 清 Redis 缓存，
-     * 避免按 30 条一批回写主表（1 万条未读要 300+ 个事务）
+     * 标记与某个联系人的会话未读清零：只改 conversation_unread 一行，
+     * 避免按 30 条一批回写主表（1 万条未读要 300+ 个事务）；没有 Redis 缓存需要清理。
      */
     Map<String, Object> markAllAsRead(String username, Long contactId);
 

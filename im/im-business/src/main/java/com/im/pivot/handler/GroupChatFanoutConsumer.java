@@ -37,8 +37,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 1,200 msg/s 的上行意味着每秒 1,200 次回调、1,200 次 JSON 解析、
  * 每条消息各遍历一次全部分片。自建 {@link DefaultMQPushConsumer} 后
  * 一次拉取最多 {@value #BATCH_SIZE} 条，按 {@code group:{id}} 分组后
- * 每组只调用一次 {@link WorldFanoutEngine#broadcastBatch} ——
- * 连接集合的遍历次数从“消息条数”降到“批内群数”。</p>
+ * 每组按 {@value #MAX_BATCH_PER_CHANNEL} 条一窗调用 {@link WorldFanoutEngine#broadcastBatch}
+ * （单组超过窗口大小时会多次调用）——连接集合的遍历次数从“消息条数”降到“批内群数 × 窗口数”。</p>
  *
  * <p>仍然保持 {@link MessageModel#BROADCASTING}：每个节点都要拿到全量扩散消息，
  * 才能推给连在自己身上的群成员。</p>
@@ -136,10 +136,14 @@ public class GroupChatFanoutConsumer {
     private static final int MAX_BATCH_PER_CHANNEL = 32;
 
     /**
-     * 批量处理：解析 → 按频道分组 → 每组按窗口批量扇出。
+     * 批量处理：解析 → 按频道分组 → 每组按 {@value #MAX_BATCH_PER_CHANNEL} 条一窗扇出。
      *
      * <p>分组是这一步的核心收益：同一批次里 64 条消息若只涉及 20 个群，
      * 每个群的连接集合只遍历一次，而不是 64 次。</p>
+     *
+     * <p><b>注意</b>：每组并不是「只调用一次 {@code broadcastBatch}」——单组超过
+     * {@value #MAX_BATCH_PER_CHANNEL} 条时会切窗多次调用（例如 40 条 = 32 + 8），
+     * 窗口大小固定为 {@value #MAX_BATCH_PER_CHANNEL}，给单连接队列留一半缓冲。</p>
      */
     void handleBatch(List<MessageExt> messages) {
         if (messages == null || messages.isEmpty()) {
