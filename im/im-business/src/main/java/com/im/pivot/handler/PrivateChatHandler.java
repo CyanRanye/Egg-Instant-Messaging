@@ -128,6 +128,10 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
                 handleMessage(session, sender, payload);
             } else if ("typing".equals(payload.get("type"))) {
                 handleTyping(sender, payload);
+            } else if ("typing_end".equals(payload.get("type"))) {
+                // 显式结束「正在输入」：原路由漏了这条，前端发的 typing_end 永远到不了对端，
+                // 对方只能等 3 秒超时，正在输入的提示无法立即消失
+                handleTyping(sender, payload);
             } else if ("recall".equals(payload.get("type"))) {
                 handleRecall(session, sender, payload);
             }
@@ -373,7 +377,8 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
 
     private void handleTyping(String sender, Map<String, Object> payload) throws IOException {
         String receiver = (String) payload.get("contact");
-        String type = "typing".equals(payload.get("type")) ? "typing" : "typing_end";
+        // 路由只在这一条路径上放过 typing / typing_end 两种，直接透传，不再用三元表达式反推
+        String type = (String) payload.get("type");
 
         Map<String, Object> typingMessage = new HashMap<>();
         typingMessage.put("type", type);

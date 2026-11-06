@@ -52,7 +52,7 @@ public class LiveViewerCounter {
             String key = key(roomId);
             redisTemplate.opsForHash().increment(key, nodeIdentity.getNodeId(), 1L);
             redisTemplate.expire(key, TTL);
-            invalidate(roomId);
+            adjust(roomId, 1);
         } catch (Exception e) {
             log.warn("观众数自增失败: room={}, error={}", roomId, e.getMessage());
         }
@@ -70,7 +70,7 @@ public class LiveViewerCounter {
             if (remaining != null && remaining <= 0L) {
                 redisTemplate.opsForHash().delete(key, nodeId);
             }
-            invalidate(roomId);
+            adjust(roomId, -1);
         } catch (Exception e) {
             log.warn("观众数自减失败: room={}, error={}", roomId, e.getMessage());
         }
@@ -116,8 +116,11 @@ public class LiveViewerCounter {
     }
 
     /**
-     * 强制回源汇总（广播节拍、房间列表用）。
-     * Redis 异常时退回上次缓存值，宁可人数短暂不动，也不要让列表接口 500。
+     * 强制回源汇总：只用于「需要强一致」的一次性场景（建房、房间结束、diagnostic），
+     * 不要放进每秒节拍——那会把 1s 缓存彻底绕过，退化成每房间每秒一次 HGETALL。
+     * 节拍广播请用 {@link #totals}（批量 + 缓存）。
+     *
+     * <p>Redis 异常时退回上次缓存值，宁可人数短暂不动，也不要让列表接口 500。</p>
      */
     public int refresh(String roomId) {
         int count = 0;
@@ -181,12 +184,16 @@ public class LiveViewerCounter {
         return result;
     }
 
-    private void invalidate(String roomId) {
-        // 不直接删除缓存：1s 的滞后对展示无影响，反而能挡住进房高峰的重复 HGETALL
-        CachedCount cached = cache.get(roomId);
-        if (cached != null && cached.count() <= 0) {
-            cache.remove(roomId);
-        }
+    /**
+     * 本节点读数变化时同步本地缓存：缓存有效就原子加减，保证随后 {@link #total} 拿到的是
+     * 「缓存值 + 本次进出」而不是把缓存丢弃、迫使进房路径再打一次 HGETALL；
+     * 缓存不存在或已过期则跳过，下次 {@link #total} 自然回源。
+     */
+    private void adjust(String roomId, int delta) {
+        long now = System.currentTimeMillis();
+        cache.computeIfPresent(roomId, (id, cached) -> cached.expireAt() <= now
+                ? null
+                : new CachedCount(Math.max(0, cached.count() + delta), cached.expireAt()));
     }
 
     private int parse(Object value) {

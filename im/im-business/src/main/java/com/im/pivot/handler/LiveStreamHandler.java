@@ -28,6 +28,7 @@ import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
@@ -218,12 +219,20 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         try {
             Set<String> rooms = new HashSet<>(roomSessions.keySet());
             rooms.addAll(liveRooms.keySet());
+            // 只汇总本节点有房间信息的房间：一次 totals（pipeline + 1s 缓存），
+            // 替代原先每房间一次强制 refresh → 每房间每秒一次 HGETALL
+            Map<String, RoomInfo> infos = new HashMap<>();
             for (String roomId : rooms) {
                 RoomInfo info = roomInfos.get(roomId);
-                if (info == null) {
-                    continue;
+                if (info != null) {
+                    infos.put(roomId, info);
                 }
-                int total = viewerCounter.refresh(roomId);
+            }
+            Map<String, Integer> totals = viewerCounter.totals(infos.keySet());
+            for (Map.Entry<String, RoomInfo> entry : infos.entrySet()) {
+                String roomId = entry.getKey();
+                RoomInfo info = entry.getValue();
+                int total = totals.getOrDefault(roomId, 0);
                 if (total != info.viewers) {
                     info.viewers = total;
                     LiveStreamMessage countMsg = new LiveStreamMessage();
@@ -342,8 +351,8 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         }
     }
 
-    // 房间信息类
-    private static class RoomInfo {
+    // 房间信息类（包级可见：便于对字段解析做单测）
+    static class RoomInfo {
         String id;
         String title;
         String description;
@@ -800,9 +809,9 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         scheduleDanmakuSubscribe(session, roomId, msg.getDanmakuEnabled());
 
         // 观众数按节点计数后汇总，推送由 1s 定时任务统一节流；
-        // 这里强制回源一次，保证 joined_room 里的人数不是 1s 前的缓存值
+        // join 已在本地缓存上 +1，这里直接读缓存，避免每次进房都强制 HGETALL
         viewerCounter.join(roomId);
-        roomInfo.viewers = viewerCounter.refresh(roomId);
+        roomInfo.viewers = viewerCounter.total(roomId);
 
         // 汇总后再进本地缓存：先把 viewers=0 的实例放进去，会被 1s 定时任务当成真实人数广播出去
         roomInfos.put(roomId, roomInfo);
@@ -1016,8 +1025,9 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         WebSocketSession hostSession;
         Set<WebSocketSession> sessions;
         synchronized (liveRooms) {
-            // 先从所有映射中摘除房间（此时调用方 afterConnectionClosed 看到映射已空即直接返回，
-            // 不会再次触发 endRoom / 向已关闭 session 发消息）
+            // 锁内只做本地映射摘除（纯内存 O(1)）：调用方 afterConnectionClosed 看到映射已空即直接返回，
+            // 不会再次触发 endRoom / 向已关闭 session 发消息。
+            // SFU / Redis 调用一律移到锁外：否则一次 SFU 或 Redis 抖动会让所有房间的结束操作互相串行阻塞
             sessions = roomSessions.remove(roomId);
             audiences.remove(roomId);
             hostSession = liveRooms.remove(roomId);
@@ -1030,16 +1040,25 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
                     sessionToRoom.remove(audience);
                 }
             }
-            // 通知 sfu-server 销毁该房间的媒体链路
-            sfuInternalClient.closeRoom(roomId);
-            // 删除 Redis 元数据，保证房间列表不出现该房间
-            deleteRoomFromRedis(roomId);
-            // 观众数按节点分布，房间结束后整片清掉
-            viewerCounter.clearRoom(roomId);
-            // 两条通道的缓冲一并释放
-            danmakuBatcher.removeRoom(roomId);
-            chatBatcher.removeRoom(roomId);
         }
+
+        // 锁外依次清理外部资源：先通知 SFU 销毁媒体链路，再删 Redis 元数据，
+        // 最后清观众计数与合批缓冲；单步失败只记日志，不阻断后续清理
+        try {
+            sfuInternalClient.closeRoom(roomId);
+        } catch (Exception e) {
+            log.warn("关闭直播房间媒体链路失败: room={}, error={}", roomId, e.getMessage());
+        }
+        try {
+            deleteRoomFromRedis(roomId);
+        } catch (Exception e) {
+            log.warn("删除直播房间元数据失败: room={}, error={}", roomId, e.getMessage());
+        }
+        // 观众数按节点分布，房间结束后整片清掉（内部已自带异常降级）
+        viewerCounter.clearRoom(roomId);
+        // 两条通道的缓冲一并释放
+        danmakuBatcher.removeRoom(roomId);
+        chatBatcher.removeRoom(roomId);
 
         // 其他节点的观众由跨节点广播通知（订阅端跳过发送节点，本节点不会收到重复）。
         // 走 live_chat：房间内所有人都订阅了聊天频道，主播与观众都能收到结束事件。
@@ -1079,7 +1098,7 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
     //       roomInfos 仅作本地热点缓存；WebSocketSession 路由必须留在本地。
     //       viewers 由 LiveViewerCounter 按节点分布维护，不写进元数据 hash。
 
-    private String roomRedisKey(String roomId) {
+    static String roomRedisKey(String roomId) {
         return ROOM_KEY_PREFIX + roomId;
     }
 
@@ -1098,25 +1117,85 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
 
     /** 从 Redis 恢复房间元数据，不存在返回 null */
     private RoomInfo loadRoomFromRedis(String roomId) {
+        return loadRoom(stringRedisTemplate, roomId);
+    }
+
+    /** 单房间读取（失败降级为 null，不把异常抛到 WS 线程） */
+    static RoomInfo loadRoom(StringRedisTemplate redis, String roomId) {
         if (roomId == null || roomId.isBlank()) {
             return null;
         }
-        Map<Object, Object> fields;
         try {
-            fields = stringRedisTemplate.opsForHash().entries(roomRedisKey(roomId));
+            return fromFields(roomId, redis.opsForHash().entries(roomRedisKey(roomId)));
         } catch (Exception e) {
             // 加入房间现在依赖 Redis 判存，Redis 抖动不能把异常抛到 WS 处理线程（会直接断连接）
             log.warn("读取直播房间元数据失败: room={}, error={}", roomId, e.getMessage());
             return null;
         }
-        if (fields.isEmpty()) return null;
+    }
+
+    /**
+     * 批量读取房间元数据：一次 pipeline 完成 N 次 HGETALL，往返数与房间数无关。
+     * 列表接口原先「SCAN 后逐房间 HGETALL」的 N 次往返就压在这里。
+     */
+    static Map<String, RoomInfo> loadRoomsFromRedis(StringRedisTemplate redis, List<String> roomIds) {
+        Map<String, RoomInfo> result = new HashMap<>();
+        if (roomIds == null || roomIds.isEmpty()) {
+            return result;
+        }
+        try {
+            List<Object> values = redis.executePipelined(
+                    (org.springframework.data.redis.core.RedisCallback<Object>) connection -> {
+                        for (String roomId : roomIds) {
+                            connection.hashCommands().hGetAll(
+                                    roomRedisKey(roomId).getBytes(StandardCharsets.UTF_8));
+                        }
+                        return null;
+                    });
+            for (int i = 0; i < roomIds.size(); i++) {
+                Object raw = i < values.size() ? values.get(i) : null;
+                if (raw instanceof Map<?, ?> fields) {
+                    RoomInfo info = fromFields(roomIds.get(i), fields);
+                    if (info != null) {
+                        result.put(roomIds.get(i), info);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            // 降级：pipeline 失败时退回逐房间读取，列表接口仍可用（只是变慢）
+            log.warn("批量读取直播房间元数据失败: count={}, error={}", roomIds.size(), e.getMessage());
+            for (String roomId : roomIds) {
+                RoomInfo info = loadRoom(redis, roomId);
+                if (info != null) {
+                    result.put(roomId, info);
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 把 Hash 字段解析成房间元数据：单房间读取与 pipeline 批量读取共用，
+     * 避免两份字段名/默认值逻辑再次分叉。pipeline 返回的键值可能是原始字节，统一归一化。
+     */
+    static RoomInfo fromFields(String roomId, Map<?, ?> rawFields) {
+        if (rawFields == null || rawFields.isEmpty()) {
+            return null;
+        }
+        Map<String, String> fields = new HashMap<>(rawFields.size());
+        for (Map.Entry<?, ?> entry : rawFields.entrySet()) {
+            String key = objToString(entry.getKey());
+            if (key != null) {
+                fields.put(key, objToString(entry.getValue()));
+            }
+        }
         RoomInfo info = new RoomInfo();
-        info.id = objToString(fields.get("id"));
-        info.title = objToString(fields.get("title"));
-        info.description = objToString(fields.get("description"));
-        info.host = objToString(fields.get("host"));
-        info.hostNode = objToString(fields.get("hostNode"));
-        String createdAt = objToString(fields.get("createdAt"));
+        info.id = fields.get("id");
+        info.title = fields.get("title");
+        info.description = fields.get("description");
+        info.host = fields.get("host");
+        info.hostNode = fields.get("hostNode");
+        String createdAt = fields.get("createdAt");
         if (createdAt != null) {
             try {
                 info.createdAt = new Date(Long.parseLong(createdAt));
@@ -1129,8 +1208,15 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         return info;
     }
 
-    private String objToString(Object o) {
-        return o == null ? null : String.valueOf(o);
+    private static String objToString(Object o) {
+        if (o == null) {
+            return null;
+        }
+        // pipeline 直接拿回原始字节，普通 entries() 拿回反序列化后的字符串，两种都要兼容
+        if (o instanceof byte[] bytes) {
+            return new String(bytes, StandardCharsets.UTF_8);
+        }
+        return String.valueOf(o);
     }
 
     /** 主播心跳续期：重置房间 TTL；key 已不存在（被超时清理）时从本地缓存重建 */
@@ -1157,8 +1243,10 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
             return result;
         }
         Map<String, Integer> viewerTotals = viewerCounter.totals(roomIds);
+        // 一次 pipeline 取回全部房间元数据，替代逐房间 HGETALL
+        Map<String, RoomInfo> loaded = loadRoomsFromRedis(stringRedisTemplate, roomIds);
         for (String roomId : roomIds) {
-            RoomInfo info = loadRoomFromRedis(roomId);
+            RoomInfo info = loaded.get(roomId);
             if (info == null) continue;
             info.viewers = viewerTotals.getOrDefault(roomId, 0);
             Map<String, Object> roomMap = info.toMap();

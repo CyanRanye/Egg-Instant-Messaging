@@ -142,7 +142,7 @@ import { useRouter } from 'vue-router'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken, refreshAccessToken, ensureAccessToken, clearTokens } from '@/js/common/token-manager.js'
 import { probeSession } from '@/js/common/session-probe.js'
-import { resetWsSession } from '@/utils/wsHeartbeat.js'
+import { resetWsSession, markSessionEnded } from '@/utils/wsHeartbeat.js'
 import { useMessagePopupStore } from '@/stores/messagePopup.js'
 import { useUserStore } from '@/stores/user.js'
 import WorldChat from '@/views/WorldChat.vue'
@@ -508,8 +508,10 @@ function updateIndicator() {
   indicatorReady.value = true
 }
 
-/** 会话终结：收尾通话 → 断开语音信令 → 清凭证 → 回登录页 */
+/** 会话终结：冻结重连 → 掐断全部常驻 WS → 清凭证 → 回登录页 */
 async function terminateSession() {
+  markSessionEnded()
+  popupStore.closePopupWebSocket()
   hangUpVoiceCall()
   disconnectVoiceSocket()
   // 被顶号/会话失效是「被动终结」：本设备的凭证已作废，
@@ -541,16 +543,26 @@ async function handleHandshakeRejected() {
 
 async function handleLogoutConfirm() {
   showLogoutConfirm.value = false
+  /**
+   * 先冻结重连并本地掐断常驻 WS，再通知后端。
+   * 顺序很关键：后端登出会关闭本账号的所有连接，若此时 sessionEnded 仍为 false，
+   * 弹窗 WS 的 onclose 会立刻重连，登录页反而多出一条连接。
+   */
+  markSessionEnded()
+  popupStore.closePopupWebSocket()
+  hangUpVoiceCall()
+  disconnectVoiceSocket()
   try {
     // deviceId 走 query：/users/logout 未启用请求体加密，JSON body 会被前端加密导致后端解析失败
     const response = await api.post('/users/logout?deviceId=' + encodeURIComponent(getDeviceId() || ''))
     if (response.ok) {
-      hangUpVoiceCall()
-      disconnectVoiceSocket()
       await clearTokens()
       clearDeviceId()
       router.push('/login')
     } else {
+      // 登出失败：恢复连接能力，避免用户停在“已断连但未登出”的中间态
+      resetWsSession()
+      popupStore.resumePopupWebSocket()
       alert('退出登录失败')
     }
   } catch (error) {
@@ -651,6 +663,12 @@ function clearIntervals() {
  * 这里负责收尾通话并展示强制下线弹窗。
  */
 function handleKicked() {
+  /**
+   * 被顶号：立即冻结重连并本地关闭常驻 WS。
+   * 服务端也会踢掉连接，但本地先关可以保证弹窗/语音不会在关闭回调里再重连一轮。
+   */
+  markSessionEnded()
+  popupStore.closePopupWebSocket()
   hangUpVoiceCall()
   showForceLogout.value = true
 }
@@ -679,6 +697,8 @@ onUnmounted(() => {
   destroyAllIframes()
   // 退出主界面才释放语音信令连接（账号级资源）
   disconnectVoiceSocket()
+  // 兜底：任何离开主界面的路径（登出/被踢/路由异常）都不能把弹窗 WS 留在登录页
+  popupStore.closePopupWebSocket()
 })
 </script>
 

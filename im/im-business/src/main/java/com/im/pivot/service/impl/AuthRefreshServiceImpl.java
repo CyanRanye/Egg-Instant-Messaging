@@ -6,6 +6,7 @@ import com.im.common.jwt.JwtVerifier;
 import com.im.common.result.R;
 import com.im.pivot.client.AuthClient;
 import com.im.pivot.handler.GlobalExceptionHandler.UnauthorizedException;
+import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.util.TokenCookieUtil;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -87,6 +88,16 @@ public class AuthRefreshServiceImpl implements AuthRefreshService {
             if (username != null && !username.isEmpty()
                     && eimTokenService.isRefreshTokenValid(username, refreshToken)) {
                 eimTokenService.invalidate(username);
+            }
+            /**
+             * 登出接口必须关闭该账号已建立的 WebSocket：与 /users/logout 双重兜底，
+             * 保证任何一条登出路径都不会在登录页残留连接
+             */
+            if (username != null && !username.isEmpty()) {
+                SessionRegistry registry = SessionRegistry.get();
+                if (registry != null) {
+                    registry.closeUserSessions(username);
+                }
             }
         }
         tokenCookieUtil.clearRefreshTokenCookie(response, request);

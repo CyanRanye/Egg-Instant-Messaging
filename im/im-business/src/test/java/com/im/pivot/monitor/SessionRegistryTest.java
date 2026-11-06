@@ -10,7 +10,9 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -38,6 +40,14 @@ class SessionRegistryTest {
     private WebSocketSession session(String id) {
         WebSocketSession s = mock(WebSocketSession.class);
         when(s.getId()).thenReturn(id);
+        // report() 只统计仍 open 的连接，测试默认视为存活
+        when(s.isOpen()).thenReturn(true);
+        return s;
+    }
+
+    private WebSocketSession session(String id, String username) {
+        WebSocketSession s = session(id);
+        when(s.getAttributes()).thenReturn(Map.of("username", username));
         return s;
     }
 
@@ -108,5 +118,47 @@ class SessionRegistryTest {
         Map<String, Object> report = registry.report();
         assertEquals(2, report.get("total"));
         assertTrue(report.containsKey("timestamp"));
+    }
+
+    /** 主动登出：该账号的所有连接必须被关闭，监控立刻归零 */
+    @Test
+    void closeUserSessions_closesAllConnectionsAndReportBecomesZero() throws Exception {
+        WebSocketSession chat = session("c1", "alice");
+        WebSocketSession live = session("v1", "alice");
+        registry.register(CHAT, chat);
+        registry.register(LIVE, live);
+
+        assertEquals(2, registry.closeUserSessions("alice"));
+
+        verify(chat).close(any());
+        verify(live).close(any());
+        assertEquals(0, registry.report().get("total"), "登出后监控必须归零");
+        assertEquals(0, registry.countUserSessions("alice"));
+    }
+
+    /** 顶号：同样要立刻摘除通道登记，不能等关闭回调 */
+    @Test
+    void kickUser_removesChannelEntriesImmediately() throws Exception {
+        WebSocketSession s1 = session("s1", "bob");
+        WebSocketSession s2 = session("s2", "bob");
+        registry.register(CHAT, s1);
+        registry.register(LIVE, s2);
+
+        assertEquals(2, registry.kickUser("bob", "其他设备登录"));
+
+        verify(s1).close(any());
+        verify(s2).close(any());
+        assertEquals(0, registry.report().get("total"));
+    }
+
+    /** 关闭回调丢失时，report 不应继续统计已关闭连接，并顺手摘除 */
+    @Test
+    void report_excludesClosedSessionAndPrunesIt() {
+        WebSocketSession s = session("dead");
+        when(s.isOpen()).thenReturn(true, false);
+        registry.register(CHAT, s);
+
+        assertEquals(1, endpointFor(CHAT).get("count"));
+        assertEquals(0, endpointFor(CHAT).get("count"), "已关闭连接不应再被统计");
     }
 }

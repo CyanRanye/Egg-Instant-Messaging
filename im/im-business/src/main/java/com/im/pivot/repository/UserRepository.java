@@ -20,6 +20,16 @@ public interface UserRepository extends JpaRepository<User, Long> {
     Optional<User> findByEmail(String email);
     boolean existsByEmail(String email);
     List<User> findByUsernameIn(List<String> usernames);
+
+    /**
+     * 只取账户号的投影分页查询（随机推荐用）。
+     *
+     * <p>推荐接口只需要「全量用户名」来做 shuffle，用 {@code findAll} 会把密码哈希、
+     * 简介等整行字段一起加载，用户量上万时每请求都是一次 O(N) 的对象分配。</p>
+     */
+    @Query(value = "SELECT u.username FROM User u",
+            countQuery = "SELECT COUNT(u) FROM User u")
+    Page<String> findAllUsernames(Pageable pageable);
     // 用户搜索（真分页）：模糊匹配账户号或昵称。
     // 昵称是唯一对用户可见的名字，只匹配账户号会让「搜昵称搜不到人」。
     // 不在这里排除已是好友的用户 —— 是否好友改由接口返回 isFriend 标记，前端据此禁用「添加」按钮。

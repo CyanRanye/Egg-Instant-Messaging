@@ -50,14 +50,9 @@ async function bootstrapSession() {
 watch(
   () => route.name,
   (name) => {
-    // 进入 admin 路由时，关闭 WebSocket 连接并隐藏弹窗
-    // 控制台模式不需要任何 WebSocket 功能
-    if (name === 'admin') {
-      popupStore.hidePopup()
+
+    if (name && excludedRoutes.includes(name)) {
       popupStore.closePopupWebSocket()
-    }
-    // 其他排除路由只隐藏弹窗
-    else if (name && excludedRoutes.includes(name)) {
       popupStore.hidePopup()
     }
   },
@@ -94,7 +89,7 @@ onMounted(async () => {
 
   popupStore.loadSoundSettings()
 
-  if (route.name !== 'admin') {
+  if (route.name && !excludedRoutes.includes(route.name)) {
     popupStore.initPopupWebSocket()
   }
 })

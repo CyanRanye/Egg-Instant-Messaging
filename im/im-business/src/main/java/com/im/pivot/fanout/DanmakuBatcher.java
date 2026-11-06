@@ -15,11 +15,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -46,6 +49,12 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p><b>内存边界</b>：每房间一个队列，容量硬上限 {@code maxBufferedPerWindow}，
  * 单帧条数上限 {@code maxPerFrame}；房间空闲超过 60s 自动摘除，避免房间号累积。</p>
+ *
+ * <p><b>序列化与扇出不占用 flusher 线程</b>：每 {@code flushIntervalMs} 的线程只做
+ * 「poll 队列 + 采样裁剪 + 生成快照」，JSON 序列化与 {@link FrameSink} 调用交给固定
+ * worker 池执行。worker 按 {@code roomId} 哈希分片（默认 4 片、每片单线程），
+ * 因此<b>同一房间的帧仍然严格串行</b>（seq 递增不会乱序），不同房间并行。
+ * 每片队列有界，满时直接丢帧并计入 {@code droppedFrames}，绝不反压 flusher。</p>
  */
 @Slf4j
 @Component
@@ -58,6 +67,10 @@ public class DanmakuBatcher {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final long IDLE_EVICT_MS = 60_000L;
+    /** 序列化 worker 分片数：同房间固定落同一片，保证帧序 */
+    private static final int DEFAULT_SHARDS = 4;
+    /** 每片待序列化帧队列上限（帧数，不是消息条数）；满则丢帧 */
+    private static final int DEFAULT_SHARD_QUEUE_CAPACITY = 256;
 
     private final int flushIntervalMs;
     private final int maxMsgPerSec;
@@ -70,12 +83,16 @@ public class DanmakuBatcher {
 
     private final ConcurrentHashMap<String, RoomBuffer> rooms = new ConcurrentHashMap<>();
     private final ScheduledExecutorService flusher;
+    /** 序列化 + 扇出的分片 worker：每片单线程，按 roomId 哈希选片 */
+    private final ExecutorService[] shards;
     private volatile FrameSink frameSink = (roomId, json) -> { };
 
     private final AtomicLong frames = new AtomicLong();
     private final AtomicLong itemsDelivered = new AtomicLong();
     private final AtomicLong sampledOut = new AtomicLong();
     private final AtomicLong roomEvicted = new AtomicLong();
+    /** 分片队列满或房间已关闭导致的丢帧 */
+    private final AtomicLong droppedFrames = new AtomicLong();
 
     @Autowired
     public DanmakuBatcher(
@@ -83,15 +100,25 @@ public class DanmakuBatcher {
             @Value("${live.danmaku.max-msg-per-sec:300}") int maxMsgPerSec,
             @Value("${live.danmaku.max-per-frame:20}") int maxPerFrame,
             @Value("${live.danmaku.max-buffered-per-window:256}") int maxBufferedPerWindow) {
-        this(flushIntervalMs, maxMsgPerSec, maxPerFrame, maxBufferedPerWindow, "danmaku_batch");
+        this(flushIntervalMs, maxMsgPerSec, maxPerFrame, maxBufferedPerWindow, "danmaku_batch",
+                DEFAULT_SHARDS, DEFAULT_SHARD_QUEUE_CAPACITY);
+    }
+
+    public DanmakuBatcher(int flushIntervalMs, int maxMsgPerSec, int maxPerFrame,
+                          int maxBufferedPerWindow, String frameType) {
+        this(flushIntervalMs, maxMsgPerSec, maxPerFrame, maxBufferedPerWindow, frameType,
+                DEFAULT_SHARDS, DEFAULT_SHARD_QUEUE_CAPACITY);
     }
 
     /**
-     * @param frameType 帧的 {@code type} 字段。弹幕通道用 {@code danmaku_batch}，
-     *                  直播间消息通道用 {@code chat_batch} —— 前端据此决定进飘屏层还是聊天列表。
+     * @param frameType          帧的 {@code type} 字段。弹幕通道用 {@code danmaku_batch}，
+     *                           直播间消息通道用 {@code chat_batch} —— 前端据此决定进飘屏层还是聊天列表
+     * @param shardCount         序列化分片数（1 即退化为单条 worker 线程）
+     * @param shardQueueCapacity 每片待处理帧队列上限
      */
     public DanmakuBatcher(int flushIntervalMs, int maxMsgPerSec, int maxPerFrame,
-                          int maxBufferedPerWindow, String frameType) {
+                          int maxBufferedPerWindow, String frameType,
+                          int shardCount, int shardQueueCapacity) {
         this.flushIntervalMs = Math.max(10, flushIntervalMs);
         this.maxMsgPerSec = Math.max(1, maxMsgPerSec);
         this.maxPerFrame = Math.max(1, maxPerFrame);
@@ -104,6 +131,24 @@ public class DanmakuBatcher {
             t.setDaemon(true);
             return t;
         });
+
+        int count = Math.max(1, shardCount);
+        int capacity = Math.max(1, shardQueueCapacity);
+        this.shards = new ExecutorService[count];
+        for (int i = 0; i < count; i++) {
+            final int shardIndex = i;
+            this.shards[i] = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+                    new ArrayBlockingQueue<>(capacity),
+                    r -> {
+                        Thread t = new Thread(r, "live-batcher-" + this.frameType + "-serializer-" + shardIndex);
+                        t.setDaemon(true);
+                        return t;
+                    },
+                    /**
+                     * 队列满：直接丢帧，绝不阻塞 flusher（阻塞会让后续窗口整体顺延）
+                     */
+                    (r, executor) -> droppedFrames.incrementAndGet());
+        }
     }
 
     @PostConstruct
@@ -117,6 +162,9 @@ public class DanmakuBatcher {
     @PreDestroy
     public void stop() {
         flusher.shutdownNow();
+        for (ExecutorService shard : shards) {
+            shard.shutdownNow();
+        }
         rooms.clear();
     }
 
@@ -189,6 +237,8 @@ public class DanmakuBatcher {
         result.put("sampledOut", sampledOut.get());
         result.put("buffered", buffered);
         result.put("roomsEvicted", roomEvicted.get());
+        result.put("droppedFrames", droppedFrames.get());
+        result.put("shards", shards.length);
         result.put("flushIntervalMs", flushIntervalMs);
         result.put("perWindowBudget", perWindowBudget);
         result.put("maxPerFrame", maxPerFrame);
@@ -268,18 +318,71 @@ public class DanmakuBatcher {
         frame.put("seq", frameSeq);
         frame.put("items", items);
 
-        try {
-            frameSink.accept(roomId, MAPPER.writeValueAsString(frame));
-        } catch (Exception e) {
-            log.warn("弹幕帧序列化失败: room={}, error={}", roomId, e.getMessage());
-            return;
-        }
-        frames.incrementAndGet();
-        itemsDelivered.addAndGet(items.size());
+        /**
+         * 采样统计在 flusher 侧记账（与是否成功扇出无关），
+         * 序列化/扇出异步执行，不占用 flusher 线程
+         */
         if (all.size() > selected.size()) {
             sampledOut.addAndGet(all.size() - selected.size());
         }
         buffer.lastActive = System.currentTimeMillis();
+
+        int shardIndex = Math.floorMod(roomId.hashCode(), shards.length);
+        int selectedCount = items.size();
+        shards[shardIndex].execute(() -> deliver(roomId, buffer, frame, selectedCount));
+    }
+
+    /**
+     * 分片 worker 内执行：序列化 + 扇出。
+     *
+     * <p>同一房间固定落同一片且每片单线程，因此帧的提交顺序与执行顺序一致，
+     * 房间内 seq 不会乱序。任务开始前复查房间是否已关闭，避免给已结束的房间发帧。</p>
+     */
+    private void deliver(String roomId, RoomBuffer buffer, Map<String, Object> frame, int selectedCount) {
+        if (buffer.closed) {
+            droppedFrames.incrementAndGet();
+            return;
+        }
+        String json;
+        try {
+            json = MAPPER.writeValueAsString(frame);
+        } catch (Exception e) {
+            log.warn("弹幕帧序列化失败: room={}, error={}", roomId, e.getMessage());
+            return;
+        }
+        try {
+            frameSink.accept(roomId, json);
+            frames.incrementAndGet();
+            itemsDelivered.addAndGet(selectedCount);
+        } catch (Exception e) {
+            log.warn("弹幕帧扇出失败: room={}, error={}", roomId, e.getMessage());
+        }
+    }
+
+    /**
+     * 等待所有已提交的帧处理完成（仅供单元测试使用：异步化后测试需要这个屏障）。
+     *
+     * <p>不提交「哨兵任务」——分片队列有界，队列满时哨兵会被拒绝，屏障永远不完成；
+     * 这里直接观察每个分片的队列与活跃线程数。</p>
+     */
+    void awaitIdle() {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        for (ExecutorService shard : shards) {
+            if (!(shard instanceof ThreadPoolExecutor pool)) {
+                continue;
+            }
+            while (pool.getQueue().size() > 0 || pool.getActiveCount() > 0) {
+                if (System.nanoTime() > deadline) {
+                    throw new IllegalStateException("合批 worker 未在 5s 内处理完积压帧");
+                }
+                try {
+                    Thread.sleep(1L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("等待合批 worker 时被中断", e);
+                }
+            }
+        }
     }
 
     /**

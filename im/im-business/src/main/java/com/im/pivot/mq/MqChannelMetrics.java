@@ -6,6 +6,8 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * 单通道发送指标与在途计数。
@@ -33,6 +35,22 @@ public class MqChannelMetrics {
     /** 消费 lag 背压拒绝 */
     private final LongAdder throttled = new LongAdder();
     private final MqLatencyHistogram latency = new MqLatencyHistogram();
+
+    /**
+     * 许可归还唤醒机制。
+     *
+     * <p>消费侧允许有限等待，但等待不能用固定粒度轮询（1ms 空转既烧 CPU，
+     * 又把单条消息延迟抬到 500ms）。这里用 {@link Condition} 精确唤醒：
+     * 名额归还时 {@code signal()}，等待者立刻重新 CAS，抢不到继续等。
+     * 用 {@link ReentrantLock} 而不是 {@code synchronized} 监视器，避免虚拟线程 pinning。</p>
+     */
+    private final ReentrantLock permitLock = new ReentrantLock();
+    private final Condition permitAvailable = permitLock.newCondition();
+    /** 当前等待者数量：没有等待者时归还路径完全不加锁（高频链路省掉锁开销） */
+    private final AtomicInteger waiters = new AtomicInteger();
+    /** 等待次数与等待总时长：判断「消费侧等待是否已退化成排队」 */
+    private final LongAdder waitCount = new LongAdder();
+    private final LongAdder waitNanos = new LongAdder();
 
     private final ArrayDeque<Cumulative> history = new ArrayDeque<>(HISTORY_SIZE + 1);
     private final long createdAt = System.currentTimeMillis();
@@ -82,12 +100,65 @@ public class MqChannelMetrics {
         latency.record(latencyMicros);
         succeeded.increment();
         inFlight.decrementAndGet();
+        signalPermit();
     }
 
     void onFailed(long latencyMicros) {
         latency.record(latencyMicros);
         failed.increment();
         inFlight.decrementAndGet();
+        signalPermit();
+    }
+
+    /**
+     * 等待一个在途名额（最多 {@code nanos} 纳秒）。
+     *
+     * <p>进入等待前先在锁内复查一次剩余名额，避免「CAS 失败 → 归还恰好发生 → 我们才进锁」
+     * 这种丢失唤醒的窗口。</p>
+     *
+     * @return true 表示等待被中断；调用方需恢复中断标记并结束等待
+     */
+    boolean awaitPermit(int limit, long nanos) {
+        /**
+         * 先登记等待者再判定：若归还发生在登记之后，signalPermit 一定能看到并唤醒；
+         * 若归还发生在登记之前，锁内复查名额会立刻返回，不会睡死
+         */
+        waiters.incrementAndGet();
+        try {
+            permitLock.lock();
+            try {
+                if (inFlight.get() < limit) {
+                    return false;
+                }
+                waitCount.increment();
+                long start = System.nanoTime();
+                try {
+                    permitAvailable.awaitNanos(nanos);
+                    return false;
+                } catch (InterruptedException e) {
+                    return true;
+                } finally {
+                    waitNanos.add(System.nanoTime() - start);
+                }
+            } finally {
+                permitLock.unlock();
+            }
+        } finally {
+            waiters.decrementAndGet();
+        }
+    }
+
+    /** 名额归还后唤醒一个等待者：唤醒者仍需重新 CAS，许可被抢占时继续等待 */
+    private void signalPermit() {
+        if (waiters.get() == 0) {
+            return;
+        }
+        permitLock.lock();
+        try {
+            permitAvailable.signal();
+        } finally {
+            permitLock.unlock();
+        }
     }
 
     /** 在途已满：消息没有进入在途，只是被快速失败 */
@@ -138,6 +209,8 @@ public class MqChannelMetrics {
         out.put("failed", failedTotal);
         out.put("rejected", rejectedTotal);
         out.put("throttled", throttledTotal);
+        out.put("waitCount", waitCount.sum());
+        out.put("waitMillisTotal", waitNanos.sum() / 1_000_000L);
         out.put("failureRatePercent", ratePercent(failedTotal, acceptedTotal));
         out.put("rejectRatePercent",
                 ratePercent(rejectedTotal + throttledTotal, acceptedTotal + rejectedTotal + throttledTotal));

@@ -243,6 +243,13 @@ export const useMessagePopupStore = defineStore('messagePopup', () => {
   }
 
   async function initPopupWebSocket() {
+    /**
+     * 会话已终结（登出 / 被顶号 / 握手被拒）：直接拒绝建连。
+     * 登录页上不该有任何 WSS，凭证作废后再连也只会被服务端拒绝。
+     */
+    if (isSessionEnded()) {
+      return
+    }
     // 勿扰模式下不建立常驻弹窗连接：消息不推送、不弹窗，进入私聊页面时由页面自建连接
     if (dndEnabled.value) {
       return

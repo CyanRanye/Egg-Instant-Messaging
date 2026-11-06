@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -85,24 +86,56 @@ public class SessionRegistry {
         if (username == null) return 0;
         Set<String> ids = userSessions.remove(username);
         if (ids == null || ids.isEmpty()) return 0;
-        int kicked = 0;
+        return closeSessions(ids, true, reason);
+    }
+
+    /**
+     * 登出：关闭该账号在本节点的全部连接。
+     *
+     * <p>与 {@link #kickUser} 的区别是<b>不发 kick 帧</b>——主动登出不应触发前端
+     * 「异地登录 / 被顶号」提示；同时先摘除通道登记，保证监控接口立刻归零，
+     * 不依赖关闭回调的时序。</p>
+     *
+     * @return 被关闭的连接数
+     */
+    public int closeUserSessions(String username) {
+        if (username == null) return 0;
+        Set<String> ids = userSessions.remove(username);
+        if (ids == null || ids.isEmpty()) return 0;
+        return closeSessions(ids, false, "logout");
+    }
+
+    /** 关闭一批 sessionId：先摘登记，再关闭连接（关闭回调里重复摘除是幂等的） */
+    private int closeSessions(Set<String> ids, boolean sendKick, String reason) {
+        int closed = 0;
         for (String sessionId : ids) {
             WebSocketSession session = sessionIndex.remove(sessionId);
+            removeSessionFromChannels(sessionId);
             if (session == null) continue;
             try {
                 synchronized (session) {
                     if (session.isOpen()) {
-                        session.sendMessage(new TextMessage(
-                                "{\"type\":\"kick\",\"reason\":\"" + reason + "\"}"));
+                        if (sendKick) {
+                            session.sendMessage(new TextMessage(
+                                    "{\"type\":\"kick\",\"reason\":\"" + reason + "\"}"));
+                        }
                         session.close(CloseStatus.NORMAL.withReason(reason));
                     }
                 }
-                kicked++;
+                closed++;
             } catch (Exception e) {
                 // 连接可能已在关闭中，忽略即可
             }
         }
-        return kicked;
+        return closed;
+    }
+
+    /** 把 sessionId 从所有通道与角色表中立即摘除，避免监控看板残留幽灵连接 */
+    private void removeSessionFromChannels(String sessionId) {
+        for (Map.Entry<String, Map<String, WebSocketSession>> entry : channels.entrySet()) {
+            entry.getValue().remove(sessionId);
+            roles.remove(roleKey(entry.getKey(), sessionId));
+        }
     }
 
     /** 某账号在本节点的在线连接数 */
@@ -146,7 +179,24 @@ public class SessionRegistry {
         int total = 0;
         for (Map.Entry<String, String> entry : LABELS.entrySet()) {
             String channel = entry.getKey();
-            int count = channels.getOrDefault(channel, Collections.emptyMap()).size();
+            Map<String, WebSocketSession> sessions =
+                    channels.getOrDefault(channel, Collections.emptyMap());
+            int count = 0;
+            /**
+             * 只统计仍 open 的连接；关闭回调丢失（网络断开、容器未回调、回调抛异常）时
+             * 顺手摘除，避免监控看板出现永远不消失的幽灵连接
+             */
+            for (Iterator<Map.Entry<String, WebSocketSession>> it = sessions.entrySet().iterator(); it.hasNext(); ) {
+                Map.Entry<String, WebSocketSession> current = it.next();
+                WebSocketSession session = current.getValue();
+                if (session != null && session.isOpen()) {
+                    count++;
+                } else {
+                    it.remove();
+                    sessionIndex.remove(current.getKey());
+                    roles.remove(roleKey(channel, current.getKey()));
+                }
+            }
             Map<String, Object> e = new HashMap<>();
             e.put("channel", channel);
             e.put("label", entry.getValue());

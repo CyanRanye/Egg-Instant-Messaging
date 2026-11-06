@@ -19,7 +19,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.locks.LockSupport;
 
 /**
  * MQ 异步发送的有界闸门 + 消费 lag 背压。
@@ -34,8 +33,10 @@ import java.util.concurrent.locks.LockSupport;
  *       在途上限，直接约束堆内存与客户端队列；</li>
  *   <li><b>lag 背压</b>：下游落库追不上时，按消费 lag 分档限流——SOFT 用令牌桶把准入速率
  *       压到配置值，HARD 直接全量拒收，直到回落到 SOFT 阈值以下（带回滞）；</li>
- *   <li><b>快速失败</b>：任何一档拒绝都抛 {@link MqBusyException}，由调用方立刻回客户端
- *       "服务繁忙"，绝不排队。</li>
+ *   <li><b>快速失败 + 消费侧有界等待</b>：生产侧（WebSocket 线程）{@code max-wait-millis=0}，
+ *       拿不到许可立刻抛 {@link MqBusyException} 回客户端"服务繁忙"，绝不排队；
+ *       消费侧（落库/扇出消费线程）允许有限等待（默认 groupFanout 500ms），
+ *       由许可归还<b>精确唤醒</b>而不是固定粒度轮询，超时同样抛错——任何情况下都不做无界排队。</li>
  * </ol>
  *
  * <p>通道之间独立配额与独立 lag，群扇出的突发不会把私聊落库饿死。</p>
@@ -54,9 +55,6 @@ public class MqSendGate {
         /** 积压严重：全量拒收 */
         HARD
     }
-
-    /** 等待许可的最小睡眠粒度 */
-    private static final long ACQUIRE_SLEEP_NANOS = 1_000_000L;
 
     private final RocketMQTemplate rocketMQTemplate;
     private final MqBackpressureProperties properties;
@@ -160,6 +158,15 @@ public class MqSendGate {
                 : MqBusyException.Reason.IN_FLIGHT;
     }
 
+    /**
+     * 有界等待准入。
+     *
+     * <p>名额归还时由 {@link MqChannelMetrics#awaitPermit(int, long)} 精确唤醒，
+     * 不再按固定 1ms 粒度 {@code parkNanos} 空转：32 个消费线程同时等待时，
+     * 每秒 32000 次无效唤醒会白烧 CPU，而且延迟仍被拖到最长 maxWait。</p>
+     *
+     * <p>被中断时立即结束等待（返回 false），由调用方抛错，不吞掉中断标记。</p>
+     */
     private boolean tryEnter(MqChannelMetrics channelMetrics, int limit, long maxWaitMillis) {
         if (channelMetrics.tryEnter(limit)) {
             return true;
@@ -168,13 +175,26 @@ public class MqSendGate {
             return false;
         }
         long deadline = System.nanoTime() + maxWaitMillis * 1_000_000L;
-        while (System.nanoTime() < deadline) {
-            LockSupport.parkNanos(ACQUIRE_SLEEP_NANOS);
-            if (channelMetrics.tryEnter(limit)) {
-                return true;
+        boolean interrupted = false;
+        try {
+            while (true) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    return false;
+                }
+                if (channelMetrics.tryEnter(limit)) {
+                    return true;
+                }
+                if (channelMetrics.awaitPermit(limit, remaining)) {
+                    interrupted = true;
+                    return false;
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
             }
         }
-        return false;
     }
 
     // ==================== 指标读取 ====================

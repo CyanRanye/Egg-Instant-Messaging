@@ -15,8 +15,10 @@ import com.im.pivot.service.PrivateMessageService;
 import com.im.pivot.service.SensitiveWordService;
 import com.im.pivot.service.UnreadCountService;
 import com.im.pivot.service.UserNodeRegistry;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
@@ -26,7 +28,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -47,6 +52,7 @@ class PrivateChatHandlerTest {
     private final ContactRelationCache contactRelationCache = mock(ContactRelationCache.class);
     private final PrivateMessageService privateMessageService = mock(PrivateMessageService.class);
     private final UnreadCountService unreadCountService = mock(UnreadCountService.class);
+    private final PrivateChatDeliveryPublisher deliveryPublisher = mock(PrivateChatDeliveryPublisher.class);
     private PrivateChatHandler handler;
 
     @BeforeEach
@@ -62,7 +68,7 @@ class PrivateChatHandlerTest {
                 mock(SnowflakeIdGenerator.class),
                 nodeRegistry,
                 mock(PrivateChatPersistenceConsumer.class),
-                mock(PrivateChatDeliveryPublisher.class),
+                deliveryPublisher,
                 mock(PendingRecallService.class),
                 mock(MqSendGate.class),
                 mock(IpRegionService.class),
@@ -160,5 +166,43 @@ class PrivateChatHandlerTest {
                 "{\"type\":\"recall\",\"messageId\":\"123\",\"receiver\":\"" + PEER + "\"}"));
 
         verify(unreadCountService, never()).decrementByRecall(any(), any());
+    }
+
+    /**
+     * 前端显式结束「正在输入」时发 typing_end：路由必须与 typing 同级转发，
+     * 否则对端只能等 3 秒超时，正在输入提示无法立刻消失。
+     */
+    @Test
+    void typingEndIsForwardedToPeer() throws Exception {
+        WebSocketSession page = session();
+        handler.afterConnectionEstablished(page);
+
+        handler.handleTextMessage(page, new TextMessage(
+                "{\"type\":\"typing_end\",\"contact\":\"" + PEER + "\"}"));
+
+        Map<String, Object> sent = captureTypingPayload();
+        assertEquals("typing_end", sent.get("type"));
+        assertEquals(USER, sent.get("sender"));
+    }
+
+    /** typing 行为保持不变 */
+    @Test
+    void typingIsForwardedAsTyping() throws Exception {
+        WebSocketSession page = session();
+        handler.afterConnectionEstablished(page);
+
+        handler.handleTextMessage(page, new TextMessage(
+                "{\"type\":\"typing\",\"contact\":\"" + PEER + "\"}"));
+
+        Map<String, Object> sent = captureTypingPayload();
+        assertEquals("typing", sent.get("type"));
+        assertEquals(USER, sent.get("sender"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> captureTypingPayload() throws Exception {
+        ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
+        verify(deliveryPublisher).publish(eq(PEER), payload.capture(), isNull());
+        return new ObjectMapper().readValue(payload.getValue(), Map.class);
     }
 }

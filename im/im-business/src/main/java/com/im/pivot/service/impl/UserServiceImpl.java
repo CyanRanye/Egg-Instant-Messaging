@@ -1,5 +1,6 @@
 package com.im.pivot.service.impl;
 
+import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.service.*;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -72,6 +73,9 @@ public class UserServiceImpl implements UserService {
     private static final String LOGIN_FAIL_PREFIX = "login:fail:";
     private static final long LOGIN_FAIL_TTL_MINUTES = 10;
     private static final int MAX_LOGIN_FAIL_COUNT = 5;
+
+    /** 随机推荐扫描用户名时的分页大小（投影查询，只带 username） */
+    private static final int RECOMMEND_SCAN_BATCH = 1000;
 
     @Value("${auth.internal-secret}")
     private String internalSecret;
@@ -244,6 +248,14 @@ public class UserServiceImpl implements UserService {
          * 登出后 token 立即失效，无法再续期
          */
         eimTokenService.invalidate(username);
+        /**
+         * 主动登出必须同时关闭已建立的 WebSocket：只清在线状态的话，
+         * 客户端漏关或心跳仍在，连接会一直挂在服务端，登录页出现「幽灵连接」
+         */
+        SessionRegistry registry = SessionRegistry.get();
+        if (registry != null) {
+            registry.closeUserSessions(username);
+        }
     }
 
     /** 检测用户是否在线（基于Redis）。 */
@@ -352,17 +364,21 @@ public class UserServiceImpl implements UserService {
                 : Collections.emptySet();
 
         /**
-         * 分批拉取全量用户名（每批200条），只收集轻量字符串，避免 OOM
+         * 分批拉取全量用户名（每批 1000 条）：投影查询只取 username，
+         * 不再加载整行 User 实体（密码哈希、简介等字段都白白进堆）
          */
         List<String> allUsernames = new ArrayList<>();
-        Pageable pageable = PageRequest.of(0, 200);
-        Page<User> userPage;
+        Pageable pageable = PageRequest.of(0, RECOMMEND_SCAN_BATCH);
+        Page<String> userPage;
         do {
-            userPage = userRepository.findAll(pageable);
-            for (User user : userPage.getContent()) {
-                if (currentUsername != null && !user.getUsername().equals(currentUsername)
-                        && !friendUsernames.contains(user.getUsername())) {
-                    allUsernames.add(user.getUsername());
+            userPage = userRepository.findAllUsernames(pageable);
+            for (String username : userPage.getContent()) {
+                if (username == null) {
+                    continue;
+                }
+                if (currentUsername != null && !username.equals(currentUsername)
+                        && !friendUsernames.contains(username)) {
+                    allUsernames.add(username);
                 }
             }
             pageable = pageable.next();
