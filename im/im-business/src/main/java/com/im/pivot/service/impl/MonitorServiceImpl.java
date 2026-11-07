@@ -25,6 +25,7 @@ public class MonitorServiceImpl implements MonitorService {
     private final WorldFanoutEngine fanoutEngine;
     private final DanmakuBatcher danmakuBatcher;
     private final ChatBatcher chatBatcher;
+    private final PrivateAckMetrics privateAckMetrics;
 
     /** 服务器 CPU / 内存 / 磁盘 / JVM 堆监控。 */
     @Override
@@ -41,7 +42,10 @@ public class MonitorServiceImpl implements MonitorService {
     /** 查询 MQ 发送反压监控数据。 */
     @Override
     public Map<String, Object> mqStats() {
-        return mqSendGate.snapshot();
+        Map<String, Object> stats = mqSendGate.snapshot();
+        // 落库回执投递漏斗：定向未命中 / 广播兜底命中 / 会话被摘除
+        stats.put("privateAck", privateAckMetrics.snapshot());
+        return stats;
     }
 
     /** 查询扇出引擎监控数据。两条通道的合批指标分别挂在 danmaku / chat 下 */

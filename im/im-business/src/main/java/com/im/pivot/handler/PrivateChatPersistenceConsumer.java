@@ -71,6 +71,7 @@ public class PrivateChatPersistenceConsumer {
      * （isReady 探测），构造器直接注入会形成循环依赖；用 ObjectProvider 延迟解析。
      */
     private final ObjectProvider<PrivateChatHandler> privateChatHandlerProvider;
+    private final com.im.pivot.service.PrivateAckMetrics ackMetrics;
 
     @Value("${rocketmq.name-server:}")
     private String nameServer;
@@ -307,7 +308,7 @@ public class PrivateChatPersistenceConsumer {
             String nodeId = routes.get(sender);
             if (nodeId != null) {
                 byNode.computeIfAbsent(nodeId, k -> new ArrayList<>())
-                        .add(new PrivateChatDeliveryPublisher.Item(sender, java.util.List.of(frame), null));
+                        .add(new PrivateChatDeliveryPublisher.Item(sender, java.util.List.of(frame), null, true));
                 continue;
             }
             // 路由缺失兜底：先本节点，再广播（广播订阅端会跳过发布者自己，所以本地必须先推）
@@ -321,6 +322,8 @@ public class PrivateChatPersistenceConsumer {
                 log.warn("落库回执兜底广播失败: sender={}, error={}", sender, e.getMessage());
             }
         }
+
+        ackMetrics.onAckBuilt(acksBySender.values().stream().mapToInt(java.util.List::size).sum());
 
         // 4. 每节点一次发布
         for (Map.Entry<String, java.util.List<PrivateChatDeliveryPublisher.Item>> entry : byNode.entrySet()) {
@@ -336,8 +339,8 @@ public class PrivateChatPersistenceConsumer {
     public void registerAckBroadcastHandler() {
         redisMessageSubscriber.registerHandler("private_ack", (msg, raw) -> {
             PrivateChatHandler handler = privateChatHandlerProvider.getIfAvailable();
-            if (handler != null) {
-                handler.pushAckToLocal(msg.getTargetUser(), msg.getMessagePayload());
+            if (handler != null && handler.pushAckToLocal(msg.getTargetUser(), msg.getMessagePayload())) {
+                ackMetrics.onAckBroadcastDelivered();
             }
         });
     }

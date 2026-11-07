@@ -69,6 +69,8 @@ public class AuthHandshakeInterceptor implements HandshakeInterceptor {
             return false;
         }
         attributes.put("username", username);
+        // 合批能力协商：客户端在连接串带 batch=1 才下发合批帧，老客户端不受影响
+        attributes.put("frameBatch", "1".equals(extractQueryParam(query, "batch")));
         // 顺手预热昵称缓存：握手成功后紧接着就会有消息往来，先把它放进本地缓存，
         // 首帧消息就不必再回源查库。昵称只用于展示，账户号仍是会话的唯一标识。
         attributes.put("nickname", nicknameService.of(username));

@@ -197,7 +197,8 @@ function connectWebSocket() {
 
   const token = getAccessToken()
   const publicIp = getCachedPublicIp()
-  socket = new WebSocket(buildWsUrl(`wss://${window.location.hostname}:8443/wss/chat`, { token, cip: publicIp }))
+  // batch: 1 声明支持合批帧（服务端据此把一窗里的多条消息合成一帧下发）
+  socket = new WebSocket(buildWsUrl(`wss://${window.location.hostname}:8443/wss/chat`, { token, cip: publicIp, batch: 1 }))
   attachHeartbeat(socket)
 
   socket.onopen = () => {
@@ -208,6 +209,16 @@ function connectWebSocket() {
 
   socket.onmessage = (event) => {
     const rawMessage = event.data
+    // 合批帧：一帧里装了多条消息，解包后逐条交给原有处理，逻辑与单帧完全一致
+    if (rawMessage.indexOf('"type":"frame_batch"') >= 0) {
+      try {
+        const batch = JSON.parse(rawMessage)
+        for (const item of batch.items || []) addMessage(JSON.stringify(item))
+        return
+      } catch (e) {
+        console.warn('解析世界频道合批帧失败，按单帧处理', e)
+      }
+    }
     addMessage(rawMessage)
   }
 

@@ -253,4 +253,148 @@ class WorldFanoutEngineTest {
         assertEquals(1, engine.stats().get("sinks"));
         assertTrue((Long) engine.stats().get("deliveredFrames") >= 2);
     }
+
+    // ==================== 帧合批 ====================
+
+    /** 声明支持合批的连接：构造一个带 frameBatch 属性的会话 */
+    private WebSocketSession batchSession(String id, boolean batch) {
+        WebSocketSession session = mock(WebSocketSession.class);
+        when(session.getId()).thenReturn(id);
+        when(session.isOpen()).thenReturn(true);
+        java.util.Map<String, Object> attrs = new java.util.HashMap<>();
+        attrs.put("frameBatch", batch);
+        when(session.getAttributes()).thenReturn(attrs);
+        return session;
+    }
+
+    /** 整频道都支持合批时，一窗 N 条消息只下发 1 帧 */
+    @Test
+    void 合批连接收到一帧而不是N帧() throws Exception {
+        engine = new WorldFanoutEngine(64, 500, 2, 32, 1);
+        java.util.List<String> sent = new java.util.concurrent.CopyOnWriteArrayList<>();
+        WebSocketSession s1 = batchSession("b1", true);
+        doAnswer(inv -> {
+            sent.add(((TextMessage) inv.getArgument(0)).getPayload());
+            return null;
+        }).when(s1).sendMessage(any(TextMessage.class));
+
+        engine.register(s1, "group:1");
+        engine.broadcastBatch("group:1", List.of("{\"a\":1}", "{\"a\":2}", "{\"a\":3}"));
+
+        verify(s1, timeout(2000).times(1)).sendMessage(any(TextMessage.class));
+        assertEquals(1, sent.size(), "三条消息应合成一帧");
+        String frame = sent.get(0);
+        assertTrue(frame.contains("\"type\":\"frame_batch\""), frame);
+        assertTrue(frame.contains("\"count\":3"), frame);
+        assertTrue(frame.contains("{\"a\":1}") && frame.contains("{\"a\":2}") && frame.contains("{\"a\":3}"), frame);
+        assertEquals(1L, engine.stats().get("batchedFrames"));
+        assertEquals(3L, engine.stats().get("batchedMessages"));
+    }
+
+    /**
+     * 群聊在频道里有老连接时入口合批跳过，且出队合并不作用于群聊：
+     * 所有连接都逐条收，绝不把 frame_batch 发给不支持它的客户端。
+     */
+    @Test
+    void 群聊存在老连接时全部逐条发送() throws Exception {
+        engine = new WorldFanoutEngine(64, 500, 2, 32, 1);
+        WebSocketSession modern = batchSession("m1", true);
+        WebSocketSession legacy = session("l1");
+        when(legacy.isOpen()).thenReturn(true);
+
+        engine.register(modern, "group:2");
+        engine.register(legacy, "group:2");
+        engine.broadcastBatch("group:2", List.of("{\"b\":1}", "{\"b\":2}"));
+
+        verify(modern, timeout(2000).times(2)).sendMessage(any(TextMessage.class));
+        verify(legacy, timeout(2000).times(2)).sendMessage(any(TextMessage.class));
+        assertEquals(0L, engine.stats().get("batchedFrames"));
+        assertEquals(0L, engine.stats().get("drainBatchedFrames"));
+        assertEquals(1L, engine.stats().get("batchFallbacks"));
+    }
+
+    /**
+     * 世界频道靠出队合并：入口被老连接挡住时，支持合批的连接在出队侧仍把自己
+     * 队列里的同频道消息合成一帧，老连接照旧逐条——合并决策是<b>按连接</b>的。
+     *
+     * <p>用 broadcastBatch 一次性入队是为了让三条消息确定性地相邻；生产上世界频道
+     * 走逐条 broadcast，靠突发时消息自然相邻来合并，低速率下不合并。</p>
+     */
+    @Test
+    void 世界频道出队时按连接合并() throws Exception {
+        engine = new WorldFanoutEngine(64, 500, 2, 32, 1);
+        java.util.List<String> modernSent = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.List<String> legacySent = new java.util.concurrent.CopyOnWriteArrayList<>();
+        WebSocketSession modern = batchSession("w1", true);
+        WebSocketSession legacy = session("l1");
+        when(legacy.isOpen()).thenReturn(true);
+        doAnswer(inv -> {
+            modernSent.add(((TextMessage) inv.getArgument(0)).getPayload());
+            return null;
+        }).when(modern).sendMessage(any(TextMessage.class));
+        doAnswer(inv -> {
+            legacySent.add(((TextMessage) inv.getArgument(0)).getPayload());
+            return null;
+        }).when(legacy).sendMessage(any(TextMessage.class));
+
+        engine.register(modern, "world");
+        engine.register(legacy, "world");
+        engine.broadcastBatch(WorldFanoutEngine.WORLD_CHANNEL,
+                List.of("{\"a\":1}", "{\"a\":2}", "{\"a\":3}"));
+
+        // 新连接：出队合并，一帧装三条
+        verify(modern, timeout(2000).times(1)).sendMessage(any(TextMessage.class));
+        assertEquals(1, modernSent.size());
+        assertTrue(modernSent.get(0).contains("\"count\":3"), modernSent.get(0));
+        // 老连接：逐条，绝不收到它不认识的 frame_batch
+        verify(legacy, timeout(2000).times(3)).sendMessage(any(TextMessage.class));
+        assertEquals("{\"a\":1}", legacySent.get(0));
+        assertEquals("{\"a\":3}", legacySent.get(2));
+        assertEquals(1L, engine.stats().get("batchedFrames"));
+        assertEquals(3L, engine.stats().get("batchedMessages"));
+        assertEquals(0L, engine.stats().get("entryBatchedFrames"));
+        assertEquals(1L, engine.stats().get("drainBatchedFrames"));
+        assertEquals(1L, engine.stats().get("batchFallbacks"));
+    }
+
+    /** 单条消息不套合批外壳，省掉一次多余的包装 */
+    @Test
+    void 单条消息保持原帧格式() throws Exception {
+        engine = new WorldFanoutEngine(64, 500, 2, 32, 1);
+        java.util.List<String> sent = new java.util.concurrent.CopyOnWriteArrayList<>();
+        WebSocketSession s1 = batchSession("c1", true);
+        doAnswer(inv -> {
+            sent.add(((TextMessage) inv.getArgument(0)).getPayload());
+            return null;
+        }).when(s1).sendMessage(any(TextMessage.class));
+
+        engine.register(s1, "group:3");
+        engine.broadcastBatch("group:3", List.of("{\"c\":1}"));
+
+        verify(s1, timeout(2000).times(1)).sendMessage(any(TextMessage.class));
+        assertEquals("{\"c\":1}", sent.get(0), "单条消息必须原样下发");
+    }
+
+    /** 老连接退出后，频道重新允许合批 */
+    @Test
+    void 老连接退出后恢复合批() throws Exception {
+        engine = new WorldFanoutEngine(64, 500, 2, 32, 1);
+        java.util.List<String> sent = new java.util.concurrent.CopyOnWriteArrayList<>();
+        WebSocketSession modern = batchSession("m2", true);
+        WebSocketSession legacy = session("l2");
+        when(legacy.isOpen()).thenReturn(true);
+        doAnswer(inv -> {
+            sent.add(((TextMessage) inv.getArgument(0)).getPayload());
+            return null;
+        }).when(modern).sendMessage(any(TextMessage.class));
+
+        engine.register(modern, "group:4");
+        engine.register(legacy, "group:4");
+        engine.unregister("l2");
+        engine.broadcastBatch("group:4", List.of("{\"d\":1}", "{\"d\":2}"));
+
+        verify(modern, timeout(2000).times(1)).sendMessage(any(TextMessage.class));
+        assertEquals(1, sent.size());
+        assertTrue(sent.get(0).contains("frame_batch"), sent.get(0));
+    }
 }

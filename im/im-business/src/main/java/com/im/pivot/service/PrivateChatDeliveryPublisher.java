@@ -66,8 +66,18 @@ public class PrivateChatDeliveryPublisher {
         sendEvent(nodeId, event);
     }
 
-    /** 聚合投递条目：同一目标用户的一批 payload（消息帧或 ack 帧） */
-    public record Item(String targetUser, java.util.List<String> payloads, Long unreadCount) {
+    /**
+     * 聚合投递条目：同一目标用户的一批 payload。
+     *
+     * <p>{@code ack} 标记这批 payload 是落库回执。回执和消息共用这条链路，但投不到时的
+     * 后果不同：消息可以等客户端拉历史，回执丢了就永远丢了。下游据此决定要不要走广播兜底。</p>
+     */
+    public record Item(String targetUser, java.util.List<String> payloads, Long unreadCount, boolean ack) {
+
+        /** 兼容旧调用：默认按消息帧处理 */
+        public Item(String targetUser, java.util.List<String> payloads, Long unreadCount) {
+            this(targetUser, payloads, unreadCount, false);
+        }
     }
 
     /**
@@ -86,6 +96,9 @@ public class PrivateChatDeliveryPublisher {
             Map<String, Object> one = new HashMap<>(3);
             one.put("targetUser", item.targetUser());
             one.put("payloads", item.payloads());
+            if (item.ack()) {
+                one.put("ack", true);
+            }
             if (item.unreadCount() != null && item.unreadCount() >= 0) {
                 one.put("unreadCount", item.unreadCount());
             }

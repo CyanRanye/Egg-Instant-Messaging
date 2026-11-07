@@ -22,6 +22,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -53,6 +54,17 @@ public class WorldFanoutEngine {
     private final ExecutorService workers;
     private final AtomicBoolean running = new AtomicBoolean(true);
     private final AtomicLong deliveredFrames = new AtomicLong();
+    /** 每个频道里「不支持合批帧」的连接数；为 0 才允许整频道合批 */
+    private final ConcurrentHashMap<String, AtomicInteger> channelOptOut = new ConcurrentHashMap<>();
+    /** 合批统计：合批帧总数、被装进合批帧的消息数、因存在老连接而退回逐条发送的次数 */
+    private final AtomicLong batchedFrames = new AtomicLong();
+    private final AtomicLong batchedMessages = new AtomicLong();
+    private final AtomicLong batchFallbacks = new AtomicLong();
+    /** 其中由 MQ 一窗消息在入口直接合成的帧数（群聊） */
+    private final AtomicLong entryBatchedFrames = new AtomicLong();
+    /** 其中由出队合并产生的帧数（世界频道，以及入口未合批的群聊消息） */
+    private final AtomicLong drainBatchedFrames = new AtomicLong();
+    private volatile boolean frameBatchEnabled = true;
     private final int queueCapacity;
     private final int maxDropsBeforeClose;
     private final int batchSize;
@@ -103,11 +115,26 @@ public class WorldFanoutEngine {
     }
 
     /**
+     * 合批总开关：关闭后所有频道按逐条帧发送。
+     *
+     * <p>开启时，合批发生在两个位置，都不引入等待：</p>
+     * <ul>
+     *   <li><b>入队前</b>：群聊一窗（最多 32 条）在入口直接合成一帧，帧数 N → 1；</li>
+     *   <li><b>出队时（仅世界频道）</b>：worker 一次取出多条后，把同频道连续的消息合成一帧，
+     *       只合并“已经在队列里”的消息，队列空时依旧逐条写。</li>
+     * </ul>
+     */
+    @Autowired
+    void configureFrameBatch(@Value("${ws.fanout.frame-batch-enabled}") boolean enabled) {
+        this.frameBatchEnabled = enabled;
+    }
+
+    /**
      * 直播频道队列容量由配置覆盖：构造完成后再注入，
      * 避免把「测试用的 batchSize」和「线上新增参数」挤在同一个构造签名里。
      */
     @Autowired
-    void configureLiveQueueCapacity(@Value("${ws.live.outbound-queue-capacity:4}") int capacity) {
+    void configureLiveQueueCapacity(@Value("${ws.live.outbound-queue-capacity}") int capacity) {
         this.liveQueueCapacity = Math.max(1, capacity);
     }
 
@@ -133,6 +160,10 @@ public class WorldFanoutEngine {
                     .channelSinks
                     .computeIfAbsent(channel, key -> ConcurrentHashMap.newKeySet())
                     .add(sink);
+            if (!sink.frameBatch()) {
+                // 频道里只要有一个老客户端，这个频道就不能用合批帧
+                channelOptOut.computeIfAbsent(channel, key -> new AtomicInteger()).incrementAndGet();
+            }
         }
     }
 
@@ -179,14 +210,14 @@ public class WorldFanoutEngine {
         if (payload == null || payload.isEmpty()) {
             return;
         }
-        enqueue(channel, List.of(new TextMessage(payload)), null);
+        enqueue(channel, List.of(payload), null, mergeableChannel(channel));
     }
 
     public void broadcast(String channel, TextMessage message) {
         if (message == null) {
             return;
         }
-        enqueue(channel, List.of(message), null);
+        enqueue(channel, List.of(message.getPayload()), null, mergeableChannel(channel));
     }
 
     /** 房间内广播但排除某个 session（例如发送者自己） */
@@ -194,7 +225,7 @@ public class WorldFanoutEngine {
         if (payload == null || payload.isEmpty()) {
             return;
         }
-        enqueue(channel, List.of(new TextMessage(payload)), excludeSessionId);
+        enqueue(channel, List.of(payload), excludeSessionId, mergeableChannel(channel));
     }
 
     /**
@@ -210,29 +241,64 @@ public class WorldFanoutEngine {
         if (channel == null || payloads == null || payloads.isEmpty()) {
             return;
         }
-        List<TextMessage> messages = new ArrayList<>(payloads.size());
-        for (String payload : payloads) {
-            if (payload != null && !payload.isEmpty()) {
-                messages.add(new TextMessage(payload));
+        // 整频道都支持合批时，把这一窗消息装进一帧：帧数从 N 降到 1
+        if (frameBatchEnabled && payloads.size() > 1) {
+            AtomicInteger optOut = channelOptOut.get(channel);
+            if (optOut == null || optOut.get() <= 0) {
+                String frame = FrameBatchCodec.build(channel, payloads);
+                if (frame != null) {
+                    batchedFrames.incrementAndGet();
+                    entryBatchedFrames.incrementAndGet();
+                    batchedMessages.addAndGet(payloads.size());
+                    // 已经是合批帧，出队时不再二次包装
+                    enqueue(channel, List.of(frame), null, false);
+                    return;
+                }
+            } else {
+                batchFallbacks.incrementAndGet();
             }
         }
-        if (messages.isEmpty()) {
+        List<String> bodies = new ArrayList<>(payloads.size());
+        for (String payload : payloads) {
+            if (payload != null && !payload.isEmpty()) {
+                bodies.add(payload);
+            }
+        }
+        if (bodies.isEmpty()) {
             return;
         }
-        enqueue(channel, messages, null);
+        // 入口没合批（频道里有老连接）：仍标注可合并，让支持合批的连接在出队时自己合并
+        enqueue(channel, bodies, null, mergeableChannel(channel));
+    }
+
+    /**
+     * 出队合并只对世界频道开放。
+     *
+     * <p>世界频道是「一条消息一次 broadcast」，没有天然窗口，靠出队侧把已经在队列里的
+     * 消息按连接合并；群聊的合批在入口完成（MQ 一窗直接合成一帧），出队不再动它——
+     * 两个通道各用一种合批位置，行为可预期。直播频道下发的是预合批的
+     * {@code chat_batch} / {@code danmaku_batch}，再套一层会让客户端拿到嵌套的批中批；
+     * 控制消息与历史补发同理。这些频道一律不可合并。</p>
+     */
+    private static boolean mergeableChannel(String channel) {
+        return WORLD_CHANNEL.equals(channel);
     }
 
     /** 用于控制消息/历史消息补发，直接进入该连接的有界队列 */
     public void sendTo(WebSocketSession session, TextMessage message) {
         SessionSink sink = sinks.get(session.getId());
         if (sink != null) {
-            deliver(sink, List.of(message));
+            // 控制消息/历史补发不参与合批：它们本身可能是批帧，且要求逐条即时下发
+            deliver(sink, List.of(new SessionSink.Slot(null, message.getPayload(), false)));
         }
     }
 
-    private void enqueue(String channel, List<TextMessage> messages, String excludeSessionId) {
+    private void enqueue(String channel, List<String> payloads, String excludeSessionId, boolean mergeable) {
+        FanoutTask task = FanoutTask.of(channel, payloads, excludeSessionId, mergeable);
+        if (task.slots().isEmpty()) {
+            return;
+        }
         // 只投递给“本分片确实订阅了该频道”的分片：多房间场景下能省掉大量无意义入队
-        FanoutTask task = new FanoutTask(channel, List.copyOf(messages), excludeSessionId);
         for (Shard shard : shards) {
             if (!shard.channelSinks.containsKey(channel)) {
                 continue;
@@ -259,12 +325,12 @@ public class WorldFanoutEngine {
         return channel != null && channel.startsWith("live:") ? liveQueueCapacity : queueCapacity;
     }
 
-    /** 一次把一批消息写入某个连接的有界队列，返回实际入队条数 */
-    private void deliver(SessionSink sink, List<TextMessage> messages) {
+    /** 一次把一个任务里的多条消息写入某个连接的有界队列，返回实际入队条数 */
+    private void deliver(SessionSink sink, List<SessionSink.Slot> slots) {
         if (sink.isClosed() || sink.isCloseRequested()) {
             return;
         }
-        int accepted = sink.offerAll(messages);
+        int accepted = sink.offerAll(slots);
         if (accepted > 0) {
             deliveredFrames.addAndGet(accepted);
         }
@@ -299,7 +365,12 @@ public class WorldFanoutEngine {
         Shard shard = shardFor(sink.id());
         Set<SessionSink> channelSinks = shard.channelSinks.get(channel);
         if (channelSinks != null) {
-            channelSinks.remove(sink);
+            if (channelSinks.remove(sink) && !sink.frameBatch()) {
+                AtomicInteger counter = channelOptOut.get(channel);
+                if (counter != null && counter.decrementAndGet() <= 0) {
+                    channelOptOut.remove(channel, counter);
+                }
+            }
             if (channelSinks.isEmpty()) {
                 shard.channelSinks.remove(channel, channelSinks);
             }
@@ -324,7 +395,7 @@ public class WorldFanoutEngine {
                 if (task.excludeSessionId != null && task.excludeSessionId.equals(sink.id())) {
                     continue;
                 }
-                deliver(sink, task.messages);
+                deliver(sink, task.slots());
             }
         }
     }
@@ -340,7 +411,13 @@ public class WorldFanoutEngine {
             }
 
             try {
-                sink.drainBatch(batchSize);
+                SessionSink.DrainResult result = sink.drainBatch(batchSize, frameBatchEnabled);
+                if (result.mergedFrames() > 0) {
+                    // 合批发生在出队侧，帧数在这里才真正减少
+                    batchedFrames.addAndGet(result.mergedFrames());
+                    drainBatchedFrames.addAndGet(result.mergedFrames());
+                    batchedMessages.addAndGet(result.mergedMessages());
+                }
             } catch (Exception e) {
                 log.warn("WebSocket 扇出 worker 异常: session={}, error={}", sink.id(), e.getMessage());
                 sink.closeSlowly();
@@ -409,6 +486,17 @@ public class WorldFanoutEngine {
             sinkFramesDropped += sink.droppedCount();
         }
         result.put("sinkFramesDropped", sinkFramesDropped);
+        result.put("frameBatchEnabled", frameBatchEnabled);
+        result.put("batchedFrames", batchedFrames.get());
+        result.put("batchedMessages", batchedMessages.get());
+        result.put("entryBatchedFrames", entryBatchedFrames.get());
+        result.put("drainBatchedFrames", drainBatchedFrames.get());
+        result.put("batchFallbacks", batchFallbacks.get());
+        long optOutTotal = 0;
+        for (AtomicInteger counter : channelOptOut.values()) {
+            optOutTotal += Math.max(0, counter.get());
+        }
+        result.put("channelsWithoutBatch", optOutTotal);
 
         Map<String, Integer> channels = new TreeMap<>();
         for (Shard shard : shards) {
@@ -434,8 +522,23 @@ public class WorldFanoutEngine {
         workers.shutdownNow();
     }
 
-    /** 一条待扇出的消息批次：频道 + 消息列表 + 可选的排除 session */
-    private record FanoutTask(String channel, List<TextMessage> messages, String excludeSessionId) {
+    /**
+     * 一条待扇出的消息批次：频道 + 已打上频道/可合并标记的槽位 + 可选的排除 session。
+     *
+     * <p>槽位列表在入队时就构建好，同一任务投递给所有连接时共享，避免“消息 × 连接”
+     * 次数的重复构造。</p>
+     */
+    private record FanoutTask(String channel, List<SessionSink.Slot> slots, String excludeSessionId) {
+
+        static FanoutTask of(String channel, List<String> payloads, String excludeSessionId, boolean mergeable) {
+            List<SessionSink.Slot> slots = new ArrayList<>(payloads.size());
+            for (String payload : payloads) {
+                if (payload != null && !payload.isEmpty()) {
+                    slots.add(new SessionSink.Slot(channel, payload, mergeable));
+                }
+            }
+            return new FanoutTask(channel, List.copyOf(slots), excludeSessionId);
+        }
     }
 
     /** 一个分片：任务队列 + 各频道的连接集合 */

@@ -425,6 +425,12 @@ ws:
     fanout-workers: 128
     # 连接分片数,把遍历连接入队的开销拆到多个线程
     fanout-shards: 16
+  fanout:
+    # 帧合批总开关
+    # 入口合批: 群聊一窗(最多32条)在落库侧直接合帧
+    # 出队合批: 仅世界频道,worker出队时把已在队列里的同频道消息按连接合并,不引入等待
+    # 关掉即全局逐条
+    frame-batch-enabled: true
   live:
     # 直播频道专用的每连接队列容量
     outbound-queue-capacity: 4

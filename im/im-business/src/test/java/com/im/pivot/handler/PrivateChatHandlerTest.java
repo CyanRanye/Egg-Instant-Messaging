@@ -53,6 +53,8 @@ class PrivateChatHandlerTest {
     private final PrivateMessageService privateMessageService = mock(PrivateMessageService.class);
     private final UnreadCountService unreadCountService = mock(UnreadCountService.class);
     private final PrivateChatDeliveryPublisher deliveryPublisher = mock(PrivateChatDeliveryPublisher.class);
+    private final com.im.pivot.service.PrivateAckMetrics ackMetrics =
+            mock(com.im.pivot.service.PrivateAckMetrics.class);
     private PrivateChatHandler handler;
 
     @BeforeEach
@@ -73,7 +75,8 @@ class PrivateChatHandlerTest {
                 mock(MqSendGate.class),
                 mock(IpRegionService.class),
                 mock(SensitiveWordService.class),
-                mock(NicknameService.class));
+                mock(NicknameService.class),
+                ackMetrics);
     }
 
     private WebSocketSession session() {

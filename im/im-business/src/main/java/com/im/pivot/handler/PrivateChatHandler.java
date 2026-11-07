@@ -22,6 +22,7 @@ import com.im.pivot.service.PrivateChatDeliveryPublisher;
 import com.im.pivot.service.PrivateMessageService;
 import com.im.pivot.service.SensitiveWordService;
 import com.im.pivot.service.UnreadCountService;
+import com.im.pivot.service.PrivateAckMetrics;
 import com.im.pivot.service.UserNodeRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -62,6 +63,7 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
     private final IpRegionService ipRegionService;
     private final SensitiveWordService sensitiveWordService;
     private final NicknameService nicknameService;
+    private final PrivateAckMetrics ackMetrics;
 
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
 
@@ -452,11 +454,12 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
     /**
      * 本节点投递入口：由 PrivateChatNodeSubscriber 从 Redis 节点频道收到事件后调用。
      */
-    public void deliverToLocal(String username, String payloadJson, Long unreadCount) {
+    public boolean deliverToLocal(String username, String payloadJson, Long unreadCount) {
         Set<WebSocketSession> sessions = activeSessions.get(username);
         if (sessions == null || sessions.isEmpty()) {
-            return;
+            return false;
         }
+        boolean delivered = false;
         for (WebSocketSession session : new ArrayList<>(sessions)) {
             if (!session.isOpen()) {
                 sessions.remove(session);
@@ -469,11 +472,14 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
                         sendUnreadCount(session, unreadCount);
                     }
                 }
+                delivered = true;
             } catch (Exception e) {
                 log.warn("本节点私聊投递失败, username={}: {}", username, e.getMessage());
                 sessions.remove(session);
+                ackMetrics.onSessionEvicted();
             }
         }
+        return delivered;
     }
 
     /**
@@ -509,14 +515,15 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
     /**
      * 同一接收方一批消息：一次锁内写完，再发一次未读数。
      */
-    public void deliverBatchToLocal(String username, List<String> payloads, Long unreadCount) {
+    public boolean deliverBatchToLocal(String username, List<String> payloads, Long unreadCount) {
         if (payloads == null || payloads.isEmpty()) {
-            return;
+            return false;
         }
         Set<WebSocketSession> sessions = activeSessions.get(username);
         if (sessions == null || sessions.isEmpty()) {
-            return;
+            return false;
         }
+        boolean delivered = false;
         for (WebSocketSession session : new ArrayList<>(sessions)) {
             if (!session.isOpen()) {
                 sessions.remove(session);
@@ -531,11 +538,14 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
                         sendUnreadCount(session, unreadCount);
                     }
                 }
+                delivered = true;
             } catch (Exception e) {
                 log.warn("本节点私聊批量投递失败, username={}: {}", username, e.getMessage());
                 sessions.remove(session);
+                ackMetrics.onSessionEvicted();
             }
         }
+        return delivered;
     }
 
     @Override

@@ -36,7 +36,9 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
             "/api/crypto/publicKey",
             "/api/admin/users/login",
             "/api/download",
-            "/uploads/"
+            "/uploads/",
+            // 网关自身的数据面指标（只监听 127.0.0.1，供压测/排障读取）
+            "/internal/"
     );
 
     // 精确匹配白名单路径

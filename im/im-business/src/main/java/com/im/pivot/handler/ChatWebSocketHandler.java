@@ -48,7 +48,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler implements WsChan
             String payload = msg.getMessagePayload();
             if (payload == null || payload.isBlank()) return;
             // 只在订阅线程做入队，不在 Redis 线程里扫连接、写 socket
-            fanoutEngine.broadcast(payload);
+            fanoutEngine.broadcast(WorldFanoutEngine.WORLD_CHANNEL, payload);
         });
     }
 
@@ -127,7 +127,8 @@ public class ChatWebSocketHandler extends TextWebSocketHandler implements WsChan
      * 世界频道不缓存历史消息，因此没有额外的 Redis 写。</p>
      */
     private void broadcastMessage(String message) {
-        fanoutEngine.broadcast(message);
+        // 合批在出队侧完成：入队不合批、不等待，worker 出队时按频道合并
+        fanoutEngine.broadcast(WorldFanoutEngine.WORLD_CHANNEL, message);
         redisMessagePublisher.publishBroadcastAsync("world_chat", message);
     }
 
