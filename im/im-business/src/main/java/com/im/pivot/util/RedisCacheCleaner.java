@@ -5,9 +5,12 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.event.EventListener;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.stereotype.Component;
-import java.util.Set;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Redis 缓存清理器
@@ -117,17 +120,7 @@ public class RedisCacheCleaner {
      * 清理所有在线用户状态 Key（user:online:*）
      */
     private void cleanOnlineUserKeys() {
-        try {
-            Set<String> keys = redisTemplate.keys(USER_ONLINE_PREFIX + "*");
-            if (keys != null && !keys.isEmpty()) {
-                Long count = redisTemplate.delete(keys);
-                log.info("已清理 {} 个在线用户状态缓存 [{}*]", count, USER_ONLINE_PREFIX);
-            } else {
-                log.info("在线用户状态缓存 [{}*] 不存在，无需清理", USER_ONLINE_PREFIX);
-            }
-        } catch (Exception e) {
-            log.error("清理在线用户状态缓存时发生异常: {}", e.getMessage(), e);
-        }
+        cleanByPrefix(USER_ONLINE_PREFIX, "在线用户状态");
     }
 
     /**
@@ -138,17 +131,7 @@ public class RedisCacheCleaner {
      * 而只在计数为 1 时才回写 online 的实现——账号会一直卡在离线，直到计数 TTL 自然过期。</p>
      */
     private void cleanConnectionCounters() {
-        try {
-            Set<String> keys = redisTemplate.keys(USER_CONN_PREFIX + "*");
-            if (keys != null && !keys.isEmpty()) {
-                Long count = redisTemplate.delete(keys);
-                log.info("已清理 {} 个连接计数缓存 [{}*]", count, USER_CONN_PREFIX);
-            } else {
-                log.info("连接计数缓存 [{}*] 不存在，无需清理", USER_CONN_PREFIX);
-            }
-        } catch (Exception e) {
-            log.error("清理连接计数缓存时发生异常: {}", e.getMessage(), e);
-        }
+        cleanByPrefix(USER_CONN_PREFIX, "连接计数");
     }
 
     /**
@@ -163,17 +146,7 @@ public class RedisCacheCleaner {
      * 清理所有用户踢下线标记 Key（user:kick:*）
      */
     private void cleanUserKickKeys() {
-        try {
-            Set<String> keys = redisTemplate.keys(USER_KICK_PREFIX + "*");
-            if (keys != null && !keys.isEmpty()) {
-                Long count = redisTemplate.delete(keys);
-                log.info("已清理 {} 个用户踢下线标记缓存 [{}*]", count, USER_KICK_PREFIX);
-            } else {
-                log.info("用户踢下线标记缓存 [{}*] 不存在，无需清理", USER_KICK_PREFIX);
-            }
-        } catch (Exception e) {
-            log.error("清理用户踢下线标记缓存时发生异常: {}", e.getMessage(), e);
-        }
+        cleanByPrefix(USER_KICK_PREFIX, "用户踢下线标记");
     }
 
     /**
@@ -209,13 +182,12 @@ public class RedisCacheCleaner {
     }
 
     /**
-     * 按前缀清理 Redis Key
+     * 按前缀清理 Redis Key（SCAN 游标式）
      */
     private void cleanByPrefix(String prefix, String desc) {
         try {
-            Set<String> keys = redisTemplate.keys(prefix + "*");
-            if (keys != null && !keys.isEmpty()) {
-                Long count = redisTemplate.delete(keys);
+            long count = scanAndUnlink(prefix);
+            if (count > 0) {
                 log.info("已清理 {} 个{}缓存 [{}*]", count, desc, prefix);
             } else {
                 log.info("{}缓存 [{}*] 不存在，无需清理", desc, prefix);
@@ -223,5 +195,40 @@ public class RedisCacheCleaner {
         } catch (Exception e) {
             log.error("清理{}缓存时发生异常: {}", desc, e.getMessage(), e);
         }
+    }
+
+    /** SCAN 每次游标迭代的提示数量，同时是分批 UNLINK 的批量大小 */
+    private static final int SCAN_BATCH_SIZE = 5000;
+
+    /**
+     * SCAN 游标式按前缀遍历并分批 UNLINK，返回实际删除的 key 数量。
+     *
+     * <p>不用 {@code keys()}（KEYS 命令）：它是 O(N) 全键空间扫描且阻塞 Redis 单线程，
+     * 键空间到千万级时每次调用要数秒（压测残留 4,700 万幂等标记时，12 个前缀
+     * 逐次 KEYS 让启动清理拖到分钟级）。SCAN 增量返回、不阻塞；删除用 UNLINK
+     * 异步回收内存，大批量清理不会卡住正在处理请求的 Redis。</p>
+     */
+    private long scanAndUnlink(String prefix) {
+        long total = 0;
+        List<String> batch = new ArrayList<>(SCAN_BATCH_SIZE);
+        try (Cursor<String> cursor = redisTemplate.scan(
+                ScanOptions.scanOptions().match(prefix + "*").count(SCAN_BATCH_SIZE).build())) {
+            while (cursor.hasNext()) {
+                batch.add(cursor.next());
+                if (batch.size() >= SCAN_BATCH_SIZE) {
+                    total += unlink(batch);
+                    batch.clear();
+                }
+            }
+        }
+        if (!batch.isEmpty()) {
+            total += unlink(batch);
+        }
+        return total;
+    }
+
+    private long unlink(List<String> batch) {
+        Long count = redisTemplate.unlink(batch);
+        return count == null ? 0 : count;
     }
 }

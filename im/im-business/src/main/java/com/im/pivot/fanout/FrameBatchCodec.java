@@ -17,7 +17,7 @@ import java.util.List;
  * <p>组帧只做字符串拼接——payload 本身已经是序列化好的 JSON 对象，这里不再解析/反序列化，
  * 所以把 N 条合成一帧的成本就是一次字符串拷贝。</p>
  */
-final class FrameBatchCodec {
+public final class FrameBatchCodec {
 
     private FrameBatchCodec() {
     }
@@ -29,7 +29,7 @@ final class FrameBatchCodec {
      * @param payloads 已序列化的消息体，顺序即下发顺序，至少两条
      * @return 合批帧文本；任一条不是 JSON 对象时返回 {@code null}，调用方退回逐条发送
      */
-    static String build(String channel, List<String> payloads) {
+    public static String build(String channel, List<String> payloads) {
         if (payloads == null || payloads.size() < 2) {
             return null;
         }

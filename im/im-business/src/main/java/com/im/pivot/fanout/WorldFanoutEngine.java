@@ -7,7 +7,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
-
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -27,7 +26,6 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 通用 WebSocket 扇出引擎
- *
  * 设计要点：
  * 1. 每个连接一个 {@link SessionSink}，有界队列 + 丢弃策略，广播线程只做非阻塞 offer；
  * 2. 连接按 sessionId 哈希分片，每个分片一个队列 + 一个 dispatcher，

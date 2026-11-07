@@ -1049,7 +1049,8 @@ function initWebSocket() {
 
   const token = getAccessToken()
   const publicIp = getCachedPublicIp()
-  const wsUrl = buildWsUrl(`wss://${window.location.hostname}:8443/wss/private-chat`, { token, cip: publicIp })
+  // batch: 1 声明支持合批帧（服务端把同一批的多条消息合成一帧下发）
+  const wsUrl = buildWsUrl(`wss://${window.location.hostname}:8443/wss/private-chat`, { token, cip: publicIp, batch: 1 })
   socket = new WebSocket(wsUrl)
   attachHeartbeat(socket)
 
@@ -1061,9 +1062,9 @@ function initWebSocket() {
     }
   }
 
-  socket.onmessage = (event) => {
+  // 单帧与合批帧共用的处理：合批帧解包后逐条交给本函数，逻辑与单帧完全一致
+  const handleFrame = (rawMessage) => {
     try {
-      const rawMessage = JSON.parse(event.data)
       const message = {
         ...rawMessage,
         sender: sanitize(rawMessage.sender),
@@ -1180,8 +1181,24 @@ function initWebSocket() {
           console.warn('未知的消息类型:', message.type)
       }
     } catch (e) {
-      console.error('解析消息失败:', e, event.data)
+      console.error('解析消息失败:', e, JSON.stringify(rawMessage))
     }
+  }
+
+  socket.onmessage = (event) => {
+    let payload
+    try {
+      payload = JSON.parse(event.data)
+    } catch (e) {
+      console.error('解析私聊消息失败:', e, event.data)
+      return
+    }
+    // 合批帧：一帧里装多条消息，逐条交给 handleFrame
+    if (payload && payload.type === 'frame_batch') {
+      for (const item of payload.items || []) handleFrame(item)
+      return
+    }
+    handleFrame(payload)
   }
 
   async function triggerMessagePopup(message) {

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.config.RocketMQConfig;
 import com.im.pivot.config.SnowflakeIdGenerator;
+import com.im.pivot.fanout.FrameBatchCodec;
 import com.im.pivot.monitor.WsChannelMonitor;
 import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.entity.PrivateMessage;
@@ -529,10 +530,22 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
                 sessions.remove(session);
                 continue;
             }
+            // 同批合并：连接声明 batch=1 且同一批里有多条消息时合成一帧下发。
+            // 合并只作用于"这一批已经攒到一起的消息"，不引入任何等待窗口。
+            Map<String, Object> attrs = session.getAttributes();
+            boolean frameBatch = attrs != null && (Boolean.TRUE.equals(attrs.get("frameBatch"))
+                    || "true".equals(String.valueOf(attrs.get("frameBatch"))));
             try {
                 synchronized (session) {
-                    for (String payload : payloads) {
-                        session.sendMessage(new TextMessage(payload));
+                    String merged = frameBatch && payloads.size() > 1
+                            ? FrameBatchCodec.build("private", payloads)
+                            : null;
+                    if (merged != null) {
+                        session.sendMessage(new TextMessage(merged));
+                    } else {
+                        for (String payload : payloads) {
+                            session.sendMessage(new TextMessage(payload));
+                        }
                     }
                     if (unreadCount != null && unreadCount >= 0) {
                         sendUnreadCount(session, unreadCount);

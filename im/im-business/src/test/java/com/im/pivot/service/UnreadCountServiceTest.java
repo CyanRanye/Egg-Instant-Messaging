@@ -134,5 +134,35 @@ class UnreadCountServiceTest {
 
         verify(jdbcTemplate, never()).batchUpdate(anyString(), anyList());
     }
-}
 
+    /** 排序写入：并发批次按同一顺序获取行锁，消除 UPSERT 交叉死锁（压测 3,210 批死锁的修复） */
+    @SuppressWarnings("unchecked")
+    @Test
+    void incrementBatchSortsArgsByPrimaryKeyOrder() {
+        ConversationUnreadRepository repository = mock(ConversationUnreadRepository.class);
+        UserRepository userRepository = mock(UserRepository.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+
+        ConversationUnreadServiceImpl service =
+                new ConversationUnreadServiceImpl(repository, userRepository, jdbcTemplate);
+        service.incrementBatch(List.of(
+                new ConversationUnreadService.Delta(9L, 1L, 1),
+                new ConversationUnreadService.Delta(2L, 8L, 1),
+                new ConversationUnreadService.Delta(2L, 3L, 1),
+                new ConversationUnreadService.Delta(9L, 0L, 1)));
+
+        ArgumentCaptor<List<Object[]>> captor = ArgumentCaptor.forClass(List.class);
+        verify(jdbcTemplate, times(1)).batchUpdate(anyString(), captor.capture());
+        List<Object[]> args = captor.getValue();
+        assertEquals(4, args.size());
+        // (2,3) (2,8) (9,0) (9,1)：按 (receiver_id, sender_id) 主键升序，乱序输入被重排
+        assertEquals(2L, args.get(0)[0]);
+        assertEquals(3L, args.get(0)[1]);
+        assertEquals(2L, args.get(1)[0]);
+        assertEquals(8L, args.get(1)[1]);
+        assertEquals(9L, args.get(2)[0]);
+        assertEquals(0L, args.get(2)[1]);
+        assertEquals(9L, args.get(3)[0]);
+        assertEquals(1L, args.get(3)[1]);
+    }
+}

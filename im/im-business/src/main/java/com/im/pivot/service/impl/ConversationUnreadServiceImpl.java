@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -92,15 +93,22 @@ public class ConversationUnreadServiceImpl implements ConversationUnreadService 
         if (deltas == null || deltas.isEmpty()) {
             return;
         }
-        List<Object[]> args = new ArrayList<>(deltas.size());
+        List<Delta> valid = new ArrayList<>(deltas.size());
         for (Delta delta : deltas) {
             if (delta.receiverId() == null || delta.senderId() == null || delta.count() <= 0) {
                 continue;
             }
-            args.add(new Object[]{delta.receiverId(), delta.senderId(), delta.count()});
+            valid.add(delta);
         }
-        if (args.isEmpty()) {
+        if (valid.isEmpty()) {
             return;
+        }
+        // 按 (receiver_id, sender_id) 主键升序整批写入：并发消费批次对重叠会话行的
+        // 加锁顺序全局一致，消除 INSERT ... ON DUPLICATE KEY UPDATE 的交叉死锁
+        valid.sort(Comparator.comparing(Delta::receiverId).thenComparing(Delta::senderId));
+        List<Object[]> args = new ArrayList<>(valid.size());
+        for (Delta delta : valid) {
+            args.add(new Object[]{delta.receiverId(), delta.senderId(), delta.count()});
         }
         // 整批一次 batchUpdate：300 个会话只产生一次批量执行，而不是 300 次往返
         jdbcTemplate.batchUpdate(INCREASE_SQL, args);

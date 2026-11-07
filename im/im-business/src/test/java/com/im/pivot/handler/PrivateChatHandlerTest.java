@@ -208,4 +208,50 @@ class PrivateChatHandlerTest {
         verify(deliveryPublisher).publish(eq(PEER), payload.capture(), isNull());
         return new ObjectMapper().readValue(payload.getValue(), Map.class);
     }
+
+    private WebSocketSession batchSession(String id) {
+        WebSocketSession session = mock(WebSocketSession.class);
+        when(session.getId()).thenReturn(id);
+        when(session.isOpen()).thenReturn(true);
+        Map<String, Object> attributes = new HashMap<>();
+        attributes.put("username", USER);
+        attributes.put("userId", USER_ID);
+        attributes.put("frameBatch", Boolean.TRUE);
+        when(session.getAttributes()).thenReturn(attributes);
+        return session;
+    }
+
+    /** 声明 batch=1 的连接：同一批多条消息合成一帧 frame_batch 下发 */
+    @Test
+    void deliverBatchToLocal_mergesIntoSingleFrameForBatchSession() throws Exception {
+        WebSocketSession s = batchSession("b1");
+        handler.afterConnectionEstablished(s);
+
+        handler.deliverBatchToLocal(USER,
+                List.of("{\"type\":\"message\",\"id\":1}", "{\"type\":\"message\",\"id\":2}", "{\"type\":\"message\",\"id\":3}"), null);
+
+        ArgumentCaptor<TextMessage> captor = ArgumentCaptor.forClass(TextMessage.class);
+        verify(s, org.mockito.Mockito.times(1)).sendMessage(captor.capture());
+        String frame = captor.getValue().getPayload();
+        org.junit.jupiter.api.Assertions.assertTrue(frame.contains("\"type\":\"frame_batch\""), frame);
+        org.junit.jupiter.api.Assertions.assertTrue(frame.contains("\"count\":3"), frame);
+        org.junit.jupiter.api.Assertions.assertTrue(frame.contains("\"id\":1") && frame.contains("\"id\":3"), frame);
+    }
+
+    /** 未声明 batch=1 的连接（老客户端）：保持逐条下发，绝不收到它不认识的帧型 */
+    @Test
+    void deliverBatchToLocal_keepsPerPayloadFramesForLegacySession() throws Exception {
+        WebSocketSession s = session();
+        handler.afterConnectionEstablished(s);
+
+        handler.deliverBatchToLocal(USER,
+                List.of("{\"type\":\"message\",\"id\":1}", "{\"type\":\"message\",\"id\":2}"), null);
+
+        ArgumentCaptor<TextMessage> captor = ArgumentCaptor.forClass(TextMessage.class);
+        verify(s, org.mockito.Mockito.times(2)).sendMessage(captor.capture());
+        org.junit.jupiter.api.Assertions.assertEquals("{\"type\":\"message\",\"id\":1}",
+                captor.getAllValues().get(0).getPayload());
+        org.junit.jupiter.api.Assertions.assertEquals("{\"type\":\"message\",\"id\":2}",
+                captor.getAllValues().get(1).getPayload());
+    }
 }
