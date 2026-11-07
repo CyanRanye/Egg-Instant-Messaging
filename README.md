@@ -26,7 +26,7 @@
   基于 <b>Spring Cloud Alibaba 微服务 + Vue 3 + Electron</b> 的即时通讯平台：私聊、群聊、世界大厅、广场社区、语音通话、实时直播与远程控屏，以及经火山方舟接入的 AI 对话与对话助手。附带 Windows 桌面端安装包与 Docker 一键部署。
 </p>
 
-> 压测方法与实测数据见 [`压测报告.md`](压测报告.md)
+> 压测方法与实测数据见 [`WS压测报告.md`](压测数据报告/WS压测报告.md) / [`HTTP压测报告.md`](压测数据报告/HTTP压测报告.md)
 
 ---
 
@@ -1372,8 +1372,8 @@ EIM即时通讯平台/
 ├── docs/                           # 架构与流程 SVG(均附 Mermaid 源码)
 ├── 数据库表文件/
 │   └── im.sql                      #   全量建表与初始化数据
-├── 压测报告.md                      #   压测方法与数据
-└── nacos配置.md                    #   各服务 Nacos 配置参考
+├── 压测数据报告/                    #   压测方法与数据
+└── 各配置示例/                      #   各服务 Nacos / Nginx 配置参考
 ```
 
 ---
@@ -1518,7 +1518,7 @@ docker compose logs -f
 
 3. 启动 RocketMQ 的 NameServer（9876）与 Broker。
 
-4. 启动 Nacos（8848），按 [`nacos配置.md`](nacos配置.md) 创建以下配置（服务名即 dataId 前缀）：
+4. 启动 Nacos（8848），按 [`各配置示例/nacos配置.md`](各配置示例/nacos配置.md) 创建以下配置（服务名即 dataId 前缀）：
 
    | dataId | 对应配置文件 | 服务 |
    | --- | --- | --- |
@@ -1714,7 +1714,7 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 | 上传文件失败 | 先看控制台 `[存储] 当前存储类型`;S3 模式检查 endpoint / S3 凭据 / 桶，local 模式检查 `file.upload-dir` 权限与 `spring.servlet.multipart.max-file-size` |
 | 私聊时间整体偏移 8 小时 | 检查 JDBC URL 的 `serverTimezone`;`sent_time` 已按字符串绑定，若仍偏移，确认写入使用的是字符串绑定而非 `Timestamp` |
 | 高连接数下 OOM | WS 缓冲区是**按连接预分配**的（与是否收发消息无关):512KB / 1MB 时每连接约占 2.37MB,2,000 连接就是 4.7GB。把 `ws.max-text-buffer-size` / `ws.max-binary-buffer-size` 设为 `8192` / `8192`,每连接约 119KB |
-| 启动报缺少 `ws.max-text-buffer-size` | 该配置项必须在 Nacos 的 `im` 配置里显式填写；`Docker/deploy/nacos-config/im.yml` 与 `nacos配置.md` 提供了模板 |
+| 启动报缺少 `ws.max-text-buffer-size` | 该配置项必须在 Nacos 的 `im` 配置里显式填写；`Docker/deploy/nacos-config/im.yml` 与 `各配置示例/nacos配置.md` 提供了模板 |
 | 建连风暴后服务假死（HTTP 也超时) | `java -jar` 启动时，Spring Boot 嵌套 JAR 的类加载锁会与虚拟线程下的类加载交叉死锁，触发点是 JWT 的 `ServiceLoader` 查找。改用解压目录 `-cp "BOOT-INF/classes;BOOT-INF/lib/*"` 启动，或启动后先手动连一条 WS 预热 |
 
 ---

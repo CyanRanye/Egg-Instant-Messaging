@@ -106,11 +106,6 @@ logging:
     "intervalSec": 1
   },
   {
-    "resource": "websocket_route",
-    "count": 200,
-    "intervalSec": 1
-  },
-  {
     "resource": "ai_route",
     "count": 20,
     "intervalSec": 1

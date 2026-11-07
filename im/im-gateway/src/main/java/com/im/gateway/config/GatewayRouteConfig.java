@@ -103,17 +103,6 @@ public class GatewayRouteConfig {
                         .uri("lb://im"))
 
                 // =========================================================
-                // 路由 6：websocket_route（WebSocket 长连接）
-                // 使用 lb:wss:// 协议前缀，表示 WebSocket 协议的负载均衡策略
-                // Sentinel 资源名: "websocket_route"
-                // =========================================================
-                .route("websocket_route", r -> r
-                        .order(6)
-                        .path("/wss/**")
-                        .filters(f -> f.stripPrefix(0))
-                        .uri("lb:wss://im"))
-
-                // =========================================================
                 // 路由 7：uploads_route（上传资源访问）
                 // 头像、文件等静态资源，不经过鉴权过滤器
                 // Sentinel 资源名: "uploads_route"
