@@ -2,12 +2,15 @@ package com.im.pivot.handler;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.im.pivot.config.RocketMQConfig;
 import com.im.pivot.config.SnowflakeIdGenerator;
 import com.im.pivot.fanout.FrameBatchCodec;
 import com.im.pivot.monitor.WsChannelMonitor;
 import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.entity.PrivateMessage;
+import com.im.pivot.entity.User;
 import com.im.pivot.model.PrivateChatMqMessage;
 import com.im.pivot.model.WsErrorCode;
 import com.im.pivot.mq.MqBusyException;
@@ -35,11 +38,15 @@ import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 import java.io.IOException;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 私聊 WebSocket 信令处理器
@@ -65,6 +72,31 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
     private final SensitiveWordService sensitiveWordService;
     private final NicknameService nicknameService;
     private final PrivateAckMetrics ackMetrics;
+
+    /**
+     * username → userId 本地缓存：建连时解析发送者身份不再每次查库。
+     * 10 分钟 TTL + 10 万上限，用户量超过后按 LRU 淘汰，不需要按用户显式失效。
+     */
+    private final Cache<String, Long> userIdCache = Caffeine.newBuilder()
+            .expireAfterWrite(Duration.ofMinutes(10))
+            .maximumSize(100_000)
+            .build();
+
+    /**
+     * 建连未读总数初始化执行器：4 线程 + 1000 有界队列。
+     * 连接风暴时把 SUM 从 WS 建连线程挪到后台；队列满直接丢弃并记日志，
+     * 客户端后续收消息时仍会拿到未读数，不影响主链路。
+     */
+    private final ThreadPoolExecutor unreadInitExecutor = new ThreadPoolExecutor(
+            4, 4, 60L, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(1000),
+            runnable -> {
+                Thread thread = new Thread(runnable, "private-unread-init");
+                thread.setDaemon(true);
+                return thread;
+            },
+            (runnable, executor) -> log.warn("私聊建连未读初始化任务被丢弃: queue={}, active={}",
+                    executor.getQueue().size(), executor.getActiveCount()));
 
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
 
@@ -103,16 +135,44 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
         // 会话摘要由 conversation-summaries 批量接口填充；
         // 若补发「最近 200 条」，客户端会把历史当新消息逐条上屏/响铃/累加未读，
         // 表现为「每次打开私聊页红点都亮一下再被清掉」「切个页面弹窗炸一波」。
-        userRepository.findByUsername(username).ifPresent(user -> {
-            session.getAttributes().put("userId", user.getId());
+        // userId 走本地缓存，SUM 挪到有界执行器异步执行，建连主路径不再同步查库。
+        Long userId = resolveUserId(username);
+        if (userId != null) {
+            session.getAttributes().put("userId", userId);
+            scheduleUnreadInit(session, username, userId);
+        }
+    }
 
-            long unreadCount = unreadCountService.rebuildTotal(user.getId());
-            try {
-                sendUnreadCount(session, unreadCount);
-            } catch (IOException e) {
-                log.warn("发送未读计数失败, username={}: {}", username, e.getMessage());
-            }
-        });
+    /** 解析发送者 userId：缓存优先，未命中才查库并回填。 */
+    private Long resolveUserId(String username) {
+        Long cached = username == null ? null : userIdCache.getIfPresent(username);
+        if (cached != null) {
+            return cached;
+        }
+        Long userId = userRepository.findByUsername(username).map(User::getId).orElse(null);
+        if (userId != null) {
+            userIdCache.put(username, userId);
+        }
+        return userId;
+    }
+
+    /** 建连未读总数异步推送：不阻塞 WS 线程，任务内再校验连接是否仍存活。 */
+    private void scheduleUnreadInit(WebSocketSession session, String username, Long userId) {
+        try {
+            unreadInitExecutor.execute(() -> {
+                try {
+                    long unreadCount = unreadCountService.rebuildTotal(userId);
+                    if (!session.isOpen()) {
+                        return;
+                    }
+                    sendUnreadCount(session, unreadCount);
+                } catch (Exception e) {
+                    log.warn("建连未读计数初始化失败, username={}: {}", username, e.getMessage());
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            log.warn("建连未读计数任务提交失败, username={}", username);
+        }
     }
 
     @Override

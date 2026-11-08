@@ -27,13 +27,19 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -253,5 +259,88 @@ class PrivateChatHandlerTest {
                 captor.getAllValues().get(0).getPayload());
         org.junit.jupiter.api.Assertions.assertEquals("{\"type\":\"message\",\"id\":2}",
                 captor.getAllValues().get(1).getPayload());
+    }
+
+    private User user() {
+        User user = new User();
+        user.setId(USER_ID);
+        user.setUsername(USER);
+        return user;
+    }
+
+    private ThreadPoolExecutor unreadExecutor() throws Exception {
+        java.lang.reflect.Field field = PrivateChatHandler.class.getDeclaredField("unreadInitExecutor");
+        field.setAccessible(true);
+        return (ThreadPoolExecutor) field.get(handler);
+    }
+
+    /** 等待异步未读初始化任务全部完成（按已完成任务总数判定，避免轮询竞态） */
+    private void awaitUnreadInit(int expectedTotalTasks) throws Exception {
+        ThreadPoolExecutor executor = unreadExecutor();
+        long deadline = System.currentTimeMillis() + 3000;
+        while (executor.getCompletedTaskCount() < expectedTotalTasks
+                && System.currentTimeMillis() < deadline) {
+            Thread.sleep(2);
+        }
+        assertTrue(executor.getCompletedTaskCount() >= expectedTotalTasks, "未读初始化任务未在超时内完成");
+    }
+
+    /** userId 走本地缓存：同一 username 连续两次建连只查一次库 */
+    @Test
+    void repeatedConnectsResolveUserIdOnce() throws Exception {
+        when(userRepository.findByUsername(USER)).thenReturn(Optional.of(user()));
+
+        handler.afterConnectionEstablished(session());
+        handler.afterConnectionEstablished(anotherSession("popup"));
+        awaitUnreadInit(2);
+
+        verify(userRepository, times(1)).findByUsername(USER);
+    }
+
+    /** 未读总数异步推送：建连不阻塞，最终仍以 unread_count 帧送达 */
+    @Test
+    void unreadCountIsPushedAsynchronously() throws Exception {
+        when(userRepository.findByUsername(USER)).thenReturn(Optional.of(user()));
+        when(unreadCountService.rebuildTotal(USER_ID)).thenReturn(5L);
+        WebSocketSession page = session();
+
+        handler.afterConnectionEstablished(page);
+
+        ArgumentCaptor<TextMessage> captor = ArgumentCaptor.forClass(TextMessage.class);
+        verify(page, timeout(2000)).sendMessage(captor.capture());
+        assertTrue(captor.getValue().getPayload().contains("\"type\":\"unread_count\""));
+        assertTrue(captor.getValue().getPayload().contains("\"count\":5"));
+    }
+
+    /** 任务执行前连接已关闭：不再发送未读帧 */
+    @Test
+    void unreadCountSkippedWhenSessionClosedBeforeTaskRuns() throws Exception {
+        when(userRepository.findByUsername(USER)).thenReturn(Optional.of(user()));
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        when(unreadCountService.rebuildTotal(USER_ID)).thenAnswer(invocation -> {
+            started.countDown();
+            release.await(2, TimeUnit.SECONDS);
+            return 5L;
+        });
+        WebSocketSession page = session();
+
+        handler.afterConnectionEstablished(page);
+        assertTrue(started.await(2, TimeUnit.SECONDS));
+        when(page.isOpen()).thenReturn(false);
+        release.countDown();
+        awaitUnreadInit(1);
+
+        verify(page, never()).sendMessage(any(TextMessage.class));
+    }
+
+    /** 执行器已关闭导致任务被拒绝时，建连本身不抛异常 */
+    @Test
+    void rejectedUnreadTaskDoesNotThrow() throws Exception {
+        when(userRepository.findByUsername(USER)).thenReturn(Optional.of(user()));
+        ThreadPoolExecutor executor = unreadExecutor();
+        executor.shutdownNow();
+
+        handler.afterConnectionEstablished(session());
     }
 }

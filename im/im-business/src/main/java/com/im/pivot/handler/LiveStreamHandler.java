@@ -3,12 +3,14 @@ package com.im.pivot.handler;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.client.SfuInternalClient;
 import com.im.pivot.config.NodeIdentity;
+import com.im.pivot.entity.User;
 import com.im.pivot.fanout.ChatBatcher;
 import com.im.pivot.fanout.DanmakuBatcher;
 import com.im.pivot.fanout.WorldFanoutEngine;
 import com.im.pivot.model.LiveStreamMessage;
 import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.monitor.WsChannelMonitor;
+import com.im.pivot.repository.UserRepository;
 import com.im.pivot.service.LiveViewerCounter;
 import com.im.pivot.service.NicknameService;
 import com.im.pivot.service.RedisMessagePublisher;
@@ -18,8 +20,6 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.redis.core.Cursor;
-import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
@@ -84,6 +84,7 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
     private final SensitiveWordService sensitiveWordService;
     private final NicknameService nicknameService;
     private final NodeIdentity nodeIdentity;
+    private final UserRepository userRepository;
 
     /**
      * 直播间消息频道：房间内所有人（含主播）都订阅，高保留率、不随机丢弃。
@@ -106,6 +107,12 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
 
     /** 房间元数据 Redis Key 前缀：live:room:{roomId} */
     private static final String ROOM_KEY_PREFIX = "live:room:";
+
+    /**
+     * 房间索引（ZSET，score=createdAt，member=roomId）：
+     * 列表接口用 ZRANGE 取房间号，替代 SCAN 全库遍历，复杂度与房间总数解耦。
+     */
+    private static final String ROOM_INDEX_KEY = "live:rooms";
 
     /**
      * 房间元数据 TTL（秒）。需远大于前端心跳间隔（典型 10~30s），
@@ -257,14 +264,18 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         }
     }
 
-    /** 遍历本节点持有主播 session 的活跃房间，逐个续期 Redis TTL */
+    /** 遍历本节点持有主播 session 的活跃房间，批量续期 Redis TTL（N 个房间只 1 次 pipeline） */
     private void renewActiveRoomTtls() {
         try {
-            for (String roomId : liveRooms.keySet()) {
-                WebSocketSession host = liveRooms.get(roomId);
+            List<String> activeRoomIds = new ArrayList<>();
+            for (Map.Entry<String, WebSocketSession> entry : liveRooms.entrySet()) {
+                WebSocketSession host = entry.getValue();
                 if (host != null && host.isOpen()) {
-                    renewRoomTtl(roomId);
+                    activeRoomIds.add(entry.getKey());
                 }
+            }
+            if (!activeRoomIds.isEmpty()) {
+                renewRoomTtls(activeRoomIds);
             }
             // 观众 hash 的 TTL 由「本节点还有观众」独立决定：
             // 主播在别的节点时，本节点也要续期自己那部分计数
@@ -276,6 +287,46 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         } catch (Exception e) {
             // 单次续期失败不影响下一轮，Redis 短暂不可用时 TTL 尚有 10 分钟余量
             log.warn("直播房间 TTL 续期异常: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 批量续期：一次 pipeline 内完成每个房间的 EXPIRE 与 ZADD 索引补登记，
+     * 解析 EXPIRE 结果，返回 false/0 的房间说明元数据已被 TTL 清理，按本地缓存重建。
+     */
+    private void renewRoomTtls(List<String> roomIds) {
+        List<Object> results = stringRedisTemplate.executePipelined(
+                (org.springframework.data.redis.core.RedisCallback<Object>) connection -> {
+                    for (String roomId : roomIds) {
+                        connection.keyCommands().expire(
+                                roomRedisKey(roomId).getBytes(StandardCharsets.UTF_8), ROOM_TTL_SECONDS);
+                        // 平滑升级：存量房间可能还没有索引项，续期时幂等补登记
+                        RoomInfo local = roomInfos.get(roomId);
+                        long score = local != null && local.createdAt != null
+                                ? local.createdAt.getTime() : System.currentTimeMillis();
+                        connection.zSetCommands().zAdd(
+                                ROOM_INDEX_KEY.getBytes(StandardCharsets.UTF_8), score,
+                                roomId.getBytes(StandardCharsets.UTF_8));
+                    }
+                    return null;
+                });
+        if (results == null) {
+            return;
+        }
+        // 每个房间一对结果：EXPIRE(true/false) + ZADD(Long)
+        for (int i = 0; i < roomIds.size(); i++) {
+            Object raw = i * 2 < results.size() ? results.get(i * 2) : null;
+            boolean renewed = raw instanceof Boolean bool ? bool
+                    : raw instanceof Number number && number.longValue() > 0;
+            if (renewed) {
+                continue;
+            }
+            String roomId = roomIds.get(i);
+            RoomInfo roomInfo = roomInfos.get(roomId);
+            if (roomInfo != null) {
+                saveRoomToRedis(roomId, roomInfo);
+                log.info("直播房间 {} 元数据已过期，按本地缓存重建", roomId);
+            }
         }
     }
 
@@ -1102,7 +1153,7 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         return ROOM_KEY_PREFIX + roomId;
     }
 
-    /** 房间元数据写入 Redis（Hash 字段级）并设置 TTL */
+    /** 房间元数据写入 Redis（Hash 字段级）并设置 TTL，同时登记到房间索引 */
     private void saveRoomToRedis(String roomId, RoomInfo roomInfo) {
         Map<String, String> fields = new HashMap<>();
         if (roomInfo.id != null) fields.put("id", roomInfo.id);
@@ -1113,6 +1164,9 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         if (roomInfo.createdAt != null) fields.put("createdAt", String.valueOf(roomInfo.createdAt.getTime()));
         stringRedisTemplate.opsForHash().putAll(roomRedisKey(roomId), fields);
         stringRedisTemplate.expire(roomRedisKey(roomId), ROOM_TTL_SECONDS, TimeUnit.SECONDS);
+        // ZADD 幂等：重复保存只会把 score 更新为创建时间，不会产生重复 member
+        stringRedisTemplate.opsForZSet().add(ROOM_INDEX_KEY, roomId,
+                roomInfo.createdAt == null ? System.currentTimeMillis() : roomInfo.createdAt.getTime());
     }
 
     /** 从 Redis 恢复房间元数据，不存在返回 null */
@@ -1224,6 +1278,11 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         String key = roomRedisKey(roomId);
         if (Boolean.TRUE.equals(stringRedisTemplate.hasKey(key))) {
             stringRedisTemplate.expire(key, ROOM_TTL_SECONDS, TimeUnit.SECONDS);
+            // 平滑升级：存量房间可能还没有索引项，续期时幂等补登记，避免升级后列表缺房间
+            RoomInfo local = roomInfos.get(roomId);
+            long score = local != null && local.createdAt != null
+                    ? local.createdAt.getTime() : System.currentTimeMillis();
+            stringRedisTemplate.opsForZSet().add(ROOM_INDEX_KEY, roomId, score);
         } else {
             RoomInfo roomInfo = roomInfos.get(roomId);
             if (roomInfo != null) {
@@ -1233,50 +1292,87 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
     }
 
     /** 列出 Redis 中所有房间元数据（跨节点一致的权威视图），观众数为各节点汇总值 */
-    private List<Map<String, Object>> listRoomsFromRedis() {
+    List<Map<String, Object>> listRoomsFromRedis() {
         List<Map<String, Object>> result = new ArrayList<>();
-        List<String> roomIds = new ArrayList<>();
-        for (String key : scanKeys(ROOM_KEY_PREFIX + "*")) {
-            roomIds.add(key.substring(ROOM_KEY_PREFIX.length()));
-        }
+        List<String> roomIds = loadRoomIdsFromIndex();
         if (roomIds.isEmpty()) {
             return result;
         }
         Map<String, Integer> viewerTotals = viewerCounter.totals(roomIds);
         // 一次 pipeline 取回全部房间元数据，替代逐房间 HGETALL
         Map<String, RoomInfo> loaded = loadRoomsFromRedis(stringRedisTemplate, roomIds);
+
+        // 元数据已被 TTL 清理（Hash 不存在）的 roomId 视为幽灵项，顺手从索引移除
+        List<String> staleRoomIds = new ArrayList<>();
+        for (String roomId : roomIds) {
+            if (!loaded.containsKey(roomId)) {
+                staleRoomIds.add(roomId);
+            }
+        }
+        if (!staleRoomIds.isEmpty()) {
+            try {
+                stringRedisTemplate.opsForZSet().remove(ROOM_INDEX_KEY, staleRoomIds.toArray());
+            } catch (Exception e) {
+                log.warn("清理直播房间索引失败: count={}, error={}", staleRoomIds.size(), e.getMessage());
+            }
+        }
+
+        // 主播昵称批量回源一次，避免逐房间查库；顺带预热本地昵称缓存
+        Map<String, String> hostNicknames = loadHostNicknames(loaded);
+
         for (String roomId : roomIds) {
             RoomInfo info = loaded.get(roomId);
             if (info == null) continue;
             info.viewers = viewerTotals.getOrDefault(roomId, 0);
             Map<String, Object> roomMap = info.toMap();
             // 主播展示名：昵称优先，账户号仍用于房间归属与信令路由
-            roomMap.put("hostNickname", nicknameService.of(info.host));
+            roomMap.put("hostNickname", hostNicknames.getOrDefault(info.host, info.host));
             result.add(roomMap);
         }
         return result;
     }
 
-    /**
-     * 用 SCAN 遍历房间键。KEYS 是 O(N) 阻塞命令，房间数一多会拖住整个 Redis，
-     * 直播间列表又是个高频接口，必须换成游标式扫描。
-     */
-    private Set<String> scanKeys(String pattern) {
-        Set<String> keys = new HashSet<>();
-        try (Cursor<String> cursor = stringRedisTemplate.scan(
-                ScanOptions.scanOptions().match(pattern).count(200).build())) {
-            while (cursor.hasNext()) {
-                keys.add(cursor.next());
-            }
+    /** 从 ZSET 索引取房间号（按创建时间升序），替代 SCAN 全库遍历 */
+    private List<String> loadRoomIdsFromIndex() {
+        try {
+            Set<String> ids = stringRedisTemplate.opsForZSet().range(ROOM_INDEX_KEY, 0, -1);
+            return ids == null ? new ArrayList<>() : new ArrayList<>(ids);
         } catch (Exception e) {
-            log.warn("扫描直播房间键失败: {}", e.getMessage());
+            log.warn("读取直播房间索引失败: {}", e.getMessage());
+            return new ArrayList<>();
         }
-        return keys;
     }
 
-    /** 删除房间元数据（房间关闭时清理） */
+    /** 批量取主播展示名：一次 findByUsernameIn，并预热 NicknameService 本地缓存 */
+    private Map<String, String> loadHostNicknames(Map<String, RoomInfo> rooms) {
+        Set<String> hosts = new HashSet<>();
+        for (RoomInfo info : rooms.values()) {
+            if (info.host != null && !info.host.isBlank()) {
+                hosts.add(info.host);
+            }
+        }
+        if (hosts.isEmpty()) {
+            return new HashMap<>();
+        }
+        Map<String, String> nicknames = new HashMap<>();
+        try {
+            for (User user : userRepository.findByUsernameIn(new ArrayList<>(hosts))) {
+                String displayName = user.getDisplayName();
+                String nickname = displayName == null || displayName.isBlank()
+                        ? user.getUsername() : displayName;
+                nicknames.put(user.getUsername(), nickname);
+                nicknameService.put(user.getUsername(), nickname);
+            }
+        } catch (Exception e) {
+            log.warn("批量读取主播昵称失败: count={}, error={}", hosts.size(), e.getMessage());
+        }
+        return nicknames;
+    }
+
+    /** 删除房间元数据与索引（房间关闭时清理，避免索引留下幽灵项） */
     private void deleteRoomFromRedis(String roomId) {
         stringRedisTemplate.delete(roomRedisKey(roomId));
+        stringRedisTemplate.opsForZSet().remove(ROOM_INDEX_KEY, roomId);
     }
 
     // ==================== SFU 媒体信令透传 ====================

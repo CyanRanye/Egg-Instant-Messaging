@@ -8,9 +8,9 @@ import com.im.pivot.entity.Group;
 import com.im.pivot.entity.User;
 import com.im.pivot.handler.GlobalExceptionHandler.ForbiddenException;
 import com.im.pivot.repository.ChatGroupMessageRepository;
+import com.im.pivot.repository.GroupMemberRepository;
 import com.im.pivot.repository.GroupRepository;
 import com.im.pivot.repository.UserRepository;
-import com.im.pivot.util.GroupMembers;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -32,6 +32,7 @@ public class GroupChatServiceImpl implements GroupChatService {
     private final GroupRepository groupRepository;
     private final UserRepository userRepository;
     private final IpRegionService ipRegionService;
+    private final GroupMemberRepository groupMemberRepository;
 
     /** 获取用户群聊列表摘要（分页）。 */
     @Override
@@ -47,8 +48,8 @@ public class GroupChatServiceImpl implements GroupChatService {
         PageRequest pageable = PageRequest.of(page - 1, size, Sort.by(Sort.Direction.ASC, "id"));
 
         Page<Group> groupPage = safeKeyword == null
-                ? groupRepository.findByMembersContaining(username, pageable)
-                : groupRepository.findByMembersContainingAndNameKeyword(username, safeKeyword, pageable);
+                ? groupRepository.findByMemberUsername(username, pageable)
+                : groupRepository.findByMemberUsernameAndNameKeyword(username, safeKeyword, pageable);
 
         List<Group> groups = groupPage.getContent();
 
@@ -121,7 +122,7 @@ public class GroupChatServiceImpl implements GroupChatService {
          * 验证用户是否是该群成员
          */
         Optional<Group> groupOpt = groupRepository.findById(groupId);
-        if (!groupOpt.isPresent() || !GroupMembers.contains(groupOpt.get().getMembers(), username)) {
+        if (!groupOpt.isPresent() || !groupMemberRepository.existsByGroupIdAndUsername(groupId, username)) {
             throw new ForbiddenException("无权访问该群聊历史消息");
         }
         String groupName = groupOpt.get().getName();
@@ -158,7 +159,7 @@ public class GroupChatServiceImpl implements GroupChatService {
          * 验证用户是否是该群成员
          */
         Optional<Group> groupOpt = groupRepository.findById(groupId);
-        if (!groupOpt.isPresent() || !GroupMembers.contains(groupOpt.get().getMembers(), username)) {
+        if (!groupOpt.isPresent() || !groupMemberRepository.existsByGroupIdAndUsername(groupId, username)) {
             throw new ForbiddenException("无权访问");
         }
         String groupName = groupOpt.get().getName();
@@ -190,7 +191,7 @@ public class GroupChatServiceImpl implements GroupChatService {
     @Override
     public Map<String, Object> getNewerMessages(String username, Long groupId, LocalDateTime afterTime) {
         Optional<Group> groupOpt = groupRepository.findById(groupId);
-        if (!groupOpt.isPresent() || !GroupMembers.contains(groupOpt.get().getMembers(), username)) {
+        if (!groupOpt.isPresent() || !groupMemberRepository.existsByGroupIdAndUsername(groupId, username)) {
             throw new ForbiddenException("无权访问");
         }
         String groupName = groupOpt.get().getName();
@@ -212,7 +213,7 @@ public class GroupChatServiceImpl implements GroupChatService {
     @Override
     public Map<String, Object> getCount(String username, Long groupId) {
         Optional<Group> groupOpt = groupRepository.findById(groupId);
-        if (!groupOpt.isPresent() || !GroupMembers.contains(groupOpt.get().getMembers(), username)) {
+        if (!groupOpt.isPresent() || !groupMemberRepository.existsByGroupIdAndUsername(groupId, username)) {
             throw new ForbiddenException("无权访问");
         }
 

@@ -200,6 +200,18 @@ CREATE TABLE `ql`  (
 ) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
 
 -- ----------------------------
+-- Table structure for ql_members
+-- ----------------------------
+DROP TABLE IF EXISTS `ql_members`;
+CREATE TABLE `ql_members`  (
+  `group_id`  bigint(20)  NOT NULL COMMENT 'ql.id',
+  `username`  varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '群成员账户号',
+  `joined_at` datetime(0) NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '入群时间',
+  PRIMARY KEY (`group_id`, `username`) USING BTREE,
+  INDEX `idx_ql_members_username`(`username`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '群成员关联表' ROW_FORMAT = Dynamic;
+
+-- ----------------------------
 -- Table structure for sq
 -- ----------------------------
 DROP TABLE IF EXISTS `sq`;

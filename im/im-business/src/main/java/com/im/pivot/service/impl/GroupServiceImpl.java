@@ -5,6 +5,7 @@ import com.im.pivot.service.*;
 import com.im.common.result.PageResult;
 import com.im.pivot.entity.Group;
 import com.im.pivot.entity.GroupJoinRequest;
+import com.im.pivot.entity.GroupMember;
 import com.im.pivot.entity.User;
 import com.im.pivot.handler.GlobalExceptionHandler.BusinessException;
 import com.im.pivot.handler.GlobalExceptionHandler.ConflictException;
@@ -12,6 +13,7 @@ import com.im.pivot.handler.GlobalExceptionHandler.ForbiddenException;
 import com.im.pivot.handler.GlobalExceptionHandler.NotFoundException;
 import com.im.pivot.handler.GlobalExceptionHandler.ServerErrorException;
 import com.im.pivot.repository.GroupJoinRequestRepository;
+import com.im.pivot.repository.GroupMemberRepository;
 import com.im.pivot.repository.GroupRepository;
 import com.im.pivot.repository.UserRepository;
 import com.im.pivot.storage.ObjectStorageService;
@@ -22,6 +24,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -40,6 +43,7 @@ public class GroupServiceImpl implements GroupService {
     private final UserRepository userRepository;
     private final NicknameService nicknameService;
     private final ObjectStorageService storage;
+    private final GroupMemberRepository groupMemberRepository;
 
     /**
      * 最大群聊成员数
@@ -95,8 +99,8 @@ public class GroupServiceImpl implements GroupService {
         PageRequest pageable = PageRequest.of(page - 1, size, Sort.by(Sort.Direction.ASC, "id"));
 
         Page<Group> groupPage = safeKeyword == null
-                ? groupRepository.findByMembersContaining(username, pageable)
-                : groupRepository.findByMembersContainingAndNameKeyword(username, safeKeyword, pageable);
+                ? groupRepository.findByMemberUsername(username, pageable)
+                : groupRepository.findByMemberUsernameAndNameKeyword(username, safeKeyword, pageable);
 
         List<Map<String, Object>> records = groupPage.getContent().stream()
                 .map(group -> toGroupInfo(group, true, username))
@@ -131,7 +135,8 @@ public class GroupServiceImpl implements GroupService {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
-    /** 创建群聊。 */
+    /** 创建群聊：群与成员关联行同一事务写入，避免群创建成功但成员缺失。 */
+    @Transactional
     @Override
     public Map<String, Object> createGroup(String username, Map<String, Object> request) {
         String groupName = request.get("name") == null ? null : String.valueOf(request.get("name")).trim();
@@ -169,6 +174,10 @@ public class GroupServiceImpl implements GroupService {
         group.setDescription(description);
 
         Group savedGroup = groupRepository.save(group);
+        // 成员关联行与 ql.members CSV 双写：CSV 继续作为展示快照
+        groupMemberRepository.saveAll(memberSet.stream()
+                .map(member -> new GroupMember(savedGroup.getId(), member))
+                .collect(Collectors.toList()));
 
         Map<String, Object> response = new HashMap<>();
         response.put("message", "群聊创建成功");
@@ -304,9 +313,9 @@ public class GroupServiceImpl implements GroupService {
         Group group = groupOpt.get();
 
         /**
-         * 精确匹配检查成员身份（逗号分隔逐项比较，避免 sub/user 这类子串误判）
+         * 成员身份走 ql_members 主键点查（精确整值比较，不存在子串误判）
          */
-        if (GroupMembers.contains(group.getMembers(), username)) {
+        if (groupMemberRepository.existsByGroupIdAndUsername(groupId, username)) {
             throw new BusinessException("您已经是该群成员");
         }
 
@@ -329,13 +338,27 @@ public class GroupServiceImpl implements GroupService {
         return Collections.singletonMap("message", "加入申请已提交");
     }
 
-    /** 获取我的申请列表。 */
+    /** 获取我的申请列表：群头像一次批量取回，避免逐条申请查群。 */
     @Override
     public List<Map<String, Object>> getMyRequests(String username) {
         List<GroupJoinRequest> requests = joinRequestRepository.findByApplicant(username);
 
-        return requests.stream()
+        List<GroupJoinRequest> pending = requests.stream()
                 .filter(req -> req.getStatus() == GroupJoinRequest.Status.PENDING)
+                .collect(Collectors.toList());
+        /**
+         * 先收集 groupId 去重，一次 findAllById 取回全部群资料
+         */
+        Set<Long> groupIds = pending.stream()
+                .map(GroupJoinRequest::getGroupId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, Group> groupById = groupIds.isEmpty()
+                ? Collections.emptyMap()
+                : groupRepository.findAllById(groupIds).stream()
+                        .collect(Collectors.toMap(Group::getId, group -> group, (a, b) -> a));
+
+        return pending.stream()
                 .map(req -> {
                     Map<String, Object> requestInfo = new HashMap<>();
                     requestInfo.put("id", req.getId());
@@ -346,8 +369,8 @@ public class GroupServiceImpl implements GroupService {
                     /**
                      * 带上群头像，列表中可直接展示真实头像
                      */
-                    requestInfo.put("groupAvatar", groupRepository.findById(req.getGroupId())
-                            .map(Group::getAvatar).orElse(null));
+                    Group group = groupById.get(req.getGroupId());
+                    requestInfo.put("groupAvatar", group == null ? null : group.getAvatar());
                     requestInfo.put("createdAt", req.getCreatedAt());
                     return requestInfo;
                 }).collect(Collectors.toList());
@@ -372,7 +395,8 @@ public class GroupServiceImpl implements GroupService {
                 }).collect(Collectors.toList());
     }
 
-    /** 处理加入申请。 */
+    /** 处理加入申请：成员行、人数、CSV 与申请删除同一事务。 */
+    @Transactional
     @Override
     public Map<String, Object> handleJoinRequest(String username, Map<String, Object> request) {
         Long requestId = Long.parseLong(request.get("requestId").toString());
@@ -388,7 +412,8 @@ public class GroupServiceImpl implements GroupService {
             throw new ForbiddenException("无权处理此申请");
         }
 
-        Optional<Group> groupOpt = groupRepository.findById(joinRequest.getGroupId());
+        // 写路径加悲观锁：并发接受多个申请时串行化成员与人数更新，避免丢更新
+        Optional<Group> groupOpt = groupRepository.findByIdForUpdate(joinRequest.getGroupId());
         if (!groupOpt.isPresent()) {
             throw new NotFoundException("群聊不存在");
         }
@@ -400,12 +425,16 @@ public class GroupServiceImpl implements GroupService {
             }
 
             /**
-             * 更新群成员
+             * 更新群成员：关联表为主，CSV 同步维护；已是成员时不重复加人加数
              */
-            String newMembers = group.getMembers() + "," + joinRequest.getApplicant();
-            group.setMembers(newMembers);
-            group.setTotalMembers(group.getTotalMembers() + 1);
-            groupRepository.save(group);
+            String applicant = joinRequest.getApplicant();
+            if (!groupMemberRepository.existsByGroupIdAndUsername(group.getId(), applicant)) {
+                groupMemberRepository.save(new GroupMember(group.getId(), applicant));
+                String members = group.getMembers();
+                group.setMembers(members == null || members.isBlank() ? applicant : members + "," + applicant);
+                group.setTotalMembers(group.getTotalMembers() + 1);
+                groupRepository.save(group);
+            }
         }
 
         /**
@@ -445,17 +474,21 @@ public class GroupServiceImpl implements GroupService {
 
         Group group = groupOpt.get();
 
-        List<String> rawMembers = Arrays.stream(group.getMembers().split(","))
-                .map(String::trim)
-                .filter(member -> !member.isEmpty())
+        /**
+         * 成员列表以 ql_members 为准，按入群时间排序；鉴权走主键点查
+         */
+        List<GroupMember> memberRows = groupMemberRepository.findByGroupIdOrderByJoinedAtAscUsernameAsc(groupId);
+        List<String> rawMembers = memberRows.stream()
+                .map(GroupMember::getUsername)
+                .filter(Objects::nonNull)
                 .distinct()
                 .collect(Collectors.toList());
-        if (!rawMembers.contains(username)) {
+        if (!groupMemberRepository.existsByGroupIdAndUsername(groupId, username)) {
             throw new ForbiddenException("您不是该群成员");
         }
 
         /**
-         * 群主固定置顶，其余保持加入顺序（members 字符串本身就是入群顺序）
+         * 群主固定置顶，其余保持入群顺序
          */
         String owner = group.getOwner();
         List<String> ordered = new ArrayList<>();
@@ -511,10 +544,12 @@ public class GroupServiceImpl implements GroupService {
         return new PageResult<>(memberList, total, pageIndex, pageSize, totalPages);
     }
 
-    /** 踢出群成员。 */
+    /** 踢出群成员：删成员行 + 同步 CSV，人数以实际删除行数为准。 */
+    @Transactional
     @Override
     public Map<String, Object> kickMember(String username, Long groupId, String targetUsername) {
-        Optional<Group> groupOpt = groupRepository.findById(groupId);
+        // 写路径加悲观锁，避免与入群/退群并发时成员串与人数丢更新
+        Optional<Group> groupOpt = groupRepository.findByIdForUpdate(groupId);
         if (!groupOpt.isPresent()) {
             throw new NotFoundException("群聊不存在");
         }
@@ -524,7 +559,7 @@ public class GroupServiceImpl implements GroupService {
             throw new ForbiddenException("只有群主可以踢出成员");
         }
 
-        if (!GroupMembers.contains(group.getMembers(), targetUsername)) {
+        if (!groupMemberRepository.existsByGroupIdAndUsername(groupId, targetUsername)) {
             throw new BusinessException("该用户不是群成员");
         }
 
@@ -533,53 +568,49 @@ public class GroupServiceImpl implements GroupService {
         }
 
         /**
-         * 更新成员列表：只有成员数确实减少才扣减 totalMembers，
-         * 避免成员串与实际删除结果不一致导致人数漂移
+         * 成员行与 CSV 双写：人数按实际删除行数扣减，避免成员串与关联表不一致导致人数漂移
          */
-        String oldMembers = group.getMembers();
-        String newMembers = GroupMembers.remove(oldMembers, targetUsername);
-        boolean removed = GroupMembers.count(oldMembers) > GroupMembers.count(newMembers);
-
-        group.setMembers(newMembers);
-        if (removed) {
-            group.setTotalMembers(Math.max(0, group.getTotalMembers() - 1));
+        long deleted = groupMemberRepository.deleteByGroupIdAndUsername(groupId, targetUsername);
+        group.setMembers(GroupMembers.remove(group.getMembers(), targetUsername));
+        if (deleted > 0) {
+            group.setTotalMembers((int) Math.max(0, group.getTotalMembers() - deleted));
         }
         groupRepository.save(group);
 
         return Collections.singletonMap("message", "成员已踢出");
     }
 
-    /** 退出群聊。 */
+    /** 退出群聊：删成员行 + 同步 CSV，人数以实际删除行数为准；群主退出解散并清空成员行。 */
+    @Transactional
     @Override
     public Map<String, Object> leaveGroup(String username, Long groupId) {
-        Optional<Group> groupOpt = groupRepository.findById(groupId);
+        // 写路径加悲观锁，避免与入群/踢人并发时成员串与人数丢更新
+        Optional<Group> groupOpt = groupRepository.findByIdForUpdate(groupId);
         if (!groupOpt.isPresent()) {
             throw new NotFoundException("群聊不存在");
         }
 
         Group group = groupOpt.get();
-        if (!GroupMembers.contains(group.getMembers(), username)) {
+        if (!groupMemberRepository.existsByGroupIdAndUsername(groupId, username)) {
             throw new BusinessException("您不是该群成员");
         }
 
         if (group.getOwner().equals(username)) {
             /**
-             * 群主退出，解散群聊
+             * 群主退出，解散群聊：成员关联行一并删除
              */
+            groupMemberRepository.deleteByGroupId(groupId);
             groupRepository.delete(group);
             return Collections.singletonMap("message", "群聊已解散");
         }
 
         /**
-         * 普通成员退出：只有成员数确实减少才扣减 totalMembers
+         * 普通成员退出：以实际删除的成员行数扣减人数，CSV 同步维护
          */
-        String oldMembers = group.getMembers();
-        String newMembers = GroupMembers.remove(oldMembers, username);
-        boolean removed = GroupMembers.count(oldMembers) > GroupMembers.count(newMembers);
-
-        group.setMembers(newMembers);
-        if (removed) {
-            group.setTotalMembers(Math.max(0, group.getTotalMembers() - 1));
+        long deleted = groupMemberRepository.deleteByGroupIdAndUsername(groupId, username);
+        group.setMembers(GroupMembers.remove(group.getMembers(), username));
+        if (deleted > 0) {
+            group.setTotalMembers((int) Math.max(0, group.getTotalMembers() - deleted));
         }
         groupRepository.save(group);
 

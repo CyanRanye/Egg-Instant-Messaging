@@ -5,6 +5,7 @@ import com.im.pivot.entity.Group;
 import com.im.pivot.entity.User;
 import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.mq.MqSendGate;
+import com.im.pivot.repository.GroupMemberRepository;
 import com.im.pivot.repository.GroupRepository;
 import com.im.pivot.repository.UserRepository;
 import com.im.pivot.service.IpRegionService;
@@ -44,6 +45,7 @@ class GroupChatWebSocketHandlerSenderTest {
     private final MqSendGate mqSendGate = mock(MqSendGate.class);
     private final SensitiveWordService sensitiveWordService = mock(SensitiveWordService.class);
     private final UserRepository userRepository = mock(UserRepository.class);
+    private final GroupMemberRepository groupMemberRepository = mock(GroupMemberRepository.class);
     private GroupChatWebSocketHandler handler;
 
     @BeforeEach
@@ -57,8 +59,11 @@ class GroupChatWebSocketHandlerSenderTest {
                 sensitiveWordService,
                 mock(WorldFanoutEngine.class),
                 mock(NicknameService.class),
-                userRepository);
+                userRepository,
+                groupMemberRepository);
         when(sensitiveWordService.filter(any())).thenAnswer(inv -> inv.getArgument(0));
+        // 成员鉴权走 ql_members 主键点查
+        when(groupMemberRepository.existsByGroupIdAndUsername(GROUP_ID, USER)).thenReturn(true);
 
         User user = new User();
         user.setId(USER_ID);

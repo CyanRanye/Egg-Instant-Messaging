@@ -4,6 +4,7 @@ import com.im.pivot.config.NodeIdentity;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -46,33 +47,52 @@ public class LiveViewerCounter {
 
     private final ConcurrentHashMap<String, CachedCount> cache = new ConcurrentHashMap<>();
 
+    /**
+     * 进房脚本：自增本节点计数 + 续期 TTL，一次往返完成。
+     * 拆成 HINCRBY + EXPIRE 两条命令时，中间失败会让 field 没有 TTL 保护。
+     */
+    private static final DefaultRedisScript<Long> JOIN_SCRIPT = new DefaultRedisScript<>("""
+            local v = redis.call('HINCRBY', KEYS[1], ARGV[1], 1)
+            redis.call('EXPIRE', KEYS[1], ARGV[2])
+            return v
+            """, Long.class);
+
+    /**
+     * 离房脚本：自减本节点计数，归零即摘除 field，并续期 TTL，一次往返完成。
+     * 原子执行保证「减到 0 删除」与「续期」之间不会被其他节点插队。
+     */
+    private static final DefaultRedisScript<Long> LEAVE_SCRIPT = new DefaultRedisScript<>("""
+            local v = redis.call('HINCRBY', KEYS[1], ARGV[1], -1)
+            if v <= 0 then
+              redis.call('HDEL', KEYS[1], ARGV[1])
+              v = 0
+            end
+            redis.call('EXPIRE', KEYS[1], ARGV[2])
+            return v
+            """, Long.class);
+
     /** 本节点新增一个观众 */
     public void join(String roomId) {
         if (roomId == null) {
             return;
         }
         try {
-            String key = key(roomId);
-            redisTemplate.opsForHash().increment(key, nodeIdentity.getNodeId(), 1L);
-            redisTemplate.expire(key, TTL);
+            redisTemplate.execute(JOIN_SCRIPT, List.of(key(roomId)),
+                    nodeIdentity.getNodeId(), String.valueOf(TTL.getSeconds()));
             adjust(roomId, 1);
         } catch (Exception e) {
             log.warn("观众数自增失败: room={}, error={}", roomId, e.getMessage());
         }
     }
 
-    /** 本节点减少一个观众；计数归零时摘除本节点 field */
+    /** 本节点减少一个观众；计数归零时由脚本原子摘除本节点 field */
     public void leave(String roomId) {
         if (roomId == null) {
             return;
         }
         try {
-            String key = key(roomId);
-            String nodeId = nodeIdentity.getNodeId();
-            Long remaining = redisTemplate.opsForHash().increment(key, nodeId, -1L);
-            if (remaining != null && remaining <= 0L) {
-                redisTemplate.opsForHash().delete(key, nodeId);
-            }
+            redisTemplate.execute(LEAVE_SCRIPT, List.of(key(roomId)),
+                    nodeIdentity.getNodeId(), String.valueOf(TTL.getSeconds()));
             adjust(roomId, -1);
         } catch (Exception e) {
             log.warn("观众数自减失败: room={}, error={}", roomId, e.getMessage());

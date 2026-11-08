@@ -28,6 +28,12 @@ const ENV_LISTEN_IP = process.env.SFU_LISTEN_IP || '';
 const ENV_ANNOUNCED_IP = process.env.SFU_ANNOUNCED_IP || '';
 const RTC_MIN_PORT = Number(process.env.SFU_RTC_MIN_PORT || 40000);
 const RTC_MAX_PORT = Number(process.env.SFU_RTC_MAX_PORT || 49999);
+/**
+ * 诊断观测开关：默认关闭。
+ * 每个 producer / consumer 各建一个 10 秒定时器并逐包打日志，观众数一多
+ * 就是「1000 个定时器 + stdout 瓶颈」，只在排障时通过 SFU_DEBUG_STATS=1 打开。
+ */
+const DEBUG_STATS = process.env.SFU_DEBUG_STATS === '1';
 
 /**
  * 选择一个可用的局域网 IPv4。
@@ -332,20 +338,26 @@ async function handleProduce(room, payload, username) {
   });
 
   // RTP 收发观测：producerScore>0 表示服务端确实在收到主播的媒体包
-  producer.on('producerscore', (score) => {
-    console.log(`[sfu] producer ${producer.id.slice(0, 8)} score=${JSON.stringify(score)}`);
+  // 仅在 DEBUG_STATS 下挂监听与定时器，默认关闭避免随观众数线性增长的开销
+  let producerStatsTimer = null;
+  if (DEBUG_STATS) {
+    producer.on('producerscore', (score) => {
+      console.log(`[sfu] producer ${producer.id.slice(0, 8)} score=${JSON.stringify(score)}`);
+    });
+    // 硬统计：每 10 秒打印主播推送上行的字节数（100% 判断 RTP 是否真实到达服务端）
+    producerStatsTimer = setInterval(async () => {
+      try {
+        const stats = await producer.getStats();
+        // mediasoup RtpStreamStats 用 byteCount 表示累计字节数（非 bytesSent）
+        const sent = stats.reduce((a, s) => a + (s.byteCount || s.bytesSent || 0), 0);
+        const bps = stats.reduce((a, s) => a + (s.bitrate || 0), 0);
+        console.log(`[sfu] producer ${producer.id.slice(0, 8)} bytes=${sent} bitrate=${bps}`);
+      } catch (e) {}
+    }, 10000);
+  }
+  producer.on('close', () => {
+    if (producerStatsTimer) clearInterval(producerStatsTimer);
   });
-  // 硬统计：每 10 秒打印主播推送上行的字节数（100% 判断 RTP 是否真实到达服务端）
-  const producerStatsTimer = setInterval(async () => {
-    try {
-      const stats = await producer.getStats();
-      // mediasoup RtpStreamStats 用 byteCount 表示累计字节数（非 bytesSent）
-      const sent = stats.reduce((a, s) => a + (s.byteCount || s.bytesSent || 0), 0);
-      const bps = stats.reduce((a, s) => a + (s.bitrate || 0), 0);
-      console.log(`[sfu] producer ${producer.id.slice(0, 8)} bytes=${sent} bitrate=${bps}`);
-    } catch (e) {}
-  }, 10000);
-  producer.on('close', () => clearInterval(producerStatsTimer));
 
   // 通知房间内其他用户：有新的 Producer 可订阅
   for (const [other, socket] of room.sessions) {
@@ -391,19 +403,25 @@ async function handleConsume(room, payload, username) {
   });
 
   // RTP 收发观测：consumerScore>0 表示服务端正在把媒体包转发给观众
-  consumer.on('consumerscore', (score) => {
-    console.log(`[sfu] consumer ${consumer.id.slice(0, 8)} score=${JSON.stringify(score)}`);
+  // 仅在 DEBUG_STATS 下挂监听与定时器，默认关闭避免每个观众一个 10 秒定时器
+  let consumerStatsTimer = null;
+  if (DEBUG_STATS) {
+    consumer.on('consumerscore', (score) => {
+      console.log(`[sfu] consumer ${consumer.id.slice(0, 8)} score=${JSON.stringify(score)}`);
+    });
+    // 硬统计：每 10 秒打印服务端下发给观众的字节数（判断转发是否真正进行）
+    consumerStatsTimer = setInterval(async () => {
+      try {
+        const stats = await consumer.getStats();
+        const sent = stats.reduce((a, s) => a + (s.byteCount || s.bytesSent || 0), 0);
+        const bps = stats.reduce((a, s) => a + (s.bitrate || 0), 0);
+        console.log(`[sfu] consumer ${consumer.id.slice(0, 8)} bytes=${sent} bitrate=${bps}`);
+      } catch (e) {}
+    }, 10000);
+  }
+  consumer.on('close', () => {
+    if (consumerStatsTimer) clearInterval(consumerStatsTimer);
   });
-  // 硬统计：每 10 秒打印服务端下发给观众的字节数（判断转发是否真正进行）
-  const consumerStatsTimer = setInterval(async () => {
-    try {
-      const stats = await consumer.getStats();
-      const sent = stats.reduce((a, s) => a + (s.byteCount || s.bytesSent || 0), 0);
-      const bps = stats.reduce((a, s) => a + (s.bitrate || 0), 0);
-      console.log(`[sfu] consumer ${consumer.id.slice(0, 8)} bytes=${sent} bitrate=${bps}`);
-    } catch (e) {}
-  }, 10000);
-  consumer.on('close', () => clearInterval(consumerStatsTimer));
 
   // 通知 per-producer 的订阅变化（可让主播侧了解被订阅情况；前端可忽略）
   pushToUser(room.roomId, producer.appData.username, 'consumer_added', {

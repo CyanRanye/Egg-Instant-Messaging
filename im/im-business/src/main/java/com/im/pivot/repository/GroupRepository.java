@@ -1,9 +1,11 @@
 package com.im.pivot.repository;
 
 import com.im.pivot.entity.Group;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -16,28 +18,26 @@ import java.util.Optional;
  */
 public interface GroupRepository extends JpaRepository<Group, Long> {
 
-    // 成员匹配的谓词多处复用，抽成常量避免分页版和关键字版各写一份导致漏改
-    String MEMBER_MATCH = "g.members = :username OR " +
-            "g.members LIKE CONCAT(:username, ',%') OR " +
-            "g.members LIKE CONCAT('%,', :username) OR " +
-            "g.members LIKE CONCAT('%,', :username, ',%')";
+    /**
+     * 我加入的群聊：成员关系走 {@code ql_members} 的 (username) 索引子查询，
+     * 不再用 {@code ql.members} 的前导通配符 LIKE，避免全表扫描。
+     */
+    @Query(value = "SELECT g FROM Group g WHERE g.id IN "
+            + "(SELECT m.groupId FROM GroupMember m WHERE m.username = :username)",
+            countQuery = "SELECT COUNT(g) FROM Group g WHERE g.id IN "
+                    + "(SELECT m.groupId FROM GroupMember m WHERE m.username = :username)")
+    Page<Group> findByMemberUsername(@Param("username") String username, Pageable pageable);
 
-    @Query("SELECT g FROM Group g WHERE " + MEMBER_MATCH)
-    List<Group> findByMembersContaining(@Param("username") String username);
-
-    /** 我加入的群聊：分页版 */
-    @Query(value = "SELECT g FROM Group g WHERE " + MEMBER_MATCH,
-            countQuery = "SELECT COUNT(g) FROM Group g WHERE " + MEMBER_MATCH)
-    Page<Group> findByMembersContaining(@Param("username") String username, Pageable pageable);
-
-    /** 我加入的群聊：分页 + 群名关键字过滤 */
-    @Query(value = "SELECT g FROM Group g WHERE (" + MEMBER_MATCH + ") " +
-            "AND LOWER(g.name) LIKE CONCAT('%', LOWER(:keyword), '%')",
-            countQuery = "SELECT COUNT(g) FROM Group g WHERE (" + MEMBER_MATCH + ") " +
-                    "AND LOWER(g.name) LIKE CONCAT('%', LOWER(:keyword), '%')")
-    Page<Group> findByMembersContainingAndNameKeyword(@Param("username") String username,
-                                                      @Param("keyword") String keyword,
-                                                      Pageable pageable);
+    /** 我加入的群聊：分页 + 群名关键字过滤（成员关系同样走 ql_members 索引） */
+    @Query(value = "SELECT g FROM Group g WHERE g.id IN "
+            + "(SELECT m.groupId FROM GroupMember m WHERE m.username = :username) "
+            + "AND LOWER(g.name) LIKE CONCAT('%', LOWER(:keyword), '%')",
+            countQuery = "SELECT COUNT(g) FROM Group g WHERE g.id IN "
+                    + "(SELECT m.groupId FROM GroupMember m WHERE m.username = :username) "
+                    + "AND LOWER(g.name) LIKE CONCAT('%', LOWER(:keyword), '%')")
+    Page<Group> findByMemberUsernameAndNameKeyword(@Param("username") String username,
+                                                   @Param("keyword") String keyword,
+                                                   Pageable pageable);
 
     List<Group> findByOwner(@Param("owner") String owner);
 
@@ -54,6 +54,15 @@ public interface GroupRepository extends JpaRepository<Group, Long> {
                                           Pageable pageable);
 
     Optional<Group> findByName(@Param("name") String name);
+
+    /**
+     * 写路径专用：悲观写锁读取群行，串行化「入群 / 踢人 / 退群」对 members CSV 与 total_members 的读改写，
+     * 避免并发接受两个申请时互相覆盖成员变更。
+     * <p>必须在 {@code @Transactional} 事务内调用，锁随事务结束释放；读路径仍用 {@link #findById}。</p>
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT g FROM Group g WHERE g.id = :id")
+    Optional<Group> findByIdForUpdate(@Param("id") Long id);
 
     @Query(value = "SELECT g FROM Group g WHERE g.name LIKE %:query%",
             countQuery = "SELECT COUNT(g) FROM Group g WHERE g.name LIKE %:query%")

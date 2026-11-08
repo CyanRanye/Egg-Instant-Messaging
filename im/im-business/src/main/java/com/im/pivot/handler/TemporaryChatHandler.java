@@ -53,6 +53,12 @@ public class TemporaryChatHandler extends TextWebSocketHandler implements WsChan
     private final Map<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
     private final Map<String, String> sessionToRoomMap = new ConcurrentHashMap<>();
     private final Map<String, String> sessionToUsernameMap = new ConcurrentHashMap<>();
+    /**
+     * username → session 索引：点对点信令（语音 ICE 等）高频且只针对单个用户，
+     * 不能每次都遍历 {@link #sessionToUsernameMap} 找目标连接。
+     * 只覆盖本节点；跨节点仍走 Redis 转发。
+     */
+    private final Map<String, WebSocketSession> userSessions = new ConcurrentHashMap<>();
 
     private static final String LOBBY_CHANNEL = "lts:lobby";
 
@@ -151,41 +157,76 @@ public class TemporaryChatHandler extends TextWebSocketHandler implements WsChan
         ROOM_TTL_RENEWER.shutdownNow();
     }
 
-    /** 遍历本节点存在成员的房间，逐个续期 */
-    private void renewActiveRooms() {
-        try {
-            for (String roomName : new HashSet<>(sessionToRoomMap.values())) {
-                renewRoom(roomName);
-            }
-        } catch (Exception e) {
-            log.warn("临时聊天室 TTL 续期异常: {}", e.getMessage());
+    /**
+     * 遍历本节点存在成员的房间批量续期：每个房间 2 条 EXPIRE 合并进 1 次 pipeline，
+     * 往返数与房间数无关；EXPIRE 返回 0 说明元数据已被 TTL 清理，进入重建分支。
+     */
+    void renewActiveRooms() {
+        Set<String> activeRooms = new HashSet<>(sessionToRoomMap.values());
+        if (activeRooms.isEmpty()) {
+            return;
         }
-    }
+        List<String> roomNames = new ArrayList<>(activeRooms);
 
-    private void renewRoom(String roomName) {
-        String key = roomKey(roomName);
-        if (Boolean.TRUE.equals(stringRedisTemplate.hasKey(key))) {
-            stringRedisTemplate.expire(key, ROOM_TTL_SECONDS, TimeUnit.SECONDS);
-            stringRedisTemplate.expire(membersKey(roomName), ROOM_TTL_SECONDS, TimeUnit.SECONDS);
+        List<Object> expireResults;
+        try {
+            expireResults = stringRedisTemplate.executePipelined(
+                    (RedisCallback<Object>) connection -> {
+                        for (String roomName : roomNames) {
+                            connection.keyCommands().expire(
+                                    roomKey(roomName).getBytes(StandardCharsets.UTF_8), ROOM_TTL_SECONDS);
+                            connection.keyCommands().expire(
+                                    membersKey(roomName).getBytes(StandardCharsets.UTF_8), ROOM_TTL_SECONDS);
+                        }
+                        return null;
+                    });
+        } catch (Exception e) {
+            // pipeline 失败只记日志，下个周期重试，不让单个房间失败阻断整轮
+            log.warn("临时聊天室 TTL 续期 pipeline 失败: count={}, error={}", roomNames.size(), e.getMessage());
             return;
         }
 
-        // 元数据已被 TTL 清理，但本节点仍有成员：重建房间并补回本地成员
-        stringRedisTemplate.execute(
-                CREATE_ROOM,
-                List.of(key),
-                roomName,
-                String.valueOf(System.currentTimeMillis()),
-                String.valueOf(ROOM_TTL_SECONDS));
-        for (Map.Entry<String, String> entry : sessionToRoomMap.entrySet()) {
-            if (!roomName.equals(entry.getValue())) continue;
-            String username = sessionToUsernameMap.get(entry.getKey());
-            if (username != null) {
-                stringRedisTemplate.opsForSet().add(membersKey(roomName), username);
+        for (int i = 0; i < roomNames.size(); i++) {
+            // 结果按提交顺序返回：偶数位是房间元数据 EXPIRE，奇数位是成员集合 EXPIRE
+            Object roomExpireResult = i * 2 < expireResults.size() ? expireResults.get(i * 2) : null;
+            if (!expireSuccess(roomExpireResult)) {
+                rebuildRoom(roomNames.get(i));
             }
         }
-        stringRedisTemplate.expire(membersKey(roomName), ROOM_TTL_SECONDS, TimeUnit.SECONDS);
-        log.info("临时聊天室 {} 元数据已过期，按本节点在线成员重建", roomName);
+    }
+
+    /** EXPIRE 的 pipeline 结果可能是 Long(1/0) 或反序列化后的 Boolean */
+    private static boolean expireSuccess(Object raw) {
+        if (raw instanceof Boolean bool) {
+            return bool;
+        }
+        if (raw instanceof Number number) {
+            return number.longValue() > 0;
+        }
+        return false;
+    }
+
+    /** 元数据已被 TTL 清理，但本节点仍有成员：用 CREATE_ROOM 重建并把本节点成员补回 */
+    private void rebuildRoom(String roomName) {
+        try {
+            stringRedisTemplate.execute(
+                    CREATE_ROOM,
+                    List.of(roomKey(roomName)),
+                    roomName,
+                    String.valueOf(System.currentTimeMillis()),
+                    String.valueOf(ROOM_TTL_SECONDS));
+            for (Map.Entry<String, String> entry : sessionToRoomMap.entrySet()) {
+                if (!roomName.equals(entry.getValue())) continue;
+                String username = sessionToUsernameMap.get(entry.getKey());
+                if (username != null) {
+                    stringRedisTemplate.opsForSet().add(membersKey(roomName), username);
+                }
+            }
+            stringRedisTemplate.expire(membersKey(roomName), ROOM_TTL_SECONDS, TimeUnit.SECONDS);
+            log.info("临时聊天室 {} 元数据已过期，按本节点在线成员重建", roomName);
+        } catch (Exception e) {
+            log.warn("临时聊天室 {} 重建失败: {}", roomName, e.getMessage());
+        }
     }
 
     @PostConstruct
@@ -201,17 +242,12 @@ public class TemporaryChatHandler extends TextWebSocketHandler implements WsChan
                 return;
             }
 
-            // 点对点转发（语音信令等）：找到本节点的目标用户 session
+            // 点对点转发（语音信令等）：按 username 索引 O(1) 定位本节点目标连接
             String targetUser = msg.getTargetUser();
             if (targetUser == null) return;
-            for (Map.Entry<String, String> entry : sessionToUsernameMap.entrySet()) {
-                if (targetUser.equals(entry.getValue())) {
-                    WebSocketSession targetSession = sessions.get(entry.getKey());
-                    if (targetSession != null && targetSession.isOpen()) {
-                        fanoutEngine.sendTo(targetSession, new TextMessage(payload));
-                    }
-                    break;
-                }
+            WebSocketSession targetSession = userSessions.get(targetUser);
+            if (targetSession != null && targetSession.isOpen()) {
+                fanoutEngine.sendTo(targetSession, new TextMessage(payload));
             }
         });
     }
@@ -226,34 +262,34 @@ public class TemporaryChatHandler extends TextWebSocketHandler implements WsChan
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) throws Exception {
         try {
-            // 首先读取消息类型
+            // 只解析一次 JSON 树，后续各分支用 treeToValue 复用同一棵树，避免二次解析原始字符串
             JsonNode rootNode = objectMapper.readTree(message.getPayload());
             String type = rootNode.path("type").asText();
 
             switch (type) {
                 case "VOICE_READY":
-                    handleVoiceReady(session, objectMapper.readValue(message.getPayload(), VoiceReadyMessage.class));
+                    handleVoiceReady(session, objectMapper.treeToValue(rootNode, VoiceReadyMessage.class));
                     break;
                 case "VOICE_OFFER":
-                    handleVoiceOffer(session, objectMapper.readValue(message.getPayload(), VoiceOfferMessage.class));
+                    handleVoiceOffer(session, objectMapper.treeToValue(rootNode, VoiceOfferMessage.class));
                     break;
                 case "VOICE_ANSWER":
-                    handleVoiceAnswer(session, objectMapper.readValue(message.getPayload(), VoiceAnswerMessage.class));
+                    handleVoiceAnswer(session, objectMapper.treeToValue(rootNode, VoiceAnswerMessage.class));
                     break;
                 case "VOICE_ICE_CANDIDATE":
-                    handleVoiceIceCandidate(session, objectMapper.readValue(message.getPayload(), VoiceIceCandidateMessage.class));
+                    handleVoiceIceCandidate(session, objectMapper.treeToValue(rootNode, VoiceIceCandidateMessage.class));
                     break;
                 case "CREATE_ROOM":
-                    handleCreateRoom(session, objectMapper.readValue(message.getPayload(), CreateRoomMessage.class));
+                    handleCreateRoom(session, objectMapper.treeToValue(rootNode, CreateRoomMessage.class));
                     break;
                 case "JOIN_ROOM":
-                    handleJoinRoom(session, objectMapper.readValue(message.getPayload(), JoinRoomMessage.class));
+                    handleJoinRoom(session, objectMapper.treeToValue(rootNode, JoinRoomMessage.class));
                     break;
                 case "CHANGE_USERNAME":
-                    handleChangeUsername(session, objectMapper.readValue(message.getPayload(), ChangeUsernameMessage.class));
+                    handleChangeUsername(session, objectMapper.treeToValue(rootNode, ChangeUsernameMessage.class));
                     break;
                 case "SEND_MESSAGE":
-                    handleSendMessage(session, objectMapper.readValue(message.getPayload(), ChatMessage.class));
+                    handleSendMessage(session, objectMapper.treeToValue(rootNode, ChatMessage.class));
                     break;
                 case "LEAVE_ROOM":
                     handleLeaveRoom(session);
@@ -341,6 +377,7 @@ public class TemporaryChatHandler extends TextWebSocketHandler implements WsChan
         sessions.put(session.getId(), session);
         sessionToRoomMap.put(session.getId(), roomName);
         sessionToUsernameMap.put(session.getId(), username);
+        userSessions.put(username, session);
         fanoutEngine.register(session, roomChannel(roomName));
 
         List<String> users = roomMembers(roomName);
@@ -384,6 +421,8 @@ public class TemporaryChatHandler extends TextWebSocketHandler implements WsChan
                 oldUsername,
                 newUsername);
         sessionToUsernameMap.put(sessionId, newUsername);
+        userSessions.remove(oldUsername, session);
+        userSessions.put(newUsername, session);
 
         // 广播用户名变更
         UsernameChangeMessage changeMessage = new UsernameChangeMessage();
@@ -436,6 +475,9 @@ public class TemporaryChatHandler extends TextWebSocketHandler implements WsChan
         }
 
         // 清理会话数据
+        if (username != null) {
+            userSessions.remove(username, session);
+        }
         fanoutEngine.unregister(sessionId, roomChannel(roomName));
         sessionToRoomMap.remove(sessionId);
         sessionToUsernameMap.remove(sessionId);
@@ -565,7 +607,11 @@ public class TemporaryChatHandler extends TextWebSocketHandler implements WsChan
         try {
             handleLeaveRoom(session);
         } finally {
-            // 确保会话从所有频道移除
+            // 确保会话从所有频道与用户名索引移除
+            String username = sessionToUsernameMap.get(session.getId());
+            if (username != null) {
+                userSessions.remove(username, session);
+            }
             fanoutEngine.unregisterAll(session.getId());
             sessions.remove(session.getId());
             sessionToRoomMap.remove(session.getId());
@@ -622,26 +668,19 @@ public class TemporaryChatHandler extends TextWebSocketHandler implements WsChan
         redisMessagePublisher.publishToGroup("temporary_chat", roomName, jsonMessage);
     }
 
-    private void sendToUser(String targetUsername, Object message) throws IOException {
+    /**
+     * 点对点投递：按 username 索引 O(1) 定位本节点连接，不再遍历全部会话。
+     * 本地未命中（目标在其他节点）时才走 Redis 转发。
+     */
+    void sendToUser(String targetUsername, Object message) throws IOException {
         String jsonMessage = objectMapper.writeValueAsString(message);
-        TextMessage textMessage = new TextMessage(jsonMessage);
-
-        // 本地查找并发送（走有界队列，避免直接阻塞当前处理线程）
-        boolean found = false;
-        for (Map.Entry<String, String> entry : sessionToUsernameMap.entrySet()) {
-            if (entry.getValue().equals(targetUsername)) {
-                WebSocketSession targetSession = sessions.get(entry.getKey());
-                if (targetSession != null && targetSession.isOpen()) {
-                    fanoutEngine.sendTo(targetSession, textMessage);
-                }
-                found = true;
-                break;
-            }
+        WebSocketSession targetSession = targetUsername == null ? null : userSessions.get(targetUsername);
+        if (targetSession != null && targetSession.isOpen()) {
+            // 走扇出引擎的有界队列，避免直接阻塞当前处理线程
+            fanoutEngine.sendTo(targetSession, new TextMessage(jsonMessage));
+            return;
         }
-        // 如果本地没找到，通过Redis转发
-        if (!found) {
-            redisMessagePublisher.publishToUser("temporary_chat", targetUsername, jsonMessage);
-        }
+        redisMessagePublisher.publishToUser("temporary_chat", targetUsername, jsonMessage);
     }
 
     @Override

@@ -8,6 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.connection.Message;
 import org.springframework.data.redis.connection.MessageListener;
 import org.springframework.stereotype.Service;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
@@ -49,7 +50,8 @@ public class RedisMessageSubscriber implements MessageListener {
             }
             BiConsumer<CrossNodeMessage, String> handler = handlers.get(msg.getHandlerType());
             if (handler != null) {
-                handler.accept(msg, new String(message.getBody()));
+                // 显式 UTF-8：依赖平台默认字符集时，非 UTF-8 环境下中文会乱码
+                handler.accept(msg, new String(message.getBody(), StandardCharsets.UTF_8));
             }
         } catch (Exception e) {
             log.error("处理跨节点消息失败", e);

@@ -2,6 +2,8 @@ package com.im.pivot.service.impl;
 
 import com.im.pivot.service.*;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.im.common.result.PageResult;
 import com.im.common.result.R;
 import com.im.pivot.client.AuthClient;
@@ -21,6 +23,7 @@ import com.im.pivot.repository.UserRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -29,16 +32,31 @@ import org.springframework.data.domain.Sort;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 /**
  * 管理员用户服务
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class AdminUserServiceImpl implements AdminUserService {
     /** 管理端列表单页上限：防止一次拉全表 */
     private static final int MAX_PAGE_SIZE = 100;
+
+    /** 仪表盘聚合缓存有效期（秒）：30 秒内重复刷新直接复用，避免每次 count + 4 个 GROUP BY */
+    private static final long DASHBOARD_CACHE_SECONDS = 30;
+    private static final String DASHBOARD_CACHE_KEY = "dashboard";
+
+    /**
+     * 仪表盘 DB 统计缓存（只缓存聚合结果，在线人数每次实时读取）。
+     * 管理端写操作后主动失效，保证后台自洽。
+     */
+    private final Cache<String, Map<String, Object>> dashboardCache = Caffeine.newBuilder()
+            .maximumSize(1)
+            .expireAfterWrite(DASHBOARD_CACHE_SECONDS, TimeUnit.SECONDS)
+            .build();
 
     private final UserRepository userRepository;
     private final AdminAccountRepository adminAccountRepository;
@@ -271,6 +289,8 @@ public class AdminUserServiceImpl implements AdminUserService {
 
         User saved = userRepository.save(newUser);
         nicknameService.put(saved.getUsername(), saved.getDisplayName());
+        // 用户总量/分布已变化，主动失效仪表盘聚合缓存
+        dashboardCache.invalidateAll();
         return saved;
     }
 
@@ -295,6 +315,8 @@ public class AdminUserServiceImpl implements AdminUserService {
         });
 
         userRepository.delete(user);
+        // 用户总量/分布已变化，主动失效仪表盘聚合缓存
+        dashboardCache.invalidateAll();
     }
 
     /** 修改用户信息。 */
@@ -348,11 +370,35 @@ public class AdminUserServiceImpl implements AdminUserService {
 
         User saved = userRepository.save(user);
         nicknameService.invalidate(saved.getUsername(), saved.getId());
+        // 年龄/性别/地区等分布可能已变化，主动失效仪表盘聚合缓存
+        dashboardCache.invalidateAll();
         return saved;
     }
     /** 汇总控制台统计数据（用户量/在线/年龄/性别/地区/注册时间分布）。 */
     @Override
     public Map<String, Object> getDashboardData() {
+        Map<String, Object> snapshot;
+        try {
+            /**
+             * 30 秒内复用聚合结果；加载失败时降级为直查，接口不返回 null
+             */
+            snapshot = dashboardCache.get(DASHBOARD_CACHE_KEY, key -> loadDashboardStatistics());
+        } catch (Exception e) {
+            log.warn("仪表盘聚合缓存加载失败，降级直查: {}", e.getMessage());
+            snapshot = loadDashboardStatistics();
+        }
+
+        Map<String, Object> data = new HashMap<>(snapshot);
+
+        /**
+         * 在线人数不缓存：每次从 SessionRegistry 实时读取
+         */
+        data.put("onlineUsers", (long) SessionRegistry.get().onlineUserCount());
+        return data;
+    }
+
+    /** 加载仪表盘 DB 聚合结果（不含在线人数，在线人数每次实时读取）。 */
+    private Map<String, Object> loadDashboardStatistics() {
         Map<String, Object> data = new HashMap<>();
 
         /**
@@ -362,13 +408,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         data.put("totalUsers", totalUsers);
 
         /**
-         * 2. 在线用户数量（从Redis获取，毫秒级响应）
-         */
-        long onlineUsers = SessionRegistry.get().onlineUserCount();
-        data.put("onlineUsers", onlineUsers);
-
-        /**
-         * 3. 年龄分布
+         * 2. 年龄分布
          */
         List<Object[]> ageDistribution = userRepository.getAgeDistribution();
         Map<String, Long> ageGroups = new LinkedHashMap<>();
@@ -396,7 +436,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         data.put("ageDistribution", ageGroups);
 
         /**
-         * 4. 性别分布
+         * 3. 性别分布
          */
         List<Object[]> genderCounts = userRepository.countUsersByGender();
         Map<String, Long> genderDistribution = genderCounts.stream()
@@ -407,7 +447,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         data.put("genderDistribution", genderDistribution);
 
         /**
-         * 5. 地区分布
+         * 4. 地区分布
          */
         List<Object[]> regionCounts = userRepository.countUsersByRegion();
         Map<String, Long> regionDistribution = regionCounts.stream()
@@ -418,7 +458,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         data.put("regionDistribution", regionDistribution);
 
         /**
-         * 6. 注册时间分布
+         * 5. 注册时间分布
          */
         List<Object[]> joinDateCounts = userRepository.countUsersByJoinDate();
         Map<String, Long> joinDateDistribution = joinDateCounts.stream()

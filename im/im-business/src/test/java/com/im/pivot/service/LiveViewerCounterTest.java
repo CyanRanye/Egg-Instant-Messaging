@@ -13,6 +13,8 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -72,38 +74,43 @@ class LiveViewerCounterTest {
         verify(hash).entries(KEY);
     }
 
-    /** 进房：Redis 自增 + 缓存 +1，随后 total 读缓存，不再回源 HGETALL */
+    /** 进房：一次 Lua（自增 + TTL）后缓存 +1，随后 total 读缓存，不再回源 HGETALL */
     @Test
     void joinAdjustsCachedCountWithoutReload() {
         when(redis.executePipelined(any(RedisCallback.class)))
                 .thenReturn(List.<Object>of(Map.of(NODE, "2")));
         counter.totals(List.of(ROOM));
-        when(hash.increment(KEY, NODE, 1L)).thenReturn(3L);
+        when(redis.execute(any(), anyList(), any(), any())).thenReturn(3L);
 
         counter.join(ROOM);
 
         assertEquals(3, counter.total(ROOM));
+        // 只发一次 Redis：自增与 TTL 续期在一个 Lua 脚本里完成
+        verify(redis, times(1)).execute(any(), anyList(), any(), any());
+        verify(hash, never()).increment(anyString(), any(), anyLong());
         verify(hash, never()).entries(anyString());
     }
 
-    /** 离房：缓存 -1；计数不会减成负数 */
+    /** 离房：一次 Lua 完成自减 + 归零删 field + 续期；缓存 -1 不会减成负数 */
     @Test
     void leaveAdjustsCachedCountAndClampsAtZero() {
         when(redis.executePipelined(any(RedisCallback.class)))
                 .thenReturn(List.<Object>of(Map.of(NODE, "1")));
         counter.totals(List.of(ROOM));
-        when(hash.increment(KEY, NODE, -1L)).thenReturn(0L);
+        when(redis.execute(any(), anyList(), any(), any())).thenReturn(0L);
 
         counter.leave(ROOM);
 
         assertEquals(0, counter.total(ROOM));
+        verify(redis, times(1)).execute(any(), anyList(), any(), any());
+        verify(hash, never()).increment(anyString(), any(), anyLong());
     }
 
     /** 缓存不存在时 join 不做加减，下次 total 自然回源 */
     @Test
     void joinWithoutCacheFallsBackToRedisOnNextRead() {
         when(hash.entries(KEY)).thenReturn(Map.of(NODE, "2"));
-        when(hash.increment(KEY, NODE, 1L)).thenReturn(2L);
+        when(redis.execute(any(), anyList(), any(), any())).thenReturn(2L);
 
         counter.join(ROOM);
 

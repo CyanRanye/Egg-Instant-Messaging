@@ -136,7 +136,7 @@
 </template>
 
 <script setup>
-import { ref, computed, nextTick, onMounted, onUnmounted, provide, watch } from 'vue'
+import { defineAsyncComponent, ref, computed, nextTick, onMounted, onUnmounted, provide, watch } from 'vue'
 import { getDeviceId, clearDeviceId } from '@/js/common/device-id.js'
 import { useRouter } from 'vue-router'
 import { api } from '@/js/common/api-client.js'
@@ -145,27 +145,33 @@ import { probeSession } from '@/js/common/session-probe.js'
 import { resetWsSession, markSessionEnded } from '@/utils/wsHeartbeat.js'
 import { useMessagePopupStore } from '@/stores/messagePopup.js'
 import { useUserStore } from '@/stores/user.js'
-import WorldChat from '@/views/WorldChat.vue'
-import PrivateChat from '@/views/PrivateChat.vue'
-import GroupChat from '@/views/GroupChat.vue'
-import ContactsAndGroups from '@/views/ContactsAndGroups.vue'
-import FileTransfer from '@/views/FileTransfer.vue'
-import Phone from '@/views/Phone.vue'
+/** 全局来电层必须静态导入：来电可能发生在任意页面，需要在主界面挂载时立即可用 */
 import VoiceCallOverlay from '@/components/VoiceCallOverlay.vue'
 import { useVoiceCall } from '@/composables/useVoiceCall.js'
-import LiveStream from '@/views/LiveStream.vue'
-import RemoteControl from '@/views/RemoteControl.vue'
-import VoiceChatRoom from '@/views/VoiceChatRoom.vue'
-import LocationShare from '@/views/LocationShare.vue'
-import Plaza from '@/views/Plaza.vue'
-import SoulMatch from '@/views/SoulMatch.vue'
-import Profile from '@/views/Profile.vue'
-import AIChat from '@/views/AIChat.vue'
-import ReportCenter from '@/views/ReportCenter.vue'
-import ElectronSettings from '@/views/ElectronSettings.vue'
-import WebSettings from '@/views/WebSettings.vue'
-import DownloadManager from '@/views/DownloadManager.vue'
 import { readStartPage } from '@/js/common/settings.js'
+/**
+ * 页面按需加载：19 个重页面（私聊 99KB、通讯录 119KB、群聊 84KB…）全部静态 import
+ * 会让它们无条件进入首个 chunk。改成异步组件后，只有切到对应菜单时才拉取各自 chunk。
+ * 首个页面由 readStartPage() 决定，在 onMounted 里 navigateTo 触发加载。
+ */
+const WorldChat = defineAsyncComponent(() => import('@/views/WorldChat.vue'))
+const PrivateChat = defineAsyncComponent(() => import('@/views/PrivateChat.vue'))
+const GroupChat = defineAsyncComponent(() => import('@/views/GroupChat.vue'))
+const ContactsAndGroups = defineAsyncComponent(() => import('@/views/ContactsAndGroups.vue'))
+const FileTransfer = defineAsyncComponent(() => import('@/views/FileTransfer.vue'))
+const Phone = defineAsyncComponent(() => import('@/views/Phone.vue'))
+const LiveStream = defineAsyncComponent(() => import('@/views/LiveStream.vue'))
+const RemoteControl = defineAsyncComponent(() => import('@/views/RemoteControl.vue'))
+const VoiceChatRoom = defineAsyncComponent(() => import('@/views/VoiceChatRoom.vue'))
+const LocationShare = defineAsyncComponent(() => import('@/views/LocationShare.vue'))
+const Plaza = defineAsyncComponent(() => import('@/views/Plaza.vue'))
+const SoulMatch = defineAsyncComponent(() => import('@/views/SoulMatch.vue'))
+const Profile = defineAsyncComponent(() => import('@/views/Profile.vue'))
+const AIChat = defineAsyncComponent(() => import('@/views/AIChat.vue'))
+const ReportCenter = defineAsyncComponent(() => import('@/views/ReportCenter.vue'))
+const ElectronSettings = defineAsyncComponent(() => import('@/views/ElectronSettings.vue'))
+const WebSettings = defineAsyncComponent(() => import('@/views/WebSettings.vue'))
+const DownloadManager = defineAsyncComponent(() => import('@/views/DownloadManager.vue'))
 
 const popupStore = useMessagePopupStore()
 const userStore = useUserStore()

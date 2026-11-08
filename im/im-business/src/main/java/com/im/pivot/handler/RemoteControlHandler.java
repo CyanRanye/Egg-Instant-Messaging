@@ -3,6 +3,7 @@ package com.im.pivot.handler;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.im.pivot.fanout.WorldFanoutEngine;
 import com.im.pivot.service.NicknameService;
 import com.im.pivot.service.RedisMessagePublisher;
 import com.im.pivot.service.RedisMessageSubscriber;
@@ -73,6 +74,12 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
     private final RedisTemplate<String, Object> redisTemplate;
     private final NicknameService nicknameService;
     private final RtcConfigService rtcConfigService;
+    private final WorldFanoutEngine fanoutEngine;
+
+    /** 每连接一个扇出频道：订阅线程只入队，真正写 socket 交给扇出 worker */
+    private static String sessionChannel(String username) {
+        return "rc:" + username;
+    }
 
     @PostConstruct
     public void registerCrossNodeHandler() {
@@ -81,13 +88,9 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
             String payload = msg.getMessagePayload();
             if (targetUser == null || payload == null) return;
             WebSocketSession session = userSessions.get(targetUser);
-            if (session != null && session.isOpen()) {
-                try {
-                    synchronized (session) {
-                        session.sendMessage(new TextMessage(payload));
-                    }
-                } catch (IOException ignored) {}
-            }
+            if (session == null || !session.isOpen()) return;
+            // 只在订阅线程入队，不在 Redis 订阅线程里直接写 socket
+            fanoutEngine.sendTo(session, new TextMessage(payload));
         });
     }
 
@@ -97,6 +100,7 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
         String username = (String) session.getAttributes().get("username");
         if (username != null) {
             userSessions.put(username, session);
+            fanoutEngine.register(session, sessionChannel(username));
             log.info("远程控屏连接建立: {}", username);
         }
     }
@@ -116,13 +120,9 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
         // 应用层保活帧：前端 wsHeartbeat 用纯文本 __ping__ 保活（Tomcat 10 分钟空闲超时），
         // 不走 JSON 解析，避免每 8 分钟刷一条 “处理远程控屏消息错误”
         if ("__ping__".equals(payload)) {
-            try {
-                synchronized (session) {
-                    if (session.isOpen()) {
-                        session.sendMessage(new TextMessage("{\"type\":\"pong\"}"));
-                    }
-                }
-            } catch (IOException ignored) {
+            if (session.isOpen()) {
+                // 统一走扇出队列，避免 WS 线程直接写 socket
+                fanoutEngine.sendTo(session, new TextMessage("{\"type\":\"pong\"}"));
             }
             return;
         }
@@ -330,13 +330,13 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
         }
         String forwardJson = forwardMsg.toString();
 
-        // 本地转发
+        // 本地转发：只入队，不在 WS 线程直接写 socket
         WebSocketSession targetSession = userSessions.get(target);
         if (targetSession != null && targetSession.isOpen()) {
-            targetSession.sendMessage(new TextMessage(forwardJson));
+            fanoutEngine.sendTo(targetSession, new TextMessage(forwardJson));
         }
-        // 跨节点转发
-        redisMessagePublisher.publishToUser("remote_control", target, forwardJson);
+        // 跨节点转发：异步发布，不阻塞信号处理线程
+        redisMessagePublisher.publishToUserAsync("remote_control", target, forwardJson);
     }
 
     /**
@@ -481,15 +481,11 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
 
         WebSocketSession targetSession = userSessions.get(target);
         if (targetSession != null && targetSession.isOpen()) {
-            try {
-                synchronized (targetSession) {
-                    targetSession.sendMessage(new TextMessage(payload));
-                }
-            } catch (IOException ignored) {
-            }
+            // 键鼠输入高频，同样只入队，避免慢客户端拖住 WS 处理线程
+            fanoutEngine.sendTo(targetSession, new TextMessage(payload));
         }
-        // 被控端可能在另一个业务节点
-        redisMessagePublisher.publishToUser("remote_control", target, payload);
+        // 被控端可能在另一个业务节点：异步发布
+        redisMessagePublisher.publishToUserAsync("remote_control", target, payload);
     }
 
     private ObjectNode createMsg(String type, String from) {
@@ -503,13 +499,13 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
     }
 
     private void sendMessage(String username, ObjectNode msg) throws IOException {
-        // 本地发送
+        // 本地发送：走扇出队列，WS 线程不再直接写 socket
         WebSocketSession session = userSessions.get(username);
         if (session != null && session.isOpen()) {
-            session.sendMessage(new TextMessage(msg.toString()));
+            fanoutEngine.sendTo(session, new TextMessage(msg.toString()));
         }
-        // 跨节点转发
-        redisMessagePublisher.publishToUser("remote_control", username, msg.toString());
+        // 跨节点转发：异步发布
+        redisMessagePublisher.publishToUserAsync("remote_control", username, msg.toString());
     }
 
     @Override
@@ -519,6 +515,7 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
         if (username == null) return;
 
         userSessions.remove(username);
+        fanoutEngine.unregister(session.getId(), sessionChannel(username));
         // 会话凭据也要失效，否则该用户重连后仍可能拿到旧 sessionId 发输入
         forgetSessionsOf(username);
 

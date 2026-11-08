@@ -75,6 +75,15 @@ public class UserServiceImpl implements UserService {
     private static final long LOGIN_FAIL_TTL_MINUTES = 10;
     private static final int MAX_LOGIN_FAIL_COUNT = 5;
 
+    /**
+     * 平台初始化标记：首个用户注册完成后写入。
+     * <p>注册路径原本每次都执行 {@code userRepository.count()} 与
+     * {@code adminAccountRepository.count()} 判断「是否首个用户」，正常注册不该反复扫描两张表。
+     * 标记存在即代表平台已有用户，直接跳过两次 count；标记缺失（首次部署或 Redis 被清空）
+     * 才回落到原有 count 判断，判定完成后写入标记。</p>
+     */
+    private static final String PLATFORM_INITIALIZED_KEY = "platform:initialized";
+
     /** 随机推荐每页条数（同时作为投影查询的分页大小） */
     private static final int RECOMMEND_PAGE_SIZE = 20;
     /** 单次请求最多探测的页数（首查 1 页 + 补足至多 2 页），保证 DB 查询次数有固定上限 */
@@ -110,20 +119,45 @@ public class UserServiceImpl implements UserService {
         user.setNickname(NicknameRules.normalizeOrDefault(user.getNickname(), user.getUsername()));
         String encodedPassword = passwordEncoder.encode(user.getPassword());
         user.setPassword(encodedPassword);
-        boolean firstUser = userRepository.count() == 0;
+        // 只有初始化标记缺失时才回源 count：常规注册（平台已有用户）零次 COUNT
+        boolean needsInitCheck = !isPlatformInitialized();
+        boolean firstUser = needsInitCheck && userRepository.count() == 0;
         User saved = userRepository.save(user);
         nicknameService.put(saved.getUsername(), saved.getDisplayName());
-        /**
-         * 平台第一个用户自动成为控制台超管，保证初始化后始终有人能进入控制台
-         */
-        if (firstUser && adminAccountRepository.count() == 0) {
-            AdminAccount account = new AdminAccount();
-            account.setUserId(saved.getId());
-            account.setIsSuper(true);
-            account.setRemark("首个注册用户自动成为超级管理员");
-            adminAccountRepository.save(account);
+        if (needsInitCheck) {
+            /**
+             * 平台第一个用户自动成为控制台超管，保证初始化后始终有人能进入控制台
+             */
+            if (firstUser && adminAccountRepository.count() == 0) {
+                AdminAccount account = new AdminAccount();
+                account.setUserId(saved.getId());
+                account.setIsSuper(true);
+                account.setRemark("首个注册用户自动成为超级管理员");
+                adminAccountRepository.save(account);
+            }
+            // 判定完成后写入标记，后续注册不再查两张表
+            markPlatformInitialized();
         }
         return saved;
+    }
+
+    /** 平台是否已完成初始化（Redis 异常按未初始化处理，回落到原有 count 判断）。 */
+    private boolean isPlatformInitialized() {
+        try {
+            return Boolean.TRUE.equals(redisTemplate.hasKey(PLATFORM_INITIALIZED_KEY));
+        } catch (Exception e) {
+            log.warn("读取平台初始化标记失败，回落为首用户判断: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    /** 写入初始化标记；写失败只记日志，不阻断注册。 */
+    private void markPlatformInitialized() {
+        try {
+            redisTemplate.opsForValue().set(PLATFORM_INITIALIZED_KEY, "1");
+        } catch (Exception e) {
+            log.warn("写入平台初始化标记失败: {}", e.getMessage());
+        }
     }
 
     /** 检查用户是否已登录（基于Redis）。 */

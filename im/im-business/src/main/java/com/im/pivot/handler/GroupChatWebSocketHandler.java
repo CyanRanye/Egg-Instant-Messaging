@@ -12,12 +12,12 @@ import com.im.pivot.entity.User;
 import com.im.pivot.mq.MqBusyException;
 import com.im.pivot.mq.MqChannel;
 import com.im.pivot.mq.MqSendGate;
+import com.im.pivot.repository.GroupMemberRepository;
 import com.im.pivot.repository.GroupRepository;
 import com.im.pivot.repository.UserRepository;
 import com.im.pivot.service.IpRegionService;
 import com.im.pivot.service.NicknameService;
 import com.im.pivot.service.SensitiveWordService;
-import com.im.pivot.util.GroupMembers;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.rocketmq.client.producer.SendCallback;
@@ -46,6 +46,7 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
     private final WorldFanoutEngine fanoutEngine;
     private final NicknameService nicknameService;
     private final UserRepository userRepository;
+    private final GroupMemberRepository groupMemberRepository;
 
     /** 反压拒绝后建议客户端等待的毫秒数 */
     private static final int BUSY_RETRY_AFTER_MS = 500;
@@ -126,7 +127,7 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
     private void handleJoinGroup(WebSocketSession session, String username, Long groupId) throws IOException {
         // 验证用户是否是该群成员
         Optional<Group> groupOpt = groupRepository.findById(groupId);
-        if (!groupOpt.isPresent() || !GroupMembers.contains(groupOpt.get().getMembers(), username)) {
+        if (!groupOpt.isPresent() || !groupMemberRepository.existsByGroupIdAndUsername(groupId, username)) {
             sendJson(session, Map.of(
                     "type", "error",
                     "message", "You are not a member of this group or group does not exist"

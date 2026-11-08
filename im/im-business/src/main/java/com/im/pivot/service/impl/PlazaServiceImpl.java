@@ -72,8 +72,11 @@ public class PlazaServiceImpl implements PlazaService {
         String keyword = query == null ? null : query.keyword();
         int page = normalizePage(query == null ? null : query.page());
         int size = normalizeSize(query == null ? null : query.size());
+        /**
+         * kw 为 null 表示「无关键字」：走不走 LIKE 的独立查询（可走索引），
+         * 避免 LIKE '%%' 恒真却依然全表扫描 + count 全表扫描
+         */
         String kw = toLikePattern(keyword);
-
         /**
          * 时间倒序 + id 倒序兜底：同一秒发的帖也能稳定翻页
          */
@@ -82,24 +85,31 @@ public class PlazaServiceImpl implements PlazaService {
 
         Page<PlazaPost> postPage;
         switch (scope) {
-            case "mine" -> postPage = plazaPostRepository.searchPostsByAuthor(
-                    viewer, allVisibilities(), kw, pageable);
+            case "mine" -> postPage = kw == null
+                    ? plazaPostRepository.findPostsByAuthorWithoutKeyword(viewer, allVisibilities(), pageable)
+                    : plazaPostRepository.searchPostsByAuthor(viewer, allVisibilities(), kw, pageable);
             case "friends" -> {
                 String target = query == null ? null : trimToNull(query.targetUsername());
                 if (target == null) {
                     /**
                      * 不指定好友＝好友聚合时间线：所有好友的公开 + 仅限好友帖子按发布时间倒序
                      */
-                    postPage = plazaPostRepository.searchFriendFeed(viewer, friendVisibilities(), kw, pageable);
+                    postPage = kw == null
+                            ? plazaPostRepository.findFriendFeedWithoutKeyword(viewer, friendVisibilities(), pageable)
+                            : plazaPostRepository.searchFriendFeed(viewer, friendVisibilities(), kw, pageable);
                 } else {
                     if (!target.equals(viewer)
                             && !userContactRepository.existsByUsernameAndContactUsername(viewer, target)) {
                         throw new ForbiddenException("只能查看好友的帖子");
                     }
-                    postPage = plazaPostRepository.searchPostsByAuthor(target, friendVisibilities(), kw, pageable);
+                    postPage = kw == null
+                            ? plazaPostRepository.findPostsByAuthorWithoutKeyword(target, friendVisibilities(), pageable)
+                            : plazaPostRepository.searchPostsByAuthor(target, friendVisibilities(), kw, pageable);
                 }
             }
-            default -> postPage = plazaPostRepository.searchPublicPosts(kw, pageable);
+            default -> postPage = kw == null
+                    ? plazaPostRepository.findPublicPostsWithoutKeyword(pageable)
+                    : plazaPostRepository.searchPublicPosts(kw, pageable);
         }
 
         Map<String, User> userMap = loadUsers(postPage.getContent().stream()
@@ -569,11 +579,14 @@ public class PlazaServiceImpl implements PlazaService {
         return Math.min(size, MAX_PAGE_SIZE);
     }
 
-    /** 关键字转 LIKE 模式：空关键字用 %% 命中全部，转义 % 与 _ 防止用户输入被当通配符 */
+    /**
+     * 关键字转 LIKE 模式：空关键字返回 null（调用方改用无 LIKE 的查询），
+     * 转义 % 与 _ 防止用户输入被当通配符。
+     */
     private String toLikePattern(String keyword) {
         String trimmed = trimToNull(keyword);
         if (trimmed == null) {
-            return "%%";
+            return null;
         }
         String escaped = trimmed.toLowerCase()
                 .replace("\\", "\\\\")
