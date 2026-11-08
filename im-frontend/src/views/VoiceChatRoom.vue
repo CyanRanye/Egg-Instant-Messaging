@@ -148,7 +148,7 @@
           </div>
 
           <div class="vc-typing-indicator">
-            <span v-if="typingUser">{{ typingUser }} 正在输入...</span>
+            <span v-if="typingUser">{{ typingUser }} 对方正在输入...</span>
           </div>
 
           <div class="vc-input-area">

@@ -57,7 +57,8 @@ import java.util.concurrent.TimeUnit;
  *
  * <p><b>双通道模型</b>：一条用户发言拆成两路互不影响的投递。
  * <ul>
- *   <li>{@code live:{roomId}:chat} —— 直播间消息（聊天列表），全量高保真，
+ *   <li>{@code live:{roomId}:chat} —— 直播间消息（聊天列表），高保留率：
+ *       每个窗口有较高条数预算，超出预算时按比例采样（主播消息豁免），
  *       房间内所有人（含主播）都订阅；</li>
  *   <li>{@code live:{roomId}:danmaku} —— 飘屏弹幕，低预算随机采样，
  *       只有开启了弹幕的观众订阅；主播永不订阅。</li>
@@ -583,7 +584,7 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         LiveStreamMessage chatItem = buildChatItem(roomId, username, filteredMessage, isHost, msg.getClientId(), true);
         LiveStreamMessage danmakuItem = buildChatItem(roomId, username, filteredMessage, isHost, msg.getClientId(), false);
 
-        // 聊天通道：高预算，正常直播互动不丢；主播也在这条通道上
+        // 聊天通道：高预算，超出窗口预算时按比例采样（主播消息豁免）；主播也在这条通道上
         long seq = chatBatcher.offer(roomId, chatItem, isHost);
         // 弹幕通道：低预算随机采样；主播未订阅该频道，观众关弹幕后也不再收到
         danmakuBatcher.offer(roomId, danmakuItem, isHost);
@@ -860,11 +861,11 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         scheduleDanmakuSubscribe(session, roomId, msg.getDanmakuEnabled());
 
         // 观众数按节点计数后汇总，推送由 1s 定时任务统一节流；
-        // join 已在本地缓存上 +1，这里直接读缓存，避免每次进房都强制 HGETALL
+        // 缓存命中时直接读本地汇总值；缓存缺失（首次进房或已过期）才会回源一次 HGETALL
         viewerCounter.join(roomId);
         roomInfo.viewers = viewerCounter.total(roomId);
 
-        // 汇总后再进本地缓存：先把 viewers=0 的实例放进去，会被 1s 定时任务当成真实人数广播出去
+        // 先写入汇总人数再入缓存：避免 1s 定时任务把默认 viewers=0 当成真实人数广播
         roomInfos.put(roomId, roomInfo);
 
         // 通知主播有新观众加入（主播可能在别的节点）

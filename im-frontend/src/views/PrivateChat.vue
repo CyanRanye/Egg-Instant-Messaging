@@ -144,7 +144,7 @@
               <span class="pc-typing-dots">
                 <span></span><span></span><span></span>
               </span>
-              正在输入...
+              对方正在输入...
             </div>
           </div>
         </header>

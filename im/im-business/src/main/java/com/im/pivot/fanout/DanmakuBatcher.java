@@ -257,6 +257,8 @@ public class DanmakuBatcher {
             if (!buffer.closed) {
                 return buffer;
             }
+            // 已关闭的缓冲不会被 computeIfAbsent 替换，必须先摘除，下一轮才会真正重建
+            rooms.remove(roomId, buffer);
         }
         return null;
     }
