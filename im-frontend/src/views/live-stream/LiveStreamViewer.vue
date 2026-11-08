@@ -19,7 +19,7 @@
           <span class="metric-value" :key="formattedViewerCount">{{ formattedViewerCount }}</span>
         </div>
 
-        <div class="metric-item" :title="networkQualityTooltip">
+        <div class="metric-item network-metric" :title="networkQualityTooltip">
           <i class="fas fa-signal"></i>
           <span class="quality-dot" :class="networkQuality"></span>
         </div>
@@ -96,7 +96,7 @@
       </div>
     </div>
 
-    <div class="main-content" ref="mainContentRef" :class="{ 'fullscreen-mode': isFullscreen }">
+    <div class="main-content" ref="mainContentRef" :class="{ 'fullscreen-mode': isFullscreen, 'pseudo-fullscreen': pseudoFullscreen }">
       <div class="video-container" ref="videoContainerRef">
         <video ref="remoteVideoRef" playsinline autoplay :class="stretchClass"></video>
 
@@ -301,6 +301,8 @@ const qualityIndex = ref(0)
 const videoLayerCount = ref(1)
 const videoTiers = ref([])
 const isFullscreen = ref(false)
+/** 手机浏览器不支持对普通 DOM 请求全屏时，退化为页面内全屏（见 toggleFullscreen） */
+const pseudoFullscreen = ref(false)
 const streamEnded = ref(false)
 const showReconnectBtn = ref(false)
 const chatInput = ref('')
@@ -1414,24 +1416,58 @@ function toggleStretchMode() {
   }
 }
 
+/** 当前全屏元素（兼容各前缀）；手机浏览器可能始终为 null */
+function fullscreenElement() {
+  return document.fullscreenElement
+    || document.webkitFullscreenElement
+    || document.mozFullScreenElement
+    || document.msFullscreenElement
+    || null
+}
+
 function toggleFullscreen() {
+  // 页面内全屏（伪全屏）状态直接反向切换
+  if (pseudoFullscreen.value) {
+    pseudoFullscreen.value = false
+    isFullscreen.value = false
+    return
+  }
   const target = mainContentRef.value
   if (!target) return
-  if (!document.fullscreenElement) {
-    if (target.requestFullscreen) target.requestFullscreen()
-    else if (target.webkitRequestFullscreen) target.webkitRequestFullscreen()
-    else if (target.mozRequestFullScreen) target.mozRequestFullScreen()
-    else if (target.msRequestFullscreen) target.msRequestFullscreen()
-  } else {
-    if (document.exitFullscreen) document.exitFullscreen()
-    else if (document.webkitExitFullscreen) document.webkitExitFullscreen()
-    else if (document.mozCancelFullScreen) document.mozCancelFullScreen()
-    else if (document.msExitFullscreen) document.msExitFullscreen()
+  if (fullscreenElement()) {
+    const exit = document.exitFullscreen
+      || document.webkitExitFullscreen
+      || document.mozCancelFullScreen
+      || document.msExitFullscreen
+    if (exit) exit.call(document)
+    return
+  }
+  const request = target.requestFullscreen
+    || target.webkitRequestFullscreen
+    || target.mozRequestFullScreen
+    || target.msRequestFullscreen
+  // iOS Safari 等不支持元素全屏：直接切到 CSS 全屏，否则点按钮毫无反应
+  if (!request) {
+    pseudoFullscreen.value = true
+    isFullscreen.value = true
+    return
+  }
+  try {
+    const result = request.call(target)
+    if (result && typeof result.catch === 'function') {
+      result.catch(() => {
+        pseudoFullscreen.value = true
+        isFullscreen.value = true
+      })
+    }
+  } catch (e) {
+    pseudoFullscreen.value = true
+    isFullscreen.value = true
   }
 }
 
 function updateFullscreenButton() {
-  isFullscreen.value = !!document.fullscreenElement
+  isFullscreen.value = pseudoFullscreen.value || !!fullscreenElement()
 }
 
 function handleKeydown(e) {
@@ -1905,8 +1941,22 @@ onUnmounted(() => {
 
 .main-content.fullscreen-mode {
   grid-template-columns: 1fr;
+  /* 必须显式重置行模板：窄屏媒体查询里是「视频 + 42% 聊天」两行，
+   * 手机横屏（宽度仍 ≤860px）全屏时只覆盖列不覆盖行，视频就被挤成半屏。
+   */
+  grid-template-rows: 1fr;
   gap: 0;
   padding: 0;
+}
+
+/* 页面内全屏：手机浏览器不支持元素全屏 API 时的兜底，占用整个视口 */
+.main-content.pseudo-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  height: 100vh;
+  height: 100dvh;
+  background: #0b1220;
 }
 
 .video-container {
@@ -2132,8 +2182,8 @@ video.stretch-cover {
 
 .exit-fullscreen-btn {
   position: absolute;
-  top: 18px;
-  right: 18px;
+  top: calc(18px + env(safe-area-inset-top, 0px));
+  right: calc(18px + env(safe-area-inset-right, 0px));
   width: 38px;
   height: 38px;
   display: grid;
@@ -2158,8 +2208,8 @@ video.stretch-cover {
 /* 全屏 HUD */
 .fullscreen-hud {
   position: absolute;
-  top: 18px;
-  left: 18px;
+  top: calc(18px + env(safe-area-inset-top, 0px));
+  left: calc(18px + env(safe-area-inset-left, 0px));
   display: flex;
   align-items: center;
   gap: 10px;
@@ -2506,7 +2556,15 @@ video.stretch-cover {
 @media (max-width: 860px) {
   .main-content {
     grid-template-columns: 1fr;
-    grid-template-rows: minmax(0, 1fr) 42%;
+    /* 手机端视频按固定比例占位，其余高度全部留给聊天；
+     * 不再用「1fr + 42%」硬切，避免竖屏时视频大面积黑边、聊天只剩半屏
+     */
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .main-content:not(.fullscreen-mode) .video-container {
+    aspect-ratio: 16 / 9;
+    max-height: 56vh;
   }
 
   .chat-container {
@@ -2520,6 +2578,89 @@ video.stretch-cover {
 
   .volume-slider {
     width: 56px;
+  }
+}
+
+/* ==================== 手机竖屏：收紧顶栏 ==================== */
+
+@media (max-width: 640px) {
+  .top-bar {
+    height: 54px;
+    padding: 0 10px;
+    gap: 8px;
+  }
+
+  .top-bar-left {
+    gap: 8px;
+  }
+
+  .room-title {
+    font-size: 13.5px;
+  }
+
+  .top-bar-right {
+    gap: 4px;
+  }
+
+  .top-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+  }
+
+  .metric-item {
+    height: 26px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+
+  /* 手机上优先保证画面控制：隐藏网络指示灯与顶部人数（人数在聊天头/HUD 仍有），
+   * 保留清晰度、暂停、弹幕、静音、拉伸、全屏
+   */
+  .network-metric,
+  .metric-item.viewers {
+    display: none;
+  }
+
+  .volume-slider {
+    display: none;
+  }
+
+  .quality-btn {
+    padding: 0 8px;
+  }
+
+  .quality-label {
+    display: none;
+  }
+
+  .main-content {
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .chat-header {
+    padding: 10px 12px;
+  }
+
+  .chat-input-area {
+    padding: 8px 10px;
+  }
+
+  .chat-input-area input {
+    height: 36px;
+  }
+
+  .send-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .stream-notice,
+  .error-message {
+    top: 64px;
+    max-width: calc(100% - 32px);
+    text-align: center;
   }
 }
 </style>

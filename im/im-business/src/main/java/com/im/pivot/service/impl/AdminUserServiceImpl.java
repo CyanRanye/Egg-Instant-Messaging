@@ -53,7 +53,10 @@ public class AdminUserServiceImpl implements AdminUserService {
     @Value("${auth.internal-secret}")
     private String internalSecret;
 
-    BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+    /**
+     * BCrypt 成本因子
+     */
+    BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder(8);
 
     /** 管理员登录：校验密码与控制台管理员身份，不要求超管。 */
     @Override

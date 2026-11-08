@@ -1,5 +1,5 @@
 /**
- * 直播 SFU 媒体服务（mediasoup）
+ *  SFU 媒体服务（mediasoup）
  *  - 仅作为媒体面：Router / WebRtcTransport / Producer / Consumer 均在 Worker 内
  *  - 作为内部 WS Server，仅接受 Spring Boot（内部通道）的连接
  *  - 浏览器端媒体信令统一由 Spring 全中转，本服务不直接对浏览器开放信令
@@ -90,13 +90,119 @@ function safeEqual(a, b) {
   return timingSafeEqual(bufA, bufB);
 }
 
-const worker = await mediasoup.createWorker({
-  rtcMinPort: RTC_MIN_PORT,
-  rtcMaxPort: RTC_MAX_PORT,
-  logLevel: 'debug',
-  logTags: ['info', 'ice', 'dtls', 'rtp', 'srtp', 'rtcp'],
-});
-console.log(`[sfu] mediasoup worker pid=${worker.pid}`);
+const WORKER_COUNT = resolveWorkerCount();
+const WORKER_PORT_TOTAL = RTC_MAX_PORT - RTC_MIN_PORT + 1;
+const EFFECTIVE_WORKER_COUNT = Math.min(WORKER_COUNT, WORKER_PORT_TOTAL);
+const WORKER_PORT_CHUNK = Math.floor(WORKER_PORT_TOTAL / EFFECTIVE_WORKER_COUNT);
+let shuttingDown = false;
+
+/** 默认按 CPU 留一个核给 Node/系统，最多 4 个 worker；可用 SFU_WORKERS 覆盖 */
+function resolveWorkerCount() {
+  const fromEnv = Number(process.env.SFU_WORKERS || 0);
+  if (Number.isFinite(fromEnv) && fromEnv > 0) {
+    return Math.min(Math.floor(fromEnv), Math.max(os.cpus().length, 1));
+  }
+  return Math.min(Math.max(os.cpus().length - 1, 1), 4);
+}
+
+/** 每个 worker 独占一段 RTC 端口，避免多个 worker 抢同一端口 */
+function portRangeFor(id) {
+  const min = RTC_MIN_PORT + id * WORKER_PORT_CHUNK;
+  const max = id === EFFECTIVE_WORKER_COUNT - 1
+    ? RTC_MAX_PORT
+    : RTC_MIN_PORT + (id + 1) * WORKER_PORT_CHUNK - 1;
+  return { min, max };
+}
+
+const workers = [];
+const rooms = new Map();
+const pendingRooms = new Map();
+
+async function createWorkerEntry(id) {
+  const { min, max } = portRangeFor(id);
+  const w = await mediasoup.createWorker({
+    rtcMinPort: min,
+    rtcMaxPort: max,
+    logLevel: process.env.SFU_LOG_LEVEL || 'warn',
+    logTags: ['info', 'ice', 'dtls', 'rtp', 'srtp', 'rtcp'],
+  });
+  const entry = { id, worker: w, alive: true, rooms: 0, portMin: min, portMax: max };
+  w.on('died', (error) => {
+    if (shuttingDown) return;
+    console.error(`[sfu] worker ${id} 已死亡: ${error?.message || error}`);
+    handleWorkerDeath(entry).catch((e) => console.error(`[sfu] worker ${id} 死亡处理失败: ${e.message}`));
+  });
+  console.log(`[sfu] worker ${id} 就绪 pid=${w.pid} rtc端口=${min}-${max}`);
+  return entry;
+}
+
+/**
+ * worker 死亡：Router 不能跨 worker 迁移，只能把该 worker 上的房间全部结束，
+ * 让 Spring 通知客户端重新进房；随后在后台重建同 id 的 worker。
+ */
+async function handleWorkerDeath(entry) {
+  entry.alive = false;
+  const affected = [...rooms.values()].filter((room) => room.workerId === entry.id);
+  for (const room of affected) {
+    try {
+      pushToRoom(room.roomId, 'stream_ended', { reason: 'worker_failed' });
+    } catch (e) {
+      console.warn(`[sfu] 通知房间 ${room.roomId} 失败: ${e.message}`);
+    }
+    try {
+      await room.router.close();
+    } catch (e) {
+      console.warn(`[sfu] 关闭死亡 worker 上的房间 ${room.roomId} 失败: ${e.message}`);
+    }
+    rooms.delete(room.roomId);
+  }
+  entry.rooms = 0;
+  console.warn(`[sfu] worker ${entry.id} 失效，已清理房间 ${affected.length} 个，2s 后重建`);
+  setTimeout(() => respawnWorker(entry.id, 1), 2000);
+}
+
+async function respawnWorker(id, attempt) {
+  if (shuttingDown) return;
+  try {
+    const fresh = await createWorkerEntry(id);
+    const idx = workers.findIndex((w) => w.id === id);
+    if (idx >= 0) {
+      workers[idx] = fresh;
+    } else {
+      workers.push(fresh);
+    }
+    console.log(`[sfu] worker ${id} 已重建 pid=${fresh.worker.pid}`);
+  } catch (e) {
+    console.error(`[sfu] worker ${id} 重建失败(第 ${attempt} 次): ${e.message}`);
+    setTimeout(() => respawnWorker(id, Math.min(attempt + 1, 10)), Math.min(30000, 2000 * attempt));
+  }
+}
+
+/** 房间分配到当前房间数最少的 alive worker；同数量按 id 稳定排序 */
+function pickWorker() {
+  let best = null;
+  for (const w of workers) {
+    if (!w.alive) continue;
+    if (!best || w.rooms < best.rooms || (w.rooms === best.rooms && w.id < best.id)) {
+      best = w;
+    }
+  }
+  return best;
+}
+
+for (let i = 0; i < EFFECTIVE_WORKER_COUNT; i++) {
+  try {
+    workers.push(await createWorkerEntry(i));
+  } catch (e) {
+    console.error(`[sfu] worker ${i} 创建失败: ${e.message}`);
+  }
+}
+if (workers.length === 0) {
+  console.error('[sfu] 没有可用的 mediasoup worker，退出');
+  process.exit(1);
+}
+console.log(`[sfu] worker 池就绪: ${workers.length}/${EFFECTIVE_WORKER_COUNT}，`
+  + `端口 ${workers.map((w) => `${w.portMin}-${w.portMax}`).join(' / ')}`);
 
 /**
  * VP8/VP9 保留在后面，仅在浏览器不支持 H264 时兜底
@@ -108,18 +214,25 @@ const mediaCodecs = [
   { kind: 'video', mimeType: 'video/VP9', clockRate: 90000, parameters: { 'profile-id': 2, 'x-google-start-bitrate': 2500 } },
 ];
 
-/** roomId -> { router, transports: Map, producers: Map, consumers: Map, sessions: Map<username, socket> } */
-const rooms = new Map();
-/** 房间创建中的 Promise 缓存，防止并发首个请求重复建 Router */
-const pendingRooms = new Map();
-
+/** roomId -> { workerId, router, transports, producers, consumers, sessions } */
 async function getOrCreateRoom(roomId, socket) {
   if (rooms.has(roomId)) return rooms.get(roomId);
   if (pendingRooms.has(roomId)) return pendingRooms.get(roomId);
+  const target = pickWorker();
+  if (!target) throw new Error('没有可用的 SFU worker');
   const creating = (async () => {
-    const router = await worker.createRouter({ mediaCodecs });
+    const router = await target.worker.createRouter({ mediaCodecs });
+    if (!target.alive) {
+      try {
+        await router.close();
+      } catch (e) {
+        console.warn(`[sfu] 关闭失效 worker 上的新 router 失败: ${e.message}`);
+      }
+      throw new Error('SFU worker 已失效，请重试');
+    }
     const room = {
       roomId,
+      workerId: target.id,
       router,
       transports: new Map(),
       producers: new Map(),
@@ -128,7 +241,8 @@ async function getOrCreateRoom(roomId, socket) {
       created: Date.now(),
     };
     rooms.set(roomId, room);
-    console.log(`[sfu] 房间 ${roomId} 已创建 (router)`);
+    target.rooms += 1;
+    console.log(`[sfu] 房间 ${roomId} 已创建 (worker=${target.id}, router 数: ${rooms.size})`);
     return room;
   })();
   pendingRooms.set(roomId, creating);
@@ -391,7 +505,9 @@ async function handleCloseRoom(roomId) {
   pushToRoom(roomId, 'stream_ended', { reason: 'host_left' });
   await room.router.close();
   rooms.delete(roomId);
-  console.log(`[sfu] 房间 ${roomId} 已关闭并销毁 (router 数: ${rooms.size})`);
+  const entry = workers.find((w) => w.id === room.workerId);
+  if (entry) entry.rooms = Math.max(0, entry.rooms - 1);
+  console.log(`[sfu] 房间 ${roomId} 已关闭并销毁 (worker=${room.workerId}, router 数: ${rooms.size})`);
 }
 
 function bindTransportEvents(room, transportId, transport) {
@@ -496,10 +612,15 @@ wss.on('connection', (socket) => {
   });
 });
 
-process.on('SIGINT', async () => {
-  await worker.close();
+async function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  await Promise.all(workers.map((w) => w.worker.close().catch(() => {})));
   process.exit(0);
-});
+}
+
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
 
 console.log(`[sfu] 本机 IPv4: ${ALL_IPV4.join(', ') || '(未检测到)'}`);
 console.log(`[sfu] 媒体 listenIps: ${LISTEN_IPS.map(x => x.ip + (x.announcedIp ? '→' + x.announcedIp : '')).join(', ')}`);

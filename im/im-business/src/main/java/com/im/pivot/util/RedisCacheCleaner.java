@@ -35,6 +35,9 @@ public class RedisCacheCleaner {
     private static final String NODE_ROUTE_VOICE_PREFIX = "im:voice:user-node:";
     // 世界频道消息 Key
     private static final String WORLD_CHAT_KEY = "world:chat:messages";
+    // 直播间元数据（live:room:{roomId}）与各节点观众数（live:viewers:{roomId}）
+    private static final String LIVE_ROOM_PREFIX = "live:room:";
+    private static final String LIVE_VIEWERS_PREFIX = "live:viewers:";
     // 邮箱验证码相关 Key
     private static final String EMAIL_VERIFY_PREFIX = "email:verify:";
     private static final String EMAIL_DAILY_PREFIX = "email:daily:";
@@ -75,6 +78,8 @@ public class RedisCacheCleaner {
         try {
             // 清理世界频道消息
             cleanWorldChatMessages();
+            // 清理直播间元数据与观众数（重启后这些房间/人数都是上一进程的残留）
+            cleanLiveCaches();
             // 清理在线用户状态（单个用户key）
             cleanOnlineUserKeys();
             // 清理按设备维度的连接计数（必须与 online 一起清，否则计数残留）
@@ -114,6 +119,19 @@ public class RedisCacheCleaner {
         } catch (Exception e) {
             log.error("清理世界频道消息缓存时发生异常: {}", e.getMessage(), e);
         }
+    }
+
+    /**
+     * 清理直播间元数据与各节点观众数。
+     *
+     * <p><b>多节点注意：</b>这是按全局前缀清理。单节点/开发环境重启时安全；
+     * 多节点生产环境如果只重启其中一个节点，会把其他节点正在进行的直播间也清掉，
+     * 因此生产多节点应保持 {@code im.cache.clean-on-startup=false}，
+     * 或后续改成只清理本节点/已失效节点拥有的房间。</p>
+     */
+    private void cleanLiveCaches() {
+        cleanByPrefix(LIVE_ROOM_PREFIX, "直播间元数据");
+        cleanByPrefix(LIVE_VIEWERS_PREFIX, "直播间观众数");
     }
 
     /**

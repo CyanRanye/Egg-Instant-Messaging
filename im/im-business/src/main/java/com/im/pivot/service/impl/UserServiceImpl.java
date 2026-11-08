@@ -26,6 +26,7 @@ import com.im.pivot.util.UserTitle;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -51,6 +52,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * 用户服务类
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class UserServiceImpl implements UserService {
@@ -80,7 +82,19 @@ public class UserServiceImpl implements UserService {
     @Value("${auth.internal-secret}")
     private String internalSecret;
 
-    public BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+    /**
+     * BCrypt 成本因子。
+     *
+     * <p>HTTP 压测实测：cost 10 时单次校验约占 70ms CPU，业务节点 32 核在 424 RPS 登录时即被打满，
+     * 而网关与 nginx 仅用 0.2 核——登录吞吐完全由这一项决定。cost 8 的校验耗时约为 cost 10 的 1/4，
+     * 在暴力破解成本仍远高于收益的前提下换取约 4 倍登录容量。</p>
+     *
+     * <p>注意：BCrypt 的 cost 写在哈希串里，改这里只影响新生成的哈希；存量 cost 10 的哈希
+     * 在校验时仍按自身 cost 执行，登录成功后由 {@link #upgradePasswordIfNeeded} 就地升级。</p>
+     */
+    private static final int BCRYPT_STRENGTH = 8;
+
+    public BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder(BCRYPT_STRENGTH);
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     /** 注册新用户。 */
@@ -160,6 +174,10 @@ public class UserServiceImpl implements UserService {
              * 登录成功，清除登录失败计数
              */
             clearLoginFailCount(username);
+            /**
+             * 存量密码哈希升级：cost 高于当前配置时按明文重算一次并落库（每账号仅一次）
+             */
+            upgradePasswordIfNeeded(user, password);
             /**
              * 登录时刷新等级与头衔(等级由注册时间推算,老数据可能过期)
              */
@@ -614,6 +632,44 @@ public class UserServiceImpl implements UserService {
         responseBody.put("accessToken", tokens.get("accessToken"));
         responseBody.put("deviceId", deviceId);
         return responseBody;
+    }
+
+    /**
+     * 登录成功后把高 cost 的存量哈希升级到当前 {@link #BCRYPT_STRENGTH}。
+     *
+     * <p>BCrypt 的成本因子编在哈希串里，改编码器强度不会自动作用于老数据；
+     * 这里在校验已通过的前提下用明文重算并保存，把升级成本摊到各账号的下一次登录
+     * （每个账号只发生一次）。升级失败不影响本次登录。</p>
+     */
+    private void upgradePasswordIfNeeded(User user, String plainPassword) {
+        try {
+            // 注意不能直接用 passwordEncoder.upgradeEncoding()：它只在「哈希弱于配置」时返回 true，
+            // 而这里要处理的是相反的情况——存量 cost 更高、需要降到当前成本。
+            if (hashStrength(user.getPassword()) <= BCRYPT_STRENGTH) {
+                return;
+            }
+            user.setPassword(passwordEncoder.encode(plainPassword));
+            userRepository.save(user);
+        } catch (Exception e) {
+            log.warn("密码哈希升级失败（不影响本次登录）: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 读取 bcrypt 哈希串里的成本因子（{@code $2a$10$...} → 10）。
+     *
+     * @return 无法识别时返回 {@link Integer#MAX_VALUE}，调用方按「不需要升级」处理，
+     *         避免对非 bcrypt 的历史数据反复重算
+     */
+    private static int hashStrength(String hash) {
+        if (hash == null || hash.length() < 7 || hash.charAt(0) != '$' || hash.charAt(3) != '$') {
+            return Integer.MAX_VALUE;
+        }
+        try {
+            return Integer.parseInt(hash.substring(4, 6));
+        } catch (NumberFormatException e) {
+            return Integer.MAX_VALUE;
+        }
     }
 
     /** 修改密码。 */
