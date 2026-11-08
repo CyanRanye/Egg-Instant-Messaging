@@ -16,6 +16,7 @@ import com.im.pivot.repository.GroupRepository;
 import com.im.pivot.repository.UserRepository;
 import com.im.pivot.storage.ObjectStorageService;
 import com.im.pivot.storage.StorageKeys;
+import com.im.pivot.util.GroupMembers;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -303,10 +304,9 @@ public class GroupServiceImpl implements GroupService {
         Group group = groupOpt.get();
 
         /**
-         * 精确匹配检查成员身份
+         * 精确匹配检查成员身份（逗号分隔逐项比较，避免 sub/user 这类子串误判）
          */
-        List<String> members = Arrays.asList(group.getMembers().split(","));
-        if (members.contains(username)) {
+        if (GroupMembers.contains(group.getMembers(), username)) {
             throw new BusinessException("您已经是该群成员");
         }
 
@@ -524,7 +524,7 @@ public class GroupServiceImpl implements GroupService {
             throw new ForbiddenException("只有群主可以踢出成员");
         }
 
-        if (!group.getMembers().contains(targetUsername)) {
+        if (!GroupMembers.contains(group.getMembers(), targetUsername)) {
             throw new BusinessException("该用户不是群成员");
         }
 
@@ -533,14 +533,17 @@ public class GroupServiceImpl implements GroupService {
         }
 
         /**
-         * 更新成员列表
+         * 更新成员列表：只有成员数确实减少才扣减 totalMembers，
+         * 避免成员串与实际删除结果不一致导致人数漂移
          */
-        List<String> members = new ArrayList<>(Arrays.asList(group.getMembers().split(",")));
-        members.remove(targetUsername);
-        String newMembers = String.join(",", members);
+        String oldMembers = group.getMembers();
+        String newMembers = GroupMembers.remove(oldMembers, targetUsername);
+        boolean removed = GroupMembers.count(oldMembers) > GroupMembers.count(newMembers);
 
         group.setMembers(newMembers);
-        group.setTotalMembers(group.getTotalMembers() - 1);
+        if (removed) {
+            group.setTotalMembers(Math.max(0, group.getTotalMembers() - 1));
+        }
         groupRepository.save(group);
 
         return Collections.singletonMap("message", "成员已踢出");
@@ -555,7 +558,7 @@ public class GroupServiceImpl implements GroupService {
         }
 
         Group group = groupOpt.get();
-        if (!group.getMembers().contains(username)) {
+        if (!GroupMembers.contains(group.getMembers(), username)) {
             throw new BusinessException("您不是该群成员");
         }
 
@@ -568,14 +571,16 @@ public class GroupServiceImpl implements GroupService {
         }
 
         /**
-         * 普通成员退出
+         * 普通成员退出：只有成员数确实减少才扣减 totalMembers
          */
-        List<String> members = new ArrayList<>(Arrays.asList(group.getMembers().split(",")));
-        members.remove(username);
-        String newMembers = String.join(",", members);
+        String oldMembers = group.getMembers();
+        String newMembers = GroupMembers.remove(oldMembers, username);
+        boolean removed = GroupMembers.count(oldMembers) > GroupMembers.count(newMembers);
 
         group.setMembers(newMembers);
-        group.setTotalMembers(group.getTotalMembers() - 1);
+        if (removed) {
+            group.setTotalMembers(Math.max(0, group.getTotalMembers() - 1));
+        }
         groupRepository.save(group);
 
         return Collections.singletonMap("message", "已退出群聊");

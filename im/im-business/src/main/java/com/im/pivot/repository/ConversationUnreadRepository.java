@@ -50,6 +50,17 @@ public interface ConversationUnreadRepository extends JpaRepository<Conversation
             + "WHERE receiver_id = :receiverId", nativeQuery = true)
     long sumUnreadCount(@Param("receiverId") Long receiverId);
 
+    /**
+     * 批量总未读：一条 GROUP BY 聚合取多个接收者的总未读，
+     * 替代「每个 receiverId 一次 SUM」的 N+1。
+     *
+     * <p>返回 {@code Object[]{receiver_id, SUM(unread_count)}}；
+     * 没有未读行的接收者不会出现在结果里，由调用方补 0。</p>
+     */
+    @Query(value = "SELECT receiver_id, COALESCE(SUM(unread_count), 0) FROM conversation_unread "
+            + "WHERE receiver_id IN (:receiverIds) GROUP BY receiver_id", nativeQuery = true)
+    List<Object[]> sumUnreadCountByReceiverIds(@Param("receiverIds") Collection<Long> receiverIds);
+
     Optional<ConversationUnread> findByReceiverIdAndSenderId(Long receiverId, Long senderId);
 
     /** 批量查多个会话的未读数：一条 IN 查询直接查小表（没有 Redis 缓存层） */

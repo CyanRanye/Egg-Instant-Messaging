@@ -30,7 +30,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -40,11 +39,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -76,8 +75,10 @@ public class UserServiceImpl implements UserService {
     private static final long LOGIN_FAIL_TTL_MINUTES = 10;
     private static final int MAX_LOGIN_FAIL_COUNT = 5;
 
-    /** 随机推荐扫描用户名时的分页大小（投影查询，只带 username） */
-    private static final int RECOMMEND_SCAN_BATCH = 1000;
+    /** 随机推荐每页条数（同时作为投影查询的分页大小） */
+    private static final int RECOMMEND_PAGE_SIZE = 20;
+    /** 单次请求最多探测的页数（首查 1 页 + 补足至多 2 页），保证 DB 查询次数有固定上限 */
+    private static final int RECOMMEND_MAX_PROBES = 3;
 
     @Value("${auth.internal-secret}")
     private String internalSecret;
@@ -369,10 +370,46 @@ public class UserServiceImpl implements UserService {
         return getBlacklist(user).contains(username);
     }
 
+    /**
+     * 64 位种子的可复现混淆（SplitMix64 终混函数），让相邻 seed 也能落到不同页，
+     * 同时保证「同 seed + page」永远取到同一批候选人。
+     */
+    private static long mix(long seed) {
+        long z = seed + 0x9E3779B97F4A7C15L;
+        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+        return z ^ (z >>> 31);
+    }
+
     /** 随机推荐用户列表。 */
     @Override
     public Map<String, Object> recommendUsers(int page, String currentUsername, Long seed) {
         Map<String, Object> result = new HashMap<>();
+
+        long total = userRepository.count();
+        if (total <= 0) {
+            result.put("seed", seed);
+            result.put("users", Collections.emptyList());
+            return result;
+        }
+
+        /**
+         * 首次请求生成不可预测的种子；同 seed + page 必须得到稳定结果
+         */
+        if (seed == null) {
+            seed = new SecureRandom().nextLong();
+        }
+
+        /**
+         * 页号越界直接返回空：不能取模回绕到前面的页，否则客户端「永远有下一页」且内容循环
+         */
+        int totalPages = (int) ((total + RECOMMEND_PAGE_SIZE - 1) / RECOMMEND_PAGE_SIZE);
+        int requestedPage = Math.max(page, 1);
+        if (requestedPage > totalPages) {
+            result.put("seed", seed);
+            result.put("users", Collections.emptyList());
+            return result;
+        }
 
         /**
          * 查询当前用户的好友用户名集合，用于排除已添加的好友
@@ -382,55 +419,48 @@ public class UserServiceImpl implements UserService {
                 : Collections.emptySet();
 
         /**
-         * 分批拉取全量用户名（每批 1000 条）：投影查询只取 username，
-         * 不再加载整行 User 实体（密码哈希、简介等字段都白白进堆）
+         * 用 seed 混算出起始页，第 page 页在其上顺序偏移：不再是「全量拉取 + 全量 shuffle」，
+         * 每次请求只按随机页号做一次索引扫描，耗时与用户总量解耦
          */
-        List<String> allUsernames = new ArrayList<>();
-        Pageable pageable = PageRequest.of(0, RECOMMEND_SCAN_BATCH);
-        Page<String> userPage;
-        do {
-            userPage = userRepository.findAllUsernames(pageable);
+        int firstPage = (int) Math.floorMod(mix(seed) + requestedPage - 1, (long) totalPages);
+
+        /**
+         * 命中自己/好友较多时确定性顺序探测后续页补足；探测页数固定上限，不随用户总量增长
+         */
+        LinkedHashSet<String> candidates = new LinkedHashSet<>();
+        Set<Integer> probedPages = new HashSet<>();
+        int maxProbes = Math.min(RECOMMEND_MAX_PROBES, totalPages);
+        for (int probe = 0; probe < maxProbes && candidates.size() < RECOMMEND_PAGE_SIZE; probe++) {
+            int pageIndex = (int) Math.floorMod((long) firstPage + probe, (long) totalPages);
+            if (!probedPages.add(pageIndex)) {
+                break;
+            }
+            Page<String> userPage = userRepository.findAllUsernames(
+                    PageRequest.of(pageIndex, RECOMMEND_PAGE_SIZE));
             for (String username : userPage.getContent()) {
                 if (username == null) {
                     continue;
                 }
-                if (currentUsername != null && !username.equals(currentUsername)
-                        && !friendUsernames.contains(username)) {
-                    allUsernames.add(username);
+                if (currentUsername != null && username.equals(currentUsername)) {
+                    continue;
+                }
+                if (friendUsernames.contains(username)) {
+                    continue;
+                }
+                candidates.add(username);
+                if (candidates.size() >= RECOMMEND_PAGE_SIZE) {
+                    break;
                 }
             }
-            pageable = pageable.next();
-        } while (userPage.hasNext());
+        }
 
-        if (allUsernames.isEmpty()) {
+        if (candidates.isEmpty()) {
             result.put("seed", seed);
             result.put("users", Collections.emptyList());
             return result;
         }
 
-        /**
-         * 首次请求生成不可预测的种子
-         */
-        if (seed == null) {
-            seed = new SecureRandom().nextLong();
-        }
-
-        /**
-         * 用种子创建确定性 Random，保证同一轮翻页 shuffle 顺序一致
-         */
-        List<String> shuffled = new ArrayList<>(allUsernames);
-        Collections.shuffle(shuffled, new Random(seed));
-
-        int pageSize = 20;
-        int start = (page - 1) * pageSize;
-        int end = Math.min(start + pageSize, shuffled.size());
-
-        List<String> pageUsernames;
-        if (start >= shuffled.size()) {
-            pageUsernames = Collections.emptyList();
-        } else {
-            pageUsernames = shuffled.subList(start, end);
-        }
+        List<String> pageUsernames = new ArrayList<>(candidates);
 
         /**
          * 只查询当前页所需的完整用户实体
@@ -763,7 +793,7 @@ public class UserServiceImpl implements UserService {
         return response;
     }
 
-    /** 随机推荐用户并补充总数。 */
+    /** 随机推荐用户并补充当前页数量（total 即本次返回条数，非用户总数）。 */
     @Override
     public Map<String, Object> recommendUsersForClient(int page, String currentUsername, Long seed) {
         Map<String, Object> result = recommendUsers(page, currentUsername, seed);

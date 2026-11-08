@@ -196,16 +196,15 @@
                 </div>
                 <template v-if="msg.imageUrl">
                   <div class="gc-image-container">
-                    <a :href="msg.imageUrl" target="_blank" rel="noopener noreferrer">
-                      <img
-                        :src="msg.imageUrl"
-                        class="gc-message-image"
-                        loading="lazy"
-                        @load="onImageLoad($event, msg)"
-                        @error="onImageError(msg)"
-                        alt="图片消息"
-                      />
-                    </a>
+                    <img
+                      :src="msg.imageUrl"
+                      class="gc-message-image"
+                      loading="lazy"
+                      @load="onImageLoad($event, msg)"
+                      @error="onImageError(msg)"
+                      @click.stop="imagePreviewUrl = msg.imageUrl"
+                      alt="图片消息"
+                    />
                     <div v-if="msg.imageLoading" class="gc-image-loading">
                       <i class="fas fa-spinner fa-spin"></i>
                     </div>
@@ -349,6 +348,9 @@
       :member-count="currentGroupMemberCount"
       @close="closeAssistant"
     />
+
+    <!-- 统一图片查看器：点击聊天图片在应用内预览，避免打开 Electron 原生窗口 -->
+    <ImageViewer v-model="imagePreviewUrl" />
   </div>
 </template>
 
@@ -363,6 +365,7 @@ import { buildWsUrl } from '../js/common/ws-url.js'
 import { useVoiceRecorder, isVoiceRecordSupported, MAX_VOICE_SECONDS } from '@/composables/useVoiceRecorder.js'
 import { buildGroupAssistSnapshot } from '@/composables/useAiAssist.js'
 import ReplyAssistant from '@/components/ReplyAssistant.vue'
+import ImageViewer from '@/components/ImageViewer.vue'
 
 const API_BASE_URL = window.location.origin.replace(/^http:/, 'https:')
 
@@ -466,6 +469,8 @@ const MAX_CHAT_VIDEO_SIZE = 100 * 1024 * 1024
 
 // 群聊助手弹窗开关；流式请求由 ReplyAssistant 内部持有
 const assistantVisible = ref(false)
+// 图片查看器当前预览地址，空字符串表示关闭
+const imagePreviewUrl = ref('')
 
 // ---- 语音消息：按住说话 → 浏览器内编码 mp3 → 统一上传 → WS 发送 ----
 const voiceSupported = isVoiceRecordSupported()
@@ -2573,11 +2578,6 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
-.gc-image-container a {
-  display: block;
-  line-height: 0;
-}
-
 .gc-message-image {
   display: block;
   width: 100%;
@@ -2585,6 +2585,7 @@ onUnmounted(() => {
   object-fit: cover;
   border-radius: 9px;
   opacity: 0;
+  cursor: zoom-in;
   transition: opacity 0.25s ease;
 }
 

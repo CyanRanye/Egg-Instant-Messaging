@@ -41,6 +41,14 @@ public interface ConversationUnreadService {
     /** 接收者总未读：一次 SUM，走主键前缀 (receiver_id) */
     long totalOf(Long receiverId);
 
+    /**
+     * 批量接收者总未读：一条 {@code WHERE receiver_id IN (...) GROUP BY receiver_id}
+     * 聚合取回多个接收者的总未读，替代逐个 {@link #totalOf(Long)}。
+     *
+     * <p>返回 Map 只包含有未读行的接收者；调用方需为缺失的 receiverId 补 0。</p>
+     */
+    Map<Long, Long> totalsOf(Collection<Long> receiverIds);
+
     /** 单会话未读：主键点查 */
     long countOf(Long receiverId, Long senderId);
 

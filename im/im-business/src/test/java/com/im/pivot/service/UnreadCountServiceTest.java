@@ -67,13 +67,43 @@ class UnreadCountServiceTest {
         ConversationUnreadService unread = mock(ConversationUnreadService.class);
         List<ConversationUnreadService.Delta> deltas = List.of(
                 new ConversationUnreadService.Delta(1L, 2L, 3));
-        when(unread.totalOf(1L)).thenReturn(9L);
+        when(unread.totalsOf(any())).thenReturn(Map.of(1L, 9L));
 
         UnreadCountService service = new UnreadCountServiceImpl(unread);
         Map<Long, Long> totals = service.incrementBatch(deltas);
 
         verify(unread).incrementBatch(deltas);
+        verify(unread, times(1)).totalsOf(any());
+        verify(unread, never()).totalOf(any());
         assertEquals(9L, totals.get(1L));
+    }
+
+    /** 一批分散到 N 个接收者：总量聚合只回源一次，缺失接收者补 0 */
+    @SuppressWarnings("unchecked")
+    @Test
+    void incrementBatchAggregatesAllReceiversInSingleQueryAndFillsMissingAsZero() {
+        ConversationUnreadService unread = mock(ConversationUnreadService.class);
+        List<ConversationUnreadService.Delta> deltas = new java.util.ArrayList<>();
+        for (long receiverId = 1; receiverId <= 500; receiverId++) {
+            deltas.add(new ConversationUnreadService.Delta(receiverId, 1000L, 1));
+        }
+        // 只有前 300 个接收者有未读行，其余应补 0
+        Map<Long, Long> dbTotals = new java.util.HashMap<>();
+        for (long receiverId = 1; receiverId <= 300; receiverId++) {
+            dbTotals.put(receiverId, receiverId);
+        }
+        when(unread.totalsOf(any())).thenReturn(dbTotals);
+
+        UnreadCountService service = new UnreadCountServiceImpl(unread);
+        Map<Long, Long> totals = service.incrementBatch(deltas);
+
+        ArgumentCaptor<java.util.Collection<Long>> captor = ArgumentCaptor.forClass(java.util.Collection.class);
+        verify(unread, times(1)).totalsOf(captor.capture());
+        assertEquals(500, captor.getValue().size());
+        assertEquals(500, totals.size());
+        assertEquals(300L, totals.get(300L));
+        assertEquals(0L, totals.get(301L));
+        verify(unread, never()).totalOf(any());
     }
 
     @Test
@@ -87,7 +117,7 @@ class UnreadCountServiceTest {
 
         assertThrows(IllegalStateException.class, () -> service.incrementBatch(deltas));
         // 落库失败时不应再读总数
-        verify(unread, never()).totalOf(any());
+        verify(unread, never()).totalsOf(any());
     }
 
     @Test

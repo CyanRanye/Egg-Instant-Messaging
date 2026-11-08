@@ -8,13 +8,16 @@ import com.im.pivot.monitor.WsChannelMonitor;
 import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.entity.ChatGroupMessage;
 import com.im.pivot.entity.Group;
+import com.im.pivot.entity.User;
 import com.im.pivot.mq.MqBusyException;
 import com.im.pivot.mq.MqChannel;
 import com.im.pivot.mq.MqSendGate;
 import com.im.pivot.repository.GroupRepository;
+import com.im.pivot.repository.UserRepository;
 import com.im.pivot.service.IpRegionService;
 import com.im.pivot.service.NicknameService;
 import com.im.pivot.service.SensitiveWordService;
+import com.im.pivot.util.GroupMembers;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.rocketmq.client.producer.SendCallback;
@@ -42,6 +45,7 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
     private final SensitiveWordService sensitiveWordService;
     private final WorldFanoutEngine fanoutEngine;
     private final NicknameService nicknameService;
+    private final UserRepository userRepository;
 
     /** 反压拒绝后建议客户端等待的毫秒数 */
     private static final int BUSY_RETRY_AFTER_MS = 500;
@@ -65,8 +69,15 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
         SessionRegistry.get().register(channel(), session);
         String username = (String) session.getAttributes().get("username");
-        if (username != null) {
+        /**
+         * 发送者身份只在建连时解析一次：userId 由握手用户名查库得到并写入会话，
+         * 后续消息一律以会话为准，客户端无法伪造发送者；查不到按未认证处理
+         */
+        Long userId = username == null ? null
+                : userRepository.findByUsername(username).map(User::getId).orElse(null);
+        if (username != null && userId != null) {
             sessionUserMap.put(session.getId(), username);
+            session.getAttributes().put("userId", userId);
         } else {
             session.close(CloseStatus.NOT_ACCEPTABLE.withReason("未认证"));
         }
@@ -115,7 +126,7 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
     private void handleJoinGroup(WebSocketSession session, String username, Long groupId) throws IOException {
         // 验证用户是否是该群成员
         Optional<Group> groupOpt = groupRepository.findById(groupId);
-        if (!groupOpt.isPresent() || !groupOpt.get().getMembers().contains(username)) {
+        if (!groupOpt.isPresent() || !GroupMembers.contains(groupOpt.get().getMembers(), username)) {
             sendJson(session, Map.of(
                     "type", "error",
                     "message", "You are not a member of this group or group does not exist"
@@ -153,9 +164,26 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
             content = sensitiveWordService.filter(content);
         }
         String imagePath = (String) payload.get("imagePath");
-        // 前端传来的 senderId
-        Long senderId = toLong(payload.get("senderId"));
         Object clientId = payload.get("clientId");
+
+        /**
+         * 发送者 ID 只取会话属性（建连时按握手用户名查库写入），
+         * 客户端上报的 senderId 仅做兼容校验，与会话不一致直接拒绝，
+         * 避免伪造任意发送者进入 MQ、落库与扩散
+         */
+        Long sessionUserId = toLong(session.getAttributes().get("userId"));
+        Long clientSenderId = toLong(payload.get("senderId"));
+        if (sessionUserId == null) {
+            sendError(session, clientId, WsErrorCode.BAD_REQUEST, "会话未认证", null);
+            return;
+        }
+        if (clientSenderId != null && !clientSenderId.equals(sessionUserId)) {
+            log.warn("群聊消息 senderId 与会话不一致: session={}, clientSenderId={}, sessionUserId={}",
+                    session.getId(), clientSenderId, sessionUserId);
+            sendError(session, clientId, WsErrorCode.BAD_REQUEST, "senderId 与会话身份不一致", null);
+            return;
+        }
+        Long senderId = sessionUserId;
 
         Integer msgType = toInt(payload.get("msgType"));
         Integer voiceDuration = toInt(payload.get("voiceDuration"));
@@ -203,14 +231,6 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
             sendJson(session, Map.of(
                     "type", "error",
                     "message", "Message content or image cannot be empty"
-            ));
-            return;
-        }
-
-        if (senderId == null) {
-            sendJson(session, Map.of(
-                    "type", "error",
-                    "message", "Missing senderId"
             ));
             return;
         }

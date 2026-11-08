@@ -231,6 +231,8 @@ public class SfuInternalClient extends AbstractWebSocketHandler {
 
         CompletableFuture<JsonNode> future = new CompletableFuture<>();
         pending.put(requestId, future);
+        // 任何结束方式（正常响应 / 异常 / orTimeout 超时）都要移除条目，避免 pending 长期泄漏
+        future.whenComplete((result, error) -> pending.remove(requestId));
         try {
             synchronized (current) {
                 current.sendMessage(new TextMessage(objectMapper.writeValueAsString(envelope)));
@@ -240,6 +242,11 @@ public class SfuInternalClient extends AbstractWebSocketHandler {
             return CompletableFuture.failedFuture(e);
         }
         return future.orTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    }
+
+    /** 供单测断言 pending 清理情况，不对外暴露 */
+    int pendingSize() {
+        return pending.size();
     }
 
     /**

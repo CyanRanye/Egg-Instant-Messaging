@@ -213,15 +213,14 @@
                     <span class="pc-voice-msg-duration">{{ msg.voiceDuration || 1 }}″</span>
                   </div>
                   <div v-if="msg.imageUrl" class="pc-image-container">
-                    <a :href="msg.imageUrl" target="_blank" rel="noopener noreferrer">
-                      <img
-                        :src="msg.imageUrl"
-                        class="pc-message-image"
-                        @load="onImageLoad($event, msg)"
-                        @error="onImageError($event, msg)"
-                        alt="图片消息"
-                      />
-                    </a>
+                    <img
+                      :src="msg.imageUrl"
+                      class="pc-message-image"
+                      @load="onImageLoad($event, msg)"
+                      @error="onImageError($event, msg)"
+                      @click.stop="imagePreviewUrl = msg.imageUrl"
+                      alt="图片消息"
+                    />
                     <div v-if="msg.imageLoading" class="pc-image-loading">
                       <i class="fas fa-spinner fa-spin"></i>
                     </div>
@@ -382,6 +381,9 @@
       @close="closeAssistant"
       @insert="insertSuggestion"
     />
+
+    <!-- 统一图片查看器：点击聊天图片在应用内预览，避免打开 Electron 原生窗口 -->
+    <ImageViewer v-model="imagePreviewUrl" />
   </div>
 </template>
 
@@ -395,6 +397,7 @@ import { useVoiceRecorder, isVoiceRecordSupported, MAX_VOICE_SECONDS } from '@/c
 import { useScrollPagedList, watchDebounced, DEFAULT_PAGE_SIZE } from '@/js/common/use-scroll-paged-list.js'
 import { buildAssistSnapshot } from '@/composables/useAiAssist.js'
 import ReplyAssistant from '@/components/ReplyAssistant.vue'
+import ImageViewer from '@/components/ImageViewer.vue'
 import { attachHeartbeat } from '../utils/wsHeartbeat'
 import { buildWsUrl } from '../js/common/ws-url.js'
 
@@ -422,6 +425,8 @@ const MAX_CHAT_VIDEO_SIZE = 100 * 1024 * 1024
 // 这里只负责「什么时候允许它存在」
 const assistantVisible = ref(false)
 const messageInputRef = ref(null)
+// 图片查看器当前预览地址，空字符串表示关闭
+const imagePreviewUrl = ref('')
 
 // ---- 语音消息：按住说话 → 浏览器内编码 mp3 → 统一上传 → WS 发送 ----
 const voiceSupported = isVoiceRecordSupported()
@@ -2939,11 +2944,6 @@ onUnmounted(() => {
   background: #f1f5f9;
 }
 
-.pc-image-container a {
-  display: block;
-  line-height: 0;
-}
-
 .pc-message-image {
   display: block;
   width: 100%;
@@ -2951,6 +2951,7 @@ onUnmounted(() => {
   object-fit: cover;
   border-radius: 9px;
   opacity: 0;
+  cursor: zoom-in;
   transition: opacity 0.25s ease;
 }
 

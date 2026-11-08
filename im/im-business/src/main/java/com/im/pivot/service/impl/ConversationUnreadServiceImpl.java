@@ -123,6 +123,26 @@ public class ConversationUnreadServiceImpl implements ConversationUnreadService 
         return Math.max(0, repository.sumUnreadCount(receiverId));
     }
 
+    /**
+     * 批量接收者总未读：一条 GROUP BY 聚合替代逐个 SUM。
+     *
+     * <p>没有未读行的接收者不会出现在 SQL 结果里，也不放进返回 Map——
+     * 由调用方统一补 0，保持「每个 receiverId 都有值」的对外语义。</p>
+     */
+    @Override
+    public Map<Long, Long> totalsOf(Collection<Long> receiverIds) {
+        Map<Long, Long> result = new HashMap<>();
+        if (receiverIds == null || receiverIds.isEmpty()) {
+            return result;
+        }
+        for (Object[] row : repository.sumUnreadCountByReceiverIds(receiverIds)) {
+            Long receiverId = ((Number) row[0]).longValue();
+            long total = row[1] == null ? 0L : ((Number) row[1]).longValue();
+            result.put(receiverId, Math.max(0, total));
+        }
+        return result;
+    }
+
     /** 单会话未读：主键点查。 */
     @Override
     public long countOf(Long receiverId, Long senderId) {

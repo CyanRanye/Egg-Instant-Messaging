@@ -58,13 +58,12 @@
           </div>
           <p><strong><i class="fas fa-comment"></i> 举报原因:</strong> {{ report.reportReason }}</p>
           <div v-if="report.evidencePath" class="report-center-evidence">
-            <a :href="resolveUploadUrl(report.evidencePath)" target="_blank" rel="noopener">
-              <img
-                :src="resolveUploadUrl(report.evidencePath)"
-                alt="举报证据图片"
-                loading="lazy"
-              >
-            </a>
+            <img
+              :src="resolveUploadUrl(report.evidencePath)"
+              alt="举报证据图片"
+              loading="lazy"
+              @click="imagePreviewUrl = resolveUploadUrl(report.evidencePath)"
+            >
             <span>证据图片</span>
           </div>
           <p><strong><i class="fas fa-calendar-day"></i> 举报时间:</strong> {{ formatDate(report.reportTime) }}</p>
@@ -252,6 +251,9 @@
     </div>
 
     <div class="report-center-toast" :class="{ 'report-center-toast-show': toastVisible }">{{ toastMessage }}</div>
+
+    <!-- 统一图片查看器：应用内查看证据原图，避免打开 Electron 原生窗口 -->
+    <ImageViewer v-model="imagePreviewUrl" />
   </div>
 </template>
 
@@ -259,6 +261,7 @@
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
+import ImageViewer from '@/components/ImageViewer.vue'
 
 /** 顶部展示用（昵称优先） */
 const username = ref('')
@@ -272,6 +275,8 @@ const reportReason = ref('')
 const evidenceInput = ref(null)
 const evidenceFile = ref(null)
 const evidencePreview = ref('')
+// 图片查看器当前预览地址，空字符串表示关闭
+const imagePreviewUrl = ref('')
 const evidenceError = ref('')
 const submitting = ref(false)
 

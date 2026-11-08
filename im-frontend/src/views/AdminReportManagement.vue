@@ -124,9 +124,11 @@
           <div class="adm-form-group">
             <label>证据图片</label>
             <div v-if="modalData.evidencePath" class="adm-evidence">
-              <a :href="resolveUploadUrl(modalData.evidencePath)" target="_blank" rel="noopener">
-                <img :src="resolveUploadUrl(modalData.evidencePath)" alt="举报证据图片">
-              </a>
+              <img
+                :src="resolveUploadUrl(modalData.evidencePath)"
+                alt="举报证据图片"
+                @click="imagePreviewUrl = resolveUploadUrl(modalData.evidencePath)"
+              >
               <span>点击图片查看原图</span>
             </div>
             <div v-else class="adm-form-hint">该举报未上传证据图片</div>
@@ -235,6 +237,9 @@
         </div>
       </div>
     </div>
+
+    <!-- 统一图片查看器：应用内查看证据原图，避免打开 Electron 原生窗口 -->
+    <ImageViewer v-model="imagePreviewUrl" />
   </div>
 </template>
 
@@ -243,10 +248,13 @@ import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
+import ImageViewer from '@/components/ImageViewer.vue'
 
 const router = useRouter()
 
 const reports = ref([])
+// 图片查看器当前预览地址，空字符串表示关闭
+const imagePreviewUrl = ref('')
 const searchQuery = ref('')
 const currentFilter = ref('all')
 const tableLoading = ref(false)

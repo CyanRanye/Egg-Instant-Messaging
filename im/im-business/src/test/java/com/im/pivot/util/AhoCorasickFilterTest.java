@@ -68,6 +68,23 @@ class AhoCorasickFilterTest {
     }
 
     @Test
+    void fail链命中只遮后缀词本身不遮前缀() {
+        AhoCorasickFilter f = new AhoCorasickFilter();
+        f.build(List.of("bc", "abcd"));
+        // 输入 abc：只有 bc 命中（abcd 的前缀不构成完整词），应遮后缀两位，而不是整个 abc
+        assertEquals("a**", f.filter("abc"));
+        assertTrue(f.contains("abc"));
+    }
+
+    @Test
+    void fail链继承命中仍保持最长的本来长度() {
+        AhoCorasickFilter f = new AhoCorasickFilter();
+        f.build(List.of("bc", "abcd"));
+        // 输入 abcd：abcd 完整命中，整段打码
+        assertEquals("****", f.filter("abcd"));
+    }
+
+    @Test
     void 空输入安全() {
         AhoCorasickFilter f = new AhoCorasickFilter();
         f.build(List.of("x"));

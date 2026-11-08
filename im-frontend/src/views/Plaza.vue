@@ -520,11 +520,8 @@
       </div>
     </div>
 
-    <!-- 大图预览 -->
-    <div v-if="lightboxUrl" class="lightbox" @click="lightboxUrl = ''">
-      <button class="lightbox-close"><i class="fas fa-times"></i></button>
-      <img :src="lightboxUrl" alt="图片预览" @click.stop>
-    </div>
+    <!-- 统一图片查看器：应用内大图预览，避免打开 Electron 原生窗口 -->
+    <ImageViewer v-model="lightboxUrl" />
 
     <div class="toast" :class="{ show: !!toastText }">{{ toastText }}</div>
   </div>
@@ -534,6 +531,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
+import ImageViewer from '@/components/ImageViewer.vue'
 
 const API_BASE_URL = typeof window !== 'undefined' ? `https://${window.location.hostname}:8443` : ''
 const PAGE_SIZE = 10
@@ -2809,39 +2807,7 @@ function openLightbox(url) {
   border-top-color: #fff;
 }
 
-/* ==================== 大图 & Toast ==================== */
-.lightbox {
-  position: fixed;
-  inset: 0;
-  z-index: 200;
-  background: rgba(18, 21, 28, 0.92);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 30px;
-}
-
-.lightbox img {
-  max-width: 94%;
-  max-height: 92%;
-  object-fit: contain;
-  border-radius: 6px;
-}
-
-.lightbox-close {
-  position: absolute;
-  top: 18px;
-  right: 20px;
-  width: 34px;
-  height: 34px;
-  border: none;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.14);
-  color: #fff;
-  font-size: 14px;
-  cursor: pointer;
-}
-
+/* ==================== Toast ==================== */
 .toast {
   position: absolute;
   left: 50%;

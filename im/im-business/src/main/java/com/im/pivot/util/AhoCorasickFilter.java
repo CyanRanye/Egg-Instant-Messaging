@@ -26,9 +26,12 @@ public class AhoCorasickFilter {
         final Map<Character, Node> children = new HashMap<>();
         /** 失配指针：当前节点分支匹配失败时跳转的节点 */
         Node fail;
-        /** 以该节点为结尾的敏感词长度；0 表示非词尾。用于一次命中即可回填整段 */
-        int depth;
-        boolean isEndOfWord;
+        /**
+         * 以该节点为终点时能命中的最长敏感词长度；0 表示该位置无命中。
+         * 注意不能直接用「路径长度」：经 fail 链命中时，命中的是后缀词，
+         * 其长度与当前节点的路径长度无关（否则会多遮前缀）。
+         */
+        int matchedLength;
     }
 
     private final Node root = new Node();
@@ -60,9 +63,8 @@ public class AhoCorasickFilter {
         for (int i = 0; i < word.length(); i++) {
             char c = word.charAt(i);
             cur = cur.children.computeIfAbsent(c, k -> new Node());
-            cur.depth = i + 1;
         }
-        cur.isEndOfWord = true;
+        cur.matchedLength = word.length();
     }
 
     /**
@@ -85,9 +87,10 @@ public class AhoCorasickFilter {
                 }
                 Node target = f.children.get(c);
                 next.fail = (target != null && target != next) ? target : root;
-                // fail 链上若存在词尾，继承"单次命中"语义（用于贪心回填处理）
-                if (next.fail.isEndOfWord) {
-                    next.isEndOfWord = true;
+                // fail 链上有命中时，继承命中词「自身长度」，而不是当前节点的 depth，
+                // 否则会把不属于该词的前缀一起遮掉（如 ["bc","abcd"] + "abc" 误遮成 "***"）
+                if (next.fail.matchedLength > 0) {
+                    next.matchedLength = Math.max(next.matchedLength, next.fail.matchedLength);
                 }
                 queue.offer(next);
             });
@@ -119,8 +122,8 @@ public class AhoCorasickFilter {
                 // 从当前匹配终点沿 fail 链冒泡，把最长词整体遮盖
                 Node hit = state;
                 while (hit != root) {
-                    if (hit.isEndOfWord) {
-                        int len = hit.depth;
+                    if (hit.matchedLength > 0) {
+                        int len = hit.matchedLength;
                         for (int j = i - len + 1; j <= i; j++) {
                             mask[j] = true;
                         }
@@ -157,7 +160,7 @@ public class AhoCorasickFilter {
                 state = next;
                 Node hit = state;
                 while (hit != root) {
-                    if (hit.isEndOfWord) {
+                    if (hit.matchedLength > 0) {
                         return true;
                     }
                     hit = hit.fail;

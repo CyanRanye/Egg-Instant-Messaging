@@ -13,12 +13,16 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.RedisCallback;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.*;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -458,20 +462,63 @@ public class TemporaryChatHandler extends TextWebSocketHandler implements WsChan
     /**
      * 从 Redis 读取全量房间列表（跨节点一致）。
      * 只扫描 ROOM_PREFIX，成员集合使用独立前缀，因此无需按后缀过滤。
+     * <p>KEYS 是 O(N) 阻塞命令，退房/列表都会触发，房间一多会拖住整个 Redis，
+     * 因此改用游标式 SCAN；成员数用 pipeline 一次批量取回，往返次数与房间数无关。
      */
     private List<RoomInfo> listRoomInfos() {
         List<RoomInfo> roomInfos = new ArrayList<>();
-        Set<String> keys = stringRedisTemplate.keys(ROOM_PREFIX + "*");
-        if (keys == null) {
+        List<String> roomNames = new ArrayList<>(scanRoomNames());
+        if (roomNames.isEmpty()) {
             return roomInfos;
         }
-        for (String key : keys) {
-            String roomName = key.substring(ROOM_PREFIX.length());
-            Long size = stringRedisTemplate.opsForSet().size(membersKey(roomName));
-            int userCount = size == null ? 0 : size.intValue();
+
+        List<Object> scardResults = null;
+        try {
+            scardResults = stringRedisTemplate.executePipelined(
+                    (RedisCallback<Object>) connection -> {
+                        for (String roomName : roomNames) {
+                            connection.setCommands().sCard(
+                                    membersKey(roomName).getBytes(StandardCharsets.UTF_8));
+                        }
+                        return null;
+                    });
+        } catch (Exception e) {
+            // 降级：pipeline 失败时列表仍可用，人数按 0 处理
+            log.warn("批量读取临时聊天室人数失败: count={}, error={}", roomNames.size(), e.getMessage());
+        }
+
+        for (int i = 0; i < roomNames.size(); i++) {
+            String roomName = roomNames.get(i);
+            int userCount = 0;
+            if (scardResults != null && i < scardResults.size()) {
+                Object raw = scardResults.get(i);
+                if (raw instanceof Number number) {
+                    userCount = number.intValue();
+                }
+            }
             roomInfos.add(new RoomInfo(roomName, userCount, calculateRoomHeat(userCount)));
         }
         return roomInfos;
+    }
+
+    /**
+     * 用 SCAN 游标收集房间名：只返回去掉 {@link #ROOM_PREFIX} 后的房间名，
+     * 与 {@code lts:members:{roomName}} 的键结构保持一致。
+     */
+    private Set<String> scanRoomNames() {
+        Set<String> names = new HashSet<>();
+        try (Cursor<String> cursor = stringRedisTemplate.scan(
+                ScanOptions.scanOptions().match(ROOM_PREFIX + "*").count(200).build())) {
+            while (cursor.hasNext()) {
+                String key = cursor.next();
+                if (key.startsWith(ROOM_PREFIX)) {
+                    names.add(key.substring(ROOM_PREFIX.length()));
+                }
+            }
+        } catch (Exception e) {
+            log.warn("扫描临时聊天室键失败: {}", e.getMessage());
+        }
+        return names;
     }
 
     /** 读取房间完整成员列表（跨节点） */

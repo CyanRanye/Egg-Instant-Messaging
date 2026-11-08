@@ -10,6 +10,7 @@ import com.im.pivot.handler.GlobalExceptionHandler.ForbiddenException;
 import com.im.pivot.repository.ChatGroupMessageRepository;
 import com.im.pivot.repository.GroupRepository;
 import com.im.pivot.repository.UserRepository;
+import com.im.pivot.util.GroupMembers;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -120,7 +121,7 @@ public class GroupChatServiceImpl implements GroupChatService {
          * 验证用户是否是该群成员
          */
         Optional<Group> groupOpt = groupRepository.findById(groupId);
-        if (!groupOpt.isPresent() || !groupOpt.get().getMembers().contains(username)) {
+        if (!groupOpt.isPresent() || !GroupMembers.contains(groupOpt.get().getMembers(), username)) {
             throw new ForbiddenException("无权访问该群聊历史消息");
         }
         String groupName = groupOpt.get().getName();
@@ -157,7 +158,7 @@ public class GroupChatServiceImpl implements GroupChatService {
          * 验证用户是否是该群成员
          */
         Optional<Group> groupOpt = groupRepository.findById(groupId);
-        if (!groupOpt.isPresent() || !groupOpt.get().getMembers().contains(username)) {
+        if (!groupOpt.isPresent() || !GroupMembers.contains(groupOpt.get().getMembers(), username)) {
             throw new ForbiddenException("无权访问");
         }
         String groupName = groupOpt.get().getName();
@@ -189,7 +190,7 @@ public class GroupChatServiceImpl implements GroupChatService {
     @Override
     public Map<String, Object> getNewerMessages(String username, Long groupId, LocalDateTime afterTime) {
         Optional<Group> groupOpt = groupRepository.findById(groupId);
-        if (!groupOpt.isPresent() || !groupOpt.get().getMembers().contains(username)) {
+        if (!groupOpt.isPresent() || !GroupMembers.contains(groupOpt.get().getMembers(), username)) {
             throw new ForbiddenException("无权访问");
         }
         String groupName = groupOpt.get().getName();
@@ -211,7 +212,7 @@ public class GroupChatServiceImpl implements GroupChatService {
     @Override
     public Map<String, Object> getCount(String username, Long groupId) {
         Optional<Group> groupOpt = groupRepository.findById(groupId);
-        if (!groupOpt.isPresent() || !groupOpt.get().getMembers().contains(username)) {
+        if (!groupOpt.isPresent() || !GroupMembers.contains(groupOpt.get().getMembers(), username)) {
             throw new ForbiddenException("无权访问");
         }
 

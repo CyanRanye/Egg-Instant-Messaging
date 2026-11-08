@@ -7,8 +7,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 私聊未读数服务：以 `conversation_unread` 小表为<b>唯一事实源</b>。
@@ -39,7 +41,12 @@ public class UnreadCountServiceImpl implements UnreadCountService {
         return total == null ? -1 : total;
     }
 
-    /** 批量累加未读：小表 UPSERT（事实源），返回每个接收者的最新总未读（小表 SUM）。 */
+    /**
+     * 批量累加未读：小表 UPSERT（事实源），返回每个接收者的最新总未读（小表 SUM）。
+     *
+     * <p>一批里所有接收者的总未读合并成一次 GROUP BY 聚合查询，
+     * 不再按 receiverId 逐个 SUM——500 条分散到 500 个接收者时 SQL 次数从约 501 降到 2。</p>
+     */
     @Override
     public Map<Long, Long> incrementBatch(List<ConversationUnreadService.Delta> deltas) {
         Map<Long, Long> totals = new HashMap<>();
@@ -51,10 +58,20 @@ public class UnreadCountServiceImpl implements UnreadCountService {
         } catch (Exception e) {
             throw new IllegalStateException("未读计数落库失败, size=" + deltas.size(), e);
         }
+        Set<Long> receiverIds = new LinkedHashSet<>();
         for (ConversationUnreadService.Delta delta : deltas) {
-            if (!totals.containsKey(delta.receiverId())) {
-                totals.put(delta.receiverId(), conversationUnreadService.totalOf(delta.receiverId()));
+            if (delta.receiverId() != null) {
+                receiverIds.add(delta.receiverId());
             }
+        }
+        if (receiverIds.isEmpty()) {
+            return totals;
+        }
+        Map<Long, Long> fromDb = conversationUnreadService.totalsOf(receiverIds);
+        for (Long receiverId : receiverIds) {
+            Long total = fromDb.get(receiverId);
+            // 无未读行的接收者补 0：调用方依赖「每个接收者都有值」
+            totals.put(receiverId, total == null ? 0L : total);
         }
         return totals;
     }
