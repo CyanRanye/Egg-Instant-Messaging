@@ -11,6 +11,7 @@ import com.im.pivot.repository.ChatGroupMessageRepository;
 import com.im.pivot.repository.GroupMemberRepository;
 import com.im.pivot.repository.GroupRepository;
 import com.im.pivot.repository.UserRepository;
+import com.im.pivot.util.GroupBotIdentity;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -98,9 +99,20 @@ public class GroupChatServiceImpl implements GroupChatService {
                 groupInfo.put("lastMessage", latest.getPreviewText());
                 groupInfo.put("lastMsgType", latest.resolveMsgType());
                 groupInfo.put("lastMessageTime", latest.getSentTime());
-                groupInfo.put("lastSender", usernameCache.getOrDefault(latest.getSenderId(), "未知用户"));
-                User lastSender = userCache.get(latest.getSenderId());
-                groupInfo.put("lastSenderNickname", lastSender != null ? lastSender.getDisplayName() : "未知用户");
+                /**
+                 * 小悠用保留 senderId=0 落库，查用户表必然查不到，
+                 * 这里必须走身份工具判断，否则群列表第二行会变成「未知用户：…」
+                 */
+                if (GroupBotIdentity.isBot(latest.getSenderId())) {
+                    groupInfo.put("lastSender", GroupBotIdentity.SENDER_NAME);
+                    groupInfo.put("lastSenderNickname", GroupBotIdentity.NICKNAME);
+                    groupInfo.put("lastSenderType", GroupBotIdentity.SENDER_TYPE_BOT);
+                } else {
+                    groupInfo.put("lastSender", usernameCache.getOrDefault(latest.getSenderId(), "未知用户"));
+                    User lastSender = userCache.get(latest.getSenderId());
+                    groupInfo.put("lastSenderNickname", lastSender != null ? lastSender.getDisplayName() : "未知用户");
+                    groupInfo.put("lastSenderType", GroupBotIdentity.SENDER_TYPE_USER);
+                }
             } else {
                 groupInfo.put("lastMessage", "暂无消息");
                 groupInfo.put("lastMessageTime", group.getCreatedAt());
@@ -259,8 +271,10 @@ public class GroupChatServiceImpl implements GroupChatService {
     private Map<String, Object> convertToMap(ChatGroupMessage msg, Map<Long, User> userCache,
                                              Map<String, String> regionCache, String groupName) {
         Map<String, Object> map = new HashMap<>();
-        User sender = userCache.get(msg.getSenderId());
-        String senderUsername = sender != null ? sender.getUsername() : "未知用户";
+        boolean bot = GroupBotIdentity.isBot(msg.getSenderId());
+        User sender = bot ? null : userCache.get(msg.getSenderId());
+        String senderUsername = bot ? GroupBotIdentity.SENDER_NAME
+                : (sender != null ? sender.getUsername() : "未知用户");
         map.put("id", msg.getId());
         map.put("senderId", msg.getSenderId());
         map.put("groupId", msg.getGroupId());
@@ -268,7 +282,13 @@ public class GroupChatServiceImpl implements GroupChatService {
         /**
          * 展示用昵称：账户号仍是前端投递/去重的依据
          */
-        map.put("senderNickname", sender != null ? sender.getDisplayName() : "未知用户");
+        map.put("senderNickname", bot ? GroupBotIdentity.NICKNAME
+                : (sender != null ? sender.getDisplayName() : "未知用户"));
+        /**
+         * 发送者类型供前端渲染机器人气泡；不靠 sender 字符串判断，
+         * 这样即使真有用户占用 xiaoyou 这个名字也不会被误认为小悠
+         */
+        map.put("senderType", GroupBotIdentity.senderTypeOf(msg.getSenderId()));
         map.put("groupName", groupName);
         map.put("content", msg.getContent());
         map.put("imagePath", msg.getImagePath());

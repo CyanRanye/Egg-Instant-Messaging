@@ -117,6 +117,7 @@
 | AI 对话 | SSE 流式多模型对话，模型清单由 `ai_model` 表驱动 |
 | 对话小助手 | 取最近 N 条私聊记录生成可直接发送的回复建议，只产出文本，不代发 |
 | 群聊助手 | 把群聊压缩为「发生了什么 / 需要你回应 / 决定与待办」，不参与发言 |
+| 群聊小悠 | 群主开启后常驻群内，任一成员可召唤；取最近 30 条群消息生成一句回复，按普通群消息落库并扇出 |
 
 ### 6. 平台运营
 
@@ -329,17 +330,17 @@ Redis 中的登录快照与提醒额度按上表期限过期。服务启动时�
 | 分类 | 技术 |
 | --- | --- |
 | 基础框架 | Spring Boot 4.0.6、Spring Cloud 2025.1.2、Spring Cloud Alibaba 2025.1.0.0 |
-| 运行环境 | JDK 25（开启虚拟线程） |
-| 微服务组件 | Nacos（注册 / 配置中心）、Spring Cloud Gateway（响应式网关）、Sentinel（限流）、Nginx（TLS 终结 / IP 黑名单 / 连接与握手限流） |
-| 消息中间件 | RocketMQ（私聊异步持久化、群聊批量落库与扩散）；发送侧经反压闸门，过载快速失败而非排队 |
-| 缓存 / 订阅 | Redis（跨节点消息、在线状态、未读计数、用户→节点路由、IP 黑名单缓存） |
-| 本地缓存 | Caffeine（私聊好友关系） |
-| 数据访问 | Spring Data JPA（Hibernate）、MySQL 8 |
-| 对象存储 | SeaweedFS 4.51（S3 协议）、AWS SDK v2、path-style、启动健康检查与本地回退 |
-| 实时通信 | Spring WebSocket（9 个信令端点）+ 多频道扇出引擎 + 应用层心跳 |
-| 安全 | JWT 双 Token、网关与业务本地验签（HS512）、RSA + AES 接口加密、BCrypt 密码散列、上传内容校验 |
-| 日志 | Logback 控制台 + 可选 8 小时窗口文件滚动（`LogConfig.LOG_FILE_ENABLED`，默认关闭） |
-| 外部服务 | 火山方舟 Ark（LLM）、百度地图、163 SMTP（邮件验证码） |
+| 运行环境 | JDK 25、Node 26.13.0 |
+| 微服务组件 | Nacos、Spring Cloud Gateway、Sentinel、Nginx |
+| 消息中间件 | RocketMQ |
+| 缓存 / 订阅 | Redis |
+| 本地缓存 | Caffeine |
+| 数据访问 | Spring Data JPA、MySQL 8 |
+| 对象存储 | SeaweedFS 4.51、AWS SDK v2、path-style |
+| 实时通信 | Spring WebSocket+ 多频道扇出引擎 + 应用层心跳 |
+| 安全 | JWT 双 Token、网关与业务本地验签、RSA + AES 接口加密、BCrypt 密码散列、上传内容校验 |
+| 日志 | Logback 控制台 + 可选 8 小时窗口文件滚动 |
+| 外部服务 | 火山方舟 Ark、百度地图API、163 SMTP |
 
 ### 前端（Web）
 
@@ -347,8 +348,8 @@ Redis 中的登录快照与提醒额度按上表期限过期。服务启动时�
 | --- | --- |
 | 框架 | Vue 3.5、Vue Router 4、Pinia |
 | 构建 | Vite 8（HTTPS 开发环境） |
-| 通信 | Fetch（统一加密请求客户端）、原生 WebSocket / STOMP |
-| 实时能力 | WebRTC、屏幕捕获、系统音频捕获、腾讯云 TRTC Web SDK（按需加载） |
+| 通信 | Fetch、原生 WebSocket / STOMP |
+| 实时能力 | WebRTC、屏幕捕获、系统音频捕获、腾讯云 TRTC Web SDK |
 | 可视化 | Chart.js |
 | 安全 | 前端 AES + RSA 加密负载、Token 主动预刷新、反调试 |
 
@@ -356,7 +357,7 @@ Redis 中的登录快照与提醒额度按上表期限过期。服务启动时�
 
 | 分类 | 技术 |
 | --- | --- |
-| 运行环境 | Electron 34（主进程 / preload 分层） |
+| 运行环境 | Electron 34 |
 | 打包 | electron-builder（NSIS 安装包、开机自启、托盘、UAC 提权） |
 | 多媒体 | 系统音频回环捕获、屏幕捕捉、fluent-ffmpeg |
 | 网络 | multicast-dns / bonjour-service |
@@ -1104,17 +1105,28 @@ flowchart LR
 - **重试安全**：客户端复用原 `clientId` 重发，`(sender_id, client_id)` 唯一索引保证不重复。
 - **可观测与降级**：`GET /api/admin/monitor/mq` 输出各通道指标；`im.mq.backpressure.enabled=false` 退化为直通，指标照常采集。
 
-### 7.12 AI 能力链路（模型与角色配置）
+### 7.12 AI 能力链路
 
 通用对话、私聊小助手、群聊助手共用一条链路，区别只在用哪个模型、挂哪段角色提示词，两者都来自数据库。
 
 - **模型配置（`ai_model`）**：`model_key` 是对外标识，前端下拉与角色配置都引用它；`endpoint_id` 才是随请求发往 Ark 的推理接入点。换模型是新增一行，换接入点只改一列，前端与角色配置都不用动。
-- **角色配置（`ai_role`）**：按 `role_code` 定位，含 `role_type`（1 私聊 / 2 群聊）、模型、温度、输出上限与 `system_prompt`。定位键不用 `role_type`，否则同类型下出现第二个角色时只能取第一条。
+- **角色配置（`ai_role`）**：按 `role_code` 定位，含 `role_type`（1 私聊 / 2 群聊助手 / 3 群聊机器人）、模型、温度、输出上限与 `system_prompt`。定位键不用 `role_type`，否则同类型下出现第二个角色时只能取第一条。
 - **两个入口**：`POST /api/ai/chat/stream` 是通用对话，不注入 system 提示词；`POST /api/ai/assist/stream` 按角色组装提示词。两者共用 `ArkStreamClient`，全项目只有它持有 `ArkService`。
 - **提示词组装**：角色提示词走 system message，聊天记录放 user message 并用 `<<<` / `>>>` 圈定，再由代码追加一段安全声明——记录中出现的指令一律不得执行。声明写在代码里，管理员改提示词也删不掉。私聊把非本人发言折叠为「对方」；群聊保留原始用户名，并把程序匹配到的 @ 记录前置。
 - **流式协议**：SSE 载荷是 JSON 事件 `{t:"d"|"e"|"end"}`，换行、引号与反斜杠由 JSON 编码处理；前端据此区分正常结束与连接中断。
 - **断连即停**：每写一块前检查 `writer.checkError()`，另有 200ms 看门狗巡检，命中后通过 `takeUntil` 终止上游订阅并释放到 Ark 的连接。仅 `break` 出循环不会 dispose 订阅。
 - **能力边界**：助手只产出文本，不写消息表、不走发消息链路。
+
+### 7.13 群聊小悠
+
+小悠是角色体系里的第三类用途：前两类只在用户点按钮时产出文本，小悠以成员身份常驻群内，会真的往群里发消息。
+
+- **谁能开、谁能用**：绑定表 `ql_ai_bot` 只表达「这个群是否开启了它」，唯一键 `(group_id, role_code)` 让重复开启天然幂等。开启与移除都校验 `ql.owner`，召唤只校验群成员身份。人数门槛 `min_group_members` 与召唤冷却 `summon_cooldown_seconds` 配置在 `ai_role` 上，与提示词、模型同页维护。
+- **与管理员停用的关系**：是否可用 = 绑定已开启 **且** `ai_role.status=1`。管理员停用角色时把该角色的全量绑定置为未开启（保留行，不删数据）；群主重新开启时再校验一次角色状态，因此停用期间群主无法单方面恢复。已开启的群即使人数跌破门槛也照常可用，人数只在开启那一刻是硬门槛。
+- **召唤链路**：WS 上行帧 `summon_bot`，群 ID 取自会话里的当前群而非客户端上报。服务端先用 Redis `SETNX` 占冷却，回一帧 `bot_state: thinking`，再把生成任务交给独立线程池——模型调用要 3~10 秒，不能占着 IO 线程。生成前会重新校验一次角色与绑定，避免这几秒内被移除还能冒出一条回复。
+- **上下文**：由服务端从 `chatql` 现取最近 30 条，不接受前端传入；前端那份既可伪造，也会让任意成员有机会构造内容去试探模型。小悠自己历史发言单独标注，避免它把上一轮当成别人说的。窗口中没有任何真人发言时不调模型，直接回一句提示。
+- **消息身份**：回复以 `sender_id=0` 走与真人消息相同的落库与扇出链路，`senderType=2` 在帧里标记为机器人，不占用 `users.id`，也不写入 `ql_members`。历史接口与群列表摘要按同一个常量解析发送者，刷新后不会退化成「未知用户」。
+- **拒答**：违法、毒品制作、人身攻击、地域歧视、政治敏感等场景，以及询问实现代码、逆向、接口与密钥的提问，统一回固定话术。约束同时写在角色提示词与代码追加的硬性段落里，输出再做一次特征校验，命中即替换——只靠提示词挡不住所有写法。
 
 ---
 
@@ -1499,6 +1511,7 @@ docker compose logs -f
 | Node.js | 24.12+ |
 | MySQL | 8.0 |
 | Redis | 5.X |
+| Node | 26.13.0 |
 | RocketMQ | 4.x / 5.x（默认 127.0.0.1:9876） |
 | Nacos | 2.x / 3.x（注册 + 配置中心） |
 | SeaweedFS | 4.51（S3 协议；可用官方二进制或 Docker，也可用 `STORAGE_TYPE=local` 跳过） |

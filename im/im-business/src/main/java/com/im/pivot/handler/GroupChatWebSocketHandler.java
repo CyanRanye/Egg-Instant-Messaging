@@ -15,6 +15,7 @@ import com.im.pivot.mq.MqSendGate;
 import com.im.pivot.repository.GroupMemberRepository;
 import com.im.pivot.repository.GroupRepository;
 import com.im.pivot.repository.UserRepository;
+import com.im.pivot.service.GroupBotService;
 import com.im.pivot.service.IpRegionService;
 import com.im.pivot.service.NicknameService;
 import com.im.pivot.service.SensitiveWordService;
@@ -47,6 +48,7 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
     private final NicknameService nicknameService;
     private final UserRepository userRepository;
     private final GroupMemberRepository groupMemberRepository;
+    private final GroupBotService groupBotService;
 
     /** 反压拒绝后建议客户端等待的毫秒数 */
     private static final int BUSY_RETRY_AFTER_MS = 500;
@@ -111,6 +113,9 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
                     break;
                 case "message":
                     handleGroupMessage(session, username, payload);
+                    break;
+                case "summon_bot":
+                    handleSummonBot(session, username, payload);
                     break;
                 case "leave":
                     handleLeaveGroup(session);
@@ -309,6 +314,82 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
         if (groupId != null) {
             fanoutEngine.unregister(sessionId, groupChannel(groupId));
         }
+    }
+
+    /**
+     * 召唤小悠。
+     *
+     * <p>顺序是「校验占位 → 回思考中 → 异步生成」：模型要 3~10 秒，
+     * 若不先回一帧，用户会以为按钮没生效而连点，反过来把冷却打穿。</p>
+     *
+     * <p>群 ID 只取会话里的当前群，不接受客户端上报：否则任何登录用户都能
+     * 对任意群发起召唤（消耗该群的额度，并把消息投到别人的群里）。</p>
+     */
+    private void handleSummonBot(WebSocketSession session, String username, Map<String, Object> payload)
+            throws IOException {
+        Object clientId = payload.get("clientId");
+        Long groupId = userCurrentGroup.get(session.getId());
+        if (groupId == null) {
+            sendBotState(session, clientId, "rejected", "NOT_IN_GROUP", 0, "请先进入群聊");
+            return;
+        }
+
+        GroupBotService.SummonVerdict verdict;
+        try {
+            verdict = groupBotService.summon(username, groupId);
+        } catch (Exception e) {
+            log.warn("[群小悠] 召唤校验失败 groupId={}, user={}: {}", groupId, username, e.getMessage());
+            sendBotState(session, clientId, "rejected", "ERROR", 0, "暂时无法召唤，请稍后再试");
+            return;
+        }
+
+        if (!verdict.accepted()) {
+            sendBotState(session, clientId, "rejected", verdict.reason(),
+                    verdict.retryAfterSeconds(), botRejectMessage(verdict));
+            return;
+        }
+
+        sendBotState(session, clientId, "thinking", null, 0, null);
+        try {
+            groupBotService.generateAsync(groupId, username);
+        } catch (Exception e) {
+            // 线程池队列满会走到这里；不提示的话前端会永远停在「正在思考」
+            log.warn("[群小悠] 提交生成任务失败 groupId={}: {}", groupId, e.getMessage());
+            groupBotService.releaseSummonCooldown(groupId);
+            sendBotState(session, clientId, "rejected", "BUSY", 5, "小悠正忙，请稍后再试");
+        }
+    }
+
+    /** 召唤状态帧：只发给发起人，全群只看到最终那条消息 */
+    private void sendBotState(WebSocketSession session, Object clientId, String state,
+                              String reason, long retryAfterSeconds, String message) throws IOException {
+        Map<String, Object> frame = new HashMap<>();
+        frame.put("type", "bot_state");
+        frame.put("state", state);
+        if (reason != null) {
+            frame.put("reason", reason);
+        }
+        if (retryAfterSeconds > 0) {
+            frame.put("retryAfterSeconds", retryAfterSeconds);
+        }
+        if (message != null) {
+            frame.put("message", message);
+        }
+        if (clientId != null) {
+            frame.put("clientId", clientId);
+        }
+        sendJson(session, frame);
+    }
+
+    /** 把拒绝原因翻译成用户能看懂的一句话 */
+    private String botRejectMessage(GroupBotService.SummonVerdict verdict) {
+        return switch (String.valueOf(verdict.reason())) {
+            case "NOT_MEMBER" -> "你不在这个群里";
+            case "NOT_ENABLED" -> "群主还没有开启小悠";
+            case "ROLE_DISABLED" -> "管理员已关闭该功能";
+            case "BUSY" -> "小悠刚说过话，" + verdict.retryAfterSeconds() + " 秒后再试";
+            default -> "暂时无法召唤小悠";
+        };
     }
 
     @Override

@@ -3,6 +3,7 @@ package com.im.pivot.controller;
 import com.im.common.crypto.EncryptedApi;
 import com.im.common.result.PageResult;
 import com.im.common.result.R;
+import com.im.pivot.service.GroupBotService;
 import com.im.pivot.service.GroupService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
@@ -21,6 +22,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class GroupController {
     private final GroupService groupService;
+    private final GroupBotService groupBotService;
 
     /**
      * 获取用户加入的所有群聊（分页）
@@ -188,5 +190,38 @@ public class GroupController {
             @RequestHeader("X-Username") String username,
             @PathVariable Long groupId) {
         return R.ok(groupService.leaveGroup(username, groupId));
+    }
+
+    /**
+     * 群聊小悠的可用状态（群设置页与召唤按钮的渲染依据，任何群成员可查）。
+     */
+    @GetMapping("/{groupId}/ai-bot")
+    @EncryptedApi
+    public R<Map<String, Object>> getBotStatus(
+            @RequestHeader("X-Username") String username,
+            @PathVariable Long groupId) {
+        return R.ok(groupBotService.status(username, groupId));
+    }
+
+    /**
+     * 开启（或重新开启）小悠：仅群主，且需角色处于启用、群人数达标。
+     */
+    @PostMapping("/{groupId}/ai-bot")
+    @EncryptedApi
+    public R<Map<String, Object>> enableBot(
+            @RequestHeader("X-Username") String username,
+            @PathVariable Long groupId) {
+        return R.ok("小悠已开启", groupBotService.enable(username, groupId));
+    }
+
+    /**
+     * 移除小悠：仅群主。管理员停用角色后仍可调用，避免留下无法清理的绑定。
+     */
+    @PostMapping("/{groupId}/ai-bot/remove")
+    @EncryptedApi
+    public R<Map<String, Object>> removeBot(
+            @RequestHeader("X-Username") String username,
+            @PathVariable Long groupId) {
+        return R.ok("小悠已移除", groupBotService.remove(username, groupId));
     }
 }

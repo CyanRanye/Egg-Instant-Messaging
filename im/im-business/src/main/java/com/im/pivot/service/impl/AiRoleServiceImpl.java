@@ -7,12 +7,15 @@ import com.im.pivot.entity.AiRole;
 import com.im.pivot.handler.GlobalExceptionHandler.BusinessException;
 import com.im.pivot.handler.GlobalExceptionHandler.NotFoundException;
 import com.im.pivot.repository.AiRoleRepository;
+import com.im.pivot.repository.GroupAiBotRepository;
+import com.im.pivot.entity.GroupAiBot;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.Optional;
@@ -35,10 +38,18 @@ public class AiRoleServiceImpl implements AiRoleService {
     private static final int MAX_TOKENS_LOWER = 100;
     private static final int MAX_TOKENS_UPPER = 4000;
     private static final double DEFAULT_TEMPERATURE = 0.4;
+    /** 群机器人门槛下限：1 人群没有接话场景，至少要能凑出对话 */
+    private static final int MIN_GROUP_MEMBERS_LOWER = 2;
+    /** 与 GroupServiceImpl.MAX_GROUP_MEMBERS 对齐，门槛高于群容量等于永远开不了 */
+    private static final int MIN_GROUP_MEMBERS_UPPER = 50;
+    /** 冷却上限，避免管理员填出一个事实上不可用的值 */
+    private static final int COOLDOWN_UPPER = 3600;
 
     private final AiRoleRepository repository;
     private final AiRoleRegistry registry;
     private final ArkStreamClient arkStreamClient;
+    /** 角色停用时要把全量群绑定一起下线，否则「管理员已停用」会被群主的旧开关绕过 */
+    private final GroupAiBotRepository groupAiBotRepository;
 
     /** 分页（含停用角色，仅超级管理员）。 */
     @Override
@@ -72,7 +83,8 @@ public class AiRoleServiceImpl implements AiRoleService {
         return saved;
     }
 
-    /** 编辑（roleCode 允许变更，唯一性会重新校验）。 */
+    /** 编辑（内置角色仅允许改内容类配置）。 */
+    @Transactional
     @Override
     public AiRole update(String operator, Long id, AiRole body) {
         if (body == null) {
@@ -89,9 +101,28 @@ public class AiRoleServiceImpl implements AiRoleService {
 
         AiRole entity = existing.get();
         String oldCode = entity.getRoleCode();
+        /**
+         * 内置角色的标识与用途是外部契约：群绑定表按 roleCode 关联、前端调用点按
+         * roleCode 定位，改掉任意一个都会让已有链路静默失效，因此只允许改内容类配置
+         */
+        if (AiRole.isBuiltin(oldCode)) {
+            if (!oldCode.equals(trim(body.getRoleCode()))) {
+                throw new BusinessException("内置角色的标识不可修改");
+            }
+            if (!Integer.valueOf(entity.getRoleType()).equals(body.getRoleType())) {
+                throw new BusinessException("内置角色的类型不可修改");
+            }
+        }
+        Integer oldStatus = entity.getStatus();
         apply(entity, body);
         entity.setUpdatedAt(LocalDateTime.now());
         AiRole saved = repository.save(entity);
+
+        /**
+         * 编辑表单里也能把状态从启用改成停用，所以状态同步不能只挂在 setStatus 上，
+         * 否则会出现「列表显示已停用、群里小悠还在说话」
+         */
+        syncBindingsOnDisable(saved, oldStatus);
 
         registry.invalidate(oldCode);
         registry.invalidate(saved.getRoleCode());
@@ -99,7 +130,8 @@ public class AiRoleServiceImpl implements AiRoleService {
         return saved;
     }
 
-    /** 启用 / 停用；停用后用户侧立即不可用（缓存同步失效）。 */
+    /** 启用 / 停用；停用后用户侧立即不可用，并把全量群绑定一起下线。 */
+    @Transactional
     @Override
     public AiRole setStatus(String operator, Long id, int status) {
         if (status != AiRole.STATUS_ENABLED && status != AiRole.STATUS_DISABLED) {
@@ -110,14 +142,37 @@ public class AiRoleServiceImpl implements AiRoleService {
             throw new NotFoundException("角色不存在");
         }
         AiRole entity = existing.get();
+        Integer oldStatus = entity.getStatus();
         entity.setStatus(status);
         entity.setUpdatedAt(LocalDateTime.now());
         AiRole saved = repository.save(entity);
+        syncBindingsOnDisable(saved, oldStatus);
         registry.invalidate(saved.getRoleCode());
         return saved;
     }
 
-    /** 删除；内置私聊小助手不允许删，避免前端调用点直接失效。 */
+    /**
+     * 角色从「启用」变为「停用」时，把全量群绑定一起下线。
+     *
+     * <p>置 0 而不是删行：绑定关系本身是群主的意愿，管理员停用只是临时措施。
+     * 保留行之后，管理员重新启用角色时群里能看到「已关闭」状态并由群主决定要不要再开；
+     * 若直接删行，管理员一次误操作就会把全平台的开启记录清空。</p>
+     */
+    private void syncBindingsOnDisable(AiRole saved, Integer oldStatus) {
+        if (saved == null
+                || !Integer.valueOf(AiRole.STATUS_DISABLED).equals(saved.getStatus())
+                || Integer.valueOf(AiRole.STATUS_DISABLED).equals(oldStatus)) {
+            return;
+        }
+        int affected = groupAiBotRepository.disableAllByRoleCode(
+                saved.getRoleCode(), GroupAiBot.DISABLED);
+        if (affected > 0) {
+            log.info("[AI角色] 角色停用，已下线 {} 个群的机器人绑定: role={}",
+                    affected, saved.getRoleCode());
+        }
+    }
+
+    /** 删除；内置角色不允许删，避免前端调用点或群绑定直接失效。 */
     @Override
     public void delete(String operator, Long id) {
         Optional<AiRole> existing = repository.findById(id);
@@ -125,8 +180,8 @@ public class AiRoleServiceImpl implements AiRoleService {
             throw new NotFoundException("角色不存在");
         }
         AiRole entity = existing.get();
-        if ("private_reply_helper".equals(entity.getRoleCode())) {
-            throw new BusinessException("内置的对话小助手不可删除，如需下线请改为停用");
+        if (AiRole.isBuiltin(entity.getRoleCode())) {
+            throw new BusinessException("内置角色不可删除，如需下线请改为停用");
         }
         repository.delete(entity);
         registry.invalidate(entity.getRoleCode());
@@ -150,8 +205,10 @@ public class AiRoleServiceImpl implements AiRoleService {
             return "角色名称不能超过 64 个字符";
         }
         Integer type = body.getRoleType();
-        if (type == null || (type != AiRole.TYPE_PRIVATE && type != AiRole.TYPE_GROUP)) {
-            return "角色类型只能是 1（对话小助手）或 2（群聊助手）";
+        if (type == null || (type != AiRole.TYPE_PRIVATE
+                && type != AiRole.TYPE_GROUP
+                && type != AiRole.TYPE_GROUP_BOT)) {
+            return "角色类型只能是 1（对话小助手）、2（群聊助手）或 3（群聊机器人）";
         }
         if (arkStreamClient.resolve(body.getModelName()) == null) {
             return "模型不存在，可选：" + String.join("、", arkStreamClient.modelKeys());
@@ -170,6 +227,15 @@ public class AiRoleServiceImpl implements AiRoleService {
         Integer maxTokens = body.getMaxTokens();
         if (maxTokens != null && (maxTokens < MAX_TOKENS_LOWER || maxTokens > MAX_TOKENS_UPPER)) {
             return "输出上限需在 " + MAX_TOKENS_LOWER + "~" + MAX_TOKENS_UPPER + " 之间";
+        }
+        Integer minGroupMembers = body.getMinGroupMembers();
+        if (minGroupMembers != null
+                && (minGroupMembers < MIN_GROUP_MEMBERS_LOWER || minGroupMembers > MIN_GROUP_MEMBERS_UPPER)) {
+            return "群机器人最少人数需在 " + MIN_GROUP_MEMBERS_LOWER + "~" + MIN_GROUP_MEMBERS_UPPER + " 之间";
+        }
+        Integer cooldown = body.getSummonCooldownSeconds();
+        if (cooldown != null && (cooldown < 0 || cooldown > COOLDOWN_UPPER)) {
+            return "召唤冷却需在 0~" + COOLDOWN_UPPER + " 秒之间";
         }
 
         Optional<AiRole> sameCode = repository.findByRoleCode(code);
@@ -193,6 +259,14 @@ public class AiRoleServiceImpl implements AiRoleService {
         target.setTemperature(body.getTemperature() == null ? DEFAULT_TEMPERATURE : body.getTemperature());
         target.setMaxTokens(body.getMaxTokens() == null ? 800 : body.getMaxTokens());
         target.setStatus(body.getStatus() == null ? AiRole.STATUS_ENABLED : body.getStatus());
+        /**
+         * 群机器人的两个参数只对内置小悠有意义，其它角色保持默认值即可，
+         * 避免运营在无关角色上看到一个永远不生效的输入框
+         */
+        target.setMinGroupMembers(body.getMinGroupMembers() == null
+                ? 3 : body.getMinGroupMembers());
+        target.setSummonCooldownSeconds(body.getSummonCooldownSeconds() == null
+                ? 30 : body.getSummonCooldownSeconds());
     }
 
     /**

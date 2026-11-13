@@ -149,15 +149,28 @@
               class="gc-message-wrapper"
               :class="msg.type"
             >
-              <!-- 昵称独占头像上方的一整行：不占气泡、也不挤歪头像与气泡的水平位置 -->
+              <!--
+                昵称与 IP 属地合并成气泡上方的一行：拆成两行时头部会有两三行小字，
+                视觉上比消息本身还重；合并后左对齐气泡起点、右对齐自己的气泡
+              -->
               <div
-                v-if="msg.type === 'received'"
-                class="gc-sender-name"
-                :title="msg.senderNickname || msg.sender"
-              >{{ msg.senderNickname || msg.sender }}</div>
+                v-if="msg.type === 'received' || msg.ipRegion"
+                class="gc-message-meta"
+              >
+                <span
+                  v-if="msg.type === 'received'"
+                  class="gc-sender-name"
+                  :title="msg.senderNickname || msg.sender"
+                >{{ msg.senderNickname || msg.sender }}</span>
+                <span v-if="msg.ipRegion" class="gc-message-ip-region">IP属地：{{ msg.ipRegion }}</span>
+              </div>
               <div class="gc-avatar-spacer">
+                <!-- 小悠没有账号，头像走固定机器人样式 -->
+                <div v-if="msg.isBot" class="gc-member-avatar gc-bot-avatar">
+                  <i class="fas fa-robot"></i>
+                </div>
                 <div
-                  v-if="msg.avatarUrl"
+                  v-else-if="msg.avatarUrl"
                   class="gc-member-avatar"
                   :style="{ backgroundImage: 'url(' + msg.avatarUrl + ')' }"
                 ></div>
@@ -165,16 +178,20 @@
                   {{ msg.avatarLetter }}
                 </div>
               </div>
-              <div v-if="msg.ipRegion" class="gc-message-ip-region">IP属地：{{ msg.ipRegion }}</div>
               <div
                 class="gc-message-bubble"
                 :class="{
                   sent: msg.type === 'sent',
                   received: msg.type === 'received',
+                  'gc-bubble-bot': msg.isBot,
                   'gc-bubble-voice': !!msg.voiceUrl,
                   'gc-bubble-media': !!(msg.imageUrl || msg.videoUrl)
                 }"
               >
+                <div v-if="msg.pending" class="gc-bot-thinking">
+                  <span></span><span></span><span></span>
+                  <em>小悠正在思考</em>
+                </div>
                 <div
                   v-if="msg.voiceUrl"
                   class="gc-voice-msg"
@@ -247,6 +264,16 @@
                 title="群聊助手：刷屏太多？让 AI 帮你划重点"
               >
                 <i class="fas fa-layer-group"></i>
+              </button>
+              <!-- 小悠：仅在群主已开启且管理员未停用时出现，全员可用 -->
+              <button
+                v-if="botStatus?.available"
+                class="gc-toolbar-btn gc-toolbar-bot"
+                :disabled="botPending"
+                @click="summonBot"
+                :title="botPending ? '小悠正在思考…' : '召唤小悠：由它接一句当前话题'"
+              >
+                <i class="fas" :class="botPending ? 'fa-spinner fa-spin' : 'fa-robot'"></i>
               </button>
             </div>
             <div class="gc-input-row">
@@ -469,6 +496,17 @@ const MAX_CHAT_VIDEO_SIZE = 100 * 1024 * 1024
 
 // 群聊助手弹窗开关；流式请求由 ReplyAssistant 内部持有
 const assistantVisible = ref(false)
+
+/**
+ * 群聊小悠。
+ * botStatus 由 /groups/{id}/ai-bot 返回：available=false 时工具栏不显示召唤按钮，
+ * 普通成员只看得到「能不能用」，看不到群主的开关。
+ */
+const botStatus = ref(null)
+const botPending = ref(false)
+/** 占位气泡的临时 id，只用于在回复到达时精确移除 */
+let botPlaceholderId = null
+let botPlaceholderTimer = null
 // 图片查看器当前预览地址，空字符串表示关闭
 const imagePreviewUrl = ref('')
 
@@ -830,13 +868,22 @@ function showError(msg) {
 
 /**
  * 上屏一条群消息。
- * 第 7 个参数是选项对象：{ prepend, msgType, voiceDuration }
+ * 第 7 个参数是选项对象：{ prepend, msgType, voiceDuration, senderNickname, senderType }
  */
 function addMessageToView(sender, content, time, messageId, imagePath, ipRegion, opts = {}) {
   if (!sender) return
-  const { prepend = false, msgType = 0, voiceDuration = 0, senderNickname = '' } = opts || {}
+  const {
+    prepend = false,
+    msgType = 0,
+    voiceDuration = 0,
+    senderNickname = '',
+    senderType = 1
+  } = opts || {}
+  const isBot = Number(senderType) === 2
   const msgDate = new Date(time)
-  const isCurrentUser = sender === currentUser
+  // 机器人永远不是「我」：靠 senderType 判定，不靠账户号比较，
+  // 否则真有用户占用 xiaoyou 这个名字时，他的消息会被渲染成 AI 气泡
+  const isCurrentUser = !isBot && sender === currentUser
 
   const msgObj = {
     id: messageId || Date.now() + Math.random(),
@@ -854,7 +901,8 @@ function addMessageToView(sender, content, time, messageId, imagePath, ipRegion,
     timestamp: msgDate.getTime(),
     ipRegion: ipRegion || '',
     avatarUrl: null,
-    avatarLetter: getAvatarLetter(sender),
+    avatarLetter: isBot ? '悠' : getAvatarLetter(sender),
+    isBot,
     // 服务端回 error（如反压 SERVER_BUSY）时置为 failed，气泡上标"发送失败"
     sendState: isCurrentUser ? 'sent' : null,
     failReason: ''
@@ -895,14 +943,17 @@ function addMessageToView(sender, content, time, messageId, imagePath, ipRegion,
     messages.value.push(msgObj)
   }
 
-  fetchUserAvatar(sender).then(url => {
-    if (url) {
-      const idx = messages.value.findIndex(m => m.id === msgObj.id)
-      if (idx > -1) {
-        messages.value[idx].avatarUrl = url
+  // 小悠没有用户档案，头像走固定的机器人样式，不必浪费一次头像查询
+  if (!isBot) {
+    fetchUserAvatar(sender).then(url => {
+      if (url) {
+        const idx = messages.value.findIndex(m => m.id === msgObj.id)
+        if (idx > -1) {
+          messages.value[idx].avatarUrl = url
+        }
       }
-    }
-  })
+    })
+  }
 }
 
 function initWebSocket() {
@@ -947,6 +998,12 @@ function initWebSocket() {
         return
       }
 
+      // 召唤状态帧：只针对发起人，不弹到群里
+      if (message.type === 'bot_state') {
+        handleBotState(message)
+        return
+      }
+
       // 任何一条群消息（含自己发的广播）都刷新左栏预览，避免列表一直停在旧的最后一条
       if (message.type === 'message' && message.groupId) {
         updateGroupLastMessage(message.groupId, message.content, message.sentTime, message.msgType)
@@ -967,6 +1024,16 @@ function initWebSocket() {
 
       if (message.type !== 'message') {
         return
+      }
+
+      /**
+       * 小悠的回复：先撤掉「正在思考」占位，再按普通消息上屏。
+       * 判定用 senderType 而不是 sender === 'xiaoyou'，与后端保持同一套身份规则。
+       */
+      if (Number(message.senderType) === 2) {
+        clearBotPlaceholder()
+        botPending.value = false
+        clearTimeout(botPlaceholderTimer)
       }
 
       if (message.sender === currentUser) {
@@ -992,7 +1059,8 @@ function initWebSocket() {
           {
             msgType: message.msgType,
             voiceDuration: message.voiceDuration,
-            senderNickname: message.senderNickname
+            senderNickname: message.senderNickname,
+            senderType: message.senderType
           }
         )
         if (isAtBottom) scrollToBottom()
@@ -1458,6 +1526,96 @@ function closeAssistant() {
   assistantVisible.value = false
 }
 
+/* ==================== 群聊小悠 ==================== */
+
+/** 拉取小悠在本群的可用状态（换群、进入页面时各拉一次） */
+async function loadBotStatus() {
+  if (!currentGroupId.value) {
+    botStatus.value = null
+    return
+  }
+  try {
+    const res = await api.get(`/groups/${currentGroupId.value}/ai-bot`)
+    if (!res.ok) {
+      botStatus.value = null
+      return
+    }
+    botStatus.value = await res.json()
+  } catch (e) {
+    // 状态拉不到就当不可用：宁可少一个按钮，也不要在不可用的群里让用户点了报错
+    console.error('加载群聊小悠状态失败:', e)
+    botStatus.value = null
+  }
+}
+
+/**
+ * 召唤小悠。
+ * 立即插入「正在思考」占位并锁住按钮，等服务端的 bot_state 或最终消息回来再解锁；
+ * 没有占位的话，模型 3~10 秒的沉默会被当成按钮没生效，用户会连点。
+ */
+function summonBot() {
+  if (!botStatus.value?.available || botPending.value) return
+  if (!socketConnected.value) {
+    showError('连接已断开，正在尝试重新连接...')
+    return
+  }
+  botPending.value = true
+  showBotPlaceholder()
+  sendSocketMessage({ type: 'summon_bot', clientId: `bot-${Date.now()}` })
+
+  // 兜底：服务端异常没回帧时自己收起占位，避免永远停在「正在思考」
+  clearTimeout(botPlaceholderTimer)
+  botPlaceholderTimer = setTimeout(() => {
+    if (!botPending.value) return
+    botPending.value = false
+    clearBotPlaceholder()
+    showError('小悠没有回应，请稍后再试')
+  }, 20000)
+}
+
+/** 占位气泡：与普通消息同结构，靠 pending 标记渲染成「正在思考」 */
+function showBotPlaceholder() {
+  if (botPlaceholderId) return
+  botPlaceholderId = `bot-pending-${Date.now()}`
+  messages.value.push({
+    id: botPlaceholderId,
+    type: 'received',
+    sender: 'xiaoyou',
+    senderNickname: '小悠',
+    content: '',
+    avatarLetter: '悠',
+    isBot: true,
+    pending: true,
+    timestamp: Date.now(),
+    time: formatTime(new Date().toISOString()),
+    ipRegion: ''
+  })
+  if (isAtBottom) scrollToBottom()
+}
+
+/** 移除占位：只按临时 id 精确删除，不误伤已经到达的真实回复 */
+function clearBotPlaceholder() {
+  if (!botPlaceholderId) return
+  const id = botPlaceholderId
+  botPlaceholderId = null
+  messages.value = messages.value.filter(m => m.id !== id)
+}
+
+/** 服务端回帧：thinking 保持占位，rejected/failed 收起占位并提示原因 */
+function handleBotState(message) {
+  if (message.state === 'thinking') {
+    if (!botPlaceholderId) showBotPlaceholder()
+    botPending.value = true
+    return
+  }
+  botPending.value = false
+  clearTimeout(botPlaceholderTimer)
+  clearBotPlaceholder()
+  if (message.state === 'rejected' || message.state === 'failed') {
+    showError(message.message || '暂时无法召唤小悠')
+  }
+}
+
 async function selectGroup(group) {
   // 换群必须掐断群聊助手：否则上一个群的聊天记录还会继续被送去生成摘要
   if (assistantVisible.value) closeAssistant()
@@ -1470,6 +1628,12 @@ async function selectGroup(group) {
   currentGroupMemberCount.value = group.memberCount || 0
   unreadBadges[group.groupId] = 0
 
+  // 换群：上一个群的占位与在途状态不能带过来，否则新群会顶着一个假的「正在思考」
+  botStatus.value = null
+  botPending.value = false
+  clearTimeout(botPlaceholderTimer)
+  botPlaceholderId = null
+
   messages.value = []
   hasMoreHistory = true
   isLoading.value = false
@@ -1479,6 +1643,8 @@ async function selectGroup(group) {
   scrollReady = false
 
   joinGroup(group.groupId)
+  // 不阻塞历史消息加载：小悠状态只决定工具栏多不多一个按钮
+  loadBotStatus()
   await loadChatHistory()
   scrollToBottom()
 
@@ -1517,7 +1683,7 @@ async function loadChatHistory() {
           msg.id,
           msg.imagePath,
           msg.ipRegion,
-          { msgType: msg.msgType, voiceDuration: msg.voiceDuration, senderNickname: msg.senderNickname }
+          { msgType: msg.msgType, voiceDuration: msg.voiceDuration, senderNickname: msg.senderNickname, senderType: msg.senderType }
         )
       })
     } else {
@@ -1564,7 +1730,7 @@ async function loadOlderMessages() {
           msg.id,
           msg.imagePath,
           msg.ipRegion,
-          { prepend: true, msgType: msg.msgType, voiceDuration: msg.voiceDuration, senderNickname: msg.senderNickname }
+          { prepend: true, msgType: msg.msgType, voiceDuration: msg.voiceDuration, senderNickname: msg.senderNickname, senderType: msg.senderType }
         )
       }
       const lastMsg = msgs[msgs.length - 1]
@@ -1615,7 +1781,7 @@ async function loadNewerMessages() {
           msg.id,
           msg.imagePath,
           msg.ipRegion,
-          { msgType: msg.msgType, voiceDuration: msg.voiceDuration, senderNickname: msg.senderNickname }
+          { msgType: msg.msgType, voiceDuration: msg.voiceDuration, senderNickname: msg.senderNickname, senderType: msg.senderType }
         )
       })
       newestMessageTime = new Date(msgs[msgs.length - 1].sentTime).toISOString()
@@ -2322,9 +2488,14 @@ onUnmounted(() => {
 .gc-message-wrapper {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 8px;
+  /* 头像与气泡顶部对齐：气泡再高，头像也钉在第一行，不会掉到底部 */
+  align-items: flex-start;
+  /* 行内（头像与气泡）8px，行间（昵称行与气泡）收紧到 4px，头部不空 */
+  column-gap: 8px;
+  row-gap: 4px;
   margin-bottom: 14px;
+  /* 头像尺寸提成变量：meta 行与头像共用，改尺寸时不会只改一半 */
+  --gc-avatar-w: 30px;
   animation: gcMsgIn 0.18s ease both;
 }
 
@@ -2340,29 +2511,37 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
-.gc-sender-name {
-  /* order + 100% 宽度：即使 DOM 里排在头像之前，也老老实实独占一行 */
+/* 昵称与 IP 属地同一行，贴住容器左边缘（自己的消息贴右边缘） */
+.gc-message-meta {
   order: -2;
   flex: 0 0 100%;
-  width: 100%;
-  font-size: 11.5px;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+}
+
+.gc-message-wrapper.sent .gc-message-meta {
+  justify-content: flex-end;
+}
+
+.gc-sender-name {
+  font-size: 12px;
+  font-weight: 600;
   line-height: 1.4;
-  font-weight: 500;
   color: var(--gc-text-2);
+  max-width: 62%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   user-select: none;
-  padding: 0 4px;
-}
-
-.gc-message-wrapper.sent .gc-sender-name {
-  text-align: right;
 }
 
 .gc-member-avatar {
-  width: 30px;
-  height: 30px;
+  /* 与 meta 行的缩进共用同一个变量，改尺寸时两边一起变 */
+  width: var(--gc-avatar-w, 30px);
+  height: var(--gc-avatar-w, 30px);
   border-radius: 50%;
   background-size: cover;
   background-position: center;
@@ -2379,17 +2558,13 @@ onUnmounted(() => {
   font-size: 11px;
 }
 
+/* IP 属地跟在昵称后面，不抢视觉焦点 */
 .gc-message-ip-region {
-  order: -1;
-  width: 100%;
-  padding: 0 4px;
-  margin-bottom: 4px;
-  font-size: 10px;
+  flex-shrink: 0;
+  font-size: 10.5px;
+  line-height: 1.4;
   color: var(--gc-text-3);
-}
-
-.gc-message-wrapper.sent .gc-message-ip-region {
-  text-align: right;
+  white-space: nowrap;
 }
 
 /* ---- 气泡基础 ---- */
@@ -2415,6 +2590,66 @@ onUnmounted(() => {
   border: 1px solid #e8ecf1;
   border-bottom-left-radius: 4px;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+/* ---- 小悠：机器人与真人在视觉上要能一眼区分开 ---- */
+.gc-bot-avatar {
+  background: linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+}
+
+.gc-message-bubble.gc-bubble-bot {
+  background: linear-gradient(180deg, #f7f5ff 0%, #f2f0ff 100%);
+  border: 1px solid #e4defc;
+}
+
+.gc-message-bubble.gc-bubble-bot .gc-message-text::before {
+  content: 'AI';
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: #8b5cf6;
+  color: #fff;
+  font-size: 9px;
+  line-height: 14px;
+  vertical-align: 1px;
+  letter-spacing: 0.5px;
+}
+
+/* 占位气泡：三个跳点 + 文案，避免「点了没反应」 */
+.gc-bot-thinking {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--gc-text-2);
+}
+
+.gc-bot-thinking span {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #8b5cf6;
+  opacity: 0.35;
+  animation: gc-bot-blink 1.2s infinite ease-in-out;
+}
+
+.gc-bot-thinking span:nth-child(2) { animation-delay: 0.15s; }
+.gc-bot-thinking span:nth-child(3) { animation-delay: 0.3s; }
+
+.gc-bot-thinking em {
+  margin-left: 4px;
+  font-style: normal;
+}
+
+@keyframes gc-bot-blink {
+  0%, 80%, 100% { opacity: 0.25; transform: translateY(0); }
+  40% { opacity: 1; transform: translateY(-2px); }
 }
 
 .gc-message-text {
@@ -2693,6 +2928,22 @@ onUnmounted(() => {
 .gc-toolbar-ai:hover {
   background: #dbeafe;
   color: var(--gc-accent-hover);
+}
+
+/* 小悠入口：紫色与 AI 气泡呼应，与群聊助手的蓝色区分开 */
+.gc-toolbar-bot {
+  color: #7c3aed;
+  background: #f1ecfe;
+}
+
+.gc-toolbar-bot:hover {
+  background: #e6dcfd;
+  color: #6d28d9;
+}
+
+.gc-toolbar-bot:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
 }
 
 .gc-input-row {

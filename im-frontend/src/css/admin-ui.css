@@ -531,6 +531,8 @@
 .adm-tag-blue   { background: var(--adm-accent-soft); color: var(--adm-accent); }
 .adm-tag-ok     { background: #e9f7ef; color: var(--adm-ok); }
 .adm-tag-warn   { background: #fff6e6; color: var(--adm-warn); }
+/* 群聊机器人：与「群聊助手」的橙色区分开，避免两种用途在列表里看起来一样 */
+.adm-tag-purple { background: #f3efff; color: #7c3aed; }
 .adm-tag-danger { background: #fff1f1; color: var(--adm-danger); }
 .adm-tag-gray   { background: var(--adm-line-2); color: var(--adm-text-3); }
 

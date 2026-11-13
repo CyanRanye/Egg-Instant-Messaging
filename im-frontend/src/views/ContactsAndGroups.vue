@@ -801,6 +801,57 @@
                 </div>
                 <p class="cag-form-hint">群介绍会展示在群聊资料与加入群聊的搜索结果中</p>
               </section>
+
+              <!-- 群机器人：只有群主能开/关；管理员停用角色时这里只剩一行说明 -->
+              <section class="cag-create-card cag-bot-card">
+                <h3 class="cag-create-card-title"><i class="fas fa-robot"></i> 群机器人 · 小悠</h3>
+
+                <div v-if="botLoading" class="cag-bot-loading">
+                  <i class="fas fa-spinner fa-spin"></i> 读取中...
+                </div>
+
+                <div v-else-if="!botInfo" class="cag-bot-loading">
+                  暂时无法读取小悠状态
+                </div>
+
+                <div v-else class="cag-bot-row">
+                  <div class="cag-bot-avatar"><i class="fas fa-robot"></i></div>
+                  <div class="cag-bot-meta">
+                    <div class="cag-bot-name">
+                      {{ botInfo.roleName || '小悠' }}
+                      <span class="cag-bot-badge">AI</span>
+                    </div>
+                    <p class="cag-bot-desc">
+                      开启后群内所有成员都能在群聊里召唤小悠，它会读最近 30 条消息顺着话题接一句。
+                      同一群两次召唤间隔 {{ botInfo.cooldownSeconds }} 秒。
+                    </p>
+                    <p class="cag-bot-hint" :class="{ warn: !botInfo.available }">
+                      <i class="fas" :class="botStatusIcon"></i> {{ botStatusText }}
+                    </p>
+                  </div>
+                  <div class="cag-bot-actions">
+                    <button
+                      v-if="botInfo.bound && botInfo.enabled"
+                      class="cag-btn ghost danger-text sm"
+                      :disabled="botSaving"
+                      @click="removeBot"
+                    >
+                      <i v-if="botSaving" class="fas fa-spinner fa-spin"></i>
+                      <i v-else class="fas fa-power-off"></i> 移除
+                    </button>
+                    <button
+                      v-else
+                      class="cag-btn primary sm"
+                      :disabled="botSaving || !canEnableBot"
+                      @click="enableBot"
+                    >
+                      <i v-if="botSaving" class="fas fa-spinner fa-spin"></i>
+                      <i v-else class="fas fa-plus"></i>
+                      {{ botInfo.bound ? '重新开启' : '开启' }}
+                    </button>
+                  </div>
+                </div>
+              </section>
             </div>
           </div>
           <div class="cag-modal-footer">
@@ -1276,6 +1327,41 @@ const settingsDesc = ref('')
 const settingsAvatarFile = ref(null)
 const settingsAvatarPreview = ref('')
 const isSavingGroupInfo = ref(false)
+
+// ---- 群机器人（小悠）----
+const botInfo = ref(null)
+const botLoading = ref(false)
+const botSaving = ref(false)
+
+/**
+ * 能否点「开启」。
+ * 角色被管理员停用时不给按钮：这不是群主能解决的状态，点下去只会拿到同一句报错。
+ * 人数不足时保留按钮但置灰，让群主看到还差多少人。
+ */
+const canEnableBot = computed(() => {
+  const info = botInfo.value
+  if (!info) return false
+  if (info.reason === 'ROLE_DISABLED') return false
+  if (info.reason === 'NOT_ENOUGH_MEMBERS') return false
+  return !info.available || info.bound
+})
+
+const botStatusText = computed(() => {
+  const info = botInfo.value
+  if (!info) return ''
+  if (info.available) {
+    return info.bound && info.enabled ? '已开启，群成员可在群聊里召唤' : '可用'
+  }
+  return info.message || '暂不可用'
+})
+
+const botStatusIcon = computed(() => {
+  const info = botInfo.value
+  if (!info) return 'fa-circle-info'
+  if (info.available) return 'fa-circle-check'
+  if (info.reason === 'NOT_ENOUGH_MEMBERS') return 'fa-user-group'
+  return 'fa-circle-exclamation'
+})
 
 // ==================== 通用 ====================
 const globalMessage = ref('')
@@ -1999,6 +2085,63 @@ function openGroupSettings(group) {
   settingsAvatarPreview.value = ''
   settingsAvatarFile.value = null
   showGroupSettingsModal.value = true
+  loadBotInfo()
+}
+
+/**
+ * 读取小悠状态。
+ * 失败时置 null 而不是空对象：模板据此显示「暂时无法读取」，
+ * 而不是把「加载失败」画成「未开启」，避免群主对着一个假状态反复点开启。
+ */
+async function loadBotInfo() {
+  if (!settingsGroupId.value) return
+  botLoading.value = true
+  try {
+    const res = await api.get(`/groups/${settingsGroupId.value}/ai-bot`)
+    botInfo.value = res.ok ? await res.json() : null
+  } catch (e) {
+    console.error('加载群机器人状态失败:', e)
+    botInfo.value = null
+  } finally {
+    botLoading.value = false
+  }
+}
+
+async function enableBot() {
+  if (!settingsGroupId.value || botSaving.value) return
+  botSaving.value = true
+  try {
+    const res = await api.post(`/groups/${settingsGroupId.value}/ai-bot`)
+    if (!res.ok) {
+      const err = await res.json().catch(() => null)
+      throw new Error((err && err.message) || '开启失败')
+    }
+    botInfo.value = await res.json()
+    showMessage('<i class="fas fa-check-circle"></i> 小悠已开启', true)
+  } catch (e) {
+    showMessage('<i class="fas fa-exclamation-circle"></i> ' + e.message, false)
+  } finally {
+    botSaving.value = false
+  }
+}
+
+async function removeBot() {
+  if (!settingsGroupId.value || botSaving.value) return
+  if (!window.confirm('确认移除群机器人小悠？移除后群成员将无法召唤。')) return
+  botSaving.value = true
+  try {
+    const res = await api.post(`/groups/${settingsGroupId.value}/ai-bot/remove`)
+    if (!res.ok) {
+      const err = await res.json().catch(() => null)
+      throw new Error((err && err.message) || '移除失败')
+    }
+    botInfo.value = await res.json()
+    showMessage('<i class="fas fa-check-circle"></i> 小悠已移除', true)
+  } catch (e) {
+    showMessage('<i class="fas fa-exclamation-circle"></i> ' + e.message, false)
+  } finally {
+    botSaving.value = false
+  }
 }
 
 function closeGroupSettings() {
@@ -2007,6 +2150,7 @@ function closeGroupSettings() {
   releasePreview(settingsAvatarPreview.value)
   settingsAvatarPreview.value = ''
   settingsAvatarFile.value = null
+  botInfo.value = null
 }
 
 async function saveGroupSettings() {
@@ -3526,6 +3670,76 @@ onMounted(() => {
   font-size: 14px;
   font-weight: 600;
   color: var(--cag-text);
+}
+
+/* ---- 群机器人 · 小悠 ---- */
+.cag-bot-loading {
+  font-size: 12.5px;
+  color: var(--cag-text-2);
+}
+
+.cag-bot-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.cag-bot-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
+.cag-bot-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.cag-bot-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--cag-text);
+}
+
+.cag-bot-badge {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #8b5cf6;
+  color: #fff;
+  font-size: 9px;
+  line-height: 14px;
+  letter-spacing: 0.5px;
+}
+
+.cag-bot-desc {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--cag-text-2);
+}
+
+.cag-bot-hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--cag-online);
+}
+
+.cag-bot-hint.warn {
+  color: #b26a00;
+}
+
+.cag-bot-actions {
+  flex-shrink: 0;
 }
 
 .cag-avatar-uploader {

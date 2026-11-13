@@ -13,6 +13,7 @@ import com.im.pivot.handler.GlobalExceptionHandler.ForbiddenException;
 import com.im.pivot.handler.GlobalExceptionHandler.NotFoundException;
 import com.im.pivot.handler.GlobalExceptionHandler.ServerErrorException;
 import com.im.pivot.repository.GroupJoinRequestRepository;
+import com.im.pivot.repository.GroupAiBotRepository;
 import com.im.pivot.repository.GroupMemberRepository;
 import com.im.pivot.repository.GroupRepository;
 import com.im.pivot.repository.UserRepository;
@@ -44,6 +45,7 @@ public class GroupServiceImpl implements GroupService {
     private final NicknameService nicknameService;
     private final ObjectStorageService storage;
     private final GroupMemberRepository groupMemberRepository;
+    private final GroupAiBotRepository groupAiBotRepository;
 
     /**
      * 最大群聊成员数
@@ -597,9 +599,11 @@ public class GroupServiceImpl implements GroupService {
 
         if (group.getOwner().equals(username)) {
             /**
-             * 群主退出，解散群聊：成员关联行一并删除
+             * 群主退出，解散群聊：成员关联行与机器人绑定一并删除，
+             * 否则 ql_ai_bot 会留下指向已不存在群的行
              */
             groupMemberRepository.deleteByGroupId(groupId);
+            groupAiBotRepository.deleteByGroupId(groupId);
             groupRepository.delete(group);
             return Collections.singletonMap("message", "群聊已解散");
         }

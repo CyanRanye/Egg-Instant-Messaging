@@ -8,6 +8,7 @@ import com.im.pivot.mq.MqBusyException;
 import com.im.pivot.mq.MqChannel;
 import com.im.pivot.mq.MqSendGate;
 import com.im.pivot.repository.ChatGroupMessageRepository;
+import com.im.pivot.util.GroupBotIdentity;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -448,6 +449,11 @@ public class GroupChatPersistenceConsumer {
         payload.put("sender", pending.sender());
         payload.put("senderNickname", pending.senderNickname() == null
                 ? pending.sender() : pending.senderNickname());
+        /**
+         * 发送者类型：小悠用保留 senderId=0 落库，这里透出 2 让前端渲染成机器人气泡。
+         * 判断集中到 GroupBotIdentity，避免各处以「sender 字符串是否等于 xiaoyou」二次发明规则。
+         */
+        payload.put("senderType", GroupBotIdentity.senderTypeOf(saved.getSenderId()));
         payload.put("groupId", saved.getGroupId());
         payload.put("content", pending.content());
         payload.put("imagePath", pending.imagePath());

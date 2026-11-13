@@ -397,19 +397,38 @@ DROP TABLE IF EXISTS `ai_role`;
 CREATE TABLE `ai_role`  (
   `id`            bigint(20)   NOT NULL AUTO_INCREMENT,
   `role_code`     varchar(64)  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '业务唯一键，接口传参用，如 private_reply_helper',
-  `role_type`     tinyint(3) UNSIGNED NOT NULL DEFAULT 1 COMMENT '1-对话小助手 2-群聊助手',
+  `role_type`     tinyint(3) UNSIGNED NOT NULL DEFAULT 1 COMMENT '1-对话小助手 2-群聊助手 3-群聊机器人',
   `role_name`     varchar(64)  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '展示名',
   `model_name`    varchar(64)  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT 'ArkStreamClient 模型标识，如 deepseek-4.1-flash',
   `system_prompt` text         CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '角色提示词，作为 system message 下发',
   `temperature`   decimal(3, 2) NOT NULL DEFAULT 0.40 COMMENT '采样温度，建议类场景建议 0.30~0.50',
   `max_tokens`    int(11)      NOT NULL DEFAULT 800 COMMENT '单次输出上限，同时作为成本闸门',
   `status`        tinyint(3) UNSIGNED NOT NULL DEFAULT 1 COMMENT '1-启用 0-停用',
+  `min_group_members`       int(11) NOT NULL DEFAULT 3 COMMENT '可添加该群机器人的最小群人数，仅 role_code=group_xiaoyou 生效',
+  `summon_cooldown_seconds` int(11) NOT NULL DEFAULT 30 COMMENT '同一群两次召唤的最小间隔（秒），仅 role_code=group_xiaoyou 生效',
   `created_at`    datetime(0)  NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at`    datetime(0)  NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`) USING BTREE,
   UNIQUE INDEX `uk_role_code`(`role_code`) USING BTREE,
   INDEX `idx_type_status`(`role_type`, `status`) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = 'AI 角色配置' ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Table structure for ql_ai_bot
+-- ----------------------------
+DROP TABLE IF EXISTS `ql_ai_bot`;
+CREATE TABLE `ql_ai_bot`  (
+  `id`         bigint(20)   NOT NULL AUTO_INCREMENT,
+  `group_id`   bigint(20)   NOT NULL COMMENT 'ql.id',
+  `role_code`  varchar(64)  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL DEFAULT 'group_xiaoyou' COMMENT '绑定的 ai_role.role_code',
+  `enabled`    tinyint(3) UNSIGNED NOT NULL DEFAULT 1 COMMENT '1-群主已开启 0-未开启（管理员停用角色时批量置 0，需群主重新开启）',
+  `added_by`   varchar(50)  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '添加人（群主）',
+  `added_at`   datetime(0)  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime(0)  NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_group_role`(`group_id`, `role_code`) USING BTREE,
+  INDEX `idx_role_enabled`(`role_code`, `enabled`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '群已开启的 AI 机器人' ROW_FORMAT = Dynamic;
 
 -- ----------------------------
 -- Table structure for admin_user

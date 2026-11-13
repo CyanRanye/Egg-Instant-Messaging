@@ -37,12 +37,17 @@
                   <div class="adm-mono role-code">{{ item.roleCode }}</div>
                 </td>
                 <td>
-                  <span class="adm-tag" :class="item.roleType === 1 ? 'adm-tag-blue' : 'adm-tag-warn'">
-                    {{ item.roleType === 1 ? '对话小助手' : '群聊助手' }}
+                  <span class="adm-tag" :class="typeTagClass(item.roleType)">
+                    {{ typeLabel(item.roleType) }}
                   </span>
                 </td>
                 <td class="adm-mono role-model">{{ item.modelName }}</td>
-                <td class="role-params">T {{ item.temperature }} · {{ item.maxTokens }} tok</td>
+                <td class="role-params">
+                  <div>T {{ item.temperature }} · {{ item.maxTokens }} tok</div>
+                  <div v-if="item.roleType === 3" class="role-bot-params">
+                    {{ item.minGroupMembers }} 人起 · 冷却 {{ item.summonCooldownSeconds }}s
+                  </div>
+                </td>
                 <td>
                   <span class="adm-tag" :class="item.status === 1 ? 'adm-tag-ok' : 'adm-tag-gray'">
                     {{ item.status === 1 ? '启用' : '停用' }}
@@ -55,7 +60,12 @@
                     <button class="adm-btn adm-btn-sm" @click="toggle(item)">
                       {{ item.status === 1 ? '停用' : '启用' }}
                     </button>
-                    <button class="adm-btn adm-btn-sm adm-btn-danger" @click="remove(item)">删除</button>
+                    <button
+                      class="adm-btn adm-btn-sm adm-btn-danger"
+                      :disabled="isBuiltin(item.roleCode)"
+                      :title="isBuiltin(item.roleCode) ? '内置角色不可删除，如需下线请改为停用' : ''"
+                      @click="remove(item)"
+                    >删除</button>
                   </div>
                 </td>
               </tr>
@@ -89,8 +99,13 @@
                 class="adm-input"
                 v-model="form.roleCode"
                 maxlength="64"
+                :disabled="editingBuiltin"
               />
-              <span class="field-hint">小写字母开头，可含数字与下划线，3~64 位</span>
+              <span class="field-hint">
+                {{ editingBuiltin
+                  ? '内置角色标识被前端与群绑定引用，不可修改'
+                  : '小写字母开头，可含数字与下划线，3~64 位' }}
+              </span>
             </div>
             <div class="adm-form-group">
               <label>角色名称 <span class="adm-required">*</span></label>
@@ -101,10 +116,14 @@
           <div class="form-row">
             <div class="adm-form-group">
               <label>角色类型 <span class="adm-required">*</span></label>
-              <select class="adm-select" v-model.number="form.roleType">
+              <select class="adm-select" v-model.number="form.roleType" :disabled="editingBuiltin">
                 <option :value="1">1 - 对话小助手（私聊）</option>
-                <option :value="2">2 - 群聊助手</option>
+                <option :value="2">2 - 群聊助手（出建议，不进群）</option>
+                <option :value="3">3 - 群聊机器人（可被群主开启、成员召唤）</option>
               </select>
+              <span class="field-hint">
+                类型 2 只在用户点按钮时出摘要；类型 3 会以成员身份常驻在群里
+              </span>
             </div>
             <div class="adm-form-group">
               <label>调用模型 <span class="adm-required">*</span></label>
@@ -137,6 +156,36 @@
                 <option :value="1">启用</option>
                 <option :value="0">停用</option>
               </select>
+            </div>
+          </div>
+
+          <!-- 群机器人专属参数：其它类型不显示，避免出现一个永远不生效的输入框 -->
+          <div v-if="form.roleType === 3" class="form-row">
+            <div class="adm-form-group">
+              <label>最低群人数</label>
+              <input
+                class="adm-input"
+                type="number"
+                step="1"
+                min="2"
+                max="50"
+                v-model.number="form.minGroupMembers"
+              />
+              <span class="field-hint">
+                群成员达到该人数后群主才能开启；已开启的群人数跌破不会自动关闭
+              </span>
+            </div>
+            <div class="adm-form-group">
+              <label>召唤冷却（秒）</label>
+              <input
+                class="adm-input"
+                type="number"
+                step="5"
+                min="0"
+                max="3600"
+                v-model.number="form.summonCooldownSeconds"
+              />
+              <span class="field-hint">同一群两次召唤的最小间隔，0 表示不限；按群维度在 Redis 上计时</span>
             </div>
           </div>
 
@@ -183,6 +232,8 @@ const loading = ref(true)
 const saving = ref(false)
 const showModal = ref(false)
 const editingId = ref(null)
+/** 正在编辑的是内置角色：标识与类型锁死（新建时恒为 false，避免输入一半被禁用） */
+const editingBuiltin = ref(false)
 const toast = ref('')
 const size = 10
 
@@ -194,9 +245,36 @@ const emptyForm = () => ({
   temperature: 0.4,
   maxTokens: 800,
   status: 1,
+  minGroupMembers: 3,
+  summonCooldownSeconds: 30,
   systemPrompt: ''
 })
 const form = ref(emptyForm())
+
+/** 内置角色：标识与类型被外部代码/数据引用，不允许改、不允许删 */
+const BUILTIN_ROLE_CODES = ['group_xiaoyou', 'private_reply_helper']
+
+function isBuiltin(roleCode) {
+  return BUILTIN_ROLE_CODES.includes(String(roleCode || ''))
+}
+
+function typeLabel(roleType) {
+  switch (Number(roleType)) {
+    case 1: return '对话小助手'
+    case 2: return '群聊助手'
+    case 3: return '群聊机器人'
+    default: return '未知类型'
+  }
+}
+
+function typeTagClass(roleType) {
+  switch (Number(roleType)) {
+    case 1: return 'adm-tag-blue'
+    case 2: return 'adm-tag-warn'
+    case 3: return 'adm-tag-purple'
+    default: return 'adm-tag-gray'
+  }
+}
 
 /**
  * 模型下拉选项。
@@ -266,6 +344,7 @@ async function loadPage(p) {
 
 function openCreate() {
   editingId.value = null
+  editingBuiltin.value = false
   form.value = emptyForm()
   // 默认选中第一个可用模型，减少「建完角色忘了选模型」导致的保存失败
   form.value.modelName = modelOptions.value[0]?.key || ''
@@ -274,6 +353,7 @@ function openCreate() {
 
 function openEdit(item) {
   editingId.value = item.id
+  editingBuiltin.value = isBuiltin(item.roleCode)
   form.value = {
     roleCode: item.roleCode,
     roleName: item.roleName,
@@ -282,6 +362,8 @@ function openEdit(item) {
     temperature: Number(item.temperature),
     maxTokens: item.maxTokens,
     status: item.status,
+    minGroupMembers: item.minGroupMembers == null ? 3 : item.minGroupMembers,
+    summonCooldownSeconds: item.summonCooldownSeconds == null ? 30 : item.summonCooldownSeconds,
     systemPrompt: item.systemPrompt
   }
   showModal.value = true
@@ -304,6 +386,8 @@ async function save() {
       temperature: f.temperature,
       maxTokens: f.maxTokens,
       status: f.status,
+      minGroupMembers: f.minGroupMembers,
+      summonCooldownSeconds: f.summonCooldownSeconds,
       systemPrompt: f.systemPrompt
     }
     const res = editingId.value
@@ -327,7 +411,13 @@ async function save() {
 
 async function toggle(item) {
   const next = item.status === 1 ? 0 : 1
-  if (next === 0 && !window.confirm(`确认停用「${item.roleName}」？停用后用户侧将无法调用该助手。`)) return
+  const isGroupBot = item.roleType === 3
+  const confirmText = next === 0
+    ? (isGroupBot
+        ? `确认停用「${item.roleName}」？停用后所有已开启该机器人的群会立即下线，群主无法自行开启。`
+        : `确认停用「${item.roleName}」？停用后用户侧将无法调用该助手。`)
+    : `确认启用「${item.roleName}」？`
+  if (!window.confirm(confirmText)) return
   try {
     const res = await api.post(`/admin/ai-roles/${item.id}/status?status=${next}`)
     if (res.ok) {
@@ -405,6 +495,13 @@ onMounted(async () => {
   font-size: 12px;
   color: var(--adm-text-2);
   white-space: nowrap;
+}
+
+/* 群机器人的门槛与冷却：列表里直接可见，不必进弹窗才能确认配置 */
+.role-bot-params {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: #7c3aed;
 }
 
 /* 模型标识是手填的，可能很长，允许断行避免把表格撑开 */
