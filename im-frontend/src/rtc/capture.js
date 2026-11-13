@@ -6,8 +6,9 @@
  *   - 不发布：发布由各场景自己的媒体模块负责（native 用原组件的信令，TRTC 用 SDK）
  *
  * Electron 与浏览器的屏幕采集路径不同：
- *   - Electron：走 preload 暴露的 getScreenSources（主进程 desktopCapturer），
- *     再用 chromeMediaSource 约束采集。系统声在 Windows 上由 desktop 音频源提供，
+ *   - Electron：先通过 preload 暴露的 getScreenSources（主进程 desktopCapturer）让用户确认并选择源，
+ *     再用标准 getDisplayMedia 采集（主进程 setDisplayMediaRequestHandler 负责选择源与系统声回环）；
+ *     失败时回退到旧版 chromeMediaSource 约束通道。
  *   - 浏览器：走标准 getDisplayMedia，能否带系统声取决于平台与用户勾选。
  */
 
@@ -140,7 +141,7 @@ export async function acquireScreen({
   return acquireScreenInBrowser({ systemAudio, width, height, frameRate })
 }
 
-/** Electron：沿用项目里已验证的 desktopCapturer + chromeMediaSource 通道 */
+/** Electron：优先 getDisplayMedia（主进程选择采集源 + 系统声回环），失败回退 chromeMediaSource */
 async function acquireScreenInElectron({ systemAudio, width, height, frameRate, sourceId }) {
   if (typeof window.electronAPI?.getScreenSources !== 'function') {
     throw new MediaError(RtcErrorCode.SCREEN_UNSUPPORTED, '当前 Electron 版本未暴露 getScreenSources')
@@ -165,6 +166,27 @@ async function acquireScreenInElectron({ systemAudio, width, height, frameRate, 
     (sourceId && sources.find((s) => s.id === sourceId)) ||
     sources.find((s) => /整个屏幕|Entire Screen|Screen 1/.test(s.name)) ||
     sources[0]
+
+  // 新版 Electron：标准 getDisplayMedia 通道
+  if (
+    typeof navigator.mediaDevices?.getDisplayMedia === 'function' &&
+    typeof window.electronAPI?.prepareDisplayCapture === 'function'
+  ) {
+    try {
+      await window.electronAPI.prepareDisplayCapture({ sourceId: picked.id, audio: systemAudio })
+      return await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          width: { max: width },
+          height: { max: height },
+          frameRate: { max: frameRate },
+        },
+        audio: systemAudio,
+      })
+    } catch (e) {
+      // 没有用户手势、系统策略限制等情况会失败，回退到旧通道，避免整条链路不可用
+      console.warn('[rtc] getDisplayMedia 屏幕采集失败，回退 chromeMediaSource:', e)
+    }
+  }
 
   const baseVideo = {
     mandatory: {

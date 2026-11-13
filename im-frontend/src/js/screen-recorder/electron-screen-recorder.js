@@ -1,4 +1,6 @@
-﻿const resolutionMap = {
+﻿import { acquireScreen } from '../../rtc/capture.js'
+
+const resolutionMap = {
   '540p': { width: 960, height: 540 },
   '720p': { width: 1280, height: 720 },
   '1080p': { width: 1920, height: 1080 },
@@ -55,42 +57,16 @@ class ScreenRecorder {
   }
 
   async getScreenStream() {
+    const { width, height } = resolutionMap[this.resolution]
     try {
-      const sources = await window.electronAPI.getScreenSources({
-        types: ['screen'],
-        thumbnailSize: { width: 1920, height: 1080 }
+      // 统一走 rtc 采集层：新版 Electron 用 getDisplayMedia，旧版自动回退 chromeMediaSource
+      this.screenStream = await acquireScreen({
+        // 系统声在 Windows 由主进程 loopback 提供；麦克风由 getAudioStream 单独采集
+        systemAudio: this.audioSource === 'system',
+        width,
+        height,
+        frameRate: this.frameRate
       })
-
-      if (!sources || sources.length === 0) {
-        throw new Error('没有找到可用的屏幕源')
-      }
-
-      const primaryScreen = sources.find(source => source.name.includes('整个屏幕')) || sources[0]
-
-      const { width, height } = resolutionMap[this.resolution]
-
-      const constraints = {
-        audio: this.audioSource !== 'none' ? {
-          mandatory: {
-            chromeMediaSource: 'desktop',
-            chromeMediaSourceId: primaryScreen.id
-          }
-        } : false,
-        video: {
-          mandatory: {
-            chromeMediaSource: 'desktop',
-            chromeMediaSourceId: primaryScreen.id,
-            minWidth: width,
-            maxWidth: width,
-            minHeight: height,
-            maxHeight: height,
-            minFrameRate: this.frameRate,
-            maxFrameRate: this.frameRate
-          }
-        }
-      }
-
-      this.screenStream = await navigator.mediaDevices.getUserMedia(constraints)
 
       if (this.audioSource !== 'none') {
         this.audioStream = this.screenStream

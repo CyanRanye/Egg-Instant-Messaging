@@ -23,10 +23,6 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * MQ 异步发送的有界闸门 + 消费 lag 背压。
  *
- * <p>原实现直接 {@code rocketMQTemplate.asyncSend}，在途消息数没有任何上限：
- * broker 变慢时消息全堆在客户端的异步发送队列里，既撑爆堆（3.9GB/4GB），
- * 又让 ACK 率一路掉到 51%，而调用方毫不知情。</p>
- *
  * <p>三层保护，语义从内到外：</p>
  * <ol>
  *   <li><b>在途上限</b>：许可只在 broker 确认（成功/失败）后归还，所以"许可数"就是硬性的

@@ -159,6 +159,7 @@ import { getAccessToken as _getAccessToken, ensureAccessToken } from '@/js/commo
 import { createSfuRequester, createMediasoupDevice, createSendTransport, produceTrack, closeProducer } from '@/composables/useSfuSession.js'
 import { RtcMode, RtcScene } from '@/rtc/contract.js'
 import { loadRtcConfig } from '@/rtc/config.js'
+import { acquireScreen } from '@/rtc/capture.js'
 import { attachHeartbeat } from '../../utils/wsHeartbeat'
 import { buildWsUrl } from '../../js/common/ws-url.js'
 import { createAvatarCache } from '../../js/common/avatar-cache.js'
@@ -496,34 +497,14 @@ async function startStream() {
     let microphoneAudioStream = null
 
     if (window.electronAPI) {
-      const sources = await window.electronAPI.getScreenSources({
-        types: ['screen'],
-        thumbnailSize: { width: 1920, height: 1080 }
+      // 新版 Electron：屏幕源确认后走 getDisplayMedia，系统声由主进程 loopback 提供，
+      // 失败时采集层会自动回退到 chromeMediaSource 旧通道
+      videoStream = await acquireScreen({
+        systemAudio: true,
+        width: targetWidth,
+        height: targetHeight,
+        frameRate: targetFps
       })
-      if (!sources || sources.length === 0) {
-        throw new Error('没有找到可用的屏幕源')
-      }
-      const constraints = {
-        audio: {
-          mandatory: {
-            chromeMediaSource: 'desktop',
-            chromeMediaSourceId: sources[0].id
-          }
-        },
-        video: {
-          mandatory: {
-            chromeMediaSource: 'desktop',
-            chromeMediaSourceId: sources[0].id,
-            // 只留 max，去掉 minWidth/minHeight/minFrameRate。
-            // mandatory 在 Chromium 里没有任何协商余地，硬锁下限时 desktopCapturer
-            // 在高动态下采不到就只剩丢帧；留 max 是为了挡住 2K/4K 源直接灌进编码器。
-            maxWidth: targetWidth,
-            maxHeight: targetHeight,
-            maxFrameRate: targetFps
-          }
-        }
-      }
-      videoStream = await navigator.mediaDevices.getUserMedia(constraints)
       systemAudioStream = videoStream
     } else {
       const displayMediaOptions = {

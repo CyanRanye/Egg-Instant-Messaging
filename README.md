@@ -19,7 +19,7 @@
   <img src="https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white" alt="Docker">
   <img src="https://img.shields.io/badge/Vue-3.5-42B883?logo=vuedotjs&logoColor=white" alt="Vue">
   <img src="https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white" alt="Vite">
-  <img src="https://img.shields.io/badge/Electron-34-47848F?logo=electron&logoColor=white" alt="Electron">
+  <img src="https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white" alt="Electron">
 </p>
 
 <p align="center">
@@ -357,7 +357,7 @@ Redis 中的登录快照与提醒额度按上表期限过期。服务启动时�
 
 | 分类 | 技术 |
 | --- | --- |
-| 运行环境 | Electron 34 |
+| 运行环境 | Electron 45 |
 | 打包 | electron-builder（NSIS 安装包、开机自启、托盘、UAC 提权） |
 | 多媒体 | 系统音频回环捕获、屏幕捕捉、fluent-ffmpeg |
 | 网络 | multicast-dns / bonjour-service |
@@ -1508,7 +1508,7 @@ docker compose logs -f
 | --- | --- |
 | JDK | 25 |
 | Maven | 3.9+ |
-| Node.js | 24.12+ |
+| Node.js | 26.13.0 |
 | MySQL | 8.0 |
 | Redis | 5.X |
 | Node | 26.13.0 |

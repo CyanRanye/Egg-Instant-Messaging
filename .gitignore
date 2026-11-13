@@ -28,7 +28,7 @@ out/
 .factorypath
 .classpath
 
-# --- 运行时数据 / 用户上传（勿提交，含安装包与用户文件）---
+# --- 运行时数据 / 用户上传---
 **/uploads/
 release/
 *.exe
@@ -44,7 +44,3 @@ release/
 Thumbs.db
 *.swp
 *.swo
-
-# --- 本地压测私有文档---
-压测优化建议.md
-压测nacos配置.md

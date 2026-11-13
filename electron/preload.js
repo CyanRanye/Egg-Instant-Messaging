@@ -32,6 +32,8 @@ const electronAPI = {
     uninstallApp: () => ipcRenderer.invoke('uninstall-app'),
     // 安全的屏幕捕捉（每次需要用户确认）
     getScreenSources: secureScreenCapture,
+    // 调用 getDisplayMedia 前指定采集源与系统声（由主进程选择采集源）
+    prepareDisplayCapture: (options) => ipcRenderer.invoke('screen-capture-prepare', options),
     // 视频录制功能
     startRecording: () => ipcRenderer.invoke('start-recording'),
     stopRecording: () => ipcRenderer.invoke('stop-recording'),

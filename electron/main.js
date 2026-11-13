@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, Tray, Menu, dialog, desktopCapturer, screen } = require('electron')
+const { app, BrowserWindow, ipcMain, shell, Tray, Menu, dialog, desktopCapturer, screen, webContents } = require('electron')
 const { session } = require('electron')
 const path = require('path')
 const os = require('os')
@@ -93,6 +93,71 @@ const CONFIG = {
 const AUDIO_CAPTURE = {
     ENABLED: true,  // 是否启用系统音频捕获
     MODE: 'loopback'
+}
+
+// 屏幕/窗口/标签采集统一以 display-capture 权限上报
+const ALLOWED_PERMISSIONS = [
+    'media', 'display-capture', 'geolocation', 'notifications',
+    'midiSysex', 'pointerLock', 'fullscreen', 'openExternal'
+]
+
+// 渲染进程调用 getDisplayMedia 前通过 IPC 指定的采集源（webContents.id -> { sourceId, audio }）
+const pendingDisplaySources = new Map()
+
+/**
+ * 统一配置会话权限与屏幕采集源
+ * @param {Electron.Session} ses 窗口所在会话
+ * @param {string} trustedOrigin 允许申请权限的页面来源
+ */
+function setupSessionPermissions(ses, trustedOrigin) {
+    const isTrustedOrigin = (url) => {
+        if (!url) return false
+        try {
+            return new URL(url).origin === trustedOrigin
+        } catch (e) {
+            return false
+        }
+    }
+
+    // 权限请求：仅信任自身页面，且权限在白名单内
+    ses.setPermissionRequestHandler((contents, permission, callback, details) => {
+        const url = details?.requestingUrl || contents?.getURL() || ''
+        callback(isTrustedOrigin(url) && ALLOWED_PERMISSIONS.includes(permission))
+    })
+
+    // 同步权限查询：让渲染进程的 navigator.permissions.query 拿到真实授权状态
+    ses.setPermissionCheckHandler((contents, permission, requestingOrigin) => {
+        return isTrustedOrigin(requestingOrigin) && ALLOWED_PERMISSIONS.includes(permission)
+    })
+
+    // getDisplayMedia 的采集源与系统声由主进程决定（Electron 推荐的屏幕采集路径）
+    ses.setDisplayMediaRequestHandler(async (request, callback) => {
+        const contents = webContents.fromFrame(request.frame)
+        const pending = contents ? pendingDisplaySources.get(contents.id) : null
+        if (contents) pendingDisplaySources.delete(contents.id)
+
+        try {
+            const sources = await desktopCapturer.getSources({
+                types: ['screen', 'window'],
+                thumbnailSize: { width: 0, height: 0 }
+            })
+            if (!sources.length) {
+                callback({})
+                return
+            }
+
+            const source = (pending?.sourceId && sources.find(s => s.id === pending.sourceId)) || sources[0]
+            const streams = { video: source }
+            // 'loopback' 仅在 Windows 生效：由主进程回环捕获系统声
+            if (pending?.audio && process.platform === 'win32') {
+                streams.audio = 'loopback'
+            }
+            callback(streams)
+        } catch (err) {
+            console.error('选择屏幕采集源失败:', err)
+            callback({})
+        }
+    })
 }
 
 let PRELOAD_DEATH_COUNTER = 0
@@ -345,6 +410,16 @@ function registerIPCHandlers() {
         } catch (error) {
             throw new Error(`无法获取屏幕源: ${error.message}`);
         }
+    });
+
+    // 渲染进程调用 getDisplayMedia 前指定采集源与是否需要系统声
+    // 主进程在 setDisplayMediaRequestHandler 中消费该记录，未指定时回退到主屏
+    ipcMain.handle('screen-capture-prepare', (event, options = {}) => {
+        pendingDisplaySources.set(event.sender.id, {
+            sourceId: options.sourceId || null,
+            audio: options.audio === true
+        });
+        return { success: true };
     });
 
     ipcMain.handle('confirm-screen-share', async (event) => {
@@ -1361,12 +1436,10 @@ async function createWindow() {
             sandbox: true,
             webviewTag: false,
             nodeIntegrationInSubFrames: false,
-            enableRemoteModule: false,
             allowRunningInsecureContent: false,
             spellcheck: false,
             enableWebSQL: false,
             experimentalFeatures: false,
-            nativeWindowOpen: true,
             devTools: false,
             partition: partition,
             preload: path.join(__dirname, 'preload.js')
@@ -1399,11 +1472,8 @@ async function createWindow() {
         callback(0)
     })
 
-    // 权限处理
-    mainWindow.webContents.session.setPermissionRequestHandler((webContents, permission, callback) => {
-        const allowedPermissions = ['media', 'geolocation', 'notifications', 'midiSysex', 'pointerLock', 'fullscreen', 'openExternal']
-        callback(allowedPermissions.includes(permission))
-    })
+    // 权限与屏幕采集源（display-capture / getDisplayMedia）
+    setupSessionPermissions(mainWindow.webContents.session, `https://${localIP}:5173`)
 
     // 远程服务器连接超时处理
     let serverConnected = false
