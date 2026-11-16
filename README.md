@@ -13,7 +13,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/MySQL-8.0-4479A1?logo=mysql&logoColor=white" alt="MySQL">
-  <img src="https://img.shields.io/badge/Redis-5.x-DC382D?logo=redis&logoColor=white" alt="Redis">
+  <img src="https://img.shields.io/badge/Redis-8.x-DC382D?logo=redis&logoColor=white" alt="Redis">
   <img src="https://img.shields.io/badge/SeaweedFS-4.51-4B8BBE?logo=seaweedfs&logoColor=white" alt="SeaweedFS">
   <img src="https://img.shields.io/badge/Nginx-1.30-009639?logo=nginx&logoColor=white" alt="Nginx">
   <img src="https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white" alt="Docker">
@@ -382,7 +382,7 @@ flowchart TB
     end
 
     subgraph Access["接入层"]
-        NG["nginx :8443 (HTTPS)<br/>TLS 终结 · IP 黑名单 · 连接/握手限流<br/>/wss/** → 业务节点 | /api/** → 网关"]
+        NG["nginx :8443 (HTTPS)<br/>TLS 终结 · IP 黑名单 · 连接/握手/请求限流<br/>/wss/** → 业务节点 | /api/** → 网关"]
         GW["im-gateway :8444 (内网明文)<br/>Spring Cloud Gateway · WebFlux<br/>JWT 本地验签(HTTP) · Sentinel 限流 · 真实 IP<br/>IP 黑名单(Redis)"]
     end
 
@@ -486,7 +486,7 @@ flowchart TB
 | 模块 | 端口 | 职责 |
 | --- | --- | --- |
 | `im-common` | - | 公共库：统一响应体 `R`、分页结果 `PageResult`、JWT 本地验签 `JwtVerifier`、统一异常、日志滚动策略 |
-| `nginx` | 8443（HTTPS） | 统一入口：TLS 终结、IP 黑名单、WS 并发与握手限流、前端静态托管（容器编排中由 `im-frontend` 兼任） |
+| `nginx` | 8443（HTTPS） | 统一入口：TLS 终结、IP 黑名单、WS 并发与握手限流、`/api/**` 每 IP 速率限流（含 `/api/auth/refreshToken` 专项）、前端静态托管（容器编排中由 `im-frontend` 兼任） |
 | `im-gateway` | 8444（内网明文） | HTTP 层 JWT 本地验签、IP 黑名单过滤、Sentinel 限流、真实 IP 透传、剥离伪造的内部密钥头 |
 | `im-auth` | 8081 | 令牌签发与密钥托管：登录 / 注册 / 邮箱验证码、JWT 签发与刷新、内部服务密钥校验 |
 | `im-business` | 8080 | 业务核心：用户 / 好友 / 群组 / 消息 / 广场 / 文件 / AI / 举报反馈 / IP 黑名单 / 控制台 RBAC 的 REST API；9 个 WebSocket 端点；多频道扇出；异步持久化消费者；对象存储与 `/uploads/**` 回源 |
@@ -1136,24 +1136,38 @@ flowchart LR
 
 > 所有表统一使用 InnoDB 引擎与 `utf8mb4_0900_ai_ci` 字符集，不使用物理外键；核心表之间是逻辑外键 + 应用层校验，索引覆盖高频查询路径。
 
-### 8.1 ER 图（核心表）
+### 8.1 ER 图（全部 22 张表）
 
 ```mermaid
 erDiagram
+    %% ================= 用户域 =================
     users ||--o{ user_contacts : "好友关系(username)"
+    users ||--o{ user_contacts : "被加好友(contact_username)"
     users ||--o{ friend_requests : "好友申请(from/to)"
     users ||--o{ private_messages : "私聊(sender_id)"
     users ||--o{ private_messages : "私聊(receiver_id)"
     users ||--o{ conversation_unread : "会话未读(receiver_id)"
+    %% ================= 群聊域 =================
     users ||--o{ ql : "创建群(owner)"
+    ql ||--o{ ql_members : "群成员(group_id)"
+    users ||--o{ ql_members : "群成员(username)"
     ql ||--o{ chatql : "群消息(group_id)"
+    users ||--o{ chatql : "群消息(sender_id)"
     users ||--o{ sq : "入群申请(applicant)"
     ql ||--o{ sq : "入群申请(group_id)"
+    %% ================= AI 机器人域 =================
+    ai_model ||--o{ ai_role : "model_name(model_key)"
+    ai_role ||--o{ ql_ai_bot : "绑定角色(role_code)"
+    ql ||--o{ ql_ai_bot : "开启机器人(group_id)"
+    %% ================= 广场域 =================
     users ||--o{ plaza_posts : "广场发帖(user_id)"
     plaza_posts ||--o{ plaza_comments : "帖子留言(post_id)"
+    users ||--o{ plaza_comments : "留言(user_id)"
+    %% ================= 文件 / 治理 =================
     users ||--o{ hy_file_transfer : "收发文件(sender/receiver)"
     users ||--o{ user_report : "举报(reporter/reported)"
     users ||--o| user_ban : "封禁(user_id)"
+    %% ================= 控制台 =================
     users ||--o| admin_user : "控制台身份(user_id)"
     admin_user ||--o{ admin_user_menu : "菜单授权"
     admin_menu ||--o{ admin_user_menu : "被授权菜单"
@@ -1248,6 +1262,20 @@ erDiagram
         varchar group_owner
         enum status "ACCEPTED / PENDING / REJECTED"
     }
+    ql_members {
+        bigint group_id PK "复合主键,关联 ql.id"
+        varchar username PK "复合主键,关联 users.username"
+        datetime joined_at "入群时间"
+    }
+    ql_ai_bot {
+        bigint id PK
+        bigint group_id "关联 ql.id"
+        varchar role_code "关联 ai_role.role_code"
+        tinyint enabled "1-群主已开启 0-未开启"
+        varchar added_by "添加人(群主)"
+        datetime added_at
+        datetime updated_at
+    }
     plaza_posts {
         bigint id PK
         bigint user_id
@@ -1311,6 +1339,14 @@ erDiagram
         varchar remark "拉黑原因/备注"
         datetime created_at
     }
+    sensitive_words {
+        bigint id PK
+        varchar word UK "敏感词"
+        tinyint enabled "1-启用 0-停用"
+        varchar remark
+        datetime created_at
+        datetime updated_at
+    }
     ai_model {
         bigint id PK
         varchar model_key UK "对外模型标识"
@@ -1334,6 +1370,8 @@ erDiagram
 ```
 
 控制台三张表的关系是：`admin_user.user_id` 一对一关联 `users.id`，账号与密码仍由 `users` 维护；`admin_user_menu` 是 `admin_user` 与 `admin_menu` 的关联表，超管不写授权记录。
+
+群成员用 `ql_members` 的复合主键 `(group_id, username)` 表达，`ql.members` 里那串逗号分隔的用户名是历史冗余字段，只作展示兜底；`ql_ai_bot` 记录每个群实际开启的 AI 角色，`ai_role` 被管理员停用时会把这些行的 `enabled` 批量置 0，等群主重新开启。`sensitive_words` 与 `ip_blacklist` 不挂逻辑外键，是全局词表与名单表。
 
 ---
 
@@ -1406,7 +1444,7 @@ EIM即时通讯平台/
 | `Docker/deploy/nacos-config/*.yml` | 容器化服务配置，dataId 为 `im` / `im-auth` / `im-gateway` |
 | `Docker/deploy/rocketmq/broker.conf` | RocketMQ Broker 配置（服务名互访、Topic 自动创建） |
 | `Docker/ssl/` | 对外 TLS 证书（`server.crt` / `server.key`），挂载给入口 Nginx |
-| `im-frontend/nginx.conf` | 入口 Nginx 配置：TLS 终结、SPA 托管、`/wss` 直达业务、`/api` `/uploads` 转发网关 |
+| `im-frontend/nginx.conf` | 入口 Nginx 配置：TLS 终结、SPA 托管、`/wss` 直达业务、`/api` `/uploads` 转发网关；含 WS 并发/握手限流与 `/api/auth/refreshToken` 专项限流 |
 
 ### 10.2 前置要求
 
@@ -1510,7 +1548,7 @@ docker compose logs -f
 | Maven | 3.9+ |
 | Node.js | 26.13.0 |
 | MySQL | 8.0 |
-| Redis | 5.X |
+| Redis | 8.X |
 | Node | 26.13.0 |
 | RocketMQ | 4.x / 5.x（默认 127.0.0.1:9876） |
 | Nacos | 2.x / 3.x（注册 + 配置中心） |
@@ -1663,10 +1701,12 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 
 | 配置项 | 说明 |
 | --- | --- |
-| `jwt.secret-key` | JWT 签名与本地验签密钥（HS512，建议 64 字节 Base64 随机串）；`im-auth`、`im-gateway`、`im-business` 三处必须一致 |
-| `server.port`（网关） | 裸机部署固定 `8444` 并绑 `127.0.0.1`，对外 TLS 由 Nginx `:8443` 承担 |
 | Nginx `conf/blacklist.conf` | 长期 IP 黑名单（`deny <IP/网段>;`），`nginx -s reload` 生效 |
 | Nginx `limit_conn` / `limit_req` | WS 每 IP 并发连接上限（默认 100）与握手速率（默认 50r/s + burst 100） |
+| Nginx `api_all` 限流 | `/api/**` 每 IP 总速率默认 `100r/s`（burst 200），兜底防单 IP 打满网关 |
+| Nginx `api_refresh` / `api_refresh_all` 限流 | 刷新令牌专项：每 IP `5r/s`（burst 20）+ 全局 `100r/s`（burst 200），无 Cookie 也能打的 `/api/auth/refreshToken` 在入口就地 429；超限统一返回 `{"code":429,...}` 的 R 结构，`nginx -s reload` 生效 |
+| `jwt.secret-key` | JWT 签名与本地验签密钥（HS512，建议 64 字节 Base64 随机串）；`im-auth`、`im-gateway`、`im-business` 三处必须一致 |
+| `server.port`（网关） | 裸机部署固定 `8444` 并绑 `127.0.0.1`，对外 TLS 由 Nginx `:8443` 承担 |
 | `jwt.access-token-expiration` | accessToken 有效期，默认 1800000ms（30min） |
 | `jwt.refresh-token-expiration` | refreshToken 有效期，默认 604800000ms（7d） |
 | `auth.internal-secret` | 服务间内部密钥，`im-business` 调用 `im-auth` 时携带 |
@@ -1694,13 +1734,20 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 | `im.mq.backpressure.*` | MQ 反压总开关与三通道配额；`enabled=false` 退化为直通，指标照常采集 |
 | `im.mq.backpressure.lag.*` | 消费 lag 背压：采样间隔、SOFT / HARD 阈值、SOFT 档限速 |
 | `contact.cache.*` | 私聊好友关系 Caffeine 缓存：`max-size=200000`、`ttl-seconds=60` |
+| `ip-blacklist.*` / `gateway.ip-blacklist.*` | IP 黑名单本地缓存，业务层与网关各一份（键前缀不同，需分别配置）：`cache-ttl-seconds=30`、`cache-max-size=50000`、`loader-threads=8`；改后需重启对应服务 |
+| `gateway.refresh-token-gate.*` | 刷新令牌入口闸门：`enabled=true` 时，无 Cookie 或签名不符的 `/api/auth/refreshToken` 请求在网关就地 401（不转发、不写日志）；`per-minute=600` 是同一 IP 每分钟的刷新尝试上限，超限 429。改后需重启网关 |
+| `ai.timeout-seconds` / `ai.role.cache.*` / `ai.model.cache.ttl-seconds` | AI 流式调用超时 `60s`；角色信息缓存 `max-size=200`、`ttl-seconds=60`；模型清单缓存 `60s` |
+| `sensitive-word.reload-interval-ms` | 敏感词词表周期对账间隔，默认 `300000`（5 分钟）。管理端改词走 Redis 通知即时生效，此项只兜底丢消息/节点重启 |
+| `user-ban.expire-cron` | 封禁到期自动解封的 cron，默认 `0 0 0 * * ?`（每天零点） |
 | `im.rtc.mode` | 媒体面模式：`native`（内网自建 WebRTC，默认）或 `trtc`（公网腾讯云 TRTC 基础音视频通道）；启动时读取，运行期不切换。远程控屏、直播、语音共用 |
 | `im.rtc.sdk-app-id` / `secret-key` | TRTC 应用凭证，仅服务端使用，`secret-key` 不下发前端；缺失自动降级为 native |
 | `im.rtc.sig-expire-seconds` | `userSig` 有效期，默认 7200s |
 | `im.rtc.room-id-base.*` | 各场景数字房间号基址（`live` / `call` / `voiceroom` / `remote`），四者不可重叠 |
 | `im.sfu.url` / `im.sfu.token` | 自建 SFU 内部通道地址与共享密钥；`mode=trtc` 时不建立连接 |
+| `im.captcha.*` | 滑动验证：`enabled`（关掉即不强制校验）、`challenge-ttl-seconds=120`、`pass-ttl-days=7`、`tolerance-px=6`、`min-duration-ms=90`、`max-challenges-per-minute=20`。`secret-key` 留空则从 `jwt.secret-key` 派生；`key-salt` 是派生盐，改动等于换密钥（所有已签发凭证立即失效） |
 | `ws.max-text-buffer-size` / `ws.max-binary-buffer-size` | WS 单连接缓冲区，同时也是单条消息上限。必填，代码不提供默认值，缺失直接启动失败；模板 8192 / 8192（每连接约 119KB）。超限消息以关闭码 1009 断开 |
 | `auth.service.url` | `im-auth` 地址，默认 `http://localhost:8081` |
+| `cookie.secure` | refreshToken Cookie 的 Secure 属性：`auto`（默认，跟随请求协议 / 反代读 `X-Forwarded-Proto`）、`true`、`false`。前端走 http 时必须为 `auto` 或 `false`，否则 Set-Cookie 被浏览器静默丢弃，表现为「登录成功但刷新后掉登录态」 |
 
 ---
 
@@ -1734,6 +1781,6 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 
 ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-<h4 align="center">本项目以 MIT License 发布，你可以自由使用、修改、分发与商用，只需保留版权声明与许可声明。<h4>
+<h4 align="center">本项目以 MIT License 发布，可自由使用、修改、分发与商用，只需保留版权声明与许可声明。<h4>
 
 <h4 align="center">仓库欢迎社区参与：使用中遇到的问题、可复现的缺陷、部署与配置上的疑问，都可以通过 Issue 提出。<h4>
