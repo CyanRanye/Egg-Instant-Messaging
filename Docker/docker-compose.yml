@@ -308,6 +308,11 @@ services:
       # 浏览器会拿这个地址作为 ICE 候选直连 UDP 40000-49999：
       #   本机演示可留 127.0.0.1；局域网/公网必须填「浏览器可达的宿主机 IP」
       SFU_ANNOUNCED_IP: ${SFU_ANNOUNCED_IP:-127.0.0.1}
+      # 空房间回收 TTL（秒）：内部通道断开后房间先转空闲态，超过该时长无会话即销毁 Router。
+      # 这是「主播异常退出未发 leave_room」时唯一的兜底回收手段，不宜调到 0。
+      SFU_ROOM_IDLE_TTL_SEC: ${SFU_ROOM_IDLE_TTL_SEC:-60}
+      # 内部通道心跳间隔（秒）：用于发现 Spring 与 SFU 之间的半开连接
+      SFU_HEARTBEAT_SEC: ${SFU_HEARTBEAT_SEC:-25}
       # 内部信令通道密钥不在这里配置：已写死在 sfu-server/server.js 的 INTERNAL_TOKEN 常量里。
       # 它与 Nacos 的 im.sfu.token 是同一个值，要改就两处一起改，否则握手会被拒绝。
     ports:

@@ -39,6 +39,15 @@ public class SfuInternalClient extends AbstractWebSocketHandler {
     private static final long RECONNECT_BASE_MS = 1000;
     private static final long RECONNECT_MAX_MS = 30_000;
     private static final long REQUEST_TIMEOUT_SECONDS = 10;
+    /**
+     * 应用层心跳间隔与超时。
+     *
+     * <p>TCP keepalive 默认两小时，连接「假死」（对端进程挂住 / 中间设备丢状态）时
+     * {@code session.isOpen()} 仍是 true，所有信令只会静默超时且永远不会触发重连。
+     * 这里主动 ping，超时即关闭本地 session，交给 connectLoop 重连。</p>
+     */
+    private static final long HEARTBEAT_INTERVAL_MS = 20_000;
+    private static final long HEARTBEAT_TIMEOUT_SECONDS = 8;
 
     private final RtcProperties rtcProperties;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -70,6 +79,10 @@ public class SfuInternalClient extends AbstractWebSocketHandler {
         Thread thread = new Thread(this::connectLoop, "sfu-internal-client");
         thread.setDaemon(true);
         thread.start();
+
+        Thread heartbeat = new Thread(this::heartbeatLoop, "sfu-internal-heartbeat");
+        heartbeat.setDaemon(true);
+        heartbeat.start();
     }
 
     @PreDestroy
@@ -144,6 +157,41 @@ public class SfuInternalClient extends AbstractWebSocketHandler {
         }
     }
 
+    /**
+     * 应用层心跳：每 20s 发一次 admin ping，8s 内拿不到 pong 即判定通道不可用，
+     * 主动关闭本地 session 交给 connectLoop 重连。
+     *
+     * <p>sfu-server 对 ping 直接回 { pong: true }，不触及任何媒体逻辑，代价可忽略。
+     * 与 sfu-server 侧的 ws ping/pong 互为兜底：任何一端半开都能被发现。</p>
+     */
+    private void heartbeatLoop() {
+        while (running) {
+            try {
+                Thread.sleep(HEARTBEAT_INTERVAL_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            if (!running) return;
+            WebSocketSession current = session;
+            // 未连接时由 connectLoop 负责重连，心跳不参与
+            if (current == null || !current.isOpen()) continue;
+            try {
+                sendAdmin("ping", null).get(HEARTBEAT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                log.warn("SFU 内部通道心跳失败，断开重连: {}", e.getMessage());
+                closeQuietly(current);
+            }
+        }
+    }
+
+    private void closeQuietly(WebSocketSession target) {
+        try {
+            if (target != null && target.isOpen()) target.close();
+        } catch (Exception ignored) {
+        }
+    }
+
     /** 拼接握手 URL，附带内部通道密钥（sfu-server 在 upgrade 阶段校验） */
     private String buildConnectUrl() {
         if (sfuToken == null || sfuToken.isEmpty()) {
@@ -198,6 +246,11 @@ public class SfuInternalClient extends AbstractWebSocketHandler {
     @Override
     public void afterConnectionClosed(WebSocketSession wsSession, org.springframework.web.socket.CloseStatus status) throws Exception {
         log.warn("SFU 内部通道断开: {}", status);
+        // 通道已断，在途请求不会再有任何响应：立即以异常结束，避免调用方白等 10s 超时。
+        // 心跳线程也因此立刻得到反馈并进入下一轮，不会卡在 get() 上。
+        IllegalStateException closed = new IllegalStateException("SFU 内部通道已断开");
+        pending.forEach((requestId, future) -> future.completeExceptionally(closed));
+        pending.clear();
         synchronized (this) {
             if (session != null && session.equals(wsSession)) {
                 session = null;
@@ -223,6 +276,8 @@ public class SfuInternalClient extends AbstractWebSocketHandler {
         String requestId = "srv-" + seq.incrementAndGet();
 
         Map<String, Object> envelope = new HashMap<>();
+        // 明确标记为用户信令信封；管理类指令走独立的 admin 信封，二者在 sfu-server 侧分离处理
+        envelope.put("channel", "user");
         envelope.put("requestId", requestId);
         envelope.put("sessionId", username);
         envelope.put("roomId", roomId);
@@ -251,24 +306,51 @@ public class SfuInternalClient extends AbstractWebSocketHandler {
 
     /**
      * 通知 sfu-server 关闭整个房间的媒体链路（直播结束时调用，fire-and-forget）
+     *
+     * <p><b>安全边界</b>：这是管理类指令，只能由本方法以 admin 信封发出。
+     * 浏览器信令走 {@link #request(String, String, String, Object)} 构造的 user 信封，
+     * 且 LiveStreamHandler 对 sfu_* 类型做了白名单，因此 sfu_close_room 无法到达 sfu-server。
+     * sfu-server 侧要求 channel=admin 且不带 sessionId，不要给此信封补 sessionId。</p>
      */
     public void closeRoom(String roomId) {
         if (rtcProperties.isTrtc()) return;
+        // 有响应超时兜底并记录失败原因：sfu-server 侧另有空闲房间回收，
+        // 单次通知丢失不会让房间永久泄漏，但失败必须可见
+        sendAdmin("close_room", roomId).whenComplete((data, ex) -> {
+            if (ex != null) {
+                log.warn("通知 sfu-server 关闭房间 {} 失败: {}", roomId, ex.getMessage());
+            }
+        });
+    }
+
+    /**
+     * 发送管理类信封（channel=admin，不带 sessionId），返回与 requestId 匹配的响应。
+     * 管理信令只能由服务端构造，绝不能把浏览器 payload 拼进来。
+     */
+    private CompletableFuture<JsonNode> sendAdmin(String type, String roomId) {
         WebSocketSession current = session;
-        if (current == null || !current.isOpen()) return;
+        if (current == null || !current.isOpen()) {
+            return CompletableFuture.failedFuture(new IllegalStateException("SFU 内部通道未连接"));
+        }
         String requestId = "srv-" + seq.incrementAndGet();
         Map<String, Object> envelope = new HashMap<>();
+        envelope.put("channel", "admin");
         envelope.put("requestId", requestId);
-        envelope.put("sessionId", "server");
-        envelope.put("roomId", roomId);
-        envelope.put("type", "close_room");
+        if (roomId != null) envelope.put("roomId", roomId);
+        envelope.put("type", type);
+
+        CompletableFuture<JsonNode> future = new CompletableFuture<>();
+        pending.put(requestId, future);
+        future.whenComplete((result, error) -> pending.remove(requestId));
         try {
             synchronized (current) {
                 current.sendMessage(new TextMessage(objectMapper.writeValueAsString(envelope)));
             }
         } catch (Exception e) {
-            log.warn("通知 sfu-server 关闭房间 {} 失败: {}", roomId, e.getMessage());
+            pending.remove(requestId);
+            return CompletableFuture.failedFuture(e);
         }
+        return future.orTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
     }
 
     /**

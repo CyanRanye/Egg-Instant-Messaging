@@ -1,5 +1,6 @@
 package com.im.pivot.handler;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.client.SfuInternalClient;
 import com.im.pivot.config.NodeIdentity;
@@ -74,6 +75,24 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 public class LiveStreamHandler extends TextWebSocketHandler implements WsChannelMonitor {
     private static final ObjectMapper STATIC_MAPPER = new ObjectMapper();
+
+    /**
+     * 允许浏览器透传给 sfu-server 的信令类型白名单。
+     * close_room 等管理类指令会销毁整个房间，只能由服务端内部通道（admin 信封）发起，
+     * 绝不在此开放；新增 SFU 信令时必须先评估权限并在此登记。
+     */
+    private static final Set<String> ALLOWED_SFU_TYPES = Set.of(
+            "get_router_rtp_capabilities",
+            "create_webrtc_transport",
+            "connect_transport",
+            "produce",
+            "consume",
+            "resume",
+            "set_preferred_layers",
+            "close_producer",
+            "get_producers",
+            "leave_room"
+    );
     private final RedisMessagePublisher redisMessagePublisher;
     private final RedisMessageSubscriber redisMessageSubscriber;
     private final StringRedisTemplate stringRedisTemplate;
@@ -340,6 +359,13 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         // sfu-server 的 room.sessions 以 username 为键、值是「该用户信令来源的那条内部连接」，
         // 因此事件天然回到持有该用户的业务节点，本节点直接本地查 session 即可。
         sfuInternalClient.setEventConsumer((roomId, username, type, data) -> {
+            // 媒体面已经没了（worker 崩溃 / 主播离开 / 房间被回收）：必须同步收敛业务状态。
+            // 旧实现只把它当成一条 sfu_event 转给浏览器，liveRooms、Redis 元数据、观众计数
+            // 全都停在「直播中」，房间列表还在、点进去是黑屏。
+            if ("stream_ended".equals(type)) {
+                handleSfuStreamEnded(roomId, data);
+                return;
+            }
             WebSocketSession target = findSessionInRoom(roomId, username);
             if (target == null || !target.isOpen()) return;
             Map<String, Object> event = new HashMap<>();
@@ -440,6 +466,13 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
 
     // 存储房间信息（本地热点缓存，权威在 Redis）
     private final ConcurrentMap<String, RoomInfo> roomInfos = new ConcurrentHashMap<>();
+
+    /**
+     * 正在按「SFU 上报的房间失效」收敛的房间。
+     * worker 崩溃时 sfu-server 会给房间内每个用户各推一条 stream_ended，
+     * 这里做去重，避免同一个房间被反复 endRoom（重复删 Redis / 重复广播结束事件）。
+     */
+    private final Set<String> sfuEndedRooms = ConcurrentHashMap.newKeySet();
 
     // 存储session到roomId的映射
     private final ConcurrentMap<WebSocketSession, String> sessionToRoom = new ConcurrentHashMap<>();
@@ -1376,6 +1409,74 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         stringRedisTemplate.opsForZSet().remove(ROOM_INDEX_KEY, roomId);
     }
 
+    /**
+     * SFU 上报「房间的媒体面已经没了」（worker 崩溃 / Router 被销毁）：把业务状态一起收敛。
+     *
+     * <p>旧实现只把这条消息当成 sfu_event 转给浏览器，liveRooms、Redis 元数据、观众计数
+     * 全都停在「直播中」，表现为房间列表还在、点进去黑屏，且主播不重新推流就永远不恢复。</p>
+     *
+     * <p>做法：主播在本节点就完整结束房间（等价于主播主动关播）；主播在其他节点时
+     * 只清理本节点观众与合批缓冲，Redis 元数据由归属节点负责，避免跨节点互相删数据。</p>
+     */
+    private void handleSfuStreamEnded(String roomId, JsonNode data) {
+        if (roomId == null || roomId.isEmpty()) return;
+        String reason = data != null ? data.path("reason").asText("") : "";
+        // worker 崩溃时房间内每个用户一条事件，同房间只处理一次
+        if (!sfuEndedRooms.add(roomId)) return;
+        try {
+            ROOM_CLEANER.execute(() -> {
+                try {
+                    boolean known = liveRooms.containsKey(roomId)
+                            || audiences.containsKey(roomId)
+                            || roomInfos.containsKey(roomId);
+                    if (!known) return;
+
+                    RoomInfo info = roomInfos.get(roomId);
+                    String hostNode = info != null ? info.hostNode : null;
+                    if (hostNode == null) {
+                        RoomInfo persisted = loadRoomFromRedis(roomId);
+                        hostNode = persisted != null ? persisted.hostNode : null;
+                    }
+                    log.warn("SFU 媒体面已失效，收敛直播房间: room={}, reason={}, hostNode={}",
+                            roomId, reason, hostNode);
+                    if (hostNode == null || hostNode.equals(nodeIdentity.getNodeId())) {
+                        endRoomIfHost(roomId, null);
+                    } else {
+                        dropLocalViewers(roomId);
+                    }
+                } catch (Exception e) {
+                    log.warn("处理 SFU 房间失效事件失败: room={}, error={}", roomId, e.getMessage());
+                } finally {
+                    sfuEndedRooms.remove(roomId);
+                }
+            });
+        } catch (Exception e) {
+            sfuEndedRooms.remove(roomId);
+            log.warn("投递 SFU 房间失效任务失败: room={}, error={}", roomId, e.getMessage());
+        }
+    }
+
+    /** 主播不在本节点时，仅清理本节点观众与合批缓冲，并通知其直播已结束 */
+    private void dropLocalViewers(String roomId) {
+        Set<WebSocketSession> sessions = roomSessions.remove(roomId);
+        Map<String, WebSocketSession> localAudience = audiences.remove(roomId);
+        if (localAudience != null) {
+            localAudience.values().forEach(sessionToRoom::remove);
+        }
+        roomInfos.remove(roomId);
+        if (sessions != null) {
+            for (WebSocketSession audience : sessions) {
+                sessionToRoom.remove(audience);
+                fanoutEngine.unregister(audience.getId(), chatChannel(roomId));
+                fanoutEngine.unregister(audience.getId(), danmakuChannel(roomId));
+                sendJson(audience, "{\"type\":\"stream_ended\"}");
+                closeQuietly(audience);
+            }
+        }
+        danmakuBatcher.removeRoom(roomId);
+        chatBatcher.removeRoom(roomId);
+    }
+
     // ==================== SFU 媒体信令透传 ====================
     // 浏览器 -> Spring（透传） -> sfu-server -> Spring（响应匹配） -> 浏览器
     // 前端消息格式：{ type: "sfu_xxx", roomId, requestId, payload }
@@ -1394,6 +1495,12 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         }
 
         String sfuType = msg.getType().substring("sfu_".length());
+        // 管理类指令（close_room 等）不属于用户信令，必须在透传前拦截：
+        // sfu-server 侧另有 admin 信封校验，这里是纵深防御的第二道闸门
+        if (!ALLOWED_SFU_TYPES.contains(sfuType)) {
+            sendSfuResponse(session, msg.getRequestId(), false, null, "不允许的 SFU 信令类型: " + sfuType);
+            return;
+        }
         // payload 与 data 两种承载字段：优先取 payload
         Object payload = msg.getPayload() != null ? msg.getPayload() : msg.getData();
 
