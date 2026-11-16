@@ -16,6 +16,28 @@ import { refreshTokenUrl, isSecureContextAllowed } from './env.js';
 let accessToken = null;        // 内存中的 accessToken，页面刷新即丢失
 let refreshPromise = null;     // 并发刷新锁：同一时刻只允许一个刷新请求
 
+/**
+ * 「确定没有凭据」后的冷却窗口。
+ *
+ * 服务端已经明确回答过「你这儿没有/没有有效的 refreshToken」，
+ * 短时间内再问一遍只会得到同样的 401。冷却期内直接返回，不发网络请求：
+ *  - 避免页面里多个组件轮番触发刷新，把 401 打成一串；
+ *  - 避免游客页、登出后页面变成「零成本刷接口」的入口。
+ * 登录成功写入新 accessToken、或用户显式重试时立即解除。
+ */
+const NO_CREDENTIAL_COOLDOWN_MS = 30 * 1000;
+let noCredentialUntil = 0;
+
+/** 冷却期内不再请求刷新接口 */
+function inNoCredentialCooldown() {
+    return Date.now() < noCredentialUntil;
+}
+
+/** 立即解除冷却（登录成功、用户主动重试时调用） */
+export function resetRefreshCooldown() {
+    noCredentialUntil = 0;
+}
+
 /** 刷新地址：允许通过 VITE_REFRESH_URL 指向网关，规避 http 页面丢 Secure Cookie */
 const REFRESH_URL = refreshTokenUrl();
 const LOGOUT_URL = '/api/auth/logout';
@@ -39,6 +61,10 @@ export function getAccessToken() {
  */
 export function setAccessToken(token) {
     accessToken = token || null;
+    // 拿到新 token 说明凭据已恢复，解除冷却
+    if (accessToken) {
+        noCredentialUntil = 0;
+    }
 }
 
 /**
@@ -50,6 +76,11 @@ export function setAccessToken(token) {
  *   cause 用于区分失败原因，便于上层决定「回登录页」还是「提示网络错误」
  */
 export async function refreshAccessTokenDetailed() {
+    // 冷却期内已知没有凭据，直接返回，不产生网络请求
+    if (inNoCredentialCooldown()) {
+        return { token: null, cause: 'no_credential' };
+    }
+
     // 已有进行中的刷新请求，直接复用其结果
     if (refreshPromise) {
         return refreshPromise;
@@ -78,7 +109,15 @@ export async function refreshAccessTokenDetailed() {
             // 401 = 服务端明确判定 refreshToken 无效（过期/已登出/被顶号）
             // 其余状态码（5xx、502 等）属于服务不可用，不能当作登录失效
             if (response.status === 401 || response.status === 403) {
+                // 记住结论，冷却期内不再去问，避免 401 连环打点
+                noCredentialUntil = Date.now() + NO_CREDENTIAL_COOLDOWN_MS;
                 return { token: null, cause: 'unauthorized' };
+            }
+            if (response.status === 429) {
+                // 被限流：短暂退避，避免多个调用点同时重试把窗口打满
+                noCredentialUntil = Date.now() + 5 * 1000;
+                console.warn('[Token刷新] 请求被限流，稍后重试');
+                return { token: null, cause: 'rate_limited' };
             }
             console.warn('[Token刷新] 服务异常，状态码:', response.status);
             return { token: null, cause: 'server_error' };
@@ -170,6 +209,8 @@ export async function bootstrapAuth() {
 export async function clearTokens(options = {}) {
     const { server = true } = options;
     accessToken = null;
+    // 登出后立刻再问一次刷新必然是 401，先进入冷却，避免登出瞬间多打一枪
+    noCredentialUntil = Date.now() + NO_CREDENTIAL_COOLDOWN_MS;
     // 清理失效的 localStorage 键
     try {
         localStorage.removeItem('accessToken');

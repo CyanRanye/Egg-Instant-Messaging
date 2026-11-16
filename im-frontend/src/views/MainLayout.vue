@@ -137,7 +137,7 @@
 
 <script setup>
 import { defineAsyncComponent, ref, computed, nextTick, onMounted, onUnmounted, provide, watch } from 'vue'
-import { getDeviceId, clearDeviceId } from '@/js/common/device-id.js'
+import { getDeviceId } from '@/js/common/device-id.js'
 import { useRouter } from 'vue-router'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken, refreshAccessToken, ensureAccessToken, clearTokens } from '@/js/common/token-manager.js'
@@ -523,7 +523,11 @@ async function terminateSession() {
   // 被顶号/会话失效是「被动终结」：本设备的凭证已作废，
   // 绝不能通知后端登出 —— 否则会按账号维度影响新设备的会话（仅本地清理）
   await clearTokens({ server: false })
-  clearDeviceId()
+  /**
+   * deviceId 刻意保留：它是「这台设备」的身份，不是会话凭证。
+   * 清掉会让下次进入登录页重新生成随机 ID，滑动验证的免验证凭证
+   * （按 deviceId 绑定）随之作废，表现为「每次登录都要重新滑动」。
+   */
   router.push('/login')
 }
 
@@ -563,7 +567,10 @@ async function handleLogoutConfirm() {
     const response = await api.post('/users/logout?deviceId=' + encodeURIComponent(getDeviceId() || ''))
     if (response.ok) {
       await clearTokens()
-      clearDeviceId()
+      /**
+       * 只清会话，不清设备标识：deviceId 参与滑动验证凭证的绑定，
+       * 登出即销毁会让「本设备已验证」失效，下次登录又被要求滑动。
+       */
       router.push('/login')
     } else {
       // 登出失败：恢复连接能力，避免用户停在“已断连但未登出”的中间态

@@ -36,7 +36,7 @@ import java.util.UUID;
  * <p>签发流程：</p>
  * <ol>
  *   <li>challenge：服务端随机生成缺口坐标，写入 {@code captcha:challenge:{id}}（短 TTL）；</li>
- *   <li>verify：原子取出挑战（GETDEL 保证一次性），比对位移、耗时、设备，通过后签发凭证；</li>
+ *   <li>verify：原子取出挑战（{@code GETDEL} 保证一次性），比对位移、耗时、设备，通过后签发凭证；</li>
  *   <li>凭证：HMAC-SHA256 签名串（含设备与过期时间）+ Redis 白名单，既能防伪造又能主动吊销；</li>
  *   <li>登录：{@link #requirePass} 校验凭证，失败返回 428，未通过则拒绝登录。</li>
  * </ol>
@@ -158,7 +158,7 @@ public class CaptchaServiceImpl implements CaptchaService {
             redisTemplate.opsForValue().set(CHALLENGE_KEY_PREFIX + challengeId, payload,
                     Duration.ofSeconds(ttlSeconds));
         } catch (Exception e) {
-            log.error("[滑动验证] 写入挑战失败: {}", e.getMessage());
+            log.error("[滑动验证] 写入挑战失败: {}", errorChain(e), e);
             throw new ServerErrorException("验证服务暂不可用，请稍后重试", e);
         }
 
@@ -180,10 +180,10 @@ public class CaptchaServiceImpl implements CaptchaService {
 
         Object raw;
         try {
-            // GETDEL：无论校验是否通过，挑战都只能用一次
-            raw = redisTemplate.opsForValue().getAndDelete(CHALLENGE_KEY_PREFIX + request.getChallengeId());
+            // GETDEL：无论校验是否通过，挑战都只能用一次（要求 Redis >= 6.2）
+            raw = takeChallenge(request.getChallengeId());
         } catch (Exception e) {
-            log.error("[滑动验证] 读取挑战失败: {}", e.getMessage());
+            log.error("[滑动验证] 读取挑战失败: {}", errorChain(e), e);
             throw new ServerErrorException("验证服务暂不可用，请稍后重试", e);
         }
         if (!(raw instanceof Map<?, ?> challenge)) {
@@ -314,7 +314,7 @@ public class CaptchaServiceImpl implements CaptchaService {
         try {
             redisTemplate.opsForValue().set(PASS_KEY_PREFIX + nonce, deviceId, passTtl());
         } catch (Exception e) {
-            log.error("[滑动验证] 签发凭证失败: {}", e.getMessage());
+            log.error("[滑动验证] 签发凭证失败: {}", errorChain(e), e);
             throw new ServerErrorException("验证服务暂不可用，请稍后重试", e);
         }
 
@@ -327,6 +327,11 @@ public class CaptchaServiceImpl implements CaptchaService {
         response.setExpiresAt(expiresAt);
         response.setExpiresIn(passTtl().toSeconds());
         return response;
+    }
+
+    /** 原子取走挑战（GETDEL）：键不存在（已过期 / 已用过）返回 null */
+    private Object takeChallenge(String challengeId) {
+        return redisTemplate.opsForValue().getAndDelete(CHALLENGE_KEY_PREFIX + challengeId);
     }
 
     /** 凭证是否仍在服务端白名单内（存在即有效，可被主动删除以吊销） */
@@ -443,5 +448,25 @@ public class CaptchaServiceImpl implements CaptchaService {
         } catch (Exception e) {
             log.warn("[滑动验证] 限流检查失败，跳过本次限流: {}", e.getMessage());
         }
+    }
+
+    /**
+     * 把异常链拼成一行，便于日志一眼看到根因。
+     *
+     * <p>{@code e.getMessage()} 对 Lettuce 抛出的异常只有「Error in execution」这类外层文案，
+     * 真正的根因（例如 {@code ERR unknown command 'XXX'}）藏在 cause 里——只打 message 会把线索丢掉。</p>
+     */
+    private static String errorChain(Throwable error) {
+        StringBuilder chain = new StringBuilder();
+        Throwable current = error;
+        int depth = 0;
+        while (current != null && depth++ < 5) {
+            if (chain.length() > 0) {
+                chain.append(" <- ");
+            }
+            chain.append(current.getClass().getSimpleName()).append(": ").append(current.getMessage());
+            current = current.getCause();
+        }
+        return chain.toString();
     }
 }

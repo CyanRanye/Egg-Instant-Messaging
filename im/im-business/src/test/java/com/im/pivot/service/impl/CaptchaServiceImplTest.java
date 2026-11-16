@@ -53,6 +53,7 @@ class CaptchaServiceImplTest {
             return null;
         }).when(ops).set(anyString(), any(), any(Duration.class));
         when(ops.get(anyString())).thenAnswer(inv -> store.get(inv.getArgument(0)));
+        // 挑战用 GETDEL 原子取出并删除（Redis 6.2+），这里用 remove 模拟「取走即消失」
         when(ops.getAndDelete(anyString())).thenAnswer(inv -> store.remove(inv.getArgument(0)));
         when(ops.increment(anyString())).thenReturn(1L);
         when(redis.expire(anyString(), any(Duration.class))).thenReturn(true);

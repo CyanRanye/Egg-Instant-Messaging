@@ -1,6 +1,7 @@
 package com.im.pivot.handler;
 
 import com.im.common.result.R;
+import com.im.pivot.util.LogThrottle;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -15,6 +16,18 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 public class GlobalExceptionHandler {
 
     /**
+     * 同类失败的日志最小间隔。
+     *
+     * 401/428/429 属于客户端常态结果，且完全由请求方控制触发频率。
+     * 逐条 warn 会被几行 curl 刷满磁盘（见 {@link LogThrottle}），
+     * 这里合并成「每 10 秒一条 + 省略计数」，异常不会消失，只是不再线性放大。
+     */
+    private static final long CLIENT_ERROR_LOG_WINDOW_MS = 10_000L;
+
+    /** 窗口长度（秒），仅用于日志文案 */
+    private static final long CLIENT_ERROR_LOG_WINDOW_SECONDS = CLIENT_ERROR_LOG_WINDOW_MS / 1000;
+
+    /**
      * 业务异常处理
      */
     @ExceptionHandler(BusinessException.class)
@@ -27,8 +40,49 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(UnauthorizedException.class)
     public R<String> handleUnauthorizedException(UnauthorizedException e, HttpServletRequest request) {
-        log.warn("[认证失败] {} - URI: {}", e.getMessage(), request.getRequestURI());
+        if (e.isQuiet()) {
+            // 预期内的拒绝（如匿名访客没有 refreshToken）：只留 debug，不进 warn
+            log.debug("[认证失败] {} - URI: {}", e.getMessage(), request.getRequestURI());
+            return R.unauthorized(e.getMessage());
+        }
+        int suppressed = LogThrottle.tryAcquire("401:" + e.getMessage(), CLIENT_ERROR_LOG_WINDOW_MS);
+        if (suppressed == 0) {
+            log.warn("[认证失败] {} - URI: {}", e.getMessage(), request.getRequestURI());
+        } else if (suppressed > 0) {
+            log.warn("[认证失败] {} - URI: {}（近 {} 秒内同类失败另有 {} 条已省略）",
+                    e.getMessage(), request.getRequestURI(), CLIENT_ERROR_LOG_WINDOW_SECONDS, suppressed);
+        }
         return R.unauthorized(e.getMessage());
+    }
+
+    /**
+     * 需要先完成人机验证（428 Precondition Required）
+     */
+    @ExceptionHandler(CaptchaRequiredException.class)
+    public R<String> handleCaptchaRequiredException(CaptchaRequiredException e, HttpServletRequest request) {
+        int suppressed = LogThrottle.tryAcquire("428:" + e.getMessage(), CLIENT_ERROR_LOG_WINDOW_MS);
+        if (suppressed == 0) {
+            log.info("[需要人机验证] {} - URI: {}", e.getMessage(), request.getRequestURI());
+        } else if (suppressed > 0) {
+            log.info("[需要人机验证] {} - URI: {}（近 {} 秒内另有 {} 条已省略）",
+                    e.getMessage(), request.getRequestURI(), CLIENT_ERROR_LOG_WINDOW_SECONDS, suppressed);
+        }
+        return R.fail(428, e.getMessage());
+    }
+
+    /**
+     * 请求过于频繁（429），如短时间内刷取验证挑战
+     */
+    @ExceptionHandler(TooManyRequestsException.class)
+    public R<String> handleTooManyRequestsException(TooManyRequestsException e, HttpServletRequest request) {
+        int suppressed = LogThrottle.tryAcquire("429:" + e.getMessage(), CLIENT_ERROR_LOG_WINDOW_MS);
+        if (suppressed == 0) {
+            log.warn("[请求过于频繁] {} - URI: {}", e.getMessage(), request.getRequestURI());
+        } else if (suppressed > 0) {
+            log.warn("[请求过于频繁] {} - URI: {}（近 {} 秒内另有 {} 条已省略）",
+                    e.getMessage(), request.getRequestURI(), CLIENT_ERROR_LOG_WINDOW_SECONDS, suppressed);
+        }
+        return R.tooManyRequests(e.getMessage());
     }
 
     /**
@@ -125,7 +179,42 @@ public class GlobalExceptionHandler {
      * 认证失败异常
      */
     public static class UnauthorizedException extends RuntimeException {
+        /**
+         * 是否为「预期内的拒绝」。
+         * 典型场景：游客打开页面时没有 refreshToken Cookie —— 这不是异常，
+         * 是匿名访客的正常状态，只该出现在 debug 日志里，
+         * 否则每个访客每次打开页面都会在 warn 级别留一条，还会被刷量脚本放大。
+         */
+        private final boolean quiet;
+
         public UnauthorizedException(String message) {
+            this(message, false);
+        }
+
+        public UnauthorizedException(String message, boolean quiet) {
+            super(message);
+            this.quiet = quiet;
+        }
+
+        public boolean isQuiet() {
+            return quiet;
+        }
+    }
+
+    /**
+     * 人机验证未通过（返回 428，提示前端先完成滑动验证）
+     */
+    public static class CaptchaRequiredException extends RuntimeException {
+        public CaptchaRequiredException(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * 请求过于频繁异常（返回 429）
+     */
+    public static class TooManyRequestsException extends RuntimeException {
+        public TooManyRequestsException(String message) {
             super(message);
         }
     }

@@ -358,6 +358,7 @@ import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '@/js/common/api-client.js'
 import { clearTokens } from '@/js/common/token-manager.js'
+import { clearCaptchaPass } from '@/js/common/captcha-store.js'
 import {
   START_PAGE_OPTIONS,
   readStartPage,
@@ -532,7 +533,9 @@ async function performLogout() {
     console.error('退出登录请求失败:', e)
   }
   await clearTokens()
+  // 用户显式清除全部本地数据：设备身份与免验证凭证一起作废，下次需重新滑动
   localStorage.removeItem('deviceId')
+  clearCaptchaPass()
   router.push('/login')
 }
 

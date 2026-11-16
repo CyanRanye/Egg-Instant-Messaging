@@ -2,6 +2,7 @@ package com.im.pivot.service;
 
 import com.im.pivot.entity.Group;
 import com.im.pivot.entity.GroupJoinRequest;
+import com.im.pivot.repository.GroupAiBotRepository;
 import com.im.pivot.repository.GroupJoinRequestRepository;
 import com.im.pivot.repository.GroupMemberRepository;
 import com.im.pivot.repository.GroupRepository;
@@ -46,7 +47,8 @@ class GroupJoinRequestBatchTest {
                 userRepository,
                 nicknameService,
                 mock(ObjectStorageService.class),
-                groupMemberRepository);
+                groupMemberRepository,
+                mock(GroupAiBotRepository.class));
     }
 
     private GroupJoinRequest request(long id, long groupId) {

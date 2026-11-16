@@ -33,6 +33,18 @@ const excludedRoutes = [
  *   FAILED       → 网络或服务异常，不能当作登录失效，保持现状
  * ============================================================ */
 async function bootstrapSession() {
+  // 首屏导航尚未落地时 route.meta 是空对象，游客页判断会失效，
+  // 必须先等当前路由解析完成，否则登录页仍会白发一次刷新请求
+  if (!route.name) {
+    await router.isReady()
+  }
+
+  // 游客页不发刷新请求，直接按「未登录」处理
+  if (route.meta && route.meta.guestOnly) {
+    console.log('[App] 游客页（%s），跳过登录态引导', route.name)
+    return BootstrapResult.NO_CREDENTIAL
+  }
+
   const { result, cause } = await bootstrapAuth()
 
   if (result === BootstrapResult.OK) {

@@ -38,7 +38,10 @@ public class AuthRefreshServiceImpl implements AuthRefreshService {
                                             HttpServletRequest request,
                                             HttpServletResponse response) {
         if (refreshToken == null || refreshToken.isEmpty()) {
-            throw new UnauthorizedException("缺少 refreshToken");
+            // quiet：匿名访客没有 Cookie 是常态，不是异常。
+            // 正常流量下这类请求已在网关被就地 401（RefreshTokenGateFilter），
+            // 这里只兜直连/内部调用，日志降到 debug 避免被刷。
+            throw new UnauthorizedException("缺少 refreshToken", true);
         }
         try {
             R<Map<String, String>> refreshResult = authClient.refresh("Bearer " + refreshToken);

@@ -29,9 +29,13 @@ function isJsonBody(body) {
 }
 
 // 主动预刷新Token - 在accessToken过期前主动刷新
+// 幂等：本模块加载时会自启一次，App.vue 挂载后又调用一次，
+// 不做保护就会有两条定时器，刷新请求成倍。
+let proactiveTimer = null;
 export function startProactiveTokenRefresh() {
+    if (proactiveTimer) return;
     tryRefreshToken();
-    setInterval(tryRefreshToken, 5 * 60 * 1000);
+    proactiveTimer = setInterval(tryRefreshToken, 5 * 60 * 1000);
 }
 
 async function tryRefreshToken() {

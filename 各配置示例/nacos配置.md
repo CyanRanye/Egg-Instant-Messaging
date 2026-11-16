@@ -59,6 +59,16 @@ spring:
             data-id: im-gateway-degrade-rules.json
             data-type: json
             rule-type: degrade
+# IP 黑名单本地缓存(网关侧独立一份,键前缀 gateway.* 与业务层 im.* 区分)
+gateway:
+  ip-blacklist:
+    cache-ttl-seconds: 30             # 缓存刷新间隔(秒),黑名单变更最多延迟这么久在网关生效
+    cache-max-size: 50000             # 本地缓存条目上限
+    loader-threads: 8                 # 加载/刷新黑名单的线程数
+  # refreshToken 入口闸门：无凭据 / 验签失败的刷新请求在网关就地拒绝，不转发到业务侧
+  refresh-token-gate:
+    enabled: true                     # 关掉后完全透传（仅排查问题时使用）
+    per-minute: 600                   # 同一 IP 每分钟允许的刷新尝试次数（含非法凭据），<=0 不限
 # 日志配置
 logging:
   charset:
@@ -299,6 +309,16 @@ baidu:
 # AI对话key配置
 ai:
   api-key: xxxxxxxxxxxx
+  timeout-seconds: 60                 # AI 流式调用超时(秒)
+  # AI 角色信息本地缓存
+  role:
+    cache:
+      max-size: 200                   # 最多缓存多少个角色
+      ttl-seconds: 60                 # 缓存 TTL(秒)
+  # AI 模型清单本地缓存
+  model:
+    cache:
+      ttl-seconds: 60                 # 缓存 TTL(秒)
 # 邮件验证码相关配置
 verify-code:
   expire-seconds: 300                 # 验证码 5 分钟过期
@@ -311,6 +331,10 @@ auth:
     url: http://localhost:8081
   # 内部服务共享密钥：调用 im-auth 签发 Token 时携带X-Internal-Secret 头
   internal-secret: xxxxxxxxxxxxx
+# refreshToken HttpOnly Cookie 的 Secure 属性策略
+# 取值: auto(默认,跟随请求协议;反代读 X-Forwarded-Proto) / true(始终加) / false(始终不加,仅内网 http 调试)
+cookie:
+  secure: auto
 # JWT 本地验签密钥(必须与 im-auth 的 jwt.secret-key 完全一致,HS512)
 jwt:
   secret-key: xxxxxxxx
@@ -406,6 +430,24 @@ im:
         hard-threshold: 200000
         # SOFT 档每通道每秒准入上限；<=0 表示 SOFT 只做在途限制、不额外限速
         soft-admit-per-second: 3500
+  # 滑动验证（服务端判卷的拼图滑块）：前端只采集拖动位移，缺口坐标签发与校验都在服务端
+  captcha:
+    # 总开关：false 时登录不再强制要求凭证（应急降级）
+    enabled: true
+    # 挑战有效期（秒）：缺口坐标只在此时间内有效，且校验一次立即作废
+    challenge-ttl-seconds: 120
+    # 免验证凭证有效期（天）：同一设备每次登录成功自动续期
+    pass-ttl-days: 7
+    # 允许的像素偏差
+    tolerance-px: 6
+    # 合理的最短拖动耗时（毫秒），低于该值视为脚本瞬移
+    min-duration-ms: 90
+    # 单 IP 每分钟最多签发多少个挑战，<=0 表示不限流
+    max-challenges-per-minute: 20
+    # 凭证签名密钥：留空则从 jwt.secret-key 派生（与用户 Token 密钥分离）
+    secret-key:
+    # 派生盐，改动等同换密钥，所有已签发凭证立即失效
+    key-salt: eim-captcha-pass:cyan
 # WebSocket 扇出参数(世界频道/群聊/直播/临时聊天室共用)
 ws:
   # 单条消息上限 + 每连接预分配的缓冲区大小(字节)。
@@ -453,4 +495,15 @@ contact:
     max-size: 200000
     # 好友关系缓存 TTL(秒),好友变更时会主动失效
     ttl-seconds: 60
+# IP 黑名单本地缓存(登录/注册等热路径按 IP 查黑名单)
+ip-blacklist:
+  cache-ttl-seconds: 30               # 缓存刷新间隔(秒),黑名单变更延迟生效
+  cache-max-size: 50000               # 本地缓存条目上限
+  loader-threads: 8                   # 加载/刷新黑名单的线程数
+# 敏感词词表对账间隔(毫秒),兜底漏收变更通知的场景
+sensitive-word:
+  reload-interval-ms: 300000
+# 封禁到期自动解封的 cron
+user-ban:
+  expire-cron: "0 0 0 * * ?"
 ```

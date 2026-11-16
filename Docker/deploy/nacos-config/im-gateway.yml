@@ -43,6 +43,22 @@ spring:
             data-type: json
             rule-type: degrade
 
+# IP 黑名单本地缓存(网关侧独立一份,键前缀 gateway.* 与业务层 im.* 区分)
+gateway:
+  ip-blacklist:
+    # 缓存刷新间隔(秒),黑名单变更最多延迟这么久在网关生效
+    cache-ttl-seconds: 30
+    # 本地缓存条目上限
+    cache-max-size: 50000
+    # 加载/刷新黑名单的线程数
+    loader-threads: 8
+  # refreshToken 入口闸门：无凭据 / 验签失败的刷新请求在网关就地拒绝，不转发到业务侧
+  refresh-token-gate:
+    # 关掉后完全透传（仅排查问题时使用）
+    enabled: true
+    # 同一 IP 每分钟允许的刷新尝试次数（含非法凭据），<=0 不限
+    per-minute: 600
+
 logging:
   charset:
     console: UTF-8

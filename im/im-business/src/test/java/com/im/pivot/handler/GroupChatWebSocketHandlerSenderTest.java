@@ -8,6 +8,7 @@ import com.im.pivot.mq.MqSendGate;
 import com.im.pivot.repository.GroupMemberRepository;
 import com.im.pivot.repository.GroupRepository;
 import com.im.pivot.repository.UserRepository;
+import com.im.pivot.service.GroupBotService;
 import com.im.pivot.service.IpRegionService;
 import com.im.pivot.service.NicknameService;
 import com.im.pivot.service.SensitiveWordService;
@@ -60,7 +61,8 @@ class GroupChatWebSocketHandlerSenderTest {
                 mock(WorldFanoutEngine.class),
                 mock(NicknameService.class),
                 userRepository,
-                groupMemberRepository);
+                groupMemberRepository,
+                mock(GroupBotService.class));
         when(sensitiveWordService.filter(any())).thenAnswer(inv -> inv.getArgument(0));
         // 成员鉴权走 ql_members 主键点查
         when(groupMemberRepository.existsByGroupIdAndUsername(GROUP_ID, USER)).thenReturn(true);

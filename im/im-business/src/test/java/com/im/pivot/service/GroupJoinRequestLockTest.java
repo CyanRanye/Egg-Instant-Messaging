@@ -3,6 +3,7 @@ package com.im.pivot.service;
 import com.im.pivot.entity.Group;
 import com.im.pivot.entity.GroupJoinRequest;
 import com.im.pivot.entity.GroupMember;
+import com.im.pivot.repository.GroupAiBotRepository;
 import com.im.pivot.repository.GroupJoinRequestRepository;
 import com.im.pivot.repository.GroupMemberRepository;
 import com.im.pivot.repository.GroupRepository;
@@ -50,7 +51,8 @@ class GroupJoinRequestLockTest {
                 userRepository,
                 mock(NicknameService.class),
                 mock(ObjectStorageService.class),
-                groupMemberRepository);
+                groupMemberRepository,
+                mock(GroupAiBotRepository.class));
     }
 
     @Test

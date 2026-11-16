@@ -245,6 +245,8 @@ services:
       RTC_MODE: ${RTC_MODE:-native}
       TRTC_SDK_APP_ID: ${TRTC_SDK_APP_ID:-}
       TRTC_SECRET_KEY: ${TRTC_SECRET_KEY:-}
+      # 滑动验证凭证签名密钥：留空则由 jwt.secret-key 派生（Nacos im.captcha.secret-key 同义）
+      CAPTCHA_SECRET_KEY: ${CAPTCHA_SECRET_KEY:-}
     volumes:
       # 本地盘目录（仅 STORAGE_TYPE=local 时写入，S3 模式下新文件不落这里）
       - im-uploads:/app/uploads

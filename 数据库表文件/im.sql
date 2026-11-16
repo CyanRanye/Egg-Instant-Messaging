@@ -332,21 +332,6 @@ CREATE TABLE `ip_blacklist`  (
 ) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
 
 -- ----------------------------
--- Table structure for friend_requests
--- ----------------------------
-DROP TABLE IF EXISTS `friend_requests`;
-CREATE TABLE `friend_requests`  (
-  `id` bigint(20) NOT NULL AUTO_INCREMENT,
-  `from_user` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
-  `to_user` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
-  `status` enum('PENDING','ACCEPTED','REJECTED') CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT 'PENDING',
-  `created_at` timestamp(0) DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`) USING BTREE,
-  UNIQUE INDEX `uk_from_to`(`from_user`, `to_user`) USING BTREE,
-  INDEX `idx_to_user_status`(`to_user`, `status`) USING BTREE
-) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
-
--- ----------------------------
 -- Table structure for sensitive_words
 -- ----------------------------
 DROP TABLE IF EXISTS `sensitive_words`;

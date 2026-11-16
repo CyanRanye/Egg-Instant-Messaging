@@ -6,6 +6,7 @@ import com.im.pivot.entity.User;
 import com.im.pivot.repository.AdminAccountRepository;
 import com.im.pivot.repository.UserContactRepository;
 import com.im.pivot.repository.UserRepository;
+import com.im.pivot.service.CaptchaService;
 import com.im.pivot.service.DndService;
 import com.im.pivot.service.EimTokenService;
 import com.im.pivot.service.HeartbeatService;
@@ -70,6 +71,7 @@ class UserServicePasswordUpgradeTest {
                 eimTokenService,
                 mock(NicknameService.class),
                 redisTemplate,
+                mock(CaptchaService.class),
                 mock(HeartbeatService.class),
                 mock(DndService.class),
                 mock(IpRegionService.class),

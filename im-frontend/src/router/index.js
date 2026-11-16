@@ -10,25 +10,26 @@ const routes = [
     path: '/',
     name: 'home',
     component: () => import('@/views/HomePage.vue'),
-    meta: { title: DEFAULT_TITLE },
+    // guestOnly：游客可见页面，App.vue 不会为其发 refreshToken 引导请求
+    meta: { title: DEFAULT_TITLE, guestOnly: true },
   },
   {
     path: '/login',
     name: 'login',
     component: () => import('@/views/login.vue'),
-    meta: { title: '登录 - ' + DEFAULT_TITLE },
+    meta: { title: '登录 - ' + DEFAULT_TITLE, guestOnly: true },
   },
   {
     path: '/email-login',
     name: 'email-login',
     redirect: '/login?mode=email',
-    meta: { title: '邮箱登录 - ' + DEFAULT_TITLE },
+    meta: { title: '邮箱登录 - ' + DEFAULT_TITLE, guestOnly: true },
   },
   {
     path: '/admin-login',
     name: 'admin-login',
     redirect: '/login?mode=admin',
-    meta: { title: '管理员登录 - ' + DEFAULT_TITLE },
+    meta: { title: '管理员登录 - ' + DEFAULT_TITLE, guestOnly: true },
   },
   {
     path: '/admin',
@@ -40,7 +41,7 @@ const routes = [
     path: '/register',
     name: 'register',
     redirect: '/login?mode=register',
-    meta: { title: '注册 - ' + DEFAULT_TITLE },
+    meta: { title: '注册 - ' + DEFAULT_TITLE, guestOnly: true },
   },
   {
     path: '/logging',

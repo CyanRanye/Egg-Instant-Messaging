@@ -135,6 +135,13 @@
                 </span>
               </label>
 
+              <SlideCaptcha
+                v-model="captchaPassed"
+                :alert="captchaAlert"
+                :verified-label="captchaVerifiedLabel"
+                @verified="onCaptchaVerified"
+              />
+
               <button type="submit" class="submit" :disabled="isLoading">
                 <i class="fas fa-spinner fa-spin" v-if="isLoading"></i>
                 {{ isLoading ? '登录中...' : '登 录' }}
@@ -329,6 +336,13 @@
                 </span>
               </label>
 
+              <SlideCaptcha
+                v-model="captchaPassed"
+                :alert="captchaAlert"
+                :verified-label="captchaVerifiedLabel"
+                @verified="onCaptchaVerified"
+              />
+
               <button type="submit" class="submit" :disabled="isLoading">
                 <i class="fas fa-spinner fa-spin" v-if="isLoading"></i>
                 {{ isLoading ? '登录中...' : '登 录' }}
@@ -425,6 +439,9 @@ import { useRouter, useRoute } from 'vue-router'
 import { api } from '@/js/common/api-client.js'
 import { setAccessToken } from '@/js/common/token-manager.js'
 import TermsModal from '@/components/TermsModal.vue'
+import SlideCaptcha from '@/components/SlideCaptcha.vue'
+import { getCaptchaPass, setCaptchaPass, clearCaptchaPass, describeCaptchaRemain } from '@/js/common/captcha-store.js'
+import { ensureDeviceId } from '@/js/common/device-id.js'
 import brandLogo from '@/img/头像.png'
 
 const router = useRouter()
@@ -451,6 +468,54 @@ const resultType = ref('')
 const showForceLoginModal = ref(false)
 const showTerms = ref(false)
 const termsType = ref('user')
+// captchaPassed  ：当前是否已完成拼图验证（由 SlideCaptcha 通过 v-model 写入）
+// captchaPassInfo：本地保存的免验证凭证（设备级、带有效期），有效期内无需再次滑动
+// captchaAlert   ：未验证就提交时置 true，让验证条抖动提醒
+const captchaPassed = ref(false)
+const captchaPassInfo = ref(null)
+const captchaAlert = ref(false)
+let captchaAlertTimer = null
+
+/** 已通过时的文案：直接把剩余有效期展示出来 */
+const captchaVerifiedLabel = computed(() => {
+  const remain = captchaPassInfo.value
+    ? describeCaptchaRemain(captchaPassInfo.value.remainSeconds)
+    : ''
+  return remain ? `本设备已验证 · ${remain}` : '安全验证已通过'
+})
+
+/** 同步本地凭证状态（登录续期、服务端判定失效后都要重新读一次） */
+function refreshCaptchaPass() {
+  captchaPassInfo.value = getCaptchaPass()
+  captchaPassed.value = !!captchaPassInfo.value
+}
+
+/**
+ * 静默向服务端确认本地凭证是否仍被认可
+ * （服务端记录被清理或凭证被吊销时，避免登录页一直显示“免验证”）
+ */
+async function verifyCaptchaPassRemote() {
+  const pass = captchaPassInfo.value
+  if (!pass) return
+  try {
+    const response = await api.post('/captcha/status', {
+      token: pass.token,
+      deviceId: ensureDeviceId()
+    })
+    if (!response.ok) return
+    const data = await response.json()
+    if (!data || !data.valid) {
+      dropCaptchaPass()
+      return
+    }
+    if (Number.isFinite(data.expiresAt)) {
+      setCaptchaPass({ token: pass.token, expiresAt: data.expiresAt })
+      refreshCaptchaPass()
+    }
+  } catch (e) {
+    // 网络异常不做降级处理：本地按剩余时间判断，登录时由服务端最终裁决
+  }
+}
 
 const regUsernameRef = ref(null)
 const loginUsernameRef = ref(null)
@@ -465,13 +530,7 @@ const swapRef = ref(null)
 // 切换方向：login ↔ email 是左右换页（与分段控件滑块同向），其余为上下进出
 const swapDirClass = ref('')
 
-/**
- * 高度形变三步：
- * 1) before-leave —— 把容器高度锁成当前像素值（脱离 auto，才能做 transition）
- * 2) enter        —— 新内容已插入，测出目标高度并写回，触发 0.34s 的高度过渡
- * 3) after-enter  —— 还原成 auto，之后内容再变高也不会被裁
- * 中途被打断（快速连点）也要还原，否则容器会永久卡在某个像素高度。
- */
+
 function onSwapBeforeLeave() {
   const el = swapRef.value
   if (!el) return
@@ -583,12 +642,14 @@ const BRAND_CONTENT = {
 
 const brandContent = computed(() => BRAND_CONTENT[mode.value] || BRAND_CONTENT.login)
 
-// 从 URL query 同步模式（支持 /login?mode=register、/login?mode=email、/login?mode=admin）
+// 从 URL query 同步模式
 watch(
   () => route.query.mode,
   (m) => {
     mode.value = (m === 'register' || m === 'email' || m === 'admin') ? m : 'login'
     clearMessage()
+    // 换登录方式不影响设备级凭证，只重新同步一次本地状态
+    refreshCaptchaPass()
   },
   { immediate: true }
 )
@@ -693,9 +754,44 @@ function clearMessage() {
   resultType.value = ''
 }
 
-// 生成设备ID
-function generateDeviceId() {
-  return 'device-' + Math.random().toString(36).substr(2, 9) + '-' + Date.now().toString(36)
+/**
+ * 取本次登录可用的免验证凭证。
+ *
+ * 凭证是「设备级 + 带有效期」的，不在提交时消费：同一设备在有效期内多次登录
+ * （包括密码错几次重试）都不用重复滑动，过期或服务端判定失效后才会重新要求验证。
+ *
+ * @returns {string} 空字符串表示需要先完成滑动验证
+ */
+function ensureCaptcha() {
+  const pass = getCaptchaPass()
+  if (pass) {
+    captchaPassInfo.value = pass
+    captchaPassed.value = true
+    return pass.token
+  }
+
+  captchaPassInfo.value = null
+  captchaPassed.value = false
+  showError('请先完成滑动验证')
+  captchaAlert.value = false
+  nextTick(() => { captchaAlert.value = true })
+  clearTimeout(captchaAlertTimer)
+  captchaAlertTimer = setTimeout(() => { captchaAlert.value = false }, 600)
+  return ''
+}
+
+/** 滑动验证通过：把服务端签发的凭证落到本地，下次登录免验证 */
+function onCaptchaVerified(payload) {
+  if (payload && payload.token && Number.isFinite(payload.expiresAt)) {
+    setCaptchaPass({ token: payload.token, expiresAt: payload.expiresAt })
+  }
+  refreshCaptchaPass()
+}
+
+/** 服务端判定凭证失效（登录返回 428）时清掉本地，让用户重新验证 */
+function dropCaptchaPass() {
+  clearCaptchaPass()
+  refreshCaptchaPass()
 }
 
 // 存储登录数据
@@ -715,23 +811,44 @@ async function storeLoginData(uname, remember) {
 }
 
 // 执行登录
-async function performLogin(uname, pwd, deviceId, remember) {
+async function performLogin(uname, pwd, deviceId, remember, captchaToken) {
   try {
     await storeLoginData(uname, remember)
 
     // 执行登录（封禁状态已在 handleLogin 中优先检查过）
-    const response = await api.post('/users/login', { username: uname, password: pwd, deviceId, remember })
+    const response = await api.post('/users/login', {
+      username: uname,
+      password: pwd,
+      deviceId,
+      remember,
+      captchaToken
+    })
     const data = await response.json()
 
     if (response.ok && data && data.accessToken) {
       setAccessToken(data.accessToken)
       localStorage.setItem('deviceId', data.deviceId)
 
+      // 服务端在登录成功时会续期免验证凭证，换成新的有效期
+      if (data.captchaToken && Number.isFinite(data.captchaExpiresAt)) {
+        setCaptchaPass({
+          token: data.captchaToken,
+          expiresAt: data.captchaExpiresAt,
+          deviceId: data.deviceId
+        })
+        refreshCaptchaPass()
+      }
+
       showSuccess('登录成功，正在连接服务器...')
 
       setTimeout(() => {
         router.push('/logging')
       }, 800)
+    } else if (response.status === 428) {
+      // 428：服务端要求先完成人机验证（凭证过期/被吊销/设备不匹配）
+      dropCaptchaPass()
+      showError((data && data.message) || '请先完成滑动验证')
+      isLoading.value = false
     } else {
       const errorMsg = (data && data.message) || await response.text() || '登录失败'
       showError(errorMsg)
@@ -769,6 +886,8 @@ watch(agreeTerms, async (val) => {
 // 处理登录表单提交
 async function handleLogin() {
   clearMessage()
+  const captchaToken = ensureCaptcha()
+  if (!captchaToken) return
 
   // 必须同意用户协议与隐私政策
   if (!agreeTerms.value) {
@@ -789,7 +908,9 @@ async function handleLogin() {
   }
 
   isLoading.value = true
-  currentDeviceId = generateDeviceId()
+  // 设备标识必须持久化：服务端签发的免验证凭证按 deviceId 绑定，
+  // 每次登录都换新 ID 会让凭证永远对不上
+  currentDeviceId = ensureDeviceId()
 
   try {
     // 最优先：检查账号封禁状态
@@ -822,7 +943,7 @@ async function handleLogin() {
     }
 
     // 执行登录（封禁状态已在前面检查过，无需重复查）
-    await performLogin(username.value, password.value, currentDeviceId, rememberMe.value)
+    await performLogin(username.value, password.value, currentDeviceId, rememberMe.value, captchaToken)
   } catch(error) {
     showError(error.message || '网络错误')
     isLoading.value = false
@@ -839,6 +960,9 @@ function cancelForceLogin() {
 // 确认强制登录
 async function confirmForceLogin() {
   showForceLoginModal.value = false
+  // 凭证是设备级的，正常情况下仍有效；若弹窗停留过久已过期，这里会重新要求验证
+  const captchaToken = ensureCaptcha()
+  if (!captchaToken) return
   isLoading.value = true
 
   try {
@@ -850,7 +974,7 @@ async function confirmForceLogin() {
 
     if (!forceResponse.ok) throw new Error('强制登录失败')
 
-    await performLogin(username.value, password.value, currentDeviceId, rememberMe.value)
+    await performLogin(username.value, password.value, currentDeviceId, rememberMe.value, captchaToken)
   } catch(error) {
     showError(error.message || '强制登录失败')
     isLoading.value = false
@@ -931,6 +1055,10 @@ async function sendVerifyCode() {
 
 // 邮箱验证码登录
 async function handleEmailLogin() {
+  clearMessage()
+  // 邮箱登录同样要求本设备已完成人机验证；通过后设备会被记住，后续无需重复滑动
+  if (!ensureCaptcha()) return
+
   // 必须同意用户协议与隐私政策
   if (!agreeTerms.value) {
     showError('请先阅读并同意《用户协议》和《隐私政策》')
@@ -1088,6 +1216,8 @@ function onConfirmPasswordInput() {
 }
 
 async function handleRegister() {
+  clearMessage()
+
   try {
     const sanitizedUsername = sanitizeInput(username.value, 20)
     const sanitizedPassword = sanitizeInput(password.value, 50)
@@ -1148,6 +1278,10 @@ async function handleRegister() {
 onMounted(() => {
   getGreeting()
 
+  // 恢复本设备的免验证凭证：有效期内不需要再滑动，同时静默向服务端确认一次
+  refreshCaptchaPass()
+  verifyCaptchaPassRemote()
+
   document.body.style.overflow = 'hidden'
   document.body.style.background = '#eff8ff'
 
@@ -1206,6 +1340,8 @@ onUnmounted(() => {
     clearInterval(countdownTimer)
     countdownTimer = null
   }
+
+  clearTimeout(captchaAlertTimer)
 })
 </script>
 
