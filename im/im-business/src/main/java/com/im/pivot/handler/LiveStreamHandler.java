@@ -1047,8 +1047,10 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
 
         // 观众离开
         String username = sessionToUser.get(session);
-        // 通知 sfu-server 清理该用户的媒体资源（producer/consumer/transport）
-        sfuInternalClient.leaveRoom(roomId, username);
+        // 通知 sfu-server 清理该用户的媒体资源（producer/consumer/transport）。
+        // 带上 session id 作为连接实例 id：同一账号在别的标签页看同一场直播时，
+        // 只释放当前标签页自己的 transport，不会把另一端的流掐掉。
+        sfuInternalClient.leaveRoom(roomId, username, session.getId());
 
         Set<WebSocketSession> sessions = roomSessions.get(roomId);
         if (sessions != null) {
@@ -1504,7 +1506,7 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         // payload 与 data 两种承载字段：优先取 payload
         Object payload = msg.getPayload() != null ? msg.getPayload() : msg.getData();
 
-        sfuInternalClient.request(roomId, username, sfuType, payload).whenComplete((data, ex) -> {
+        sfuInternalClient.request(roomId, username, session.getId(), sfuType, payload).whenComplete((data, ex) -> {
             if (ex == null) {
                 sendSfuResponse(session, msg.getRequestId(), true, data, null);
             } else {

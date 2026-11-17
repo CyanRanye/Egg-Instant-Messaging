@@ -1467,8 +1467,8 @@ EIM即时通讯平台/
 | 8333 | SeaweedFS S3 API |
 | 127.0.0.1:8888 | SeaweedFS Filer UI（仅本机，未鉴权） |
 | 127.0.0.1:12535 | SeaweedFS Admin UI（仅本机，用户名 `admin`） |
-| 3350 | SFU 信令 |
-| 40000-49999/UDP | SFU 媒体流（直播） |
+| 3350 | SFU 内部信令（WebSocket）+ `/healthz` 健康检查 |
+| 40000-49999/UDP+TCP | SFU 媒体流 |
 
 ### 10.3 一键启动
 
@@ -1670,7 +1670,7 @@ cd <nginx安装目录>
 
 验证：
 
-- SFU 服务：`http://localhost:3350`（mediasoup HTTP API）
+- SFU 服务：`http://localhost:3350/healthz` 返回 JSON 健康快照（`status=ok` 即 worker 与端口容量正常；
 - Nginx 入口：`https://localhost:8443/nginx-health` 返回 `ok`
 - 服务注册：Nacos 控制台服务列表出现 `im-auth`、`im`、`im-gateway`
 

@@ -305,20 +305,38 @@ services:
       # 容器内必须监听 0.0.0.0：宿主机映射的 UDP 端口是转发到容器网卡地址的，
       # 只监听 127.0.0.1 会导致跨机（甚至某些情况下同机）媒体包进不来
       SFU_LISTEN_IP: ${SFU_LISTEN_IP:-0.0.0.0}
-      # 浏览器会拿这个地址作为 ICE 候选直连 UDP 40000-49999：
-      #   本机演示可留 127.0.0.1；局域网/公网必须填「浏览器可达的宿主机 IP」
+      # 浏览器会拿这个地址作为 ICE 候选直连 UDP/TCP 40000-49999：
+      #   - 127.0.0.1 = 只适用于「浏览器与容器同一台机器」（端口已映射到宿主机回环）
+      #   - 局域网/公网部署必须改成「浏览器可达的宿主机 IP」，否则观众侧 ICE 永远连不上、画面全黑
+      # 容器内无法自动推断宿主机 IP，所以这里不做「智能默认」，只在启动日志里明确告警
       SFU_ANNOUNCED_IP: ${SFU_ANNOUNCED_IP:-127.0.0.1}
       # 空房间回收 TTL（秒）：内部通道断开后房间先转空闲态，超过该时长无会话即销毁 Router。
       # 这是「主播异常退出未发 leave_room」时唯一的兜底回收手段，不宜调到 0。
       SFU_ROOM_IDLE_TTL_SEC: ${SFU_ROOM_IDLE_TTL_SEC:-60}
       # 内部通道心跳间隔（秒）：用于发现 Spring 与 SFU 之间的半开连接
       SFU_HEARTBEAT_SEC: ${SFU_HEARTBEAT_SEC:-25}
+      # 日志分级：默认只打印每个媒体对象一行摘要；排障时把 SIGNALS 打开看逐条信令，
+      # MEDIA 会打印完整 ICE 候选与每次 ICE/DTLS 状态跳变（含内网 IP，且随观众数线性增长）
+      SFU_LOG_SIGNALS: ${SFU_LOG_SIGNALS:-0}
+      SFU_LOG_MEDIA: ${SFU_LOG_MEDIA:-0}
       # 内部信令通道密钥不在这里配置：已写死在 sfu-server/server.js 的 INTERNAL_TOKEN 常量里。
       # 它与 Nacos 的 im.sfu.token 是同一个值，要改就两处一起改，否则握手会被拒绝。
     ports:
       # 3350 仅供同网络的 im-business 使用，绑定回环避免宿主机对外暴露无鉴权入口
+      # （同端口的 /healthz 也走这条映射，容器 healthcheck 从容器内直连）
       - "127.0.0.1:3350:3350"
+      # 媒体端口：UDP 为主，TCP 是 UDP 被封/被 NAT 丢弃时的回退通道。
+      # 只映射 UDP 时 enableTcp 形同虚设，弱网/企业网环境下观众会一直黑屏
       - "40000-49999:40000-49999/udp"
+      - "40000-49999:40000-49999/tcp"
+    healthcheck:
+      # 用 node 自带的 fetch 探活，避免在镜像里额外装 curl/wget。
+      # /healthz 返回 503 表示没有任何存活 worker（媒体面已废），触发重启是正确的
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3350/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     restart: unless-stopped
     networks: [eim-net]
 

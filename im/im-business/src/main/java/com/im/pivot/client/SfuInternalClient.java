@@ -262,9 +262,22 @@ public class SfuInternalClient extends AbstractWebSocketHandler {
     }
 
     /**
-     * 转发浏览器媒体信令到 sfu-server，返回其 data 内容
+     * 转发浏览器媒体信令到 sfu-server，返回其 data 内容（不带连接实例 id，按用户名归属资源）
      */
     public CompletableFuture<JsonNode> request(String roomId, String username, String type, Object payload) {
+        return request(roomId, username, null, type, payload);
+    }
+
+    /**
+     * 转发浏览器媒体信令到 sfu-server，返回其 data 内容
+     *
+     * @param clientId 浏览器连接实例 id（{@link WebSocketSession#getId()}）。同名用户可能在多个
+     *                 标签页里同时进同一个直播间，sfu-server 用它区分媒体资源归属：
+     *                 一个标签页退出时只释放自己的 transport，不会掐掉另一个标签页的流。
+     *                 传 null 时 sfu-server 退化为按用户名归属（旧行为）。
+     */
+    public CompletableFuture<JsonNode> request(String roomId, String username, String clientId,
+                                              String type, Object payload) {
         if (rtcProperties.isTrtc()) {
             return CompletableFuture.failedFuture(
                     new IllegalStateException("当前为 TRTC 模式，SFU 内部通道未启用"));
@@ -280,6 +293,7 @@ public class SfuInternalClient extends AbstractWebSocketHandler {
         envelope.put("channel", "user");
         envelope.put("requestId", requestId);
         envelope.put("sessionId", username);
+        if (clientId != null && !clientId.isBlank()) envelope.put("clientId", clientId);
         envelope.put("roomId", roomId);
         envelope.put("type", type);
         envelope.put("payload", payload);
@@ -357,8 +371,16 @@ public class SfuInternalClient extends AbstractWebSocketHandler {
      * 通知 sfu-server 该用户离开房间并清理其媒体资源（fire-and-forget）
      */
     public void leaveRoom(String roomId, String username) {
+        leaveRoom(roomId, username, null);
+    }
+
+    /**
+     * 通知 sfu-server 释放某个连接实例的媒体资源。
+     * 带 clientId 时只关该标签页自己的 transport——同一用户在其他标签页的直播不受影响。
+     */
+    public void leaveRoom(String roomId, String username, String clientId) {
         if (rtcProperties.isTrtc()) return;
-        request(roomId, username, "leave_room", null)
+        request(roomId, username, clientId, "leave_room", null)
                 .exceptionally(ex -> {
                     log.debug("通知 sfu-server 用户 {} 离开房间 {} 失败: {}", username, roomId, ex.getMessage());
                     return null;

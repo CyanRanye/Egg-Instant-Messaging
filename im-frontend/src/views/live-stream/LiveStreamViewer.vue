@@ -1042,6 +1042,18 @@ function handleSfuEvent(message) {
       // 主播开播新流：直接订阅
       if (data && data.producerId) consumeSfuProducer(data)
       break
+    case 'producer_closed': {
+      // 主播主动停流（close_producer）：服务端 producer 已关闭，这里必须主动关掉本地 consumer，
+      // 否则 video 停在最后一帧、用户看不出直播已结束
+      const closedId = data?.producerId || data?.id
+      const stale = closedId ? sfuConsumers.get(closedId) : null
+      if (stale) {
+        try { stale.close() } catch (e) { /* ignore */ }
+        sfuConsumers.delete(closedId)
+      }
+      if (sfuConsumers.size === 0 && !streamEnded.value) showNotice('主播已关闭画面')
+      break
+    }
     case 'stream_ended':
       // 由 Spring 广播的 stream_ended 消息统一收尾，此处避免重复处理
       break

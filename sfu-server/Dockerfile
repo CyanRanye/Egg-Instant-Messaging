@@ -22,6 +22,11 @@ ENV TZ=Asia/Shanghai
 COPY --from=builder /app .
 
 EXPOSE 3350
-# 媒体 RTC 端口段(RocketMQ 无关,属 SFU 媒体流)
+# 媒体 RTC 端口段：UDP 为主，TCP 为 UDP 被防火墙/企业网丢弃时的回退通道。
+# 两者必须同时暴露（并在 compose 里同时映射），否则 enableTcp 只是摆设
 EXPOSE 40000-49999/udp
+EXPOSE 40000-49999/tcp
+# 容器内探活：/healthz 与信令同端口，无存活 worker 时返回 503
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD node -e "fetch('http://127.0.0.1:3350/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["node", "server.js"]
