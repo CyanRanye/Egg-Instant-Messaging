@@ -221,13 +221,20 @@ const VIEWER_BANDWIDTH_CONFIG = {
   LOSS_THRESHOLD_HIGH: 0.08,
   LOSS_THRESHOLD_MEDIUM: 0.04,
   RTT_THRESHOLD_HIGH: 250,
-  RTT_THRESHOLD_MEDIUM: 150
+  RTT_THRESHOLD_MEDIUM: 150,
+  /** 解码丢帧率超过该值说明端侧/网络已跟不上，和丢包一样要触发降层 */
+  FRAME_DROP_THRESHOLD_HIGH: 0.05,
+  FRAME_DROP_THRESHOLD_LOW: 0.01,
+  /** 抖动单位 ms；RTP jitter 原始值是秒 */
+  JITTER_THRESHOLD_HIGH: 80,
+  JITTER_THRESHOLD_LOW: 30
 }
 
 const ConnectionState = { DISCONNECTED: 0, CONNECTING: 1, CONNECTED: 2, RECONNECTING: 3 }
 
 /**
  * 清晰度挡位由主播上报的 tiers 实时生成（见 qualityOptions），不做硬编码。
+ * 1080P 源对应 480P / 720P / 1080P 三层，720P 源退化为 480P / 720P 两层。
  * 说明：spatialLayer 与主播 simulcast 层一一对应（0 = 最低层）。
  * preferredLayers 是层的「上限」而非硬锁，网络变差时 mediasoup 仍会自动掉层。
  */
@@ -490,6 +497,10 @@ let lastSfuBytesTs = null
 /** 上一次采样的收包数/丢包数，用于算区间丢包率 */
 let lastSfuPacketsReceived = null
 let lastSfuPacketsLost = null
+/** 解码丢帧也是累计量；以及当前统计对应的 video consumer，避免取到音频轨 */
+let lastSfuFramesDropped = null
+let lastSfuFramesDecoded = null
+let statsConsumerId = null
 
 /** 自动选层的冷却间隔 */
 const AUTO_LAYER_COOLDOWN_MS = 15000
@@ -789,21 +800,45 @@ function startBandwidthMonitoring() {
   }, VIEWER_BANDWIDTH_CONFIG.MONITOR_INTERVAL)
 }
 
-// 网络质量/码率监测：基于 mediasoup Consumer 的入站统计
+// 网络质量/码率监测：基于 mediasoup 视频 Consumer 的入站统计
 async function monitorSfuNetworkQuality() {
-  const consumer = sfuConsumers.size > 0 ? sfuConsumers.values().next().value : null
+  // 必须显式挑视频 consumer：Map 里第一个可能是音频，之前那样会拿到全 0 统计，
+  // 自动选层永远看不到真实丢包/丢帧，表现为「卡了却不降层」。
+  const consumer = [...sfuConsumers.values()].find(c => c.kind === 'video')
   if (!consumer) return
   try {
+    // consumer 换了（重连 / 主播重开播）就重置基线，否则累计量差值会算错
+    if (statsConsumerId !== consumer.id) {
+      statsConsumerId = consumer.id
+      lastSfuBytes = null
+      lastSfuBytesTs = null
+      lastSfuPacketsReceived = null
+      lastSfuPacketsLost = null
+      lastSfuFramesDropped = null
+      lastSfuFramesDecoded = null
+    }
+
     const stats = await consumer.getStats()
     let bytesReceived = 0
     let packetsReceived = 0
     let packetsLost = 0
+    let framesDropped = 0
+    let framesDecoded = 0
+    let jitterSeconds = 0
+    let rttMs = 0
     let currentBitrate = 0
     stats.forEach(report => {
       if (report.type === 'inbound-rtp' && report.kind === 'video') {
         bytesReceived = report.bytesReceived || 0
         packetsReceived = report.packetsReceived || 0
         packetsLost = report.packetsLost || 0
+        framesDropped = report.framesDropped || 0
+        framesDecoded = report.framesDecoded ?? report.framesReceived ?? 0
+        jitterSeconds = report.jitter || 0
+      }
+      if (report.type === 'candidate-pair' && (report.nominated || report.state === 'succeeded')) {
+        const rtt = report.currentRoundTripTime ?? 0
+        if (rtt > 0) rttMs = Math.max(rttMs, rtt * 1000)
       }
     })
     const now = performance.now()
@@ -814,9 +849,7 @@ async function monitorSfuNetworkQuality() {
     lastSfuBytes = bytesReceived
     lastSfuBytesTs = now
 
-    // 丢包率取区间差值：packetsReceived / packetsLost 都是开播以来的累计量，
-    // 用累计比值的话开播越久分母越大，早期丢的包会被一直摊薄却消不掉，
-    // 表现就是网络质量指示一旦掉到「差」就再也回不来。
+    // 丢包率取区间差值：累计比值会把早期丢包一直摊薄，质量指示一旦掉下去就回不来。
     let lossRate = 0
     if (lastSfuPacketsReceived !== null && packetsReceived >= lastSfuPacketsReceived) {
       const dRecv = packetsReceived - lastSfuPacketsReceived
@@ -826,9 +859,22 @@ async function monitorSfuNetworkQuality() {
     lastSfuPacketsReceived = packetsReceived
     lastSfuPacketsLost = packetsLost
 
-    updateNetworkQualityIndicator(lossRate, 0, currentBitrate)
-    updateBitrateDisplay(currentBitrate, lossRate, 0)
-    adaptQualityLayer(lossRate)
+    // 解码丢帧率同样取区间差值：编码端或解码端丢帧不会算进网络丢包，
+    // 但观众看到的就是卡顿，必须作为一个独立的降层信号。
+    let frameDropRate = 0
+    if (lastSfuFramesDropped !== null && lastSfuFramesDecoded !== null &&
+        framesDropped >= lastSfuFramesDropped && framesDecoded >= lastSfuFramesDecoded) {
+      const dDropped = framesDropped - lastSfuFramesDropped
+      const dDecoded = framesDecoded - lastSfuFramesDecoded
+      frameDropRate = dDropped + dDecoded > 0 ? dDropped / (dDropped + dDecoded) : 0
+    }
+    lastSfuFramesDropped = framesDropped
+    lastSfuFramesDecoded = framesDecoded
+
+    const jitterMs = jitterSeconds * 1000
+    updateNetworkQualityIndicator(lossRate, rttMs, currentBitrate, frameDropRate, jitterMs)
+    updateBitrateDisplay(currentBitrate, lossRate, rttMs)
+    adaptQualityLayer({ lossRate, frameDropRate, jitterMs, rttMs })
   } catch (e) {
     // consumer 可能已关闭，忽略
   }
@@ -837,10 +883,11 @@ async function monitorSfuNetworkQuality() {
 /**
  * 「自动」挡位下的自动选层。
  *
- * 按丢包率动态选层：降档一步到位（弱网要快），升档要连着几次都好才动，
- * 且两次切换之间强制冷却，否则丢包率在阈值附近抖动时会来回切层，观感比一直卡着还差。
+ * 降档信号不再只看网络丢包：解码丢帧、抖动、RTT 同样会让观众感到卡，
+ * 而且编码端丢帧根本不会体现在 packetsLost 上——只看丢包就会出现「卡但不降层」。
+ * 降档一步到位（弱网要快），升档要四项指标连续都好才动，且切换之间强制冷却。
  */
-function adaptQualityLayer(lossRate) {
+function adaptQualityLayer({ lossRate, frameDropRate, jitterMs, rttMs }) {
   if (!autoLayerEnabled || !sfu) return
   const tiers = videoTiers.value.length ? videoTiers.value : []
   const maxLayer = Math.max(0, (tiers.length || videoLayerCount.value) - 1)
@@ -849,11 +896,21 @@ function adaptQualityLayer(lossRate) {
   const now = Date.now()
   if (now - lastLayerSwitchAt < AUTO_LAYER_COOLDOWN_MS) return
 
+  const cfg = VIEWER_BANDWIDTH_CONFIG
+  const bad = lossRate > cfg.LOSS_THRESHOLD_HIGH ||
+    frameDropRate > cfg.FRAME_DROP_THRESHOLD_HIGH ||
+    jitterMs > cfg.JITTER_THRESHOLD_HIGH ||
+    rttMs > cfg.RTT_THRESHOLD_HIGH
+  const good = lossRate < cfg.LOSS_THRESHOLD_MEDIUM &&
+    frameDropRate < cfg.FRAME_DROP_THRESHOLD_LOW &&
+    jitterMs < cfg.JITTER_THRESHOLD_LOW &&
+    rttMs < cfg.RTT_THRESHOLD_MEDIUM
+
   let target = currentAutoLayer ?? maxLayer
-  if (lossRate > VIEWER_BANDWIDTH_CONFIG.LOSS_THRESHOLD_HIGH) {
+  if (bad) {
     autoGoodStreak = 0
     target = Math.max(0, target - 1)
-  } else if (lossRate < VIEWER_BANDWIDTH_CONFIG.LOSS_THRESHOLD_MEDIUM) {
+  } else if (good) {
     autoGoodStreak++
     if (autoGoodStreak < AUTO_GOOD_STREAK) return
     autoGoodStreak = 0
@@ -873,21 +930,23 @@ function adaptQualityLayer(lossRate) {
   }
 }
 
-function updateNetworkQualityIndicator(lossRate, rtt = 0, bitrate = 0) {
-  let quality, tooltip = '网络质量: '
-  if (lossRate > VIEWER_BANDWIDTH_CONFIG.LOSS_THRESHOLD_HIGH || rtt > VIEWER_BANDWIDTH_CONFIG.RTT_THRESHOLD_HIGH) {
+function updateNetworkQualityIndicator(lossRate, rtt = 0, bitrate = 0, frameDropRate = 0, jitter = 0) {
+  const cfg = VIEWER_BANDWIDTH_CONFIG
+  let quality
+  if (lossRate > cfg.LOSS_THRESHOLD_HIGH || rtt > cfg.RTT_THRESHOLD_HIGH ||
+      frameDropRate > cfg.FRAME_DROP_THRESHOLD_HIGH || jitter > cfg.JITTER_THRESHOLD_HIGH) {
     quality = 'poor'
-    tooltip += `差 (丢包率: ${(lossRate * 100).toFixed(1)}%, RTT: ${rtt.toFixed(0)}ms)`
-  } else if (lossRate > VIEWER_BANDWIDTH_CONFIG.LOSS_THRESHOLD_MEDIUM || rtt > VIEWER_BANDWIDTH_CONFIG.RTT_THRESHOLD_MEDIUM) {
+  } else if (lossRate > cfg.LOSS_THRESHOLD_MEDIUM || rtt > cfg.RTT_THRESHOLD_MEDIUM ||
+             frameDropRate > cfg.FRAME_DROP_THRESHOLD_LOW || jitter > cfg.JITTER_THRESHOLD_LOW) {
     quality = 'average'
-    tooltip += `一般 (丢包率: ${(lossRate * 100).toFixed(1)}%, RTT: ${rtt.toFixed(0)}ms)`
   } else {
     quality = 'good'
-    tooltip += `良好 (丢包率: ${(lossRate * 100).toFixed(1)}%, RTT: ${rtt.toFixed(0)}ms)`
   }
-  tooltip += `, 比特率: ${(bitrate / 1024).toFixed(1)}kbps`
   networkQuality.value = quality
-  networkQualityTooltip.value = tooltip
+  networkQualityTooltip.value =
+    `网络质量: ${quality === 'poor' ? '差' : quality === 'average' ? '一般' : '良好'} ` +
+    `(丢包率: ${(lossRate * 100).toFixed(1)}%, 解码丢帧率: ${(frameDropRate * 100).toFixed(1)}%, ` +
+    `抖动: ${jitter.toFixed(0)}ms, RTT: ${rtt.toFixed(0)}ms, 比特率: ${(bitrate / 1024).toFixed(1)}kbps)`
 }
 
 function updateBitrateDisplay(bitrate, lossRate, rtt) {
@@ -1184,6 +1243,9 @@ function closeSfuResources() {
   lastSfuBytesTs = null
   lastSfuPacketsReceived = null
   lastSfuPacketsLost = null
+  lastSfuFramesDropped = null
+  lastSfuFramesDecoded = null
+  statsConsumerId = null
   currentAutoLayer = null
   lastLayerSwitchAt = 0
   autoGoodStreak = 0

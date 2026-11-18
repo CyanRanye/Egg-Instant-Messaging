@@ -148,17 +148,21 @@ export function createLiveViewerRtc() {
     bound = true
 
     trtc.on(TRTC.EVENT.REMOTE_VIDEO_AVAILABLE, ({ userId, streamType }) => {
-      // 直播场景只有一个上行用户（主播），直接记录
+      // 直播场景只有一个上行用户（主播）。只有流身份真的变了才重置 started，
+      // 否则 SDK 重复补发同一路可用事件时会误走 startRemoteVideo 并报 already started。
+      const changed = remoteUserId !== userId || remoteStreamType !== streamType
       remoteUserId = userId
       remoteStreamType = streamType
-      // 主播重新开播会重新触发该事件，此时必须走 start 而不是 update
-      videoStarted = false
+      if (changed) videoStarted = false
       requestVideo().catch((e) => console.error('[trtc] 请求远端画面失败', e))
     })
 
     // 自定义渲染：userId 为空串表示本地轨道，观众端不会出现，直接忽略
     trtc.on(TRTC.EVENT.TRACK, (event) => {
       if (!event?.userId) return
+      // 直播房间只有主播一个上行；多流或切大小流的瞬间可能收到上一路的残留事件，
+      // 只接受当前订阅的 userId，避免把观众自己/旧轨塞进 <video>。
+      if (remoteUserId && event.userId !== remoteUserId) return
       if (event.track?.kind !== 'video') return
       hooks.onVideoTrack?.(event.track)
     })

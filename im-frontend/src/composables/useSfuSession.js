@@ -147,6 +147,53 @@ export function setPreferredLayers(sfu, consumerId, spatialLayer) {
   return sfu.request('set_preferred_layers', { consumerId, spatialLayer })
 }
 
+/**
+ * 运行期调整 Producer 各 spatial layer 的编码上限。
+ *
+ * mediasoup-client 的公开 API setRtpEncodingParameters(params) 会把同一组参数
+ * 应用到**所有**层，没法给 480P / 720P / 1080P 分别设上限。这里优先走底层
+ * RTCRtpSender.setParameters 精确改每一层；若拿不到 sender（非标准实现），
+ * 退化为公开 API 统一设置，至少保证顶层能被抬高。
+ *
+ * 只改 maxBitrate / maxFramerate 不需要重新协商 SDP，也不会影响已建立的 RTP 流。
+ *
+ * @param {object} producer mediasoup-client Producer
+ * @param {Array<{maxBitrate?:number,maxFramerate?:number}>} updates 与 encodings 同序
+ * @returns {Promise<boolean>} 是否精确按层更新成功
+ */
+export async function updateProducerEncodings(producer, updates) {
+  if (!producer || producer.closed || !Array.isArray(updates) || updates.length === 0) return false
+
+  const sender = producer._rtpSender
+  if (sender && typeof sender.getParameters === 'function' && typeof sender.setParameters === 'function') {
+    try {
+      const parameters = sender.getParameters()
+      if (parameters.encodings?.length) {
+        parameters.encodings.forEach((encoding, index) => {
+          const update = updates[index]
+          if (!update) return
+          if (typeof update.maxBitrate === 'number') encoding.maxBitrate = update.maxBitrate
+          if (typeof update.maxFramerate === 'number') encoding.maxFramerate = update.maxFramerate
+        })
+        await sender.setParameters(parameters)
+        return true
+      }
+    } catch (e) {
+      console.warn('[sfu] 按层调整编码参数失败，尝试公开 API', e)
+    }
+  }
+
+  // 兜底：公开 API 对所有层生效，取各层里最高的目标值，保证顶层一定能抬上去
+  const top = updates.reduce((acc, item) => ({
+    maxBitrate: Math.max(acc.maxBitrate, item?.maxBitrate || 0),
+    maxFramerate: Math.max(acc.maxFramerate, item?.maxFramerate || 0)
+  }), { maxBitrate: 0, maxFramerate: 0 })
+  await producer.setRtpEncodingParameters({
+    ...(top.maxBitrate ? { maxBitrate: top.maxBitrate } : {}),
+    ...(top.maxFramerate ? { maxFramerate: top.maxFramerate } : {})
+  })
+  return false
+}
 
 /** 关闭 producer（close_producer 信令） */
 export function closeProducer(sfu, producer) {
@@ -164,4 +211,5 @@ export default {
   produceTrack,
   closeProducer,
   setPreferredLayers,
+  updateProducerEncodings,
 }

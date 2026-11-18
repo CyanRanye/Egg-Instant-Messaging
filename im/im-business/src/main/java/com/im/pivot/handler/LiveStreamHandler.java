@@ -242,6 +242,30 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
                 TimeUnit.SECONDS);
     }
 
+    /**
+     * 进房 / 离房时立即发布一次人数变化。
+     *
+     * 不能只把新总数写回 roomInfo.viewers 就完事：每秒 flush 是根据「当前总数与缓存里的旧值是否不同」
+     * 决定是否广播的，先把缓存改成新值会让第一次进房（0 -> 1）和最后一人离房（1 -> 0）
+     * 的变化被吞掉，主播端就会一直显示 0（或残留 1）。这里主动广播一次，flush 仍负责后续兜底。
+     */
+    private void publishViewerCountIfChanged(String roomId, RoomInfo roomInfo) {
+        if (roomId == null || roomInfo == null) {
+            return;
+        }
+        int total = viewerCounter.total(roomId);
+        if (total == roomInfo.viewers) {
+            return;
+        }
+        roomInfo.viewers = total;
+        LiveStreamMessage countMsg = new LiveStreamMessage();
+        countMsg.setType("viewer_count");
+        countMsg.setRoomId(roomId);
+        countMsg.setCount(total);
+        // 人数是房间级状态，走聊天频道：主播与观众都要看到，且不该占用弹幕预算
+        fanoutEngine.broadcast(chatChannel(roomId), countMsg.toJson());
+    }
+
     private void flushViewerCounts() {
         try {
             Set<String> rooms = new HashSet<>(roomSessions.keySet());
@@ -896,7 +920,8 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         // 观众数按节点计数后汇总，推送由 1s 定时任务统一节流；
         // 缓存命中时直接读本地汇总值；缓存缺失（首次进房或已过期）才会回源一次 HGETALL
         viewerCounter.join(roomId);
-        roomInfo.viewers = viewerCounter.total(roomId);
+        // 立即发布 0 -> 1 的变化；不能只写缓存，否则下一次 flush 看不到差异
+        publishViewerCountIfChanged(roomId, roomInfo);
 
         // 先写入汇总人数再入缓存：避免 1s 定时任务把默认 viewers=0 当成真实人数广播
         roomInfos.put(roomId, roomInfo);
@@ -1063,10 +1088,8 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         }
 
         viewerCounter.leave(roomId);
-        RoomInfo roomInfo = roomInfos.get(roomId);
-        if (roomInfo != null) {
-            roomInfo.viewers = viewerCounter.total(roomId);
-        }
+        // 最后一位观众离开时同样要主动广播 1 -> 0，避免主播端人数残留
+        publishViewerCountIfChanged(roomId, roomInfos.get(roomId));
 
         // 通知主播有观众离开（主播可能在别的节点）
         notifyHost(roomId, audienceEvent("audience_left", roomId, username));

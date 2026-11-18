@@ -15,9 +15,9 @@
           <label>直播描述</label>
           <textarea v-model="streamDescInput" placeholder="输入直播描述"></textarea>
         </div>
-        <!-- TRTC 模式：只选分辨率与帧率，码率由系统按画质推导，不向用户暴露 -->
-        <div class="bitrate-settings" v-if="rtcMode === 'trtc'">
-          <label>画质设置</label>
+        <!-- 两种模式都允许开播前选分辨率与帧率；native 额外提供码率 -->
+        <div class="bitrate-settings">
+          <label>采集画质</label>
           <div class="bitrate-control-row">
             <select v-model="preResolution" class="rtc-select">
               <option v-for="r in RESOLUTION_OPTIONS" :key="r.value" :value="r.value">{{ r.label }}</option>
@@ -26,26 +26,22 @@
               <option v-for="f in FRAME_RATE_OPTIONS" :key="f" :value="f">{{ f }} fps</option>
             </select>
           </div>
-          <div class="bitrate-tip">
-            <i class="fas fa-info-circle"></i>
-            <span>分辨率与帧率在开播前设定，开播后不再调整；推流码率由系统按画质自动匹配。</span>
-          </div>
-        </div>
-        <!-- native 模式：沿用原有的码率滑杆 -->
-        <div class="bitrate-settings" v-else>
-          <label>推流码率</label>
-          <div class="bitrate-control-row">
-            <input type="range" class="bitrate-slider" v-model.number="preBitrate" min="500" max="10000" step="100">
-            <span class="bitrate-value-label">{{ preBitrate }} kbps</span>
-          </div>
-          <div class="bitrate-presets">
-            <span v-for="p in bitratePresets" :key="p.value" class="bitrate-preset"
-              :class="{ active: preBitrate === p.value }" @click="preBitrate = p.value">{{ p.label }}</span>
-          </div>
-          <div class="bitrate-tip">
-            <i class="fas fa-info-circle"></i>
-            <span>推流码率越高，画面越清晰，但占用带宽也越大。该码率在开播前设定、开播后不再调整；观众可自行选择清晰度挡位。</span>
-          </div>
+
+          <template v-if="rtcMode !== 'trtc'">
+            <label>推流码率（上限）</label>
+            <div class="bitrate-control-row">
+              <input type="range" class="bitrate-slider" v-model.number="preBitrate" min="500" max="8000" step="100">
+              <span class="bitrate-value-label">{{ preBitrate }} kbps</span>
+            </div>
+            <div class="bitrate-presets">
+              <span v-for="p in bitratePresets" :key="p.value" class="bitrate-preset"
+                :class="{ active: preBitrate === p.value }" @click="preBitrate = p.value">{{ p.label }}</span>
+            </div>
+            <div class="bitrate-tip">
+              <i class="fas fa-info-circle"></i>
+              <span>这里设定的是常规上限；高动态时最多自动抬到 8000kbps。码率越高越清晰，但占用带宽也越大。</span>
+            </div>
+          </template>
         </div>
         <div class="mic-check">
           <i class="fas fa-microphone"></i>
@@ -156,7 +152,7 @@ import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { startHeartbeat as startHttpHeartbeat, stopHeartbeat as stopHttpHeartbeat } from '@/js/common/online.js'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken as _getAccessToken, ensureAccessToken } from '@/js/common/token-manager.js'
-import { createSfuRequester, createMediasoupDevice, createSendTransport, produceTrack, closeProducer } from '@/composables/useSfuSession.js'
+import { createSfuRequester, createMediasoupDevice, createSendTransport, produceTrack, closeProducer, updateProducerEncodings } from '@/composables/useSfuSession.js'
 import { RtcMode, RtcScene } from '@/rtc/contract.js'
 import { loadRtcConfig } from '@/rtc/config.js'
 import { acquireScreen } from '@/rtc/capture.js'
@@ -177,29 +173,49 @@ const WS_BASE_URL = computed(() => `wss://${window.location.hostname}:8443/wss/l
 // 推流固定走 SFU（mediasoup）：观众经 SFU 订阅，不为每位观众建立 P2P 连接
 
 /**
- * 推流 simulcast 各层配置（观众端清晰度挡位依赖它）
+ * 推流 simulcast 层模板（观众端清晰度挡位依赖它）
  *  - 数组必须「由低到高」排列：index 即 mediasoup 的 spatialLayer（0 = 最低层）
- *  - scaleResolutionDownBy 以采集源为基准，源 1080p 时得到 720p / 1080p
- *  - ratio：该层码率相对「顶层（1080P）」的比例
- *  - minBitrate/maxBitrate：单位 bps。minBitrate 不可省，否则低层可能被压到接近 0，
- *    观众端会出现频繁切层甚至短暂黑屏。
- *
- * 只保留两层：内网带宽是千兆级的，480P 那一路几乎无人订阅，但 Chrome 的 simulcast
- * 每一路都是**独立的编码器实例**，多开一路就多一份编码开销。内网场景瓶颈是主播端
- * CPU，砍掉没人看的低层等于直接把编码负载降下来。
+ *  - targetHeight 为 null 表示「跟随采集源」，因此 1080P 源会得到 480P / 720P / 1080P 三层；
+ *    720P 源只有 480P / 720P 两层，避免复制出两层同分辨率白付编码开销。
+ *  - ratio：该层码率相对顶层的比例；minBitrate/maxBitrate 单位 bps。
+ *    minBitrate 不可省，否则低层可能被压到接近 0，观众端会频繁切层甚至短暂黑屏。
  */
-const SIMULCAST_TIERS = [
-  { rid: 'r0', scaleResolutionDownBy: 1.5, ratio: 0.45, minBitrate: 400 * 1024, maxBitrate: 3000 * 1024, maxFramerate: 30, label: '720P' },
-  { rid: 'r1', scaleResolutionDownBy: 1, ratio: 1, minBitrate: 1000 * 1024, maxBitrate: 10000 * 1024, maxFramerate: 60, label: '1080P' }
+const SIMULCAST_LAYER_SPECS = [
+  { rid: 'r0', targetHeight: 480, ratio: 0.2, minBitrate: 200 * 1024, maxBitrate: 1500 * 1024, maxFramerate: 30 },
+  { rid: 'r1', targetHeight: 720, ratio: 0.45, minBitrate: 400 * 1024, maxBitrate: 3000 * 1024, maxFramerate: 30 },
+  { rid: 'r2', targetHeight: null, ratio: 1, minBitrate: 1000 * 1024, maxBitrate: 10000 * 1024, maxFramerate: 60 }
 ]
 
+/** 高动态自动抬码率的硬上限：1080p60 高动态通常需要 6~8Mbps，再高收益有限 */
+const HIGH_MOTION_BITRATE_CAP = 8000 * 1024
+
 /**
- * 由开播前设定的「推流码率」推导各层的码率上限。
- * 该码率视为顶层（1080P）层码率，仅在开播时计算一次。
- * 派生值不会低于该层的 minBitrate，避免 max < min 导致编码参数自相矛盾。
+ * 按实际采集分辨率推导本次开播的 simulcast 层。
+ * scaleResolutionDownBy 以采集源高度为基准，取不到目标高度时直接跳过该层。
  */
-function resolveTierBitrates(topBitrateBps) {
-  return SIMULCAST_TIERS.map(tier =>
+function buildSimulcastTiers(srcHeight, srcFps) {
+  const seen = new Set()
+  return SIMULCAST_LAYER_SPECS
+    .map((spec) => {
+      const targetHeight = spec.targetHeight ?? srcHeight
+      if (!targetHeight || targetHeight > srcHeight || seen.has(targetHeight)) return null
+      seen.add(targetHeight)
+      return {
+        ...spec,
+        targetHeight,
+        scaleResolutionDownBy: srcHeight / targetHeight,
+        maxFramerate: Math.min(spec.maxFramerate, srcFps)
+      }
+    })
+    .filter(Boolean)
+}
+
+/**
+ * 由顶层码率推导各层上限。派生值不低于 minBitrate，避免 max < min 自相矛盾。
+ * 高动态抬高上限时用同一函数重算，保持层间比例一致。
+ */
+function resolveTierBitrates(topBitrateBps, tiers) {
+  return tiers.map(tier =>
     Math.max(Math.round(Math.min(topBitrateBps * tier.ratio, tier.maxBitrate)), tier.minBitrate))
 }
 
@@ -207,6 +223,16 @@ const STATS_INTERVAL = 2000
 const HEARTBEAT_INTERVAL = 20000
 const HEARTBEAT_TIMEOUT = 30000
 const MAX_RECONNECT_ATTEMPTS = 5
+
+/** 编码自适应：连续 N 次采样命中才动作，避免 2s 一次的抖动来回切档 */
+const HIGH_MOTION_STREAK = 2
+const NETWORK_BAD_STREAK = 2
+/** 帧率降档要更保守：连续 4 次（约 8s）确认吃紧才从 60 降到 30 */
+const FPS_DROP_STREAK = 4
+/** 回升要比降档慢得多：连续 10 次（约 20s）稳定良好才回到 60，避免刚恢复又掉下去 */
+const FPS_RECOVER_STREAK = 10
+/** 两次编码参数调整之间的冷却，setParameters 会触发重新协商，不能频繁调用 */
+const ENCODING_ADAPT_COOLDOWN_MS = 10000
 
 const currentUsername = ref('')
 const isStreaming = ref(false)
@@ -391,9 +417,25 @@ let lastHeartbeatTime = Date.now()
 let heartbeatInterval = null
 let heartbeatTimeout = null
 let bandwidthMonitorInterval = null
-// 开播时按「推流码率」锁定目标码率；开播后不提供调整入口（观众端可通过清晰度挡位自行选层）
+// 开播时设定的常规码率上限；高动态时可在运行期临时抬高（见 adaptNativeEncoding）
 let manualBitrate = null
 let beforeUnloadHandler = null
+
+/** native 开播时的采集目标帧率（用户选择值），自适应不会改它，只改 activeFps */
+let nativeTargetFps = 30
+/** 当前实际生效帧率：60 在编码吃紧时会被一次性降到 30 */
+let activeFps = 30
+let nativeTiers = []
+let baseTierBitrates = []
+let activeTierBitrates = []
+let bitrateLevel = 0 // 0 = 常规上限，1 = 高动态上限
+let fpsReduced = false
+let highMotionStreak = 0
+let fpsPressureStreak = 0
+let fpsRecoveryStreak = 0
+let networkBadStreak = 0
+let lastEncodingAdaptAt = 0
+let encodingAdaptInFlight = false
 
 // SFU（mediasoup）推流相关
 let sfu = null
@@ -407,6 +449,8 @@ let lastSfuBytesTs = null
 /** 上一次采样的发包数/丢包数，用于算区间丢包率（累计比值无法反映当前状况） */
 let lastSfuPacketsSent = null
 let lastSfuPacketsLost = null
+/** outbound-rtp 的 framesDropped 也是累计量，同样取区间增量 */
+let lastSfuFramesDropped = null
 
 class RollingStats {
   constructor(maxSamples) {
@@ -476,14 +520,27 @@ async function checkMicrophone() {
 
 async function startStream() {
   try {
-    // 先把模式和采集参数定下来：
-    // TRTC 模式按用户选择锁定宽高与帧率；native 模式保持原有的自动范围（1600~1920 / 30~60）
+    // 两种模式都按开播前选择的分辨率与帧率采集；native 的高动态自适应只会在运行期降帧率，不改这里的选择
     await resolveRtcMode()
-    const isTrtc = rtcMode.value === RtcMode.TRTC
     const pickedResolution = RESOLUTION_OPTIONS.find(r => r.value === preResolution.value) || RESOLUTION_OPTIONS[2]
-    const targetWidth = isTrtc ? pickedResolution.width : 1920
-    const targetHeight = isTrtc ? pickedResolution.height : 1080
-    const targetFps = isTrtc ? preFrameRate.value : 60
+    const targetWidth = pickedResolution.width
+    const targetHeight = pickedResolution.height
+    const targetFps = preFrameRate.value
+
+    nativeTargetFps = targetFps
+    activeFps = targetFps
+    nativeTiers = []
+    baseTierBitrates = []
+    activeTierBitrates = []
+    bitrateLevel = 0
+    fpsReduced = false
+    highMotionStreak = 0
+    fpsPressureStreak = 0
+    fpsRecoveryStreak = 0
+    networkBadStreak = 0
+    lastEncodingAdaptAt = 0
+    encodingAdaptInFlight = false
+    lastSfuFramesDropped = null
 
     const title = streamTitleInput.value || `${currentUsername.value}的直播`
     const description = streamDescInput.value || '欢迎来到我的直播间'
@@ -580,26 +637,18 @@ async function startStream() {
     //
     // 这里刻意不设 contentHint。直播共享的内容是混合的，文字/代码/文档占大头，
     // 强行设 'motion' 会让编码器在静态场景下也按运动内容分配码率，反而更卡。
-    await videoTrack.applyConstraints(isTrtc
-      ? {
-          width: { ideal: targetWidth, max: targetWidth },
-          height: { ideal: targetHeight, max: targetHeight },
-          frameRate: { ideal: preFrameRate.value, max: preFrameRate.value },
-        }
-      : {
-          // 同样保留 max、去掉 min：内网目标 1080p60，高动态时采集端压不住是常态，
-          // 硬锁 min 只会逼着浏览器丢帧。resizeMode 也一并去掉，省一次强制裁剪缩放。
-          width: { ideal: 1920, max: 1920 },
-          height: { ideal: 1080, max: 1080 },
-          frameRate: { ideal: 60, max: 60 },
-        })
+    await videoTrack.applyConstraints({
+      width: { ideal: targetWidth, max: targetWidth },
+      height: { ideal: targetHeight, max: targetHeight },
+      frameRate: { ideal: targetFps, max: targetFps }
+    })
 
     isStreaming.value = true
     streamStartTime = new Date()
     performanceStats.startTime = Date.now()
     startTimer()
 
-    // 推流码率在开播时锁定，开播后不提供调整入口
+    // 常规码率上限在开播时设定；高动态时可运行期抬高到 HIGH_MOTION_BITRATE_CAP
     manualBitrate = preBitrate.value * 1024
     manuallyClosed = false
     initWebSocket()
@@ -960,7 +1009,7 @@ async function initSfuPublishing() {
     }
     sfuSendTransport = await createSendTransport(sfu, sfuDevice)
 
-    // 开播时锁定的推流码率作为「1080P 那一路」的上限，低层按比例派生
+    // 常规码率上限作为顶层的起点，低层按比例派生；高动态时再由 adaptNativeEncoding 抬高
     const targetBitrate = (manualBitrate ? manualBitrate : preBitrate.value * 1024) || 4000 * 1024
     const videoTrack = localStream.getVideoTracks()[0]
     const audioTrack = localStream.getAudioTracks()[0]
@@ -969,33 +1018,36 @@ async function initSfuPublishing() {
       const settings = videoTrack.getSettings()
       const srcWidth = settings.width || 1920
       const srcHeight = settings.height || 1080
-      const srcFps = Math.min(Math.round(settings.frameRate || 30), 60)
-      const tierBitrates = resolveTierBitrates(targetBitrate)
+      const srcFps = Math.min(Math.round(settings.frameRate || nativeTargetFps), nativeTargetFps)
+      activeFps = srcFps
+      nativeTiers = buildSimulcastTiers(srcHeight, srcFps)
+      baseTierBitrates = resolveTierBitrates(targetBitrate, nativeTiers)
+      activeTierBitrates = baseTierBitrates.slice()
       // simulcast：index 即 spatialLayer，数组由低到高
-      const encodings = SIMULCAST_TIERS.map((tier, i) => ({
+      const encodings = nativeTiers.map((tier, i) => ({
         rid: tier.rid,
         scaleResolutionDownBy: tier.scaleResolutionDownBy,
         // minBitrate 不能省：没有下限时低层会被压到接近 0，观众端反复切层甚至短暂黑屏
         minBitrate: tier.minBitrate,
-        maxBitrate: tierBitrates[i],
-        maxFramerate: Math.min(tier.maxFramerate, srcFps)
+        maxBitrate: activeTierBitrates[i],
+        maxFramerate: tier.maxFramerate
       }))
-      // 挡位元数据：经服务端 Producer.appData 透传给观众端，用于渲染「自动/1080P/720P」
-      const tiers = SIMULCAST_TIERS.map((tier, i) => ({
+      // 挡位元数据：经服务端 Producer.appData 透传给观众端，用于渲染「自动/1080P/720P/480P」
+      const tiers = nativeTiers.map((tier, i) => ({
         spatialLayer: i,
-        label: tier.label,
-        height: Math.round(srcHeight / tier.scaleResolutionDownBy),
-        maxBitrate: tierBitrates[i]
+        label: `${tier.targetHeight}P`,
+        height: tier.targetHeight,
+        maxBitrate: activeTierBitrates[i]
       }))
       videoProducer = await produceTrack(sfu, sfuSendTransport, videoTrack, {
         kind: 'video',
         encodings,
         // 单位 bps（不是 kbps）：服务端 mediaCodecs 里 x-google-start-bitrate 的单位是 kbps，
-        // 直接抄过来会差三个数量级
-        codecOptions: { videoGoogleStartBitrate: 2500000 },
+        // 直接抄过来会差三个数量级。起始码率不能超过用户设定的常规上限。
+        codecOptions: { videoGoogleStartBitrate: Math.min(2500 * 1024, Math.round(targetBitrate * 0.6)) },
         appData: { tiers, sourceWidth: srcWidth, sourceHeight: srcHeight }
       })
-      console.log(`[sfu] 主播 simulcast ${SIMULCAST_TIERS.length} 层已就绪 源=${srcWidth}x${srcHeight}@${srcFps} 各层码率(kbps)=${encodings.map(e => Math.round(e.maxBitrate / 1024)).join('/')} 服务端层数=${videoProducer?.rtpParameters?.encodings?.length ?? '未知'}`)
+      console.log(`[sfu] 主播 simulcast ${nativeTiers.length} 层已就绪 源=${srcWidth}x${srcHeight}@${srcFps} 各层码率(kbps)=${encodings.map(e => Math.round(e.maxBitrate / 1024)).join('/')} 服务端层数=${videoProducer?.rtpParameters?.encodings?.length ?? '未知'}`)
     }
     if (audioTrack) {
       audioProducer = await produceTrack(sfu, sfuSendTransport, audioTrack, { kind: 'audio' })
@@ -1041,6 +1093,139 @@ function closeSfuResources() {
   lastSfuBytesTs = null
   lastSfuPacketsSent = null
   lastSfuPacketsLost = null
+  lastSfuFramesDropped = null
+  nativeTiers = []
+  baseTierBitrates = []
+  activeTierBitrates = []
+  bitrateLevel = 0
+  fpsReduced = false
+  highMotionStreak = 0
+  fpsPressureStreak = 0
+  fpsRecoveryStreak = 0
+  networkBadStreak = 0
+  lastEncodingAdaptAt = 0
+  encodingAdaptInFlight = false
+}
+
+/**
+ * 运行期切换 native 编码档位。
+ *
+ * bitrateLevel=1 时把顶层上限抬到「常规上限 ×2，但不超过 8000kbps」，
+ * 低层按同一比例派生；fps 在用户选了 60 且持续吃紧时降到 30，
+ * 持续稳定一段时间后自动回到用户选择的 60，两侧都用长采样窗避免来回抖。
+ */
+async function applyNativeEncodingLevel(nextLevel, nextFps) {
+  if (!videoProducer || !nativeTiers.length || !baseTierBitrates.length) return
+  const baseTop = baseTierBitrates[baseTierBitrates.length - 1]
+  const highTop = Math.min(HIGH_MOTION_BITRATE_CAP, Math.max(baseTop, baseTop * 2))
+  const nextBitrates = resolveTierBitrates(nextLevel === 1 ? highTop : baseTop, nativeTiers)
+  const updates = nativeTiers.map((tier, i) => ({
+    maxBitrate: nextBitrates[i],
+    maxFramerate: Math.min(tier.maxFramerate, nextFps)
+  }))
+
+  encodingAdaptInFlight = true
+  try {
+    await updateProducerEncodings(videoProducer, updates)
+    activeTierBitrates = nextBitrates
+    bitrateLevel = nextLevel
+    if (nextFps !== activeFps) {
+      const track = localStream?.getVideoTracks()[0]
+      if (track) {
+        try {
+          await track.applyConstraints({ frameRate: { ideal: nextFps, max: nextFps } })
+        } catch (e) {
+          // 采集端没接受约束也没关系：编码层 maxFramerate 已同步调整
+          console.warn('[sfu] 采集帧率调整失败，仅调整了编码上限', e)
+        }
+      }
+      activeFps = nextFps
+      fpsReduced = nextFps < nativeTargetFps
+      // 方向变化后两个方向的计数都清零，防止旧计数立刻触发反向切换
+      fpsPressureStreak = 0
+      fpsRecoveryStreak = 0
+    }
+    lastEncodingAdaptAt = Date.now()
+    const detail = `码率档=${nextLevel} 顶层=${(nextBitrates[nextBitrates.length - 1] / 1024).toFixed(0)}kbps 帧率=${activeFps}fps`
+    performanceStats.stats.qualityChanges.push({ timestamp: Date.now(), reason: nextLevel ? 'high-motion' : 'network-recover', detail })
+    console.warn(`[sfu] 编码自适应：${detail}`)
+  } catch (e) {
+    console.warn('[sfu] 编码自适应失败，保持当前档位', e)
+  } finally {
+    encodingAdaptInFlight = false
+  }
+}
+
+/**
+ * 根据上行统计决定抬码率 / 降帧率 / 回退。
+ * 高动态的判据是「编码器说带宽不够或丢帧，但网络没丢包、RTT 正常、码率已贴近上限」，
+ * 这样不会把真正的网络拥塞误判成高动态而继续加码。
+ */
+async function adaptNativeEncoding(metrics) {
+  if (!videoProducer || !activeTierBitrates.length || !nativeTiers.length) return
+  const now = Date.now()
+  if (encodingAdaptInFlight || now - lastEncodingAdaptAt < ENCODING_ADAPT_COOLDOWN_MS) return
+
+  const { lossRate, bitrateBps, framesPerSecond, qualityLimitationReason, rttMs, droppedFramesDelta } = metrics
+  const networkClean = lossRate < 0.05 && rttMs < 200
+
+  // 1) 帧率迟滞：降到 30 要连续吃紧约 8s；回到 60 要连续稳定约 20s。
+  //    两个方向都远慢于 2s 采样周期，避免高动态边缘反复横跳。
+  if (nativeTargetFps >= 60 && fpsReduced) {
+    const fpsStable = framesPerSecond === 0 || framesPerSecond >= activeFps * 0.85
+    const encoderHealthy = qualityLimitationReason !== 'cpu' && qualityLimitationReason !== 'bandwidth'
+    const fpsHealthy = networkClean && encoderHealthy && fpsStable && droppedFramesDelta === 0
+    if (fpsHealthy) {
+      fpsRecoveryStreak++
+      if (fpsRecoveryStreak >= FPS_RECOVER_STREAK) {
+        fpsRecoveryStreak = 0
+        await applyNativeEncodingLevel(bitrateLevel, nativeTargetFps)
+        return
+      }
+    } else {
+      fpsRecoveryStreak = 0
+    }
+  } else if (!fpsReduced && activeFps >= 60 && nativeTargetFps >= 60) {
+    const fpsCollapse = framesPerSecond > 0 && framesPerSecond < activeFps * 0.8
+    if ((qualityLimitationReason === 'cpu' || fpsCollapse) && networkClean) {
+      fpsPressureStreak++
+      if (fpsPressureStreak >= FPS_DROP_STREAK) {
+        fpsPressureStreak = 0
+        await applyNativeEncodingLevel(bitrateLevel, 30)
+        return
+      }
+    } else {
+      fpsPressureStreak = 0
+    }
+  }
+
+  // 2) 高动态但网络健康：抬高码率上限，给编码器留出余量
+  if (bitrateLevel === 0) {
+    const topCap = activeTierBitrates[activeTierBitrates.length - 1]
+    const nearCap = bitrateBps >= topCap * 0.75
+    const encoderHungry = qualityLimitationReason === 'bandwidth' || droppedFramesDelta > 0
+    if (encoderHungry && nearCap && networkClean) {
+      highMotionStreak++
+      if (highMotionStreak >= HIGH_MOTION_STREAK) {
+        highMotionStreak = 0
+        await applyNativeEncodingLevel(1, activeFps)
+        return
+      }
+    } else {
+      highMotionStreak = 0
+    }
+  }
+
+  // 3) 已经抬高过，但网络转差：退回常规上限，避免拥塞恶化
+  if (bitrateLevel === 1 && (lossRate > 0.08 || rttMs > 250)) {
+    networkBadStreak++
+    if (networkBadStreak >= NETWORK_BAD_STREAK) {
+      networkBadStreak = 0
+      await applyNativeEncodingLevel(0, activeFps)
+    }
+  } else {
+    networkBadStreak = 0
+  }
 }
 
 // 网络质量/码率监测：SFU 模式改用单路 producer 统计（mediasoup Producer.getStats）
@@ -1051,11 +1236,24 @@ async function monitorSfuNetworkQuality() {
     let totalBytesSent = 0
     let packetsSent = 0
     let packetsLost = 0
+    let framesDropped = 0
+    let framesPerSecond = 0
+    let qualityLimitationReason = 'none'
+    let rttMs = 0
     stats.forEach(report => {
       if (report.type === 'outbound-rtp' && report.kind === 'video') {
         totalBytesSent += report.bytesSent || 0
         packetsSent += report.packetsSent || 0
         packetsLost += report.packetsLost || 0
+        framesDropped += report.framesDropped || 0
+        framesPerSecond = Math.max(framesPerSecond, report.framesPerSecond || 0)
+        qualityLimitationReason = report.qualityLimitationReason || qualityLimitationReason
+        const rtt = report.currentRoundTripTime ?? report.roundTripTime ?? 0
+        if (rtt > 0) rttMs = Math.max(rttMs, rtt * 1000)
+      }
+      if (report.type === 'candidate-pair' && (report.nominated || report.state === 'succeeded')) {
+        const rtt = report.currentRoundTripTime ?? 0
+        if (rtt > 0) rttMs = Math.max(rttMs, rtt * 1000)
       }
     })
     const now = Date.now()
@@ -1079,7 +1277,22 @@ async function monitorSfuNetworkQuality() {
     lastSfuPacketsSent = packetsSent
     lastSfuPacketsLost = packetsLost
 
-    networkQuality.value = lossRate > 0.1 ? 'poor' : lossRate > 0.05 ? 'average' : 'good'
+    const droppedFramesDelta = lastSfuFramesDropped !== null && framesDropped >= lastSfuFramesDropped
+      ? framesDropped - lastSfuFramesDropped
+      : 0
+    lastSfuFramesDropped = framesDropped
+
+    // 高动态自适应：抬码率 / 降帧率 / 网络转差时回退，独立于面板展示
+    adaptNativeEncoding({
+      lossRate,
+      bitrateBps,
+      framesPerSecond,
+      qualityLimitationReason,
+      rttMs,
+      droppedFramesDelta
+    }).catch(() => {})
+
+    networkQuality.value = lossRate > 0.1 || rttMs > 250 ? 'poor' : lossRate > 0.05 || rttMs > 150 ? 'average' : 'good'
     currentBitrateDisplay.value = `${(bitrateBps / 1024).toFixed(0)} kbps`
     // 供结束直播时上报汇总统计使用
     performanceStats.stats.bytesSent.add(totalBytesSent)
@@ -1334,8 +1547,10 @@ onMounted(async () => {
   startHttpHeartbeat()
   currentUsername.value = getCurrentUsername()
   checkMicrophone()
-  // 先解析模式，让开播设置面板按当前模式渲染（trtc 显示分辨率/帧率，native 显示码率）
+  // 先解析模式，让开播设置面板按当前模式渲染；native 默认沿用原来的 60fps，
+  // 用户可自行改成 30fps，高动态时还会再自动降一档
   await resolveRtcMode()
+  if (rtcMode.value === RtcMode.NATIVE) preFrameRate.value = 60
 
   beforeUnloadHandler = (e) => {
     if (isStreaming.value) {

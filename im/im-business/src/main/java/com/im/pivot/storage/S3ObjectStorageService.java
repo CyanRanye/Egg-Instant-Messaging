@@ -32,7 +32,6 @@ import software.amazon.awssdk.services.s3.model.ObjectIdentifier;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.model.S3Object;
-
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -52,13 +51,10 @@ import java.util.Objects;
 @Service
 @ConditionalOnProperty(prefix = "storage", name = "type", havingValue = "s3")
 public class S3ObjectStorageService implements ObjectStorageService {
-
     private static final Logger log = LoggerFactory.getLogger(S3ObjectStorageService.class);
-
     private final StorageProperties properties;
     private S3Client client;
     private volatile String lastError = "未初始化";
-
     public S3ObjectStorageService(StorageProperties properties) {
         this.properties = properties;
     }
@@ -81,7 +77,6 @@ public class S3ObjectStorageService implements ObjectStorageService {
             log.warn("[存储] 对象存储初始化跳过: {}", lastError);
             return;
         }
-
         try {
             this.client = S3Client.builder()
                     .endpointOverride(URI.create(s3.getEndpoint()))
@@ -89,9 +84,6 @@ public class S3ObjectStorageService implements ObjectStorageService {
                     .credentialsProvider(StaticCredentialsProvider.create(
                             AwsBasicCredentials.create(s3.getAccessKey(), s3.getSecretKey())))
                     .forcePathStyle(s3.isPathStyle())
-                    // 自建 S3 存储通常不支持 aws-chunked，关闭后改走标准 checksum。
-                    // 注意：校验和策略只在 client 级配置，不能同时设置 S3Configuration.checksumValidationEnabled，
-                    // 否则 AWS SDK 会抛 "Checksum behavior has been configured on both ..."。
                     .serviceConfiguration(S3Configuration.builder()
                             .chunkedEncodingEnabled(false)
                             .build())
@@ -113,7 +105,6 @@ public class S3ObjectStorageService implements ObjectStorageService {
 
     /**
      * 启动时检查对象存储是否可用（含桶不存在时自动创建）。
-     *
      * @return true 表示可以正常读写对象存储
      */
     public boolean checkConnection() {

@@ -110,13 +110,14 @@ export function createLiveHostRtc() {
   /** 最近一次网络质量快照，供外部统计面板读取 */
   let lastQuality = null
   /**
-   * 是否开启弱网自动降档。默认关闭。
+   * 是否开启弱网自动降档。默认开启。
    *
-   * updateLocalVideo 每次调用都可能触发编码器重配置；而网络质量分级常在 3~4 之间
-   * 抖动，很容易形成「降档 → 回升 → 再降档」的循环，编码器反复重配置反而制造卡顿。
-   * 在真机上确认降档确实生效且不会来回抖之后再打开（start 时传 autoAdapt: true）。
+   * 降档只动码率，回升需要连续 3 次「网络良好」（6s），且两次调整之间有
+   * STATE 检查与 adapting 互斥，正常网络下不会来回抖。真正危险的反复重配置
+   * 场景已被 GOOD_STREAK_TO_RECOVER + 阈值迟滞挡住，所以默认交给 SDK 自适应，
+   * 让高动态/弱网时能及时降码率，而不是一直顶在开播档位上。
    */
-  let autoAdapt = false
+  let autoAdapt = true
 
   /**
    * 切换编码档位
@@ -243,7 +244,7 @@ export function createLiveHostRtc() {
     onError,
     onNetworkQuality,
     onProfileChange,
-    autoAdapt: autoAdaptOpt = false,
+    autoAdapt: autoAdaptOpt = true,
   } = {}) {
     if (inRoom) return
     const myEpoch = ++epoch

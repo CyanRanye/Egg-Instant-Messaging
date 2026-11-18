@@ -735,8 +735,8 @@ flowchart TB
 </details>
 
 - **信令中转**：浏览器发出的 `sfu_*` 媒体信令由 `LiveStreamHandler` 透传给 `SfuInternalClient` 的内部长连接，应答按 `requestId` 匹配后以 `sfu_response` 回传；`new_producer`、`stream_ended` 等事件经 `SfuEventConsumer` 回调后以 `sfu_event` 推给房间内会话。
-- **分层推流**：主播以 simulcast 推三路编码（`r0/r1/r2`），源为 1080p 时依次对应 480P / 720P / 1080P；各层码率上限由开播前设定的推流码率按比例派生，开播后锁定。
-- **观众选层**：观众端提供 `自动 / 1080P / 720P / 480P`，切换时下发 `sfu_set_preferred_layers`，由 `sfu-server` 调用 `consumer.setPreferredLayers()` 并立即请求关键帧，避免等下一个 I 帧造成花屏。该值是码率上限而非硬锁，弱网时仍会自动降层。
+- **分层推流**：主播开播前可选 720P / 900P / 1080P 与 30 / 60fps；simulcast 按源分辨率派生层，1080P 源为 `r0/r1/r2` 三层（480P / 720P / 1080P），720P 源为两层。各层码率上限由开播前设定的常规码率按比例派生。
+- **观众选层**：观众端提供 `自动 / 1080P / 720P / 480P`（挡位由主播上报的 tiers 生成），切换时下发 `sfu_set_preferred_layers`，由 `sfu-server` 调用 `consumer.setPreferredLayers()` 并立即请求关键帧，避免等下一个 I 帧造成花屏。该值是码率上限而非硬锁；自动选层综合丢包率、解码丢帧率、抖动与 RTT，四项中有异常即降层，连续多次良好才升层，弱网时 mediasoup 仍会自动掉层。
 - **媒体中继**：主播经 `Producer` 推流到房间 Router，每个观众各自建立 `Consumer` 并独立选层；SFU 只转发不混流。
 - **生命周期**：房间元数据以 Redis 为权威，主播心跳续期，断线 5s 内可重连；`close_room` 销毁全部媒体链路并删除元数据，`leave_room` 清理该观众的 transport / producer / consumer。
 - **双通道投递**：一条发言同时进入 `live:{roomId}:danmaku` 与 `live:{roomId}:chat`。前者为飘屏，按房间做窗口采样后每 50ms 合帧，只投递给开启弹幕的观众；后者为直播间消息列表，保留率高于弹幕，房间内所有人（含主播）订阅。主播不订阅飘屏频道；关闭弹幕即退订该频道，服务端不再为该连接投递。
@@ -786,7 +786,7 @@ flowchart TB
 
 - **进房参数由后端签发**：`secret-key` 只存在于 Nacos，前端只拿到与 `userId` 绑定、带有效期的 `userSig`；业务房间号经 Redis 映射为数字房间号，同名房间每次进入同一房间，三类场景号段互不重叠。
 - **采集链路**：Electron 端走 `desktopCapturer` + `chromeMediaSource` 取屏幕与系统声，浏览器端走 `getDisplayMedia`；麦克风与系统声在 WebAudio 中混成一条轨后推给 SDK。
-- **画质由开播前选择决定**：主播端提供 `720P / 900P / 1080P` 与 `30 / 60fps` 两组选项，码率按内置表推导（1080p30 约 3000kbps、1080p60 约 4500kbps），开播后由 SDK 做带宽自适应。
+- **画质由开播前选择决定**：主播端提供 `720P / 900P / 1080P` 与 `30 / 60fps` 两组选项，码率按内置表推导（1080p30 约 3200kbps、1080p60 约 5000kbps）。上行弱网自动降档默认开启：只降码率、尽量保帧率，最差档才砍到 15fps；网络恢复需连续 3 次良好采样才升档。
 - **观众挡位**：TRTC 房间只有大流与小流两档，菜单为 `自动 / 高清 / 流畅`；`720P` 一项置灰，该档属于自建 SFU 形态。
 - **断线恢复**：连接彻底断开时复位在房状态，按 3s / 6s / 9s 退避重新进房；每次进房重新签发 `userSig`。
 
@@ -1414,7 +1414,7 @@ EIM即时通讯平台/
 │       ├── router/                 #   路由
 │       ├── js/                     #   加密、Token、IP、录制、远程控制等
 │       └── cdn-js/                 #   STOMP / WebRTC / SweetAlert 等本地化依赖
-├── electron/                       # Electron 桌面端
+├── desktop/                       # Electron 桌面端
 │   ├── main.js                     #   主进程(窗口、托盘、IPC、屏幕/音频捕获)
 │   ├── preload.js                  #   预加载脚本(安全暴露 IPC)
 │   └── input-simulator.js          #   键鼠输入模拟
