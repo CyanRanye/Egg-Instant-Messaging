@@ -19,6 +19,28 @@ import java.util.Collection;
  */
 public interface PlazaPostRepository extends JpaRepository<PlazaPost, Long> {
 
+    // ==================== 管理端广场管理 ====================
+
+    /**
+     * 管理端：全可见性分页。{@code visibility} 为 null 时查全部（含仅好友/私密），
+     * 否则按指定可见性过滤；{@code keyword} 为 null 或空时不过滤正文/作者。
+     */
+    @Query(value = "SELECT p FROM PlazaPost p WHERE "
+            + "(:visibility IS NULL OR p.visibility = :visibility) AND "
+            + "(:keyword IS NULL OR :keyword = '' OR "
+            + " LOWER(p.content) LIKE CONCAT('%', LOWER(:keyword), '%') OR "
+            + " LOWER(p.username) LIKE CONCAT('%', LOWER(:keyword), '%') OR "
+            + " LOWER(p.nickname) LIKE CONCAT('%', LOWER(:keyword), '%'))",
+            countQuery = "SELECT COUNT(p) FROM PlazaPost p WHERE "
+                    + "(:visibility IS NULL OR p.visibility = :visibility) AND "
+                    + "(:keyword IS NULL OR :keyword = '' OR "
+                    + " LOWER(p.content) LIKE CONCAT('%', LOWER(:keyword), '%') OR "
+                    + " LOWER(p.username) LIKE CONCAT('%', LOWER(:keyword), '%') OR "
+                    + " LOWER(p.nickname) LIKE CONCAT('%', LOWER(:keyword), '%'))")
+    Page<PlazaPost> findAllForAdmin(@Param("visibility") Integer visibility,
+                                    @Param("keyword") String keyword,
+                                    Pageable pageable);
+
     /**
      * 广场大厅（无关键字）：所有人可见的公开帖（不看好友关系）。
      */

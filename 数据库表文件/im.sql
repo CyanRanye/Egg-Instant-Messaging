@@ -484,4 +484,5 @@ INSERT INTO `admin_menu` (`menu_code`, `menu_name`, `perm_code`, `icon`, `sort`,
 ('ai-roles',          'AI 角色管理',  'admin:ai-role',         'fas fa-wand-magic-sparkles',   10, 1, 0),
 ('ai-models',         'AI 模型管理',  'admin:ai-model',        'fas fa-microchip',             11, 1, 0),
 ('oss-files',         'OSS 文件管理', 'admin:oss',             'fas fa-folder-open',           12, 1, 0),
-('group-management',  '群聊管理',     'admin:group',           'fas fa-comments',              13, 1, 0);
+('group-management',  '群聊管理',     'admin:group',           'fas fa-comments',              13, 1, 0),
+('plaza-management',  '广场管理',     'admin:plaza',           'fas fa-globe',                 14, 1, 0);
