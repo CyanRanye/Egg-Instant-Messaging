@@ -41,8 +41,8 @@
 import { ref, onMounted, onUnmounted, nextTick } from 'vue'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
-import { attachHeartbeat } from '../utils/wsHeartbeat'
-import { buildWsUrl } from '../js/common/ws-url.js'
+import { attachHeartbeat } from '../../../utils/wsHeartbeat'
+import { buildWsUrl } from '../../../js/common/ws-url.js'
 
 const messages = ref([])
 const messageText = ref('')

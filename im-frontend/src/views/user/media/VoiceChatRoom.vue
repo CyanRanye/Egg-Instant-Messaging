@@ -278,8 +278,8 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
 import { RtcMode, RtcScene } from '@/rtc/contract.js'
 import { loadRtcConfig } from '@/rtc/config.js'
-import { attachHeartbeat } from '../utils/wsHeartbeat'
-import { buildWsUrl } from '../js/common/ws-url.js'
+import { attachHeartbeat } from '../../../utils/wsHeartbeat'
+import { buildWsUrl } from '../../../js/common/ws-url.js'
 
 const purify = window.DOMPurify()
 purify.setConfig({

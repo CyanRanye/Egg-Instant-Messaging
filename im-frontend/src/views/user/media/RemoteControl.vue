@@ -199,6 +199,7 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { useAvatar } from '@/composables/useAvatar.js'
 import { useRouter } from 'vue-router'
 import { startHeartbeat, stopHeartbeat } from '@/js/common/online.js'
 import { api } from '@/js/common/api-client.js'
@@ -231,28 +232,11 @@ const requestorAvatar = ref('?')
 const avatarCache = reactive({})
 /** 账户号 -> 昵称：提示文案里统一显示昵称，取不到再回退账户号 */
 const nicknameCache = reactive({})
+const { getAvatarLetter, getAvatarStyle } = useAvatar({ avatarCache: avatarCache, nicknames: nicknameCache })
 
 function nameOf(username) {
   if (!username) return ''
   return nicknameCache[username] || username
-}
-
-function getAvatarStyle(username) {
-  if (avatarCache[username]) {
-    return {
-      backgroundImage: `url(${avatarCache[username]})`,
-      backgroundSize: 'cover',
-      backgroundPosition: 'center',
-    }
-  }
-  return {}
-}
-
-function getAvatarLetter(target) {
-  const name = (target && typeof target === 'object')
-    ? (target.nickname || target.username || '')
-    : (target || '')
-  return Array.from(name || '?')[0].toUpperCase()
 }
 
 async function fetchAvatar(username) {

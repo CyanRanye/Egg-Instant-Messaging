@@ -34,7 +34,7 @@ const routes = [
   {
     path: '/admin',
     name: 'admin',
-    component: () => import('@/views/AdminLayout.vue'),
+    component: () => import('@/views/admin/AdminLayout.vue'),
     meta: { title: '管理后台 - ' + DEFAULT_TITLE },
   },
   {
@@ -52,31 +52,31 @@ const routes = [
   {
     path: '/main',
     name: 'main',
-    component: () => import('@/views/MainLayout.vue'),
+    component: () => import('@/views/user/MainLayout.vue'),
     meta: { title: DEFAULT_TITLE },
   },
   {
     path: '/live-stream',
     name: 'live-stream',
-    component: () => import('@/views/LiveStream.vue'),
+    component: () => import('@/views/user/media/LiveStream.vue'),
     meta: { title: '直播 - ' + DEFAULT_TITLE },
   },
   {
     path: '/remote-control',
     name: 'remote-control',
-    component: () => import('@/views/RemoteControl.vue'),
+    component: () => import('@/views/user/media/RemoteControl.vue'),
     meta: { title: '远程控制 - ' + DEFAULT_TITLE },
   },
   {
     path: '/screen-recorder',
     name: 'screen',
-    component: () => import('@/views/ScreenRecorder.vue'),
+    component: () => import('@/views/user/media/ScreenRecorder.vue'),
     meta: { title: '屏幕录制 - ' + DEFAULT_TITLE },
   },
   {
     path: '/ai-chat',
     name: 'ai-chat',
-    component: () => import('@/views/AIChat.vue'),
+    component: () => import('@/views/user/tools/AIChat.vue'),
     meta: { title: 'AI对话 - ' + DEFAULT_TITLE },
   },
 ]

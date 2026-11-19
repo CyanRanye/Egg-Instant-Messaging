@@ -126,7 +126,12 @@
       <div v-else class="pc-chat-window">
         <header class="pc-chat-header">
           <div class="pc-chat-header-left">
-            <div class="pc-contact-avatar pc-avatar-sm" :style="getAvatarStyle(currentContact)">
+            <div
+              class="pc-contact-avatar pc-avatar-sm clickable-avatar"
+              :style="getAvatarStyle(currentContact)"
+              @click.stop="viewProfile(currentContact)"
+              title="查看资料"
+            >
               <template v-if="!avatarCache[currentContact]">
                 {{ getContactInitial(currentContact) }}
               </template>
@@ -167,7 +172,12 @@
               :class="msg.type"
             >
               <div class="pc-avatar-spacer">
-                <div class="pc-contact-avatar pc-avatar-xs" :style="getAvatarStyle(msg.type === 'sent' ? currentUser : (msg.sender || currentContact))">
+                <div
+                  class="pc-contact-avatar pc-avatar-xs clickable-avatar"
+                  :style="getAvatarStyle(msg.type === 'sent' ? currentUser : (msg.sender || currentContact))"
+                  @click.stop="viewProfile(msg.type === 'sent' ? currentUser : (msg.sender || currentContact))"
+                  title="查看资料"
+                >
                   <template v-if="!avatarCache[msg.type === 'sent' ? currentUser : (msg.sender || currentContact)]">
                     {{ getContactInitial(msg.type === 'sent' ? currentUser : (msg.sender || currentContact)) }}
                   </template>
@@ -398,8 +408,11 @@ import { useScrollPagedList, watchDebounced, DEFAULT_PAGE_SIZE } from '@/js/comm
 import { buildAssistSnapshot } from '@/composables/useAiAssist.js'
 import ReplyAssistant from '@/components/ReplyAssistant.vue'
 import ImageViewer from '@/components/ImageViewer.vue'
-import { attachHeartbeat } from '../utils/wsHeartbeat'
-import { buildWsUrl } from '../js/common/ws-url.js'
+import { attachHeartbeat } from '../../../utils/wsHeartbeat'
+import { buildWsUrl } from '../../../js/common/ws-url.js'
+import { useAvatar } from '@/composables/useAvatar.js'
+import { useChatSound } from '@/composables/useChatSound.js'
+import { formatTime, isSameDay, isYesterday, toLocalDateTimeString, getDateDividerText, shouldInsertDateDivider } from '@/composables/useChatTime.js'
 
 const API_BASE_URL = window.location.origin.replace(/^http:/, 'https:')
 
@@ -623,6 +636,7 @@ const avatarCache = reactive({})
  * 展示时统一走 contactName() 取昵称，取不到才回退账户号。
  */
 const contactNicknames = reactive({})
+const { getAvatarLetter: getContactInitial, getAvatarStyle } = useAvatar({ avatarCache, nicknames: contactNicknames })
 const unreadCounts = reactive({})
 const hasAnyUnread = computed(() => Object.values(unreadCounts).some(count => count > 0))
 /** 已撤回消息 ID 集合：撤回事件可能先于原消息到达，用于屏蔽后到的原消息 */
@@ -655,6 +669,13 @@ const {
 watchDebounced(searchKeyword, () => { reloadContacts() }, 300)
 
 const chatTargetUser = inject('chatTargetUser', null)
+const navigateTo = inject('navigateTo')
+
+/** 点头像查看对方/自己的资料：navigateTo 会带上用户名交给 Profile 加载 */
+function viewProfile(username) {
+  if (!username) return
+  navigateTo('profile', { user: username })
+}
 
 /** 已处理过的目标好友：翻页也会触发 watch，同一个目标只自动打开一次 */
 let resolvedTargetUser = null
@@ -687,141 +708,36 @@ const MAX_RECONNECT_ATTEMPTS = 5
 const RECONNECT_DELAY = 3000
 const PAGE_SIZE = 10
 
-const soundEnabled = ref(true)
-const soundPanelVisible = ref(false)
-const soundSetting = ref('chime')
-let audioContext = null
+const {
+  soundEnabled, soundPanelVisible, soundSetting, soundOptions,
+  playMessageSound, previewSound, onSoundChange, toggleSoundPanel,
+  loadSoundSettings, closeAudio,
+} = useChatSound({
+  storageKey: 'eim_sound',
+  defaultEnabled: true,
+  defaultSetting: 'chime',
+  onSettingsChange: (enabled, setting) => popupStore.updateSoundSettings({ soundEnabled: enabled, soundSetting: setting }),
+})
 
-const soundOptions = [
-  { value: 'chime', label: '清脆铃声' },
-  { value: 'ding', label: '经典提示' },
-  { value: 'soft', label: '柔和提示' },
-  { value: 'off', label: '关闭声音' }
-]
 
-function initAudioContext() {
-  if (!audioContext) {
-    audioContext = new (window.AudioContext || window.webkitAudioContext)()
-  }
-  if (audioContext.state === 'suspended') {
-    audioContext.resume()
-  }
-}
 
-function playChime() {
-  initAudioContext()
-  const ctx = audioContext
-  const now = ctx.currentTime
-  const frequencies = [880, 1108.73, 1318.51]
-  frequencies.forEach((freq, i) => {
-    const osc = ctx.createOscillator()
-    const gain = ctx.createGain()
-    osc.type = 'sine'
-    osc.frequency.value = freq
-    gain.gain.setValueAtTime(0.3, now + i * 0.1)
-    gain.gain.exponentialRampToValueAtTime(0.01, now + i * 0.1 + 0.3)
-    osc.connect(gain)
-    gain.connect(ctx.destination)
-    osc.start(now + i * 0.1)
-    osc.stop(now + i * 0.1 + 0.3)
-  })
-}
 
-function playDing() {
-  initAudioContext()
-  const ctx = audioContext
-  const now = ctx.currentTime
-  const osc = ctx.createOscillator()
-  const gain = ctx.createGain()
-  osc.type = 'triangle'
-  osc.frequency.setValueAtTime(800, now)
-  osc.frequency.setValueAtTime(1000, now + 0.05)
-  gain.gain.setValueAtTime(0.3, now)
-  gain.gain.exponentialRampToValueAtTime(0.01, now + 0.4)
-  osc.connect(gain)
-  gain.connect(ctx.destination)
-  osc.start(now)
-  osc.stop(now + 0.4)
-}
 
-function playSoft() {
-  initAudioContext()
-  const ctx = audioContext
-  const now = ctx.currentTime
-  const osc = ctx.createOscillator()
-  const gain = ctx.createGain()
-  osc.type = 'sine'
-  osc.frequency.setValueAtTime(600, now)
-  osc.frequency.linearRampToValueAtTime(800, now + 0.15)
-  gain.gain.setValueAtTime(0.2, now)
-  gain.gain.exponentialRampToValueAtTime(0.01, now + 0.5)
-  osc.connect(gain)
-  gain.connect(ctx.destination)
-  osc.start(now)
-  osc.stop(now + 0.5)
-}
 
-function playMessageSound() {
-  if (!soundEnabled.value) return
-  switch (soundSetting.value) {
-    case 'chime': playChime(); break
-    case 'ding': playDing(); break
-    case 'soft': playSoft(); break
-    case 'off': break
-    default: playChime()
-  }
-}
 
-function syncSoundToPopupStore() {
-  popupStore.updateSoundSettings({
-    soundEnabled: soundEnabled.value,
-    soundSetting: soundSetting.value
-  })
-}
 
-function previewSound(value) {
-  const prevEnabled = soundEnabled.value
-  const prevSetting = soundSetting.value
-  soundEnabled.value = true
-  soundSetting.value = value
-  switch (value) {
-    case 'chime': playChime(); break
-    case 'ding': playDing(); break
-    case 'soft': playSoft(); break
-  }
-  soundEnabled.value = prevEnabled
-  soundSetting.value = prevSetting
-}
 
-function onSoundChange() {
-  if (soundSetting.value === 'off') {
-    soundEnabled.value = false
-  } else {
-    soundEnabled.value = true
-  }
-  localStorage.setItem('eim_sound_setting', soundSetting.value)
-  localStorage.setItem('eim_sound_enabled', soundEnabled.value ? '1' : '0')
-  syncSoundToPopupStore()
-}
 
-function toggleSoundPanel() {
-  soundPanelVisible.value = !soundPanelVisible.value
-}
 
-function loadSoundSettings() {
-  const saved = localStorage.getItem('eim_sound_setting')
-  const enabled = localStorage.getItem('eim_sound_enabled')
-  if (saved) {
-    soundSetting.value = saved
-  }
-  if (enabled !== null) {
-    soundEnabled.value = enabled === '1'
-    if (enabled === '0') {
-      soundSetting.value = 'off'
-    }
-  }
-  syncSoundToPopupStore()
-}
+
+
+
+
+
+
+
+
+
 
 function getAccessToken() {
     return _getAccessToken()
@@ -870,21 +786,6 @@ function contactName(username) {
   return contactNicknames[username] || username
 }
 
-/** 头像占位字：支持传联系人对象或账户号，用昵称首字，emoji 不会被截成半个字符 */
-function getContactInitial(contactOrUsername) {
-  const name = typeof contactOrUsername === 'string'
-    ? contactName(contactOrUsername)
-    : ((contactOrUsername && (contactOrUsername.nickname || contactOrUsername.username)) || '')
-  return name ? Array.from(name)[0].toUpperCase() : ''
-}
-
-function getAvatarStyle(username) {
-  if (avatarCache[username]) {
-    return { backgroundImage: `url(${avatarCache[username]})`, backgroundSize: 'cover', backgroundPosition: 'center' }
-  }
-  return {}
-}
-
 async function fetchUserAvatar(username) {
   if (avatarCache[username] !== undefined) return avatarCache[username]
   try {
@@ -904,57 +805,17 @@ async function fetchUserAvatar(username) {
   return null
 }
 
-function formatTime(timeString) {
-  const now = new Date()
-  const messageDate = new Date(timeString)
-  if (isSameDay(now, messageDate)) {
-    return messageDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  } else if (isYesterday(messageDate, now)) {
-    return `昨天 ${messageDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-  } else if (now.getFullYear() === messageDate.getFullYear()) {
-    return `${messageDate.getMonth() + 1}月${messageDate.getDate()}日 ${messageDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-  }
-  return `${messageDate.getFullYear()}年${messageDate.getMonth() + 1}月${messageDate.getDate()}日 ${messageDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-}
 
-function isSameDay(date1, date2) {
-  return date1.getFullYear() === date2.getFullYear() &&
-    date1.getMonth() === date2.getMonth() &&
-    date1.getDate() === date2.getDate()
-}
 
-function isYesterday(date, now) {
-  const yesterday = new Date(now)
-  yesterday.setDate(yesterday.getDate() - 1)
-  return isSameDay(date, yesterday)
-}
 
-function toLocalDateTimeString(date) {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  const hours = String(date.getHours()).padStart(2, '0')
-  const minutes = String(date.getMinutes()).padStart(2, '0')
-  const seconds = String(date.getSeconds()).padStart(2, '0')
-  return `${year}-${month}-${day}T${hours}:${minutes}:${seconds}`
-}
 
-function getDateDividerText(date) {
-  const now = new Date()
-  const msgDate = new Date(date)
-  if (isSameDay(now, msgDate)) return '今天'
-  if (isYesterday(msgDate, now)) return '昨天'
-  if (now.getFullYear() === msgDate.getFullYear()) return `${msgDate.getMonth() + 1}月${msgDate.getDate()}日`
-  return `${msgDate.getFullYear()}年${msgDate.getMonth() + 1}月${msgDate.getDate()}日`
-}
 
-function shouldInsertDateDivider(messagesList, msgDate) {
-  if (messagesList.length === 0) return true
-  const lastMsg = messagesList[messagesList.length - 1]
-  if (lastMsg.type === 'divider') return false
-  if (!lastMsg.timestamp) return false
-  return !isSameDay(new Date(lastMsg.timestamp), new Date(msgDate))
-}
+
+
+
+
+
+
 
 /**
  * 上屏一条消息。
@@ -2034,10 +1895,7 @@ onUnmounted(() => {
   setTimeout(() => {
     popupStore.resumePopupWebSocket()
   }, 500)
-  if (audioContext) {
-    audioContext.close()
-    audioContext = null
-  }
+  closeAudio()
 })
 </script>
 
@@ -2239,6 +2097,16 @@ onUnmounted(() => {
   width: 3px;
   border-radius: 2px;
   background: var(--pc-accent);
+}
+
+/* 可点击头像：hover 手型 + 轻微放大，提示可查看资料 */
+.clickable-avatar {
+  cursor: pointer;
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+.clickable-avatar:hover {
+  transform: scale(1.08);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
 }
 
 .pc-contact-avatar {

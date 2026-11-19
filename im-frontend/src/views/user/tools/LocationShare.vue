@@ -120,12 +120,13 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, reactive, nextTick } from 'vue'
+import { useAvatar } from '@/composables/useAvatar.js'
 import { api } from '@/js/common/api-client.js'
 import { useScrollPagedList, watchDebounced } from '@/js/common/use-scroll-paged-list.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
 import { ensureBaiduMap } from '@/js/baidu-map-loader.js'
-import { attachHeartbeat } from '../utils/wsHeartbeat'
-import { buildWsUrl } from '../js/common/ws-url.js'
+import { attachHeartbeat } from '../../../utils/wsHeartbeat'
+import { buildWsUrl } from '../../../js/common/ws-url.js'
 
 const SHARE_UPDATE_INTERVAL = 300000
 
@@ -188,6 +189,7 @@ const locationInfoContent = ref('')
 const showShareModal = ref(false)
 const pendingShareFrom = ref('')
 const avatarCache = reactive({})
+const { getAvatarLetter, getAvatarStyle } = useAvatar({ avatarCache: avatarCache })
 
 const accessToken = computed(() => getAccessToken())
 
@@ -219,19 +221,9 @@ const filteredFriends = computed(() => {
   )
 })
 
-function getAvatarLetter(target) {
-  const name = (target && typeof target === 'object')
-    ? (target.nickname || target.username || '')
-    : (target || '')
-  return Array.from(name || '?')[0].toUpperCase()
-}
 
-function getAvatarStyle(username) {
-  if (avatarCache[username]) {
-    return { backgroundImage: `url(${avatarCache[username]})` }
-  }
-  return {}
-}
+
+
 
 async function fetchAvatar(username) {
   if (avatarCache[username]) return

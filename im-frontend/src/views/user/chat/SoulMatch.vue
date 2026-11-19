@@ -177,8 +177,8 @@ import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { api } from '@/js/common/api-client.js'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
-import { attachHeartbeat } from '../utils/wsHeartbeat'
-import { buildWsUrl } from '../js/common/ws-url.js'
+import { attachHeartbeat } from '../../../utils/wsHeartbeat'
+import { buildWsUrl } from '../../../js/common/ws-url.js'
 
 /** 玩法说明条目（emoji 已替换为 Font Awesome 图标） */
 const featureList = [

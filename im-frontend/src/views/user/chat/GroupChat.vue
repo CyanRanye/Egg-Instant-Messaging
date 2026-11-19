@@ -171,10 +171,17 @@
                 </div>
                 <div
                   v-else-if="msg.avatarUrl"
-                  class="gc-member-avatar"
+                  class="gc-member-avatar clickable-avatar"
                   :style="{ backgroundImage: 'url(' + msg.avatarUrl + ')' }"
+                  @click.stop="viewProfile(msg)"
+                  title="查看资料"
                 ></div>
-                <div v-else class="gc-member-avatar gc-default-avatar">
+                <div
+                  v-else
+                  class="gc-member-avatar gc-default-avatar clickable-avatar"
+                  @click.stop="viewProfile(msg)"
+                  title="查看资料"
+                >
                   {{ msg.avatarLetter }}
                 </div>
               </div>
@@ -386,13 +393,16 @@ import { ref, computed, onMounted, onUnmounted, nextTick, reactive, inject, watc
 import { api } from '@/js/common/api-client.js'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
-import { attachHeartbeat } from '../utils/wsHeartbeat'
+import { attachHeartbeat } from '../../../utils/wsHeartbeat'
 import { useScrollPagedList, watchDebounced, DEFAULT_PAGE_SIZE } from '@/js/common/use-scroll-paged-list.js'
-import { buildWsUrl } from '../js/common/ws-url.js'
+import { buildWsUrl } from '../../../js/common/ws-url.js'
 import { useVoiceRecorder, isVoiceRecordSupported, MAX_VOICE_SECONDS } from '@/composables/useVoiceRecorder.js'
 import { buildGroupAssistSnapshot } from '@/composables/useAiAssist.js'
 import ReplyAssistant from '@/components/ReplyAssistant.vue'
 import ImageViewer from '@/components/ImageViewer.vue'
+import { useAvatar } from '@/composables/useAvatar.js'
+import { useChatSound } from '@/composables/useChatSound.js'
+import { formatTime, isSameDay, isYesterday, toLocalDateTimeString, getDateDividerText, shouldInsertDateDivider } from '@/composables/useChatTime.js'
 
 const API_BASE_URL = window.location.origin.replace(/^http:/, 'https:')
 
@@ -538,9 +548,22 @@ function liveBarStyle(index) {
 }
 
 const avatarCache = reactive({})
+const { getAvatarLetter } = useAvatar({ avatarCache })
 const unreadBadges = reactive({})
 
 const chatTargetGroupName = inject('chatTargetGroupName', null)
+const navigateTo = inject('navigateTo')
+
+/**
+ * 点群聊消息头像查看发送者资料。
+ * 小悠机器人（msg.isBot）没有用户档案，点击不跳转。
+ */
+function viewProfile(msg) {
+  if (!msg || msg.isBot) return
+  const user = msg.sender
+  if (!user) return
+  navigateTo('profile', { user })
+}
 
 /** 已处理过的目标群：翻页也会触发 watch，同一个目标只自动打开一次 */
 let resolvedTargetGroup = null
@@ -571,129 +594,34 @@ const MAX_RECONNECT_ATTEMPTS = 5
 const RECONNECT_DELAY = 3000
 const PAGE_SIZE = 20
 
-const soundEnabled = ref(false)
-const soundPanelVisible = ref(false)
-const soundSetting = ref('off')
-let audioContext = null
+const {
+  soundEnabled, soundPanelVisible, soundSetting, soundOptions,
+  playMessageSound, previewSound, onSoundChange, toggleSoundPanel,
+  loadSoundSettings, closeAudio,
+} = useChatSound({
+  storageKey: 'eim_group_sound',
+  defaultEnabled: false,
+  defaultSetting: 'off',
+  offForcesSetting: false,
+})
 
-const soundOptions = [
-  { value: 'chime', label: '清脆铃声' },
-  { value: 'ding', label: '经典提示' },
-  { value: 'soft', label: '柔和提示' },
-  { value: 'off', label: '关闭声音' }
-]
 
-function initAudioContext() {
-  if (!audioContext) {
-    audioContext = new (window.AudioContext || window.webkitAudioContext)()
-  }
-  if (audioContext.state === 'suspended') {
-    audioContext.resume()
-  }
-}
 
-function playChime() {
-  initAudioContext()
-  const ctx = audioContext
-  const now = ctx.currentTime
-  const frequencies = [880, 1108.73, 1318.51]
-  frequencies.forEach((freq, i) => {
-    const osc = ctx.createOscillator()
-    const gain = ctx.createGain()
-    osc.type = 'sine'
-    osc.frequency.value = freq
-    gain.gain.setValueAtTime(0.3, now + i * 0.1)
-    gain.gain.exponentialRampToValueAtTime(0.01, now + i * 0.1 + 0.3)
-    osc.connect(gain)
-    gain.connect(ctx.destination)
-    osc.start(now + i * 0.1)
-    osc.stop(now + i * 0.1 + 0.3)
-  })
-}
 
-function playDing() {
-  initAudioContext()
-  const ctx = audioContext
-  const now = ctx.currentTime
-  const osc = ctx.createOscillator()
-  const gain = ctx.createGain()
-  osc.type = 'triangle'
-  osc.frequency.setValueAtTime(800, now)
-  osc.frequency.setValueAtTime(1000, now + 0.05)
-  gain.gain.setValueAtTime(0.3, now)
-  gain.gain.exponentialRampToValueAtTime(0.01, now + 0.4)
-  osc.connect(gain)
-  gain.connect(ctx.destination)
-  osc.start(now)
-  osc.stop(now + 0.4)
-}
 
-function playSoft() {
-  initAudioContext()
-  const ctx = audioContext
-  const now = ctx.currentTime
-  const osc = ctx.createOscillator()
-  const gain = ctx.createGain()
-  osc.type = 'sine'
-  osc.frequency.setValueAtTime(600, now)
-  osc.frequency.linearRampToValueAtTime(800, now + 0.15)
-  gain.gain.setValueAtTime(0.2, now)
-  gain.gain.exponentialRampToValueAtTime(0.01, now + 0.5)
-  osc.connect(gain)
-  gain.connect(ctx.destination)
-  osc.start(now)
-  osc.stop(now + 0.5)
-}
 
-function playMessageSound() {
-  if (!soundEnabled.value) return
-  switch (soundSetting.value) {
-    case 'chime': playChime(); break
-    case 'ding': playDing(); break
-    case 'soft': playSoft(); break
-    case 'off': break
-    default: playChime()
-  }
-}
 
-function previewSound(value) {
-  const prevEnabled = soundEnabled.value
-  const prevSetting = soundSetting.value
-  soundEnabled.value = true
-  soundSetting.value = value
-  switch (value) {
-    case 'chime': playChime(); break
-    case 'ding': playDing(); break
-    case 'soft': playSoft(); break
-  }
-  soundEnabled.value = prevEnabled
-  soundSetting.value = prevSetting
-}
 
-function onSoundChange() {
-  if (soundSetting.value === 'off') {
-    soundEnabled.value = false
-  } else {
-    soundEnabled.value = true
-  }
-  localStorage.setItem('eim_group_sound_setting', soundSetting.value)
-  localStorage.setItem('eim_group_sound_enabled', soundEnabled.value ? '1' : '0')
-}
 
-function toggleSoundPanel() {
-  soundPanelVisible.value = !soundPanelVisible.value
-}
 
-function loadSoundSettings() {
-  const saved = localStorage.getItem('eim_group_sound_setting')
-  const enabled = localStorage.getItem('eim_group_sound_enabled')
-  if (saved) {
-    soundSetting.value = saved
-  }
-  if (enabled !== null) {
-    soundEnabled.value = enabled === '1'
-  }
-}
+
+
+
+
+
+
+
+
 
 function getAccessToken() {
     return _getAccessToken()
@@ -741,58 +669,17 @@ function addSystemMessage(content, time) {
   messages.value.push(msgObj)
 }
 
-function formatTime(timeString) {
-  if (!timeString) return ''
-  const date = new Date(timeString)
-  const now = new Date()
-  if (isSameDay(now, date)) {
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  } else if (isYesterday(date, now)) {
-    return `昨天 ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-  } else if (now.getFullYear() === date.getFullYear()) {
-    return `${date.getMonth() + 1}月${date.getDate()}日 ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-  }
-  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-}
 
-function isSameDay(date1, date2) {
-  return date1.getFullYear() === date2.getFullYear() &&
-    date1.getMonth() === date2.getMonth() &&
-    date1.getDate() === date2.getDate()
-}
 
-function isYesterday(date, now) {
-  const yesterday = new Date(now)
-  yesterday.setDate(yesterday.getDate() - 1)
-  return isSameDay(date, yesterday)
-}
 
-function toLocalDateTimeString(date) {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  const hours = String(date.getHours()).padStart(2, '0')
-  const minutes = String(date.getMinutes()).padStart(2, '0')
-  const seconds = String(date.getSeconds()).padStart(2, '0')
-  return `${year}-${month}-${day}T${hours}:${minutes}:${seconds}`
-}
 
-function getDateDividerText(date) {
-  const now = new Date()
-  const msgDate = new Date(date)
-  if (isSameDay(now, msgDate)) return '今天'
-  if (isYesterday(msgDate, now)) return '昨天'
-  if (now.getFullYear() === msgDate.getFullYear()) return `${msgDate.getMonth() + 1}月${msgDate.getDate()}日`
-  return `${msgDate.getFullYear()}年${msgDate.getMonth() + 1}月${msgDate.getDate()}日`
-}
 
-function shouldInsertDateDivider(messagesList, msgDate) {
-  if (messagesList.length === 0) return true
-  const lastMsg = messagesList[messagesList.length - 1]
-  if (lastMsg.type === 'divider') return false
-  if (!lastMsg.timestamp) return false
-  return !isSameDay(new Date(lastMsg.timestamp), new Date(msgDate))
-}
+
+
+
+
+
+
 
 async function fetchUserAvatar(username) {
   if (!username) return null
@@ -810,10 +697,6 @@ async function fetchUserAvatar(username) {
   }
   avatarCache[username] = null
   return null
-}
-
-function getAvatarLetter(username) {
-  return username ? username.charAt(0).toUpperCase() : ''
 }
 
 /**
@@ -1854,10 +1737,7 @@ onUnmounted(() => {
   // 释放麦克风与播放器，避免离开页面后还在占用设备
   disposeVoiceRecorder()
   stopVoicePlayback()
-  if (audioContext) {
-    audioContext.close()
-    audioContext = null
-  }
+  closeAudio()
 })
 </script>
 
@@ -2536,6 +2416,16 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   user-select: none;
+}
+
+/* 可点击头像：hover 手型 + 轻微放大，提示可查看资料（小悠机器人不带头像点击） */
+.clickable-avatar {
+  cursor: pointer;
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+.clickable-avatar:hover {
+  transform: scale(1.08);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
 }
 
 .gc-member-avatar {

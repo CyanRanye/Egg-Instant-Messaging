@@ -24,16 +24,13 @@
 import { computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useMessagePopupStore } from '@/stores/messagePopup.js'
+import { useAvatar } from '@/composables/useAvatar.js'
 
 const router = useRouter()
 const popupStore = useMessagePopupStore()
 
 const popup = computed(() => popupStore.popupData)
-
-function getAvatarLetter(name) {
-  if (!name) return ''
-  return Array.from(String(name))[0].toUpperCase()
-}
+const { getAvatarLetter } = useAvatar()
 
 function handleClick() {
   const username = popup.value.senderUsername || popup.value.sender

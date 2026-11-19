@@ -178,6 +178,7 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
+import { useAvatar } from '@/composables/useAvatar.js'
 import { api } from '@/js/common/api-client.js'
 import { useScrollPagedList, watchDebounced } from '@/js/common/use-scroll-paged-list.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
@@ -189,6 +190,7 @@ const fileTabs = [
 ]
 
 const avatarCache = reactive({})
+const { getAvatarLetter, getAvatarStyle } = useAvatar({ avatarCache: avatarCache })
 const fileInputRef = ref(null)
 
 const myUsername = ref('')
@@ -275,23 +277,9 @@ const emptyText = computed(() => {
   return texts[activeFileTab.value] || '没有文件'
 })
 
-function getAvatarLetter(target) {
-  const name = (target && typeof target === 'object')
-    ? (target.nickname || target.username || '')
-    : (target || '')
-  return Array.from(name || '?')[0].toUpperCase()
-}
 
-function getAvatarStyle(username) {
-  if (avatarCache[username]) {
-    return {
-      backgroundImage: `url(${avatarCache[username]})`,
-      backgroundSize: 'cover',
-      backgroundPosition: 'center',
-    }
-  }
-  return {}
-}
+
+
 
 async function fetchAvatar(username) {
   if (avatarCache[username] !== undefined) return avatarCache[username]

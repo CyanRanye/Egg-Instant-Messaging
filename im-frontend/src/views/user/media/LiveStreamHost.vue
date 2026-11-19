@@ -149,6 +149,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { useAvatar } from '@/composables/useAvatar.js'
 import { startHeartbeat as startHttpHeartbeat, stopHeartbeat as stopHttpHeartbeat } from '@/js/common/online.js'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken as _getAccessToken, ensureAccessToken } from '@/js/common/token-manager.js'
@@ -156,9 +157,9 @@ import { createSfuRequester, createMediasoupDevice, createSendTransport, produce
 import { RtcMode, RtcScene } from '@/rtc/contract.js'
 import { loadRtcConfig } from '@/rtc/config.js'
 import { acquireScreen } from '@/rtc/capture.js'
-import { attachHeartbeat } from '../../utils/wsHeartbeat'
-import { buildWsUrl } from '../../js/common/ws-url.js'
-import { createAvatarCache } from '../../js/common/avatar-cache.js'
+import { attachHeartbeat } from '../../../utils/wsHeartbeat'
+import { buildWsUrl } from '../../../js/common/ws-url.js'
+import { createAvatarCache } from '../../../js/common/avatar-cache.js'
 
 const props = defineProps({
   roomId: String
@@ -275,21 +276,7 @@ const chatInput = ref('')
 // 弹幕洪流下限制消息条数：避免 DOM 与内存随直播时长无限增长
 const MAX_CHAT_MESSAGES = 200
 const { cache: avatarCache, fetchAvatar } = createAvatarCache()
-
-function getAvatarStyle(username) {
-  if (avatarCache[username]) {
-    return {
-      backgroundImage: `url(${avatarCache[username]})`,
-      backgroundSize: 'cover',
-      backgroundPosition: 'center',
-    }
-  }
-  return {}
-}
-
-function getAvatarLetter(username) {
-  return (username || '?').charAt(0).toUpperCase()
-}
+const { getAvatarLetter, getAvatarStyle } = useAvatar({ avatarCache: avatarCache })
 
 function trimChatMessages() {
   const overflow = chatMessages.value.length - MAX_CHAT_MESSAGES

@@ -119,14 +119,15 @@
 
 <script setup>
 import { ref, computed, reactive, onMounted, onUnmounted } from 'vue'
+import { useAvatar } from '@/composables/useAvatar.js'
 import { useRouter } from 'vue-router'
 import { startHeartbeat, stopHeartbeat } from '@/js/common/online.js'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken as _getAccessToken, ensureAccessToken } from '@/js/common/token-manager.js'
-import LiveStreamHost from '@/views/live-stream/LiveStreamHost.vue'
-import LiveStreamViewer from '@/views/live-stream/LiveStreamViewer.vue'
-import { attachHeartbeat } from '../utils/wsHeartbeat'
-import { buildWsUrl } from '../js/common/ws-url.js'
+import LiveStreamHost from './LiveStreamHost.vue'
+import LiveStreamViewer from './LiveStreamViewer.vue'
+import { attachHeartbeat } from '../../../utils/wsHeartbeat'
+import { buildWsUrl } from '../../../js/common/ws-url.js'
 
 const router = useRouter()
 
@@ -164,21 +165,11 @@ const loading = ref(true)
 const loadingText = ref('正在加载直播列表...')
 const errorMessage = ref('')
 const avatarCache = reactive({})
+const { getAvatarLetter, getAvatarStyle } = useAvatar({ avatarCache: avatarCache })
 
-function getAvatarStyle(username) {
-  if (avatarCache[username]) {
-    return {
-      backgroundImage: `url(${avatarCache[username]})`,
-      backgroundSize: 'cover',
-      backgroundPosition: 'center',
-    }
-  }
-  return {}
-}
 
-function getAvatarLetter(username) {
-  return (username || '?').charAt(0).toUpperCase()
-}
+
+
 
 async function fetchAvatar(username) {
   if (!username || avatarCache[username] !== undefined) return avatarCache[username]

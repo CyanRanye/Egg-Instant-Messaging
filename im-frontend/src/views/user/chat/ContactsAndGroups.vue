@@ -89,324 +89,16 @@
 
       <div class="cag-main-body" @scroll="onMainBodyScroll">
         <!-- ==================== 好友模块 ==================== -->
-        <template v-if="mainTab === 'contacts'">
-          <!-- 好友列表 -->
-          <div v-if="contactSubTab === 'contacts'" class="cag-panel">
-            <div v-if="isLoading" class="cag-empty">
-              <i class="fas fa-spinner fa-spin cag-spinner"></i>
-              <p>加载中...</p>
-            </div>
-            <div v-else-if="filteredGroupedContacts.length === 0" class="cag-empty">
-              <i :class="friendSearch ? 'fas fa-search' : 'fas fa-user-friends'"></i>
-              <p>{{ friendSearch ? '没有找到匹配的好友' : '暂无好友' }}</p>
-              <span v-if="!friendSearch" class="cag-empty-hint">点击左上角图标添加好友</span>
-            </div>
-            <div v-else class="cag-contact-groups">
-              <div v-for="group in filteredGroupedContacts" :key="group.key" class="cag-contact-group">
-                <div class="cag-group-header" @click="toggleGroup(group.key)">
-                  <span class="cag-group-letter">{{ group.key }}</span>
-                  <span class="cag-group-count">{{ group.contacts.length }}</span>
-                  <i
-                      class="fas fa-chevron-down cag-group-arrow"
-                      :class="{ collapsed: collapsedGroups.includes(group.key) }"
-                  ></i>
-                </div>
-                <div v-show="!collapsedGroups.includes(group.key)" class="cag-group-list">
-                  <div
-                      v-for="contact in group.contacts"
-                      :key="contact.username"
-                      class="cag-contact-row"
-                      @click="openChat(contact.username)"
-                  >
-                    <div class="cag-avatar-wrap">
-                      <div class="cag-avatar" :style="getAvatarStyle(contact.username)">
-                        <template v-if="!avatarCache[contact.username]">
-                          {{ getAvatarLetter(contact) }}
-                        </template>
-                      </div>
-                      <span class="cag-status-dot" :class="contact.online ? 'online' : 'offline'"></span>
-                    </div>
-                    <div class="cag-contact-info">
-                      <span class="cag-contact-name">{{ contact.nickname || contact.username }}</span>
-                      <span class="cag-contact-status">{{ contact.online ? '在线' : '离线' }}</span>
-                    </div>
-                    <div class="cag-contact-actions">
-                      <button class="cag-act-btn chat" @click.stop="openChat(contact.username)" title="发消息">
-                        <i class="fas fa-comment"></i>
-                      </button>
-                      <button class="cag-act-btn danger" @click.stop="showDeleteConfirmation(contact.username)" title="删除好友">
-                        <i class="fas fa-trash-alt"></i>
-                      </button>
-                      <button class="cag-act-btn neutral" @click.stop="showBlockConfirmation(contact.username)" title="拉黑">
-                        <i class="fas fa-ban"></i>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div v-if="contactsLoadingMore" class="cag-list-more-hint">
-              <i class="fas fa-spinner fa-spin"></i> 加载更多...
-            </div>
-            <div
-                v-else-if="contactsHasMore && !isLoading"
-                class="cag-list-more-hint clickable"
-                @click="loadMoreContacts"
-            >
-              加载更多
-            </div>
-          </div>
-
-          <!-- 好友请求 -->
-          <div v-else-if="contactSubTab === 'requests'" class="cag-panel">
-            <div v-if="friendRequests.length === 0" class="cag-empty">
-              <i class="fas fa-bell-slash"></i>
-              <p>暂无好友请求</p>
-            </div>
-            <div v-else class="cag-list">
-              <div v-for="request in friendRequests" :key="request.requestId" class="cag-request-row">
-                <div class="cag-avatar-wrap">
-                  <div class="cag-avatar" :style="getAvatarStyle(request.fromUser)">
-                    <template v-if="!avatarCache[request.fromUser]">
-                      {{ getAvatarLetter(request.fromNickname || request.fromUser) }}
-                    </template>
-                  </div>
-                </div>
-                <div class="cag-request-info">
-                  <span class="cag-request-name">{{ request.fromNickname || request.fromUser }}</span>
-                  <span class="cag-request-text">请求添加你为好友</span>
-                  <span class="cag-request-time">{{ formatTime(request.createdAt) }}</span>
-                </div>
-                <div class="cag-request-actions">
-                  <button class="cag-btn primary" @click="handleFriendRequest(request.requestId, true)">
-                    <i class="fas fa-check"></i> 接受
-                  </button>
-                  <button class="cag-btn ghost" @click="handleFriendRequest(request.requestId, false)">
-                    <i class="fas fa-times"></i> 拒绝
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- 黑名单 -->
-          <div v-else-if="contactSubTab === 'blacklist'" class="cag-panel">
-            <div v-if="blacklistUsers.length === 0" class="cag-empty">
-              <i class="fas fa-user-slash"></i>
-              <p>黑名单为空</p>
-            </div>
-            <div v-else class="cag-list">
-              <div v-for="user in blacklistUsers" :key="user.username" class="cag-contact-row static">
-                <div class="cag-avatar-wrap">
-                  <div class="cag-avatar muted" :style="getAvatarStyle(user.username)">
-                    <template v-if="!avatarCache[user.username]">
-                      {{ getAvatarLetter(user) }}
-                    </template>
-                  </div>
-                  <span class="cag-status-dot offline"></span>
-                </div>
-                <div class="cag-contact-info">
-                  <span class="cag-contact-name">{{ user.nickname || user.username }}</span>
-                  <span class="cag-contact-status">已拉黑</span>
-                </div>
-                <div class="cag-contact-actions">
-                  <button class="cag-btn ghost" @click="showUnblockConfirmation(user.username)">
-                    <i class="fas fa-user-check"></i> 解除
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </template>
+<FriendPanel v-if="mainTab === 'contacts'" />
 
         <!-- ==================== 群组模块 ==================== -->
-        <template v-else>
-          <!-- 我的群聊 -->
-          <div v-if="groupSubTab === 'my-groups'" class="cag-panel">
-            <div v-if="isLoadingMyGroups" class="cag-empty">
-              <i class="fas fa-spinner fa-spin cag-spinner"></i>
-              <p>加载中...</p>
-            </div>
-            <div v-else-if="myGroups.length === 0" class="cag-empty">
-              <i class="fas fa-users"></i>
-              <p>您还没有加入任何群聊</p>
-              <span class="cag-empty-hint">点击左上角图标搜索并加入群聊</span>
-            </div>
-            <div v-else class="cag-group-grid">
-              <div v-for="group in myGroups" :key="group.id" class="cag-group-card">
-                <div class="cag-group-card-top">
-                  <div class="cag-avatar lg" :style="getGroupAvatarStyle(group)">
-                    <template v-if="!hasGroupAvatar(group)">{{ getGroupAvatarLetter(group) }}</template>
-                  </div>
-                  <div class="cag-group-card-info">
-                    <div class="cag-group-card-name">
-                      {{ group.name }}
-                      <span v-if="group.isOwner" class="cag-tag owner">群主</span>
-                    </div>
-                    <div class="cag-group-meta">
-                      <span><i class="fas fa-users"></i> {{ group.totalMembers }} 人</span>
-                      <span><i class="fas fa-user"></i> {{ group.ownerNickname || group.owner }}</span>
-                      <span><i class="fas fa-clock"></i> {{ formatDate(group.createdAt) }}</span>
-                    </div>
-                  </div>
-                </div>
-                <div v-if="group.description" class="cag-group-desc">{{ group.description }}</div>
-                <div class="cag-group-card-actions">
-                  <button class="cag-btn primary" @click="openGroupChat(group.id)">
-                    <i class="fas fa-comment"></i> 聊天
-                  </button>
-                  <button class="cag-btn ghost" @click="openViewMembers(group.id)">
-                    <i class="fas fa-users"></i> 查看群成员
-                  </button>
-                  <button class="cag-btn ghost danger-text" @click="showLeaveOrDisband(group)">
-                    <i class="fas fa-sign-out-alt"></i> {{ group.isOwner ? '解散' : '退出' }}
-                  </button>
-                </div>
-              </div>
-            </div>
-            <div v-if="myGroupsLoadingMore" class="cag-list-more-hint">
-              <i class="fas fa-spinner fa-spin"></i> 加载更多...
-            </div>
-            <div
-                v-else-if="myGroupsHasMore && !isLoadingMyGroups"
-                class="cag-list-more-hint clickable"
-                @click="loadMoreMyGroups"
-            >
-              加载更多
-            </div>
-          </div>
-
-          <!-- 我管理的群聊 -->
-          <div v-else-if="groupSubTab === 'managed-groups'" class="cag-panel">
-            <div v-if="isLoadingManagedGroups" class="cag-empty">
-              <i class="fas fa-spinner fa-spin cag-spinner"></i>
-              <p>加载中...</p>
-            </div>
-            <div v-else-if="managedGroups.length === 0" class="cag-empty">
-              <i class="fas fa-crown"></i>
-              <p>您还没有创建任何群聊</p>
-              <span class="cag-empty-hint">点击右上角「创建群聊」新建</span>
-            </div>
-            <div v-else class="cag-group-grid">
-              <div v-for="group in managedGroups" :key="group.id" class="cag-group-card">
-                <div class="cag-group-card-top">
-                  <div class="cag-avatar lg" :style="getGroupAvatarStyle(group)">
-                    <template v-if="!hasGroupAvatar(group)">{{ getGroupAvatarLetter(group) }}</template>
-                  </div>
-                  <div class="cag-group-card-info">
-                    <div class="cag-group-card-name">
-                      {{ group.name }}
-                      <span class="cag-tag owner">群主</span>
-                    </div>
-                    <div class="cag-group-meta">
-                      <span><i class="fas fa-users"></i> {{ group.totalMembers }} 人</span>
-                      <span><i class="fas fa-clock"></i> {{ formatDate(group.createdAt) }}</span>
-                    </div>
-                  </div>
-                </div>
-                <div v-if="group.description" class="cag-group-desc">{{ group.description }}</div>
-                <div class="cag-group-card-actions">
-                  <button class="cag-btn primary" @click="openGroupChat(group.id)">
-                    <i class="fas fa-comment"></i> 聊天
-                  </button>
-                  <button class="cag-btn ghost" @click="openGroupSettings(group)">
-                    <i class="fas fa-sliders-h"></i> 群设置
-                  </button>
-                  <button class="cag-btn ghost" @click="openManageMembers(group.id)">
-                    <i class="fas fa-user-cog"></i> 管理
-                  </button>
-                  <button class="cag-btn ghost danger-text" @click="showDisbandConfirmation(group)">
-                    <i class="fas fa-trash-alt"></i> 解散
-                  </button>
-                </div>
-              </div>
-            </div>
-            <div v-if="managedGroupsLoadingMore" class="cag-list-more-hint">
-              <i class="fas fa-spinner fa-spin"></i> 加载更多...
-            </div>
-            <div
-                v-else-if="managedGroupsHasMore && !isLoadingManagedGroups"
-                class="cag-list-more-hint clickable"
-                @click="loadMoreManagedGroups"
-            >
-              加载更多
-            </div>
-          </div>
-
-          <!-- 我的申请 -->
-          <div v-else-if="groupSubTab === 'my-requests'" class="cag-panel">
-            <div v-if="isLoadingMyRequests" class="cag-empty">
-              <i class="fas fa-spinner fa-spin cag-spinner"></i>
-              <p>加载中...</p>
-            </div>
-            <div v-else-if="myRequests.length === 0" class="cag-empty">
-              <i class="fas fa-inbox"></i>
-              <p>没有待处理的申请</p>
-            </div>
-            <div v-else class="cag-list">
-              <div v-for="request in myRequests" :key="request.id" class="cag-request-row">
-                <div class="cag-avatar-wrap">
-                  <div class="cag-avatar" :style="getGroupAvatarStyle(request)">
-                    <template v-if="!hasGroupAvatar(request)">{{ getGroupAvatarLetter(request) }}</template>
-                  </div>
-                </div>
-                <div class="cag-request-info">
-                  <span class="cag-request-name">{{ request.groupName }}</span>
-                  <span class="cag-request-text">群主：{{ request.groupOwnerNickname || request.groupOwner }}</span>
-                  <span class="cag-request-time">申请时间：{{ formatDate(request.createdAt) }}</span>
-                </div>
-                <div class="cag-request-actions">
-                  <button class="cag-btn ghost danger-text" @click="cancelJoinRequest(request.id)">
-                    <i class="fas fa-times"></i> 取消申请
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- 待处理申请 -->
-          <div v-else-if="groupSubTab === 'pending-requests'" class="cag-panel">
-            <div v-if="isLoadingPendingRequests" class="cag-empty">
-              <i class="fas fa-spinner fa-spin cag-spinner"></i>
-              <p>加载中...</p>
-            </div>
-            <div v-else-if="pendingRequests.length === 0" class="cag-empty">
-              <i class="fas fa-inbox"></i>
-              <p>没有待处理的申请</p>
-            </div>
-            <div v-else class="cag-list">
-              <div v-for="request in pendingRequests" :key="request.id" class="cag-request-row">
-                <div class="cag-avatar-wrap">
-                  <div class="cag-avatar" :style="getAvatarStyle(request.applicant)">
-                    <template v-if="!avatarCache[request.applicant]">
-                      {{ getAvatarLetter(request.applicantNickname || request.applicant) }}
-                    </template>
-                  </div>
-                </div>
-                <div class="cag-request-info">
-                  <span class="cag-request-name">
-                    <strong>{{ request.applicantNickname || request.applicant }}</strong> 申请加入 <strong>{{ request.groupName }}</strong>
-                  </span>
-                  <span class="cag-request-time">申请时间：{{ formatDate(request.createdAt) }}</span>
-                </div>
-                <div class="cag-request-actions">
-                  <button class="cag-btn primary" @click="handleJoinRequest(request.id, true)">
-                    <i class="fas fa-check"></i> 接受
-                  </button>
-                  <button class="cag-btn ghost" @click="handleJoinRequest(request.id, false)">
-                    <i class="fas fa-times"></i> 拒绝
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </template>
+<GroupPanel v-else />
       </div>
 
       <!-- ==================== 弹窗（遮罩覆盖整个通讯录页面，仍在 MainLayout 框架内） ==================== -->
       <!-- 添加好友弹窗 -->
-      <div v-if="showAddFriendModal" class="cag-modal fullscreen" @click="onModalOverlayClick($event, 'addFriend')">
-        <div class="cag-modal-content fullscreen">
+      <div v-if="showAddFriendModal" class="cag-modal dialog-wide" @click="onModalOverlayClick($event, 'addFriend')">
+        <div class="cag-modal-content dialog-wide">
           <div class="cag-modal-header">
             <h2><i class="fas fa-user-plus"></i> 添加好友</h2>
             <button class="cag-modal-close" @click="closeAddFriendModal">
@@ -551,8 +243,8 @@
       </div>
 
       <!-- 加入群聊弹窗 -->
-      <div v-if="showJoinGroupModal" class="cag-modal fullscreen" @click="onModalOverlayClick($event, 'joinGroup')">
-        <div class="cag-modal-content fullscreen">
+      <div v-if="showJoinGroupModal" class="cag-modal dialog-wide" @click="onModalOverlayClick($event, 'joinGroup')">
+        <div class="cag-modal-content dialog-wide">
           <div class="cag-modal-header">
             <h2><i class="fas fa-users"></i> 加入群聊</h2>
             <button class="cag-modal-close" @click="closeJoinGroupModal">
@@ -1007,10 +699,13 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, watch, inject } from 'vue'
+import { ref, reactive, computed, onMounted, watch, inject, provide } from 'vue'
 import { api } from '@/js/common/api-client.js'
 import { useScrollPagedList, watchDebounced } from '@/js/common/use-scroll-paged-list.js'
 import CagPager from '@/components/CagPager.vue'
+import { useAvatar } from '@/composables/useAvatar.js'
+import FriendPanel from './FriendPanel.vue'
+import GroupPanel from './GroupPanel.vue'
 
 const navigateTo = inject('navigateTo')
 const mainTab = ref('contacts')
@@ -1131,6 +826,7 @@ const collapsedGroups = ref([])
 const avatarCache = reactive({})
 /** 账户号 -> 昵称：只在拿不到接口返回的昵称字段时兜底（如群成员操作回调） */
 const contactNicknames = reactive({})
+const { getAvatarLetter, getAvatarStyle } = useAvatar({ avatarCache, nicknames: contactNicknames })
 
 /** 好友列表分页拉取：后端 /v1/contacts/list 支持 page/size/keyword */
 async function fetchContactPage({ page, size }) {
@@ -1411,31 +1107,6 @@ const filteredGroupedContacts = computed(() => {
       })
       .map(key => ({ key, contacts: groups[key] }))
 })
-
-/**
- * 头像占位字：昵称首字优先。参数既可以是联系人/用户对象，也可以是账户号。
- * 按 Unicode 码点取首字，emoji 昵称不会被截成半个字符。
- */
-function getAvatarLetter(target) {
-  let name = ''
-  if (target && typeof target === 'object') {
-    name = target.nickname || target.username || ''
-  } else if (typeof target === 'string') {
-    name = contactNicknames[target] || target
-  }
-  return Array.from(name || '?')[0].toUpperCase()
-}
-
-function getAvatarStyle(username) {
-  if (avatarCache[username]) {
-    return {
-      backgroundImage: `url(${avatarCache[username]})`,
-      backgroundSize: 'cover',
-      backgroundPosition: 'center',
-    }
-  }
-  return {}
-}
 
 /** 存储相对路径 → 可访问地址（群头像、用户头像统一以 /uploads/ 为前缀） */
 function resolveUploadUrl(path) {
@@ -2321,9 +1992,13 @@ onMounted(() => {
   loadPendingRequests()
   loadMyGroups()
 })
+// ===== 提供给拆出的子面板使用（子组件 inject 后解构，模板变量名保持不变）=====
+provide('cag', { contactsHasMore, contactsLoadingMore, isLoading, loadMoreContacts, myGroups, myGroupsHasMore, myGroupsLoadingMore, managedGroups, managedGroupsHasMore, managedGroupsLoadingMore, isLoadingMyGroups, isLoadingManagedGroups, loadMoreMyGroups, loadMoreManagedGroups, getAvatarStyle, getAvatarLetter, GROUP_AVATAR_COLORS, GROUP_SEARCH_SIZE, INVITE_PAGE_SIZE, RECOMMEND_SIZE, USER_SEARCH_SIZE, VALID_IMAGE_TYPES, addFriendSearchInput, avatarCache, blacklistUsers, blockUser, botInfo, botLoading, botSaving, botStatusIcon, botStatusText, canEnableBot, cancelJoinRequest, closeAddFriendModal, closeCreateModal, closeGroupSettings, closeJoinGroupModal, collapsedGroups, compressAvatarFile, confirmLeaveGroup, confirmTarget, contactNicknames, contactSubTab, createAvatarInputRef, createGroup, createGroupAvatarFile, createGroupAvatarPreview, createGroupDesc, createGroupMembers, createGroupName, currentFilter, currentManageGroupId, currentNav, deleteContact, enableBot, fetchAvatar, fetchContactPage, fetchManagedGroupsPage, fetchMembersPage, fetchMyGroupsPage, fetchRecommendedUsers, filteredGroupedContacts, filteredInviteCandidates, flatNav, formatDate, formatTime, friendRequests, friendSearch, getCreateAvatarStyle, getGroupAvatarLetter, getGroupAvatarStyle, getSettingsAvatarStyle, globalMessage, globalMessageType, groupSearchPage, groupSearchResults, groupSearchTotal, groupSearchTotalPages, groupSubTab, handleAddFriendSearchInput, handleAddFriendSearchKeydown, handleFriendRequest, handleJoinGroupSearchKeydown, handleJoinRequest, hasGroupAvatar, hasSearched, hasSearchedGroups, invitePage, inviteSearch, inviteTotalPages, isCreatingGroup, isInvitee, isLoadingMyRequests, isLoadingPendingRequests, isLoadingRecommend, isSavingGroupInfo, isSearchingGroups, isSearchingUsers, joinGroupSearchInput, kickMember, leaveTargetId, leaveTargetIsOwner, leaveTargetName, loadBlacklist, loadBotInfo, loadContacts, loadFriendRequests, loadManagedGroups, loadMyGroups, loadMyRequests, loadPendingRequests, mainTab, membersMode, myRequests, navSections, navigateTo, normalizeGroup, onConfirmationOverlayClick, onCreateAvatarChange, onMainBodyScroll, onModalOverlayClick, onSettingsAvatarChange, openAddFriendModal, openChat, openCreateGroupModal, openGroupChat, openGroupSettings, openJoinGroupModal, openManageMembers, openViewMembers, pagedInviteCandidates, pendingRequests, recommendHasMore, recommendPage, recommendSeed, recommendedUsers, releasePreview, removeBot, requestJoinGroup, resetCreateForm, resolveUploadUrl, safeInvitePage, saveGroupSettings, searchGroups, searchResults, searchUsers, sendFriendRequest, setFilter, settingsAvatarFile, settingsAvatarInputRef, settingsAvatarPreview, settingsDesc, settingsGroupId, settingsGroupName, showAddFriendModal, showBlockConfirmation, showBlockModal, showCreateModal, showDeleteConfirmation, showDeleteModal, showDisbandConfirmation, showGroupSettingsModal, showJoinGroupModal, showLeaveModal, showLeaveOrDisband, showMembersModal, showMessage, showUnblockConfirmation, showUnblockModal, statusFilters, switchNav, toggleGroup, toggleInvitee, triggerCreateAvatar, triggerSettingsAvatar, unblockUser, uploadGroupAvatar, userSearchPage, userSearchTotal, userSearchTotalPages, viewMemberProfile, viewUserProfile })
+
 </script>
 
-<style scoped>
+<!-- 样式类均以 cag- 前缀命名，去掉 scoped 让拆分出的 FriendPanel / GroupPanel 子面板也命中样式 -->
+<style>
 /* ==================== 极简白主题变量 ==================== */
 .cag-layout {
   --cag-bg: #f0f2f5;
@@ -3523,6 +3198,45 @@ onMounted(() => {
 .cag-modal-content.fullscreen .cag-create-card .cag-form-group {
   width: 90%;
   margin: 0 auto 16px;
+}
+
+/* ==================== 简约白 · 居中大弹窗（添加好友 / 加入群聊） ==================== */
+/* 相比 fullscreen 铺满灰底，这里回归项目一贯的简约白卡片风格：
+   半透明深色遮罩 + 白色圆角面板 + 柔和阴影，内容区自适应高度、搜索栏满宽。 */
+.cag-modal.dialog-wide {
+  padding: 24px;
+  background: rgba(26, 26, 26, 0.34);
+  backdrop-filter: blur(4px);
+}
+
+.cag-modal-content.dialog-wide {
+  width: 100%;
+  max-width: 760px;
+  height: auto;
+  max-height: 100%;
+  border: 1px solid var(--cag-border);
+  border-radius: 14px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.18);
+}
+
+.cag-modal-content.dialog-wide .cag-modal-header {
+  padding: 18px 24px;
+}
+
+.cag-modal-content.dialog-wide .cag-modal-body {
+  padding: 20px 24px 24px;
+  background: var(--cag-panel);
+}
+
+.cag-modal-content.dialog-wide .cag-search-bar {
+  width: 100%;
+  max-width: none;
+  margin: 0 0 16px;
+}
+
+/* 卡片在小面板里适当收窄，保证一行 2~3 个不至于过挤 */
+.cag-modal-content.dialog-wide .cag-card-grid {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
 }
 
 /* ==================== 卡片网格（用户 / 好友） ==================== */

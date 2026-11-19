@@ -74,17 +74,17 @@ const LOADING_MS = 4000 // 加载总时长，与进度条/跳转同步
  * 只预热用户实际配置的起始页，不做全量预热，避免首屏流量翻倍。
  */
 const START_PAGE_LOADERS = {
-  'world-chat': () => import('@/views/WorldChat.vue'),
-  'private-chat': () => import('@/views/PrivateChat.vue'),
-  'group-chat': () => import('@/views/GroupChat.vue'),
-  plaza: () => import('@/views/Plaza.vue'),
-  nim: () => import('@/views/SoulMatch.vue'),
-  'voice-chat-room': () => import('@/views/VoiceChatRoom.vue'),
+  'world-chat': () => import('@/views/user/chat/WorldChat.vue'),
+  'private-chat': () => import('@/views/user/chat/PrivateChat.vue'),
+  'group-chat': () => import('@/views/user/chat/GroupChat.vue'),
+  plaza: () => import('@/views/user/chat/Plaza.vue'),
+  nim: () => import('@/views/user/chat/SoulMatch.vue'),
+  'voice-chat-room': () => import('@/views/user/media/VoiceChatRoom.vue'),
 }
 
 function preloadMainUI() {
   // 主界面壳（必经）；起始页按用户设置单独预热
-  import('@/views/MainLayout.vue').catch(() => {})
+  import('@/views/user/MainLayout.vue').catch(() => {})
   const loadStartPage = START_PAGE_LOADERS[readStartPage()]
   if (loadStartPage) loadStartPage().catch(() => {})
 }
