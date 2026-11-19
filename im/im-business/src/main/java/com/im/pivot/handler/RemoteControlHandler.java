@@ -101,7 +101,6 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
         if (username != null) {
             userSessions.put(username, session);
             fanoutEngine.register(session, sessionChannel(username));
-            log.info("远程控屏连接建立: {}", username);
         }
     }
 
@@ -525,7 +524,5 @@ public class RemoteControlHandler extends TextWebSocketHandler implements WsChan
             sendMessage(peer, createMsg("control_end", username).put("reason", "对方已断开连接"));
             cleanupPair(username, peer);
         }
-
-        log.info("远程控屏连接关闭: {}", username);
     }
 }

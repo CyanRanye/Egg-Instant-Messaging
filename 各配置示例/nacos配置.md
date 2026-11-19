@@ -123,7 +123,7 @@ logging:
 ]
 ```
 > 规则按资源名（路由 ID）匹配，**JSON 数组顺序不影响生效结果**。
-> 需注意：`im-business` 是兜底路由，只覆盖未被具体路由匹配的 `/api/**`、`/news/**`；
+> 需注意：`im-business` 是兜底路由，只覆盖未被具体路由匹配的 `/api/**`；
 > `login_route`、`auth_route`、`file_*`、`ai_route` 已在网关路由中提升优先级（order 1~7），
 > 这些路由的限流/降级规则会独立生效。
 > 按用户维度的规则依赖 `X-Username`：网关 Sentinel 过滤器 order=-1，晚于鉴权过滤器(-100)，

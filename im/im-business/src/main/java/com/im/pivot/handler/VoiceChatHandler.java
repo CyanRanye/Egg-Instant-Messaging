@@ -132,7 +132,6 @@ public class VoiceChatHandler extends TextWebSocketHandler implements WsChannelM
                 log.debug("关闭旧语音连接失败: {}", e.getMessage());
             }
         }
-        log.info("语音通话连接建立: {}", username);
     }
 
     @Override
@@ -490,7 +489,6 @@ public class VoiceChatHandler extends TextWebSocketHandler implements WsChannelM
             }
             voiceCallRegistry.end(call);
         }
-        log.info("语音通话连接关闭: {}", username);
     }
 
     @Override

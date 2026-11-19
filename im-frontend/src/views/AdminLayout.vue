@@ -95,38 +95,34 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import { useRouter } from 'vue-router'
-import AdminDashboard from '@/views/AdminDashboard.vue'
-import AdminUserManagement from '@/views/AdminUserManagement.vue'
-import AdminReportManagement from '@/views/AdminReportManagement.vue'
-import AdminIpBlacklist from '@/views/AdminIpBlacklist.vue'
-import AdminSensitiveWordManagement from '@/views/AdminSensitiveWordManagement.vue'
-import AdminOssFileManagement from '@/views/AdminOssFileManagement.vue'
-import AdminAiRoleManagement from '@/views/AdminAiRoleManagement.vue'
-import AdminAiModelManagement from '@/views/AdminAiModelManagement.vue'
-import AdminServerMonitor from '@/views/AdminServerMonitor.vue'
-import AdminMenuManagement from '@/views/AdminMenuManagement.vue'
-import AdminAccountManagement from '@/views/AdminAccountManagement.vue'
-import AdminPermissionManagement from '@/views/AdminPermissionManagement.vue'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken, ensureAccessToken, clearTokens } from '@/js/common/token-manager.js'
 
 const router = useRouter()
 
+/**
+ * 管理页按需加载：与 MainLayout 保持一致。
+ * 此前 12 个页面全部静态 import，会被打进同一个 AdminLayout chunk；
+ * 其中 AdminDashboard 还静态引入 chart.js（约 374 kB），导致进入后台
+ * 无论看哪个页面都要全量下载。改为异步组件后，每个页面独立成 chunk，
+ * 点开时才拉取，chart.js 也随之只在打开「数据统计」时加载。
+ * 模板里的 <component :is> 与 switchPage / visibleNavItems 逻辑均无需改动。
+ */
 const navItems = [
-  { key: 'server-monitor', type: 'vue', component: AdminServerMonitor, icon: 'fas fa-heartbeat', label: '服务监控' },
-  { key: 'dashboard', type: 'vue', component: AdminDashboard, icon: 'fas fa-chart-line', label: '数据统计' },
-  { key: 'employee-management', type: 'vue', component: AdminUserManagement, icon: 'fas fa-users', label: '用户管理' },
-  { key: 'admin-jb', type: 'vue', component: AdminReportManagement, icon: 'fas fa-exclamation-triangle', label: '举报处理' },
-  { key: 'ip-blacklist', type: 'vue', component: AdminIpBlacklist, icon: 'fas fa-ban', label: 'IP黑名单' },
-  { key: 'sensitive-words', type: 'vue', component: AdminSensitiveWordManagement, icon: 'fas fa-filter', label: '敏感词管理' },
-  { key: 'oss-files', type: 'vue', component: AdminOssFileManagement, icon: 'fas fa-folder-open', label: 'OSS 文件管理' },
-  { key: 'ai-roles', type: 'vue', component: AdminAiRoleManagement, icon: 'fas fa-wand-magic-sparkles', label: 'AI 角色管理' },
-  { key: 'ai-models', type: 'vue', component: AdminAiModelManagement, icon: 'fas fa-microchip', label: 'AI 模型管理' },
-  { key: 'menu-management', type: 'vue', component: AdminMenuManagement, icon: 'fas fa-sitemap', label: '菜单管理' },
-  { key: 'admin-account', type: 'vue', component: AdminAccountManagement, icon: 'fas fa-user-shield', label: '管理员管理' },
-  { key: 'admin-permission', type: 'vue', component: AdminPermissionManagement, icon: 'fas fa-key', label: '权限配置' },
+  { key: 'server-monitor', type: 'vue', component: defineAsyncComponent(() => import('@/views/AdminServerMonitor.vue')), icon: 'fas fa-heartbeat', label: '服务监控' },
+  { key: 'dashboard', type: 'vue', component: defineAsyncComponent(() => import('@/views/AdminDashboard.vue')), icon: 'fas fa-chart-line', label: '数据统计' },
+  { key: 'employee-management', type: 'vue', component: defineAsyncComponent(() => import('@/views/AdminUserManagement.vue')), icon: 'fas fa-users', label: '用户管理' },
+  { key: 'admin-jb', type: 'vue', component: defineAsyncComponent(() => import('@/views/AdminReportManagement.vue')), icon: 'fas fa-exclamation-triangle', label: '举报处理' },
+  { key: 'ip-blacklist', type: 'vue', component: defineAsyncComponent(() => import('@/views/AdminIpBlacklist.vue')), icon: 'fas fa-ban', label: 'IP黑名单' },
+  { key: 'sensitive-words', type: 'vue', component: defineAsyncComponent(() => import('@/views/AdminSensitiveWordManagement.vue')), icon: 'fas fa-filter', label: '敏感词管理' },
+  { key: 'oss-files', type: 'vue', component: defineAsyncComponent(() => import('@/views/AdminOssFileManagement.vue')), icon: 'fas fa-folder-open', label: 'OSS 文件管理' },
+  { key: 'ai-roles', type: 'vue', component: defineAsyncComponent(() => import('@/views/AdminAiRoleManagement.vue')), icon: 'fas fa-wand-magic-sparkles', label: 'AI 角色管理' },
+  { key: 'ai-models', type: 'vue', component: defineAsyncComponent(() => import('@/views/AdminAiModelManagement.vue')), icon: 'fas fa-microchip', label: 'AI 模型管理' },
+  { key: 'menu-management', type: 'vue', component: defineAsyncComponent(() => import('@/views/AdminMenuManagement.vue')), icon: 'fas fa-sitemap', label: '菜单管理' },
+  { key: 'admin-account', type: 'vue', component: defineAsyncComponent(() => import('@/views/AdminAccountManagement.vue')), icon: 'fas fa-user-shield', label: '管理员管理' },
+  { key: 'admin-permission', type: 'vue', component: defineAsyncComponent(() => import('@/views/AdminPermissionManagement.vue')), icon: 'fas fa-key', label: '权限配置' },
 ]
 
 /**

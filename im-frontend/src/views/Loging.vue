@@ -53,14 +53,66 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
-import { readRemoteLoginAlert } from '@/js/common/settings.js'
+import { readRemoteLoginAlert, readStartPage } from '@/js/common/settings.js'
 import { useUserStore } from '@/stores/user.js'
+import { loadRtcConfig } from '@/rtc/config.js'
+import { RtcMode, RtcScene } from '@/rtc/contract.js'
 
 const userStore = useUserStore()
 
 const router = useRouter()
 
 const LOADING_MS = 4000 // 加载总时长，与进度条/跳转同步
+
+/**
+ * 真预加载：利用欢迎动画的 4 秒窗口，提前把主界面壳 + 起始页 chunk 下载好，
+ * 让 onMounted 结束跳到 /main 时无需再等网络（此前这里的 setPreloaded 只是标记用户信息，
+ * 并没有触发任何 chunk 加载，属于"假预加载"）。
+ *
+ * loader 与 MainLayout.vue 里的 defineAsyncComponent 使用完全相同的 import() 表达式，
+ * Vite 会把它们指向同一个 chunk，因此这里下载的资源跳转后会直接命中浏览器缓存。
+ * 只预热用户实际配置的起始页，不做全量预热，避免首屏流量翻倍。
+ */
+const START_PAGE_LOADERS = {
+  'world-chat': () => import('@/views/WorldChat.vue'),
+  'private-chat': () => import('@/views/PrivateChat.vue'),
+  'group-chat': () => import('@/views/GroupChat.vue'),
+  plaza: () => import('@/views/Plaza.vue'),
+  nim: () => import('@/views/SoulMatch.vue'),
+  'voice-chat-room': () => import('@/views/VoiceChatRoom.vue'),
+}
+
+function preloadMainUI() {
+  // 主界面壳（必经）；起始页按用户设置单独预热
+  import('@/views/MainLayout.vue').catch(() => {})
+  const loadStartPage = START_PAGE_LOADERS[readStartPage()]
+  if (loadStartPage) loadStartPage().catch(() => {})
+}
+
+/**
+ * TRTC SDK 预热（约 1.1 MB / gzip 309 KB，本项目最大的单个 chunk）。
+ *
+ * 策略：仅当 RTC 模式为 RtcMode.TRTC（公网腾讯云）时才触发；
+ * 内网模式 RtcMode.NATIVE 走自建 SFU/P2P，用不到 TRTC SDK，直接跳过以省流量。
+ *
+ * 模式判定走 loadRtcConfig 这个权威入口——它已按优先级处理本地覆盖、后端下发、
+ * 进程内缓存和失败降级，避免在这里重复造一套判断逻辑。
+ *
+ * 预热由 import('trtc-sdk-v5') 驱动，与 rtc-trtc/*.js 里的静态 import 指向同一个包，
+ * Vite 会归到同一个 trtc chunk，因此进入通话/直播页时无需再次下载。
+ * 整个流程 best-effort：任何失败都不影响 4 秒后跳转主界面。
+ */
+async function preloadTrtcSdkIfNeeded() {
+  try {
+    const cfg = await loadRtcConfig({ scene: RtcScene.CALL })
+    if (cfg.mode === RtcMode.TRTC) {
+      import('trtc-sdk-v5').catch(() => {})
+    }
+  } catch (e) {
+    // 预热失败静默：真正进入通话页时 useVoiceCall 仍会按需加载 SDK
+    console.warn('[Loging] TRTC SDK 预热跳过:', e)
+  }
+}
 
 const username = ref('')
 const avatarUrl = ref('')
@@ -199,6 +251,18 @@ onMounted(async () => {
   getGreeting()
 
   userStore.setPreloaded(true)
+
+  // 真预加载：把原本空耗的 4 秒动画窗口用来提前下载主界面与首屏资源。
+  // 放在 idle 回调里，避免和入场动画抢主线程；不支持时退化为 setTimeout 兜底。
+  const runWarmUp = () => {
+    preloadMainUI()
+    preloadTrtcSdkIfNeeded()
+  }
+  if (typeof requestIdleCallback === 'function') {
+    requestIdleCallback(runWarmUp, { timeout: 500 })
+  } else {
+    setTimeout(runWarmUp, 0)
+  }
 
   jumpTimer = setTimeout(() => {
     router.push('/main')

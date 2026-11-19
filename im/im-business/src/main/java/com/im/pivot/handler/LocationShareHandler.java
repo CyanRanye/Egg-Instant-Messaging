@@ -95,7 +95,6 @@ public class LocationShareHandler extends TextWebSocketHandler implements WsChan
         }
 
         activeSessions.put(username, session);
-        log.info("用户 {} 的位置共享连接已建立", username);
 
         // 首次连接时获取一次定位
         if (!initializedUsers.containsKey(username)) {
@@ -198,7 +197,6 @@ public class LocationShareHandler extends TextWebSocketHandler implements WsChan
         initializedUsers.remove(username);
         // 清理所有与该用户相关的位置共享
         cleanupUserShares(username);
-        log.info("用户 {} 的位置共享连接已关闭", username);
     }
 
     private void handleShareRequest(String fromUser, Map<String, Object> payload) {
