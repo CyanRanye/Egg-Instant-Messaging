@@ -74,4 +74,13 @@ public interface GroupRepository extends JpaRepository<Group, Long> {
     void updateGroupMembers(
             @Param("groupId") Long groupId,
             @Param("members") String members);
+
+    /** 管理端：全平台群聊分页（群名或群主模糊匹配），无关键字时查全部 */
+    @Query(value = "SELECT g FROM Group g WHERE :keyword IS NULL OR :keyword = '' "
+            + "OR LOWER(g.name) LIKE CONCAT('%', LOWER(:keyword), '%') "
+            + "OR LOWER(g.owner) LIKE CONCAT('%', LOWER(:keyword), '%')",
+            countQuery = "SELECT COUNT(g) FROM Group g WHERE :keyword IS NULL OR :keyword = '' "
+                    + "OR LOWER(g.name) LIKE CONCAT('%', LOWER(:keyword), '%') "
+                    + "OR LOWER(g.owner) LIKE CONCAT('%', LOWER(:keyword), '%')")
+    Page<Group> findAllForAdmin(@Param("keyword") String keyword, Pageable pageable);
 }

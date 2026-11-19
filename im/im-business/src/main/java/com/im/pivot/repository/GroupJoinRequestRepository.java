@@ -2,8 +2,10 @@ package com.im.pivot.repository;
 
 import com.im.pivot.entity.GroupJoinRequest;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.Optional;
 
@@ -27,4 +29,10 @@ public interface GroupJoinRequestRepository extends JpaRepository<GroupJoinReque
     Optional<GroupJoinRequest> findByGroupIdAndApplicant(
             @Param("groupId") Long groupId,
             @Param("applicant") String applicant);
+
+    /** 管理端解散群聊：清理该群的全部入群申请记录 */
+    @Transactional
+    @Modifying
+    @Query("DELETE FROM GroupJoinRequest r WHERE r.groupId = :groupId")
+    int deleteByGroupId(@Param("groupId") Long groupId);
 }

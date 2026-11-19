@@ -472,15 +472,16 @@ CREATE TABLE `admin_user_menu`  (
 -- 控制台菜单初始化数据
 -- ----------------------------
 INSERT INTO `admin_menu` (`menu_code`, `menu_name`, `perm_code`, `icon`, `sort`, `status`, `super_only`) VALUES
-('server-monitor',    '服务监控',     'admin:monitor',         'fas fa-heartbeat',              1, 1, 0),
-('dashboard',         '数据统计',     'admin:dashboard',       'fas fa-chart-line',             2, 1, 0),
-('employee-management','用户管理',    'admin:user',            'fas fa-users',                  3, 1, 0),
-('admin-jb',          '举报处理',     'admin:report',          'fas fa-exclamation-triangle',   4, 1, 0),
-('ip-blacklist',      'IP黑名单',     'admin:ip-blacklist',    'fas fa-ban',                    5, 1, 0),
-('sensitive-words',   '敏感词管理',   'admin:sensitive-word',  'fas fa-filter',                 6, 1, 0),
-('ai-roles',          'AI 角色管理',  'admin:ai-role',         'fas fa-wand-magic-sparkles',    7, 1, 0),
-('ai-models',         'AI 模型管理',  'admin:ai-model',        'fas fa-microchip',              8, 1, 0),
-('oss-files',         'OSS 文件管理', 'admin:oss',             'fas fa-folder-open',           9, 1, 0),
-('menu-management',   '菜单管理',     'admin:menu',            'fas fa-sitemap',               10, 1, 1),
-('admin-account',     '管理员管理',   'admin:admin-account',   'fas fa-user-shield',           11, 1, 1),
-('admin-permission',  '权限配置',     'admin:permission',      'fas fa-key',                   12, 1, 1);
+('admin-account',     '管理员管理',   'admin:admin-account',   'fas fa-user-shield',            1, 1, 1),
+('menu-management',   '菜单管理',     'admin:menu',            'fas fa-sitemap',                2, 1, 1),
+('admin-permission',  '权限配置',     'admin:permission',      'fas fa-key',                    3, 1, 1),
+('server-monitor',    '服务监控',     'admin:monitor',         'fas fa-heartbeat',              4, 1, 0),
+('dashboard',         '数据统计',     'admin:dashboard',       'fas fa-chart-line',             5, 1, 0),
+('employee-management','用户管理',    'admin:user',            'fas fa-users',                  6, 1, 0),
+('admin-jb',          '举报处理',     'admin:report',          'fas fa-exclamation-triangle',   7, 1, 0),
+('ip-blacklist',      'IP黑名单',     'admin:ip-blacklist',    'fas fa-ban',                    8, 1, 0),
+('sensitive-words',   '敏感词管理',   'admin:sensitive-word',  'fas fa-filter',                 9, 1, 0),
+('ai-roles',          'AI 角色管理',  'admin:ai-role',         'fas fa-wand-magic-sparkles',   10, 1, 0),
+('ai-models',         'AI 模型管理',  'admin:ai-model',        'fas fa-microchip',             11, 1, 0),
+('oss-files',         'OSS 文件管理', 'admin:oss',             'fas fa-folder-open',           12, 1, 0),
+('group-management',  '群聊管理',     'admin:group',           'fas fa-comments',              13, 1, 0);
