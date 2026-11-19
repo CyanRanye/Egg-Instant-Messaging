@@ -1,6 +1,5 @@
 package com.im.pivot.controller;
 
-import com.im.common.crypto.EncryptedApi;
 import com.im.common.result.PageResult;
 import com.im.common.result.R;
 import com.im.pivot.service.GroupChatService;
@@ -28,7 +27,6 @@ public class GroupChatController {
      * @param keyword 群名关键字，可为空
      */
     @GetMapping("/summary")
-    @EncryptedApi
     public R<PageResult<Map<String, Object>>> getGroupChatSummary(
             @RequestHeader("X-Username") String username,
             @RequestParam(defaultValue = "1") int page,
@@ -41,7 +39,6 @@ public class GroupChatController {
      * 分页获取群聊历史消息（最新的在前）
      */
     @GetMapping("/history/{groupId}")
-    @EncryptedApi
     public R<Map<String, Object>> getGroupChatHistory(
             @RequestHeader("X-Username") String username,
             @PathVariable Long groupId,
@@ -54,7 +51,6 @@ public class GroupChatController {
      * 获取更早的消息记录（上拉加载）
      */
     @GetMapping("/history/{groupId}/older")
-    @EncryptedApi
     public R<Map<String, Object>> getOlderMessages(
             @RequestHeader("X-Username") String username,
             @PathVariable Long groupId,
@@ -68,7 +64,6 @@ public class GroupChatController {
      * 获取增量消息（下拉刷新）
      */
     @GetMapping("/history/{groupId}/newer")
-    @EncryptedApi
     public R<Map<String, Object>> getNewerMessages(
             @RequestHeader("X-Username") String username,
             @PathVariable Long groupId,
@@ -80,7 +75,6 @@ public class GroupChatController {
      * 获取群聊消息总数
      */
     @GetMapping("/history/{groupId}/count")
-    @EncryptedApi
     public R<Map<String, Object>> getCount(
             @RequestHeader("X-Username") String username,
             @PathVariable Long groupId) {

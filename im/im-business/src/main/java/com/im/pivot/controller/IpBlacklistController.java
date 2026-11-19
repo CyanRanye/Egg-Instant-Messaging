@@ -1,6 +1,5 @@
 package com.im.pivot.controller;
 
-import com.im.common.crypto.EncryptedApi;
 import com.im.common.result.PageResult;
 import com.im.common.result.R;
 import com.im.pivot.entity.IpBlacklist;
@@ -23,7 +22,6 @@ public class IpBlacklistController {
      * 分页查询黑名单 IP
      */
     @GetMapping
-    @EncryptedApi
     public R<PageResult<IpBlacklist>> getPage(@CurrentAdmin AdminPrincipal admin,
                                               @RequestParam(defaultValue = "0") int page,
                                               @RequestParam(defaultValue = "10") int size) {
@@ -34,7 +32,6 @@ public class IpBlacklistController {
      * 新增黑名单 IP
      */
     @PostMapping
-    @EncryptedApi
     public R<Void> add(@CurrentAdmin AdminPrincipal admin,
                        @RequestBody IpBlacklist body) {
         ipBlacklistService.add(admin.username(), body);
@@ -45,7 +42,6 @@ public class IpBlacklistController {
      * 删除黑名单 IP（统一使用 POST）
      */
     @PostMapping("/delete/{ip}")
-    @EncryptedApi
     public R<Void> delete(@CurrentAdmin AdminPrincipal admin,
                           @PathVariable String ip) {
         return ipBlacklistService.delete(admin.username(), ip)

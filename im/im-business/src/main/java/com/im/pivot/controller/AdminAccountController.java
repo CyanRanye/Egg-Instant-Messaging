@@ -1,6 +1,5 @@
 package com.im.pivot.controller;
 
-import com.im.common.crypto.EncryptedApi;
 import com.im.common.result.R;
 import com.im.pivot.security.AdminPrincipal;
 import com.im.pivot.security.CurrentAdmin;
@@ -27,7 +26,6 @@ public class AdminAccountController {
      * 管理员列表
      */
     @GetMapping
-    @EncryptedApi
     public R<List<AdminAccountService.AdminView>> list() {
         return R.ok(adminAccountService.list());
     }
@@ -36,7 +34,6 @@ public class AdminAccountController {
      * 可新增为管理员的用户候选
      */
     @GetMapping("/candidates")
-    @EncryptedApi
     public R<List<Map<String, Object>>> candidates(@RequestParam(required = false) String keyword) {
         return R.ok(adminAccountService.candidates(keyword));
     }
@@ -45,7 +42,6 @@ public class AdminAccountController {
      * 新增管理员
      */
     @PostMapping
-    @EncryptedApi
     public R<AdminAccountService.AdminView> add(@CurrentAdmin AdminPrincipal admin,
                                                 @RequestBody Map<String, Object> body) {
         Long userId = toLong(body.get("userId"));
@@ -58,7 +54,6 @@ public class AdminAccountController {
      * 修改管理员：超管标记、启用状态、备注
      */
     @PostMapping("/{id}")
-    @EncryptedApi
     public R<AdminAccountService.AdminView> update(@CurrentAdmin AdminPrincipal admin,
                                                    @PathVariable Long id,
                                                    @RequestBody Map<String, Object> body) {
@@ -72,7 +67,6 @@ public class AdminAccountController {
      * 移除管理员身份
      */
     @PostMapping("/delete/{id}")
-    @EncryptedApi
     public R<Void> delete(@CurrentAdmin AdminPrincipal admin, @PathVariable Long id) {
         adminAccountService.delete(admin.username(), id);
         return R.ok("管理员已移除", null);
@@ -82,7 +76,6 @@ public class AdminAccountController {
      * 已授权的菜单 id
      */
     @GetMapping("/{id}/menus")
-    @EncryptedApi
     public R<List<Long>> grantedMenus(@PathVariable Long id) {
         return R.ok(adminAccountService.grantedMenuIds(id));
     }
@@ -91,7 +84,6 @@ public class AdminAccountController {
      * 保存授权（全量替换）
      */
     @PostMapping("/{id}/menus")
-    @EncryptedApi
     public R<Void> grant(@PathVariable Long id, @RequestBody Map<String, Object> body) {
         List<Long> menuIds = toLongList(body.get("menuIds"));
         adminAccountService.grant(id, menuIds);

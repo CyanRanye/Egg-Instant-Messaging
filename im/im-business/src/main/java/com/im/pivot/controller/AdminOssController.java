@@ -1,6 +1,5 @@
 package com.im.pivot.controller;
 
-import com.im.common.crypto.EncryptedApi;
 import com.im.common.result.R;
 import com.im.pivot.service.OssAdminService;
 import com.im.pivot.storage.OssListing;
@@ -40,7 +39,6 @@ public class AdminOssController {
     /**
      * 列举当前前缀下的子目录与文件
      */
-    @EncryptedApi
     @GetMapping("/objects")
     public R<OssListing> list(@RequestParam(defaultValue = "") String prefix,
                               @RequestParam(required = false) String token) {
@@ -59,7 +57,6 @@ public class AdminOssController {
     /**
      * 新建文件夹
      */
-    @EncryptedApi
     @PostMapping("/folder")
     public R<OssListing.OssEntry> createFolder(@RequestBody FolderRequest body) throws IOException {
         return R.created("文件夹已创建", ossAdminService.createFolder(body.prefix(), body.name()));
@@ -68,7 +65,6 @@ public class AdminOssController {
     /**
      * 删除文件或整个文件夹
      */
-    @EncryptedApi
     @PostMapping("/delete")
     public R<Map<String, Object>> delete(@RequestBody DeleteRequest body) throws IOException {
         int deleted = ossAdminService.delete(body.key());

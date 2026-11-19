@@ -1,6 +1,5 @@
 package com.im.pivot.controller;
 
-import com.im.common.crypto.EncryptedApi;
 import com.im.common.result.R;
 import com.im.pivot.service.PrivateMessageQueryService;
 import lombok.RequiredArgsConstructor;
@@ -22,7 +21,6 @@ public class PrivateMessageController {
      * 获取与指定联系人的聊天历史（分页）
      */
     @GetMapping("/history")
-    @EncryptedApi
     public R<?> getChatHistory(
             @RequestHeader("X-Username") String username,
             @RequestParam Long contactId,
@@ -35,7 +33,6 @@ public class PrivateMessageController {
      * 获取更早的历史消息（上拉加载）
      */
     @GetMapping("/history/older")
-    @EncryptedApi
     public R<?> getOlderMessages(
             @RequestHeader("X-Username") String username,
             @RequestParam Long contactId,
@@ -49,7 +46,6 @@ public class PrivateMessageController {
      * 获取增量消息（下拉刷新）
      */
     @GetMapping("/history/newer")
-    @EncryptedApi
     public R<?> getNewerMessages(
             @RequestHeader("X-Username") String username,
             @RequestParam Long contactId,
@@ -61,7 +57,6 @@ public class PrivateMessageController {
      * 获取对话消息总数
      */
     @GetMapping("/history/count")
-    @EncryptedApi
     public R<?> getConversationCount(
             @RequestHeader("X-Username") String username,
             @RequestParam Long contactId) {
@@ -72,7 +67,6 @@ public class PrivateMessageController {
      * 获取未读消息计数（按联系人，返回 keyed by 用户名，前端直接使用）
      */
     @GetMapping("/unread-counts")
-    @EncryptedApi
     public R<?> getUnreadCounts(@RequestHeader("X-Username") String username) {
         return R.ok(privateMessageQueryService.getUnreadCounts(username));
     }
@@ -81,7 +75,6 @@ public class PrivateMessageController {
      * 标记与某个联系人的会话未读清零
      */
     @PostMapping("/mark-all-as-read")
-    @EncryptedApi
     public R<?> markAllAsRead(
             @RequestHeader("X-Username") String username,
             @RequestParam Long contactId) {
@@ -93,7 +86,6 @@ public class PrivateMessageController {
      * 会话列表的 lastMessage 预览由此填充
      */
     @GetMapping("/conversation-summaries")
-    @EncryptedApi
     public R<?> conversationSummaries(@RequestHeader("X-Username") String username) {
         return R.ok(privateMessageQueryService.conversationSummaries(username));
     }
@@ -102,7 +94,6 @@ public class PrivateMessageController {
      * 一键已读：当前用户所有会话的未读清零
      */
     @PostMapping("/mark-all-read")
-    @EncryptedApi
     public R<?> markAllRead(@RequestHeader("X-Username") String username) {
         return R.ok(privateMessageQueryService.markAllRead(username));
     }

@@ -1,6 +1,5 @@
 package com.im.pivot.controller;
 
-import com.im.common.crypto.EncryptedApi;
 import com.im.common.result.PageResult;
 import com.im.common.result.R;
 import com.im.pivot.entity.UserReport;
@@ -30,7 +29,6 @@ public class AdminReportController {
      * 分页查询举报：status 可选（处理中/已处理/已驳回/已撤回），keyword 可选。
      */
     @GetMapping
-    @EncryptedApi
     public R<PageResult<UserReport>> getReports(@CurrentAdmin AdminPrincipal admin,
                                                 @RequestParam(required = false) String status,
                                                 @RequestParam(required = false) String keyword,
@@ -43,7 +41,6 @@ public class AdminReportController {
      * 处理举报：封禁需填封禁原因与封禁到期时间，驳回需填驳回原因
      */
     @PostMapping("/process/{id}")
-    @EncryptedApi
     public R<?> processReport(@PathVariable Long id,
                               @RequestBody Map<String, Object> requestBody,
                               @CurrentAdmin AdminPrincipal admin) {

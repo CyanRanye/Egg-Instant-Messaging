@@ -349,9 +349,6 @@ rocketmq:
   startup-check:
     enabled: true # 启动检查是否启用
     timeout-millis: 5000 # 启动检查超时时间    
-# RSA 私钥
-rsa-key:
-  private-key: xxxxxxxxxxx
 im:
   # RTC 媒体面模式
   # native: 内网模式，自建 WebRTC

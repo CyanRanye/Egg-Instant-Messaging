@@ -1,6 +1,5 @@
 package com.im.pivot.controller;
 
-import com.im.common.crypto.EncryptedApi;
 import com.im.common.result.PageResult;
 import com.im.common.result.R;
 import com.im.pivot.security.AdminPrincipal;
@@ -25,7 +24,6 @@ public class AdminPlazaController {
      * @param visibility 可见性筛选：不传=全部，1=公开，2=仅限好友，3=私密
      */
     @GetMapping("/posts")
-    @EncryptedApi
     public R<PageResult<Map<String, Object>>> getPosts(@CurrentAdmin AdminPrincipal admin,
                                                        @RequestParam(defaultValue = "1") int page,
                                                        @RequestParam(defaultValue = "20") int size,
@@ -36,7 +34,6 @@ public class AdminPlazaController {
 
     /** 帖子详情（正文、作者、发布时间、可见性、图片/语音地址） */
     @GetMapping("/post/{postId}")
-    @EncryptedApi
     public R<Map<String, Object>> getPost(@CurrentAdmin AdminPrincipal admin,
                                           @PathVariable Long postId) {
         return R.ok(adminPlazaService.getPostForAdmin(admin.username(), postId));
@@ -44,7 +41,6 @@ public class AdminPlazaController {
 
     /** 帖子留言分页 */
     @GetMapping("/post/{postId}/comments")
-    @EncryptedApi
     public R<PageResult<Map<String, Object>>> getComments(@CurrentAdmin AdminPrincipal admin,
                                                           @PathVariable Long postId,
                                                           @RequestParam(defaultValue = "1") int page,
@@ -54,7 +50,6 @@ public class AdminPlazaController {
 
     /** 删除帖子（级联删留言 + 清理媒体文件） */
     @PostMapping("/post/delete/{postId}")
-    @EncryptedApi
     public R<Map<String, Object>> deletePost(@CurrentAdmin AdminPrincipal admin,
                                              @PathVariable Long postId) {
         return R.ok(adminPlazaService.deletePostForAdmin(admin.username(), postId));

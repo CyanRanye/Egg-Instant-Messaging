@@ -1,4 +1,3 @@
-import CryptoUtils from './crypto-utils.js';
 import { getCachedPublicIp, refreshPublicIp } from './ip-client.js';
 import { getAccessToken, refreshAccessToken, refreshAccessTokenDetailed } from './token-manager.js';
 
@@ -23,7 +22,7 @@ function emitAuthExpired(reason) {
         console.error('[Auth] 派发会话失效事件失败:', e);
     }
 }
-// 检测是否为JSON body（需要加密负载）
+// 检测是否为 JSON body（对象或字符串，需要序列化后发送）
 function isJsonBody(body) {
     return body && (typeof body === 'object' || typeof body === 'string');
 }
@@ -55,6 +54,8 @@ async function tryRefreshToken() {
 }
 
 // 统一请求函数
+// 传输安全由 HTTPS/TLS 承担，应用层不再对报文做加解密，
+// 请求体与响应体均为明文 JSON。
 export async function apiRequest(url, options = {}, isRetry = false) {
     const { headers = {}, body, ...rest } = options;
 
@@ -74,44 +75,12 @@ export async function apiRequest(url, options = {}, isRetry = false) {
         defaultHeaders['X-Client-Public-IP'] = clientPublicIp;
     }
 
+    // 请求体序列化：FormData / 文件上传 / 纯文本原样透传，其余按 JSON 发送
     let requestBody = body;
-    let isEncrypted = false;
-    let requestAesKey = null; // 保存本次请求使用的AES密钥，用于解密响应
-
-    // 对JSON body进行加密（排除FormData、文件上传、纯文本等）
     if (isJsonBody(body) && !(body instanceof FormData) && defaultHeaders['Content-Type'] !== 'text/plain') {
-        try {
-            // 生成AES密钥
-            requestAesKey = CryptoUtils.generateAesKey();
-            
-            // 将body转换为JSON字符串
-            const jsonStr = typeof body === 'string' ? body : JSON.stringify(body);
-            
-            // AES加密body
-            const encryptedBody = await CryptoUtils.aesEncrypt(jsonStr, requestAesKey);
-            
-            // RSA加密AES密钥
-            const aesKeyJson = JSON.stringify(Array.from(requestAesKey));
-            const encryptedAesKey = await CryptoUtils.rsaEncrypt(aesKeyJson);
-            
-            requestBody = JSON.stringify({ encryptedBody, encryptedAesKey });
-            defaultHeaders['X-Encrypted'] = 'true';
+        requestBody = typeof body === 'string' ? body : JSON.stringify(body);
+        if (!defaultHeaders['Content-Type']) {
             defaultHeaders['Content-Type'] = 'application/json';
-            isEncrypted = true;
-        } catch (e) {
-            console.error('[加密] 加密失败，降级为明文请求:', e);
-            requestBody = typeof body === 'object' ? JSON.stringify(body) : body;
-            defaultHeaders['Content-Type'] = 'application/json';
-        }
-    } else if (!body) {
-        // 对无body的请求（GET、DELETE等），也生成AES密钥用于响应解密
-        try {
-            requestAesKey = CryptoUtils.generateAesKey();
-            const aesKeyJson = JSON.stringify(Array.from(requestAesKey));
-            const encryptedResponseKey = await CryptoUtils.rsaEncrypt(aesKeyJson);
-            defaultHeaders['X-Response-Key'] = encryptedResponseKey;
-        } catch (e) {
-            console.error('[响应密钥] 生成响应加密密钥失败:', e);
         }
     }
 
@@ -136,56 +105,6 @@ export async function apiRequest(url, options = {}, isRetry = false) {
             emitAuthExpired(cause);
         } else {
             console.warn('[Auth] 刷新未成功但非会话失效，原因:', cause);
-        }
-
-        // 刷新失败：不 return，继续走下方的解密流程。
-        // 加密端点（@EncryptedApi）的 401 响应体是 {encryptedBody} 结构，
-        // 跳过解密会把密文原样漏给调用方（登录页「账户号不存在/密码错误」即此症状）。
-    }
-
-    // 检查响应是否需要解密
-    const isEncryptedResponse = response.headers.get('X-Encrypted-Response') === 'true';
-    if (isEncryptedResponse && requestAesKey) {
-        try {
-            let bodyText = await response.text()
-            let encryptedData
-            try {
-                encryptedData = JSON.parse(bodyText)
-            } catch (parseError) {
-                console.error('[解密] 响应体非JSON格式:', parseError)
-                const fallbackResponse = new Response(bodyText, {
-                    headers: response.headers,
-                    status: response.status,
-                    statusText: response.statusText
-                })
-                fallbackResponse.headers.delete('X-Encrypted-Response')
-                return unwrapR(fallbackResponse)
-            }
-            if (encryptedData && encryptedData.encryptedBody) {
-                const decryptedBodyStr = await CryptoUtils.aesDecrypt(encryptedData.encryptedBody, requestAesKey)
-                const decryptedBody = JSON.parse(decryptedBodyStr)
-                const decryptedResponse = new Response(JSON.stringify(decryptedBody), {
-                    headers: response.headers,
-                    status: response.status,
-                    statusText: response.statusText
-                })
-                decryptedResponse.headers.delete('X-Encrypted-Response')
-                return unwrapR(decryptedResponse)
-            }
-            const plainResponse = new Response(JSON.stringify(encryptedData || bodyText), {
-                headers: response.headers,
-                status: response.status,
-                statusText: response.statusText
-            })
-            plainResponse.headers.delete('X-Encrypted-Response')
-            return unwrapR(plainResponse)
-        } catch (e) {
-            console.error('[解密] 响应解密失败:', e)
-            const errorResponse = new Response(JSON.stringify({ error: 'decrypt failed' }), {
-                status: response.status,
-                statusText: response.statusText
-            })
-            return unwrapR(errorResponse)
         }
     }
 

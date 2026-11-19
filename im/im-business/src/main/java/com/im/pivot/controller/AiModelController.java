@@ -1,6 +1,5 @@
 package com.im.pivot.controller;
 
-import com.im.common.crypto.EncryptedApi;
 import com.im.common.result.PageResult;
 import com.im.common.result.R;
 import com.im.pivot.entity.AiModel;
@@ -39,7 +38,6 @@ public class AiModelController {
     }
 
     /** 分页查询（含停用模型） */
-    @EncryptedApi
     @GetMapping("/api/admin/ai-models/page")
     public R<PageResult<AiModel>> page(
             @CurrentAdmin AdminPrincipal admin,
@@ -49,7 +47,6 @@ public class AiModelController {
     }
 
     /** 新增模型 */
-    @EncryptedApi
     @PostMapping("/api/admin/ai-models")
     public R<AiModel> create(@CurrentAdmin AdminPrincipal admin,
                              @RequestBody AiModel body) {
@@ -57,7 +54,6 @@ public class AiModelController {
     }
 
     /** 编辑模型 */
-    @EncryptedApi
     @PostMapping("/api/admin/ai-models/{id}")
     public R<AiModel> update(@CurrentAdmin AdminPrincipal admin,
                              @PathVariable Long id,
@@ -67,7 +63,6 @@ public class AiModelController {
     }
 
     /** 启用 / 停用 */
-    @EncryptedApi
     @PostMapping("/api/admin/ai-models/{id}/status")
     public R<AiModel> setStatus(@CurrentAdmin AdminPrincipal admin,
                                 @PathVariable Long id,
@@ -77,7 +72,6 @@ public class AiModelController {
     }
 
     /** 删除 */
-    @EncryptedApi
     @PostMapping("/api/admin/ai-models/delete/{id}")
     public R<Void> delete(@CurrentAdmin AdminPrincipal admin,
                           @PathVariable Long id) {

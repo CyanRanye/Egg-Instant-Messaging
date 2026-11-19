@@ -33,7 +33,6 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
             "/api/auth/refreshToken",
             "/api/auth/logout",
             "/api/auth/email/",
-            "/api/crypto/publicKey",
             "/api/captcha/",
             "/api/admin/users/login",
             "/api/download",

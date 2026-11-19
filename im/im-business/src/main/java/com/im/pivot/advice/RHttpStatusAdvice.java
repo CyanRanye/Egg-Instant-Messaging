@@ -20,9 +20,8 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice;
  * 返回 {@code ResponseEntity} 的方法（泛型被擦除，supports 拿到的不是 R）
  * 文件下载（{@code Resource}）、AI 流式（SSE / void 写流）——返回类型均非 R
  *
- * <p>必须以最高优先级执行：{@link com.im.pivot.advice.EncryptResponseBodyAdvice}
- * 会把 R 整体替换成 {@code {encryptedBody}} 结构，若加密先行，
- * 这里的 {@code body instanceof R} 判定失效，401/403 等错误状态码会被吞成 200
+ * <p>以最高优先级执行，确保先于其它 {@code ResponseBodyAdvice} 完成状态码同步，
+ * 使这里的 {@code body instanceof R} 判定始终有效，401/403 等错误状态码不会被吞成 200
  * （直接后果：前端 {@code response.ok} 恒为 true，「密码错误」被当成成功放行）。</p>
  */
 @RestControllerAdvice

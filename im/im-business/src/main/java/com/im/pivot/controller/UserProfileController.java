@@ -1,6 +1,5 @@
 package com.im.pivot.controller;
 
-import com.im.common.crypto.EncryptedApi;
 import com.im.common.result.R;
 import com.im.pivot.service.UserProfileService;
 import lombok.RequiredArgsConstructor;
@@ -23,7 +22,6 @@ public class UserProfileController {
      * 根据用户名获取用户个人信息
      */
     @GetMapping("/by-username")
-    @EncryptedApi
     public R<Map<String, Object>> getProfileByUsername(
             @RequestParam String username,
             @RequestHeader("X-Username") String currentUser) {
@@ -34,7 +32,6 @@ public class UserProfileController {
      * 获取当前用户个人信息
      */
     @GetMapping
-    @EncryptedApi
     public R<Map<String, Object>> getProfile(@RequestHeader("X-Username") String username) {
         return R.ok(userProfileService.getProfile(username));
     }
@@ -43,7 +40,6 @@ public class UserProfileController {
      * 修改当前用户个人信息
      */
     @PostMapping("/update")
-    @EncryptedApi
     public R<Map<String, Object>> updateProfile(
             @RequestHeader("X-Username") String username,
             @RequestBody Map<String, Object> updates) {
@@ -54,7 +50,6 @@ public class UserProfileController {
      * 修改用户昵称。
      */
     @PostMapping("/nickname")
-    @EncryptedApi
     public R<Map<String, Object>> updateNickname(
             @RequestHeader("X-Username") String username,
             @RequestBody Map<String, String> request) {
@@ -86,7 +81,6 @@ public class UserProfileController {
      * 删除作品
      */
     @PostMapping("/works/{workId}")
-    @EncryptedApi
     public R<Map<String, Object>> deleteWork(
             @RequestHeader("X-Username") String username,
             @PathVariable String workId) {
@@ -97,7 +91,6 @@ public class UserProfileController {
      * 获取所有作品
      */
     @GetMapping("/works")
-    @EncryptedApi
     public R<List<Map<String, String>>> getAllWorks(@RequestHeader("X-Username") String username) {
         return R.ok(userProfileService.getAllWorks(username));
     }

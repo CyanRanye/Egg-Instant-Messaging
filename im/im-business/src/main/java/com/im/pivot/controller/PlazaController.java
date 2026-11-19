@@ -1,6 +1,5 @@
 package com.im.pivot.controller;
 
-import com.im.common.crypto.EncryptedApi;
 import com.im.common.result.PageResult;
 import com.im.common.result.R;
 import com.im.pivot.dto.PlazaDTO;
@@ -25,7 +24,6 @@ public class PlazaController {
      * 帖子列表（分页）：scope=square 广场 / friends 某位好友 / mine 我的
      */
     @PostMapping("/posts")
-    @EncryptedApi
     public R<PageResult<Map<String, Object>>> listPosts(
             @RequestHeader("X-Username") String viewer,
             @RequestBody(required = false) PlazaDTO.PostsQuery query) {
@@ -36,7 +34,6 @@ public class PlazaController {
      * 帖子详情（按可见范围鉴权）
      */
     @PostMapping("/post/detail")
-    @EncryptedApi
     public R<Map<String, Object>> postDetail(
             @RequestHeader("X-Username") String viewer,
             @RequestBody(required = false) PlazaDTO.PostOp payload) {
@@ -63,7 +60,6 @@ public class PlazaController {
      * 编辑帖子：正文与可见范围可改，媒体不重传
      */
     @PostMapping("/post/update")
-    @EncryptedApi
     public R<Map<String, Object>> updatePost(
             @RequestHeader("X-Username") String username,
             @RequestBody(required = false) PlazaDTO.PostUpdate payload) {
@@ -74,7 +70,6 @@ public class PlazaController {
      * 删除帖子：级联删除该帖全部留言，并清理图片/语音对象
      */
     @PostMapping("/post/delete")
-    @EncryptedApi
     public R<Map<String, Object>> deletePost(
             @RequestHeader("X-Username") String username,
             @RequestBody(required = false) PlazaDTO.PostOp payload) {
@@ -85,7 +80,6 @@ public class PlazaController {
      * 留言列表（分页，按时间正序）
      */
     @PostMapping("/comments")
-    @EncryptedApi
     public R<PageResult<Map<String, Object>>> listComments(
             @RequestHeader("X-Username") String viewer,
             @RequestBody(required = false) PlazaDTO.CommentsQuery query) {
@@ -96,7 +90,6 @@ public class PlazaController {
      * 新增留言：落库即带昵称、头像、IP 属地
      */
     @PostMapping("/comment")
-    @EncryptedApi
     public R<Map<String, Object>> addComment(
             @RequestHeader("X-Username") String username,
             @RequestBody(required = false) PlazaDTO.CommentCreate payload,

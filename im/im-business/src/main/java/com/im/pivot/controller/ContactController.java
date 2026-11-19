@@ -1,7 +1,5 @@
 package com.im.pivot.controller;
 
-import com.im.common.crypto.EncryptedApi;
-import com.im.common.crypto.EncryptedRequestBody;
 import com.im.common.result.PageResult;
 import com.im.common.result.R;
 import com.im.pivot.dto.ContactRequest;
@@ -30,7 +28,6 @@ public class ContactController {
      * 省略时不传 body 也可（RemoteControl 等调用方直接 POST 无 body）。
      */
     @PostMapping("/list")
-    @EncryptedApi
     public R<PageResult<Map<String, Object>>> getContactList(
             @RequestHeader("X-Username") String username,
             @RequestBody(required = false) ContactRequest request) {
@@ -41,7 +38,6 @@ public class ContactController {
      * 获取好友请求列表
      */
     @PostMapping("/request-list")
-    @EncryptedApi
     public R<?> getFriendRequestList(@RequestHeader("X-Username") String username) {
         return R.ok(contactService.getFriendRequestList(username));
     }
@@ -50,7 +46,6 @@ public class ContactController {
      * 发送好友请求(黑名单检测)
      */
     @PostMapping("/send-request")
-    @EncryptedRequestBody
     public R<?> sendFriendRequest(
             @RequestHeader("X-Username") String fromUsername,
             @Valid @RequestBody ContactRequest request) {
@@ -61,7 +56,6 @@ public class ContactController {
      * 处理好友请求
      */
     @PostMapping("/handle-request")
-    @EncryptedApi
     public R<Map<String, Object>> handleFriendRequest(
             @RequestHeader("X-Username") String username,
             @Valid @RequestBody ContactRequest request) {
@@ -72,7 +66,6 @@ public class ContactController {
      * 删除联系人
      */
     @PostMapping("/delete")
-    @EncryptedRequestBody
     public R<?> deleteContact(
             @RequestHeader("X-Username") String username,
             @Valid @RequestBody ContactRequest request) {
@@ -84,7 +77,6 @@ public class ContactController {
      * 语义：按账户号或昵称模糊搜索全部用户，包含已是好友的人。
      */
     @PostMapping("/search")
-    @EncryptedApi
     public R<PageResult<Map<String, Object>>> searchUsers(
             @RequestHeader("X-Username") String currentUser,
             @Valid @RequestBody ContactRequest request) {
@@ -95,7 +87,6 @@ public class ContactController {
      * 拉黑用户
      */
     @PostMapping("/block")
-    @EncryptedRequestBody
     public R<?> blockUser(
             @RequestHeader("X-Username") String currentUser,
             @Valid @RequestBody ContactRequest request) {
@@ -106,7 +97,6 @@ public class ContactController {
      * 解除拉黑
      */
     @PostMapping("/unblock")
-    @EncryptedRequestBody
     public R<?> unblockUser(
             @RequestHeader("X-Username") String currentUser,
             @Valid @RequestBody ContactRequest request) {
@@ -117,7 +107,6 @@ public class ContactController {
      * 获取黑名单列表
      */
     @PostMapping("/blacklist")
-    @EncryptedApi
     public R<?> getBlacklist(@RequestHeader("X-Username") String currentUser) {
         return R.ok(contactService.getBlacklist(currentUser));
     }

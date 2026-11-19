@@ -1,6 +1,5 @@
 package com.im.pivot.controller;
 
-import com.im.common.crypto.EncryptedApi;
 import com.im.common.result.R;
 import com.im.pivot.security.AdminPrincipal;
 import com.im.pivot.security.CurrentAdmin;
@@ -20,7 +19,6 @@ public class AdminSelfController {
     private final AdminAccountService adminAccountService;
 
     @GetMapping("/me")
-    @EncryptedApi
     public R<AdminAccountService.Profile> me(@CurrentAdmin AdminPrincipal admin) {
         return R.ok(adminAccountService.profileOf(admin.username()));
     }

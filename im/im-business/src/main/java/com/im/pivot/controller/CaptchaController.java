@@ -1,6 +1,5 @@
 package com.im.pivot.controller;
 
-import com.im.common.crypto.EncryptedApi;
 import com.im.common.result.R;
 import com.im.pivot.dto.CaptchaChallengeRequest;
 import com.im.pivot.dto.CaptchaChallengeResponse;
@@ -34,7 +33,6 @@ public class CaptchaController {
      * 签发一次性挑战（返回缺口坐标，短 TTL）
      */
     @PostMapping("/challenge")
-    @EncryptedApi
     public R<CaptchaChallengeResponse> challenge(@RequestBody(required = false) CaptchaChallengeRequest body,
                                                  HttpServletRequest request) {
         String deviceId = body == null ? null : body.getDeviceId();
@@ -45,7 +43,6 @@ public class CaptchaController {
      * 提交拖动结果，服务端判卷并签发免验证凭证
      */
     @PostMapping("/verify")
-    @EncryptedApi
     public R<CaptchaVerifyResponse> verify(@RequestBody CaptchaVerifyRequest body) {
         return R.ok(captchaService.verify(body));
     }
@@ -54,7 +51,6 @@ public class CaptchaController {
      * 查询本地凭证是否仍被服务端认可（启动时静默校验，避免展示已失效的“免验证”状态）
      */
     @PostMapping("/status")
-    @EncryptedApi
     public R<CaptchaStatusResponse> status(@RequestBody CaptchaStatusRequest body) {
         return R.ok(captchaService.status(body.getToken(), body.getDeviceId()));
     }

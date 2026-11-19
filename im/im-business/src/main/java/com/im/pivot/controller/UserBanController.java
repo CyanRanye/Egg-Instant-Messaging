@@ -1,6 +1,5 @@
 package com.im.pivot.controller;
 
-import com.im.common.crypto.EncryptedApi;
 import com.im.common.result.PageResult;
 import com.im.common.result.R;
 import com.im.pivot.entity.UserBan;
@@ -23,7 +22,6 @@ public class UserBanController {
      * 分页查询封禁记录；userId 可选，用于查单个用户。
      */
     @GetMapping
-    @EncryptedApi
     public R<PageResult<UserBan>> getBans(@CurrentAdmin AdminPrincipal admin,
                                           @RequestParam(required = false) Long userId,
                                           @RequestParam(defaultValue = "0") int page,
@@ -35,7 +33,6 @@ public class UserBanController {
      * 人工解除封禁
      */
     @PostMapping("/unban/{userId}")
-    @EncryptedApi
     public R<?> unbanUser(@PathVariable Long userId, @CurrentAdmin AdminPrincipal admin) {
         return userBanService.unbanUser(userId)
                 ? R.ok("解封成功")

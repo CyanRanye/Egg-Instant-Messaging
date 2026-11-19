@@ -1,6 +1,5 @@
 package com.im.pivot.controller;
 
-import com.im.common.crypto.EncryptedApi;
 import com.im.common.result.PageResult;
 import com.im.common.result.R;
 import com.im.pivot.entity.AiRole;
@@ -25,7 +24,6 @@ public class AiRoleController {
     private final AiRoleService aiRoleService;
 
     /** 分页查询（含停用角色） */
-    @EncryptedApi
     @GetMapping("/page")
     public R<PageResult<AiRole>> page(
             @CurrentAdmin AdminPrincipal admin,
@@ -40,7 +38,6 @@ public class AiRoleController {
      */
 
     /** 新增角色 */
-    @EncryptedApi
     @PostMapping
     public R<AiRole> create(@CurrentAdmin AdminPrincipal admin,
                             @RequestBody AiRole body) {
@@ -48,7 +45,6 @@ public class AiRoleController {
     }
 
     /** 编辑角色 */
-    @EncryptedApi
     @PostMapping("/{id}")
     public R<AiRole> update(@CurrentAdmin AdminPrincipal admin,
                             @PathVariable Long id,
@@ -57,7 +53,6 @@ public class AiRoleController {
     }
 
     /** 启用 / 停用 */
-    @EncryptedApi
     @PostMapping("/{id}/status")
     public R<AiRole> setStatus(@CurrentAdmin AdminPrincipal admin,
                                @PathVariable Long id,
@@ -67,7 +62,6 @@ public class AiRoleController {
     }
 
     /** 删除 */
-    @EncryptedApi
     @PostMapping("/delete/{id}")
     public R<Void> delete(@CurrentAdmin AdminPrincipal admin,
                           @PathVariable Long id) {

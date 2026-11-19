@@ -343,7 +343,7 @@ Redis 中的登录快照与提醒额度按上表期限过期。服务启动时�
 | 数据访问 | Spring Data JPA、MySQL 8 |
 | 对象存储 | SeaweedFS 4.51、AWS SDK v2、path-style |
 | 实时通信 | Spring WebSocket+ 多频道扇出引擎 + 应用层心跳 |
-| 安全 | JWT 双 Token、网关与业务本地验签、RSA + AES 接口加密、BCrypt 密码散列、上传内容校验 |
+| 安全 | JWT 双 Token、网关与业务本地验签、HTTPS/TLS 传输、BCrypt 密码散列、上传内容校验 |
 | 日志 | Logback 控制台 + 可选 8 小时窗口文件滚动 |
 | 外部服务 | 火山方舟 Ark、百度地图API、163 SMTP |
 
@@ -356,7 +356,7 @@ Redis 中的登录快照与提醒额度按上表期限过期。服务启动时�
 | 通信 | Fetch、原生 WebSocket / STOMP |
 | 实时能力 | WebRTC、屏幕捕获、系统音频捕获、腾讯云 TRTC Web SDK |
 | 可视化 | Chart.js |
-| 安全 | 前端 AES + RSA 加密负载、Token 主动预刷新、反调试 |
+| 安全 | Token 主动预刷新、反调试 |
 
 ### 桌面端（Electron）
 
@@ -566,37 +566,7 @@ sequenceDiagram
 - **约束**：系统至少保留一个启用的超管；不能停用、降级或移除当前登录的管理员；被授权引用的菜单不可删除。
 - **边界**：控制台权限作用于页面与菜单，管理接口只校验「是否管理员」，不按菜单逐接口鉴权。
 
-### 7.2 接口加密（RSA + AES）
-
-<p align="center">
-  <img src="docs/seq-crypto.svg" alt="接口加密" width="900">
-</p>
-
-<details>
-<summary>查看可编辑的 Mermaid 源码</summary>
-
-```mermaid
-sequenceDiagram
-    participant F as 前端
-    participant B as im-business
-
-    F->>B: GET /api/crypto/publicKey 获取 RSA 公钥
-    B-->>F: RSA 公钥
-    Note over F: 生成随机 AES 密钥<br/>AES 加密请求体<br/>RSA 加密 AES 密钥
-    F->>B: { encryptedBody, encryptedAesKey } + X-Encrypted: true
-    Note over B: RSA 解密 AES 密钥 → AES 解密请求体<br/>(DecryptRequestBodyAdvice)
-    B-->>F: 响应体 AES 加密(EncryptResponseBodyAdvice)
-    Note over F: 用本地 AES 密钥解密响应
-```
-
-</details>
-
-- **混合加密**：RSA 只用来护送对称密钥，请求 / 响应体用 AES 加密，兼顾安全与开销。
-- **请求解密**：前端每次请求生成随机 AES 密钥，加密请求体后用服务端公钥加密该密钥。带有 `X-Encrypted: true` 的请求由 `DecryptRequestBodyAdvice` 还原，目标方法必须标注 `@EncryptedApi`，否则拿到的是加密信封。
-- **响应加密**：`EncryptResponseBodyAdvice` 统一对响应体加密，前端用会话密钥解密。
-- **密钥保管**：RSA 私钥只存于服务端配置（`rsa-key.private-key`），公钥经 `/api/crypto/publicKey` 下发；AES 密钥为一次性会话密钥，不落库。
-
-### 7.3 私聊消息链路（异步持久化 + 节点路由）
+### 7.2 私聊消息链路（异步持久化 + 节点路由）
 
 <p align="center">
   <img src="docs/seq-private.svg" alt="私聊消息链路" width="900">
@@ -643,7 +613,7 @@ sequenceDiagram
 - **时间字段**：`sent_time` 以 `yyyy-MM-dd HH:mm:ss` 字符串绑定，规避 JDBC `serverTimezone=UTC` 与 JPA 读取之间的 8 小时偏移。
 - **无已读回执**：`private_messages` 不含 `is_read` 列，每条消息只维护 4 棵 B-tree。
 
-### 7.4 群聊消息链路（异步持久化 + 广播扩散）
+### 7.3 群聊消息链路（异步持久化 + 广播扩散）
 
 <p align="center">
   <img src="docs/seq-group.svg" alt="群聊消息链路" width="900">
@@ -683,7 +653,7 @@ sequenceDiagram
 - **乐观渲染与离线兜底**：前端发送后按 `clientId` 插入占位，广播回来后替换为真实 id；离线用户上线后以最后一条消息为锚点拉取历史补齐。
 - **频道化扇出**：`GroupChatFanoutConsumer` 投递到 `WorldFanoutEngine` 的 `group:{id}` 频道，只遍历该群连接；worker 异步写 socket，慢客户端丢弃或关闭。
 
-### 7.5 多频道扇出引擎
+### 7.4 多频道扇出引擎
 
 世界频道、群聊、直播、临时聊天室共用 `WorldFanoutEngine`：
 
@@ -695,7 +665,7 @@ sequenceDiagram
 - **不阻塞上游**：MQ 消费线程、Redis 订阅线程、WS 广播线程只做非阻塞 `offer`，真正的 `sendMessage` 由 fanout worker 执行。
 - **参数**：`ws.world.outbound-queue-capacity`、`ws.world.max-drops-before-close`、`ws.world.fanout-workers`、`ws.world.fanout-shards`。
 
-### 7.6 SFU 直播链路
+### 7.5 SFU 直播链路
 
 直播采用 **SFU（Selective Forwarding Unit）中继架构**：浏览器与 `im-business` 之间是 WebSocket 信令（经 Nginx 透传到业务节点，不经过网关），媒体流经 `sfu-server`（mediasoup）中转；`im-business` 与 `sfu-server` 之间通过内部 WebSocket 长连接承载「请求-响应」媒体信令与事件推送。
 
@@ -795,7 +765,7 @@ flowchart TB
 - **观众挡位**：TRTC 房间只有大流与小流两档，菜单为 `自动 / 高清 / 流畅`；`720P` 一项置灰，该档属于自建 SFU 形态。
 - **断线恢复**：连接彻底断开时复位在房状态，按 3s / 6s / 9s 退避重新进房；每次进房重新签发 `userSig`。
 
-### 7.7 语音通话链路
+### 7.6 语音通话链路
 
 语音通话采用 **P2P 架构**：WebSocket 只转发 SDP / ICE 信令，协商完成后媒体流在双方之间点对点直连，服务器不中转任何音视频数据。
 
@@ -899,7 +869,7 @@ sequenceDiagram
 - **进房失败重签**：进房失败会销毁实例、重新签发 `userSig` 后再试一次；进房途中被挂断立即退房释放。
 - **语音聊天室同构**：匿名语音房以主播角色进房、开麦才真正上行，角色与数字房间号同样由后端下发。
 
-### 7.8 敏感词过滤（Aho-Corasick 多模式匹配）
+### 7.7 敏感词过滤（Aho-Corasick 多模式匹配）
 
 内容合规采用 **Aho-Corasick 多模式匹配**，词表以 MySQL 为唯一事实来源，在全部文本消息通道的后端入口统一过滤。
 
@@ -960,7 +930,7 @@ flowchart LR
 - **重叠与嵌套**：命中按 mask 回填为等长 `*`，重叠时优先覆盖最长词；`fail` 链上继承词尾标记，嵌套词不漏。
 - **部署**：建表与初始化数据随 `数据库表文件/im.sql` 一并执行。
 
-### 7.9 文件存储链路（SeaweedFS + 本地回退）
+### 7.8 文件存储链路（SeaweedFS + 本地回退）
 
 文件读写统一走 `ObjectStorageService`，业务代码不直接操作磁盘或 S3 SDK。`ResilientObjectStorageService` 作为 `@Primary` 实现，启动时检查对象存储连通性，失败则整个进程切到本地。
 
@@ -1048,7 +1018,7 @@ sequenceDiagram
 - **私有文件**：ZIP 有独立鉴权下载接口，不经公开的 `/uploads/**` 暴露。
 - **日志不落对象存储**：文件日志由 `LogConfig.LOG_FILE_ENABLED` 控制（默认 `false`），开启后写本地 `los/`，Docker 部署挂 `im-logs:/app/los`。
 
-### 7.10 RTC 双模式与开关
+### 7.9 RTC 双模式与开关
 
 视频直播、语音通话、匿名语音聊天室与远程控屏共用媒体面开关 `im.rtc.mode`。
 
@@ -1078,7 +1048,7 @@ flowchart LR
 - **凭证与房间号**：`userSig` 全部由后端按 `userId` 实时签发，`secret-key` 不出服务端；业务房间号经 Redis 映射为 TRTC 数字房间号，四类场景号段独立（`live` / `call` / `voiceroom` / `remote`）。
 - **计费口径**：TRTC 按用户在房间内的时长计费，与是否开麦、是否推流无关；异常掉线时服务端 90 秒后才清理，这段时间仍计入在房时长。
 
-### 7.11 MQ 发送反压与过载保护
+### 7.10 MQ 发送反压与过载保护
 
 所有 `asyncSend` 先过 `MqSendGate`，让过载表现为**明确拒绝**而不是无限排队。
 
@@ -1110,7 +1080,7 @@ flowchart LR
 - **重试安全**：客户端复用原 `clientId` 重发，`(sender_id, client_id)` 唯一索引保证不重复。
 - **可观测与降级**：`GET /api/admin/monitor/mq` 输出各通道指标；`im.mq.backpressure.enabled=false` 退化为直通，指标照常采集。
 
-### 7.12 AI 能力链路
+### 7.11 AI 能力链路
 
 通用对话、私聊小助手、群聊助手共用一条链路，区别只在用哪个模型、挂哪段角色提示词，两者都来自数据库。
 
@@ -1122,7 +1092,7 @@ flowchart LR
 - **断连即停**：每写一块前检查 `writer.checkError()`，另有 200ms 看门狗巡检，命中后通过 `takeUntil` 终止上游订阅并释放到 Ark 的连接。仅 `break` 出循环不会 dispose 订阅。
 - **能力边界**：助手只产出文本，不写消息表、不走发消息链路。
 
-### 7.13 群聊小悠
+### 7.12 群聊小悠
 
 小悠是角色体系里的第三类用途：前两类只在用户点按钮时产出文本，小悠以成员身份常驻群内，会真的往群里发消息。
 
@@ -1393,7 +1363,7 @@ EIM即时通讯平台/
 │       ├── ssl/                    #   入口 Nginx 的 TLS 证书(server.crt / server.key)
 │       └── rocketmq/               #   RocketMQ broker.conf 容器化配置
 ├── im/                             # Java 后端(Spring Cloud Alibaba 微服务)
-│   ├── im-common/                  #   公共模块(统一响应、JWT 验签、接口加密、日志滚动)
+│   ├── im-common/                  #   公共模块(统一响应、JWT 验签、日志滚动)
 │   ├── im-auth/                    #   令牌签发服务(:8081)
 │   ├── im-business/                #   业务核心(:8080, REST + WebSocket + SFU 信令)
 │   │   └── src/main/java/com/im/pivot/
@@ -1417,7 +1387,7 @@ EIM即时通讯平台/
 │       ├── rtc-trtc/               #   TRTC 实现(liveHost / liveViewer / call / voiceRoom / remoteControlRtc)
 │       ├── stores/                 #   Pinia 状态
 │       ├── router/                 #   路由
-│       ├── js/                     #   加密、Token、IP、录制、远程控制等
+│       ├── js/                     #   Token、IP、录制、远程控制等
 │       └── cdn-js/                 #   STOMP / WebRTC / SweetAlert 等本地化依赖
 ├── desktop/                       # Electron 桌面端
 │   ├── main.js                     #   主进程(窗口、托盘、IPC、屏幕/音频捕获)
@@ -1482,7 +1452,7 @@ EIM即时通讯平台/
 cd Docker
 
 # 2. 生成 .env 并填写密钥
-#    必填: JWT_SECRET / INTERNAL_SECRET / RSA_PRIVATE_KEY
+#    必填: JWT_SECRET / INTERNAL_SECRET
 #    建议替换: S3_SECRET_KEY / S3_ADMIN_PASSWORD
 cp .env.example .env
 
@@ -1513,7 +1483,6 @@ docker compose logs -f
 | --- | --- |
 | `JWT_SECRET` | `openssl rand -base64 64`；`im-auth` / `im-business` / `im-gateway` 共用同一值 |
 | `INTERNAL_SECRET` | `openssl rand -hex 32` |
-| `RSA_PRIVATE_KEY` | 生成 RSA 2048 后转单行 PKCS#8 Base64（见 `.env.example` 注释） |
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | SeaweedFS 初始 S3 凭据，同时注入 `im-business` 的 `storage.s3`；生产必须替换 |
 | `S3_BUCKET` | 桶名，默认 `eim-uploads` |
 | `S3_ADMIN_PASSWORD` | SeaweedFS Admin UI 密码；生产必须替换 |
@@ -1715,7 +1684,6 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 | `jwt.access-token-expiration` | accessToken 有效期，默认 1800000ms（30min） |
 | `jwt.refresh-token-expiration` | refreshToken 有效期，默认 604800000ms（7d） |
 | `auth.internal-secret` | 服务间内部密钥，`im-business` 调用 `im-auth` 时携带 |
-| `rsa-key.private-key` | 服务端 RSA 私钥，公钥经 `/api/crypto/publicKey` 下发 |
 | `ai.api-key` | 火山方舟 API Key（AI 对话与助手） |
 | `ai.timeout-seconds` | 流式响应的 chunk 间隔超时，默认 `60` |
 | `baidu.ak` | 百度地图 AK（位置共享） |
@@ -1758,7 +1726,7 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 
 ## 十三、安全设计
 
-1. **认证与传输加密**：accessToken 30min、refreshToken 7d，前端在剩余不足 10min 时主动预刷新；请求体用随机 AES 密钥加密，密钥再由 RSA 公钥护送，响应体同样加密返回；密码以 BCrypt 散列存储。
+1. **传输加密与身份认证**：全站经 Nginx `:8443` 以 TLS 1.2/1.3 终结，页面、REST 与 WSS 共用同一入口，报文机密性与完整性由传输层承担；应用层不再对请求体与响应体重复加密，避免同一份数据被加密两次的 CPU 开销。accessToken 30min、refreshToken 7d，前端在剩余不足 10min 时主动预刷新；密码以 BCrypt 散列存储。
 2. **分层验签与内部密钥**：HTTP 由网关 `AuthGlobalFilter` 本地验签并注入 `X-Username`，WS 握手由业务 `AuthHandshakeInterceptor` 验签，文件与 AI 接口再经业务拦截器自验并核对身份头；任一步失败即 401 或拒绝握手，校验不产生网络调用。网关同时剥离外部请求伪造的 `X-Internal-Secret`。
 3. **上传内容校验**：图片、语音、视频、ZIP 均校验扩展名与文件头是否一致，可执行文件特征（PE / ELF / Mach-O / Java class / 脚本 / OLE 文档）命中即拒，判定在写入对象存储之前完成。
 4. **交付侧加固**：`/uploads/**` 统一带 `X-Content-Type-Options: nosniff`，非媒体扩展名强制 `Content-Disposition: attachment`；ZIP 下载固定 `application/octet-stream`，文件名经白名单净化后才进入 `Content-Disposition`。

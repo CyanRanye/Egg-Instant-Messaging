@@ -13,7 +13,7 @@
 #   如需改用本地盘，把 .env 中 STORAGE_TYPE 设为 local 即可。
 #
 # 启动前:
-#   1. cp .env.example .env,填写 JWT_SECRET / INTERNAL_SECRET / RSA_PRIVATE_KEY,
+#   1. cp .env.example .env,填写 JWT_SECRET / INTERNAL_SECRET,
 #      并替换 S3_SECRET_KEY / S3_ADMIN_PASSWORD
 #      (另可生成: openssl rand -base64 64 / openssl rand -hex 32)
 #   2. docker compose up -d --build
@@ -226,7 +226,6 @@ services:
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-eim123456}
       JWT_SECRET: ${JWT_SECRET}
       INTERNAL_SECRET: ${INTERNAL_SECRET}
-      RSA_PRIVATE_KEY: ${RSA_PRIVATE_KEY}
       MAIL_USERNAME: ${MAIL_USERNAME}
       MAIL_PASSWORD: ${MAIL_PASSWORD}
       AI_API_KEY: ${AI_API_KEY}

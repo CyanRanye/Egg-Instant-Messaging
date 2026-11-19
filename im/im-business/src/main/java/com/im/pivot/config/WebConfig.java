@@ -2,7 +2,6 @@ package com.im.pivot.config;
 
 import com.im.pivot.interceptor.AdminAuthInterceptor;
 import com.im.pivot.interceptor.JwtAuthInterceptor;
-import com.im.pivot.interceptor.ResponseKeyInterceptor;
 import com.im.pivot.security.CurrentAdminArgumentResolver;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Lazy;
@@ -18,7 +17,6 @@ import java.util.List;
  */
 @Configuration
 public class WebConfig implements WebMvcConfigurer {
-    private final ResponseKeyInterceptor responseKeyInterceptor;
     private final JwtAuthInterceptor jwtAuthInterceptor;
     private final AdminAuthInterceptor adminAuthInterceptor;
     private final CurrentAdminArgumentResolver currentAdminArgumentResolver;
@@ -26,11 +24,9 @@ public class WebConfig implements WebMvcConfigurer {
     /**
      * 构造函数
      */
-    public WebConfig(@Lazy ResponseKeyInterceptor responseKeyInterceptor,
-                     @Lazy JwtAuthInterceptor jwtAuthInterceptor,
+    public WebConfig(@Lazy JwtAuthInterceptor jwtAuthInterceptor,
                      @Lazy AdminAuthInterceptor adminAuthInterceptor,
                      CurrentAdminArgumentResolver currentAdminArgumentResolver) {
-        this.responseKeyInterceptor = responseKeyInterceptor;
         this.jwtAuthInterceptor = jwtAuthInterceptor;
         this.adminAuthInterceptor = adminAuthInterceptor;
         this.currentAdminArgumentResolver = currentAdminArgumentResolver;
@@ -49,10 +45,6 @@ public class WebConfig implements WebMvcConfigurer {
      */
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        registry.addInterceptor(responseKeyInterceptor)
-                .addPathPatterns("/api/**")
-                .excludePathPatterns("/api/auth/email/**");
-
         // 文件类接口业务层 JWT 自验：文件上传/下载直接信任 X-Username 头（网关注入），
         // 直连业务端口可伪造，故业务层必须自验 Authorization（fail-closed）。
         // 覆盖：聊天图片上传、文件传输全接口（upload/my-files/shared-files/delete/download）、

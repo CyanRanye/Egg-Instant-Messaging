@@ -1,6 +1,5 @@
 package com.im.pivot.controller;
 
-import com.im.common.crypto.EncryptedApi;
 import com.im.common.result.PageResult;
 import com.im.common.result.R;
 import com.im.pivot.entity.SensitiveWord;
@@ -24,7 +23,6 @@ public class SensitiveWordController {
     /**
      * 分页查询词表（包含停用词条）
      */
-    @EncryptedApi
     @GetMapping("/page")
     public R<PageResult<SensitiveWord>> page(@CurrentAdmin AdminPrincipal admin,
                                              @RequestParam(defaultValue = "0") int page,
@@ -35,7 +33,6 @@ public class SensitiveWordController {
     /**
      * 新增敏感词
      */
-    @EncryptedApi
     @PostMapping
     public R<SensitiveWord> add(@CurrentAdmin AdminPrincipal admin,
                                 @RequestBody SensitiveWord body) {
@@ -45,7 +42,6 @@ public class SensitiveWordController {
     /**
      * 启用 / 停用敏感词
      */
-    @EncryptedApi
     @PostMapping("/{id}/enabled")
     public R<SensitiveWord> setEnabled(@CurrentAdmin AdminPrincipal admin,
                                        @PathVariable Long id,
@@ -57,7 +53,6 @@ public class SensitiveWordController {
     /**
      * 删除敏感词
      */
-    @EncryptedApi
     @PostMapping("/delete/{id}")
     public R<Void> delete(@CurrentAdmin AdminPrincipal admin,
                           @PathVariable Long id) {

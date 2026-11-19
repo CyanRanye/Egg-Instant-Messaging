@@ -1,6 +1,5 @@
 package com.im.pivot.controller;
 
-import com.im.common.crypto.EncryptedApi;
 import com.im.common.result.PageResult;
 import com.im.common.result.R;
 import com.im.pivot.service.GroupBotService;
@@ -32,7 +31,6 @@ public class GroupController {
      * @param keyword 群名关键字，可为空
      */
     @GetMapping("/my-groups")
-    @EncryptedApi
     public R<PageResult<Map<String, Object>>> getMyGroups(
             @RequestHeader("X-Username") String username,
             @RequestParam(defaultValue = "1") int page,
@@ -45,7 +43,6 @@ public class GroupController {
      * 获取用户管理的群聊（分页，参数同上）
      */
     @GetMapping("/managed-groups")
-    @EncryptedApi
     public R<PageResult<Map<String, Object>>> getManagedGroups(
             @RequestHeader("X-Username") String username,
             @RequestParam(defaultValue = "1") int page,
@@ -58,7 +55,6 @@ public class GroupController {
      * 创建群聊
      */
     @PostMapping
-    @EncryptedApi
     public R<Map<String, Object>> createGroup(
             @RequestHeader("X-Username") String username,
             @RequestBody Map<String, Object> request) {
@@ -80,7 +76,6 @@ public class GroupController {
      * 修改群信息（当前开放群聊介绍，仅群主可改）。
      */
     @PostMapping("/{groupId}/info")
-    @EncryptedApi
     public R<Map<String, Object>> updateGroupInfo(
             @RequestHeader("X-Username") String username,
             @PathVariable Long groupId,
@@ -92,7 +87,6 @@ public class GroupController {
      * 搜索群聊
      */
     @GetMapping("/search")
-    @EncryptedApi
     public R<PageResult<Map<String, Object>>> searchGroups(
             @RequestParam String query,
             @RequestParam(defaultValue = "1") int page,
@@ -104,7 +98,6 @@ public class GroupController {
      * 申请加入群聊
      */
     @PostMapping("/join-request")
-    @EncryptedApi
     public R<Map<String, Object>> requestJoinGroup(
             @RequestHeader("X-Username") String username,
             @RequestBody Map<String, Long> request) {
@@ -115,7 +108,6 @@ public class GroupController {
      * 获取我的申请列表
      */
     @GetMapping("/my-requests")
-    @EncryptedApi
     public R<List<Map<String, Object>>> getMyRequests(@RequestHeader("X-Username") String username) {
         return R.ok(groupService.getMyRequests(username));
     }
@@ -124,7 +116,6 @@ public class GroupController {
      * 获取待处理的申请列表（我管理的群聊）
      */
     @GetMapping("/pending-requests")
-    @EncryptedApi
     public R<List<Map<String, Object>>> getPendingRequests(@RequestHeader("X-Username") String username) {
         return R.ok(groupService.getPendingRequests(username));
     }
@@ -133,7 +124,6 @@ public class GroupController {
      * 处理加入申请
      */
     @PostMapping("/handle-request")
-    @EncryptedApi
     public R<Map<String, Object>> handleJoinRequest(
             @RequestHeader("X-Username") String username,
             @RequestBody Map<String, Object> request) {
@@ -144,7 +134,6 @@ public class GroupController {
      * 取消加入申请
      */
     @PostMapping("/cancel-request")
-    @EncryptedApi
     public R<Map<String, Object>> cancelJoinRequest(
             @RequestHeader("X-Username") String username,
             @RequestBody Map<String, Long> request) {
@@ -159,7 +148,6 @@ public class GroupController {
      * @param keyword 用户名关键字，可为空
      */
     @GetMapping("/{groupId}/members")
-    @EncryptedApi
     public R<PageResult<Map<String, Object>>> getGroupMembers(
             @RequestHeader("X-Username") String username,
             @PathVariable Long groupId,
@@ -173,7 +161,6 @@ public class GroupController {
      * 踢出群成员
      */
     @PostMapping("/{groupId}/kick")
-    @EncryptedApi
     public R<Map<String, Object>> kickMember(
             @RequestHeader("X-Username") String username,
             @PathVariable Long groupId,
@@ -185,7 +172,6 @@ public class GroupController {
      * 退出群聊
      */
     @PostMapping("/{groupId}/leave")
-    @EncryptedApi
     public R<Map<String, Object>> leaveGroup(
             @RequestHeader("X-Username") String username,
             @PathVariable Long groupId) {
@@ -196,7 +182,6 @@ public class GroupController {
      * 群聊小悠的可用状态（群设置页与召唤按钮的渲染依据，任何群成员可查）。
      */
     @GetMapping("/{groupId}/ai-bot")
-    @EncryptedApi
     public R<Map<String, Object>> getBotStatus(
             @RequestHeader("X-Username") String username,
             @PathVariable Long groupId) {
@@ -207,7 +192,6 @@ public class GroupController {
      * 开启（或重新开启）小悠：仅群主，且需角色处于启用、群人数达标。
      */
     @PostMapping("/{groupId}/ai-bot")
-    @EncryptedApi
     public R<Map<String, Object>> enableBot(
             @RequestHeader("X-Username") String username,
             @PathVariable Long groupId) {
@@ -218,7 +202,6 @@ public class GroupController {
      * 移除小悠：仅群主。管理员停用角色后仍可调用，避免留下无法清理的绑定。
      */
     @PostMapping("/{groupId}/ai-bot/remove")
-    @EncryptedApi
     public R<Map<String, Object>> removeBot(
             @RequestHeader("X-Username") String username,
             @PathVariable Long groupId) {

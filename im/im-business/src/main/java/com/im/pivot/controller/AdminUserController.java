@@ -1,6 +1,5 @@
 package com.im.pivot.controller;
 
-import com.im.common.crypto.EncryptedApi;
 import com.im.common.result.PageResult;
 import com.im.common.result.R;
 import com.im.pivot.entity.User;
@@ -26,7 +25,6 @@ public class AdminUserController {
      * 超级管理员登录（唯一不需要管理员身份的接口，已在拦截器中排除）
      */
     @PostMapping("/login")
-    @EncryptedApi
     public R<Map<String, Object>> adminLogin(@RequestBody User user,
                                              HttpServletRequest request,
                                              HttpServletResponse response) {
@@ -39,7 +37,6 @@ public class AdminUserController {
      * <p>默认每页 50 条、上限 100；keyword 为空表示不过滤。</p>
      */
     @GetMapping
-    @EncryptedApi
     public R<PageResult<Map<String, Object>>> getAllUsers(@CurrentAdmin AdminPrincipal admin,
                                                           @RequestParam(defaultValue = "1") int page,
                                                           @RequestParam(defaultValue = "50") int size,
@@ -54,7 +51,6 @@ public class AdminUserController {
      * 添加新用户
      */
     @PostMapping("/addEmployee")
-    @EncryptedApi
     public R<Map<String, Object>> addEmployee(@CurrentAdmin AdminPrincipal admin,
                                               @RequestBody User newUser) {
         return R.ok(adminUserService.addEmployeeForAdmin(admin.username(), newUser));
@@ -64,7 +60,6 @@ public class AdminUserController {
      * 删除用户
      */
     @PostMapping("/delete/{userId}")
-    @EncryptedApi
     public R<Map<String, Object>> deleteEmployee(@CurrentAdmin AdminPrincipal admin,
                                                  @PathVariable Long userId) {
         return R.ok(adminUserService.deleteEmployeeForAdmin(admin.username(), userId));
@@ -74,7 +69,6 @@ public class AdminUserController {
      * 修改用户信息
      */
     @PostMapping("/{userId}")
-    @EncryptedApi
     public R<Map<String, Object>> updateEmployee(@CurrentAdmin AdminPrincipal admin,
                                                  @PathVariable Long userId,
                                                  @RequestBody Map<String, Object> updates) {
@@ -85,7 +79,6 @@ public class AdminUserController {
      * 获取控制台统计数据
      */
     @GetMapping("/dashboard")
-    @EncryptedApi
     public R<Map<String, Object>> getDashboardData(@CurrentAdmin AdminPrincipal admin) {
         return R.ok(adminUserService.dashboardForAdmin(admin.username()));
     }

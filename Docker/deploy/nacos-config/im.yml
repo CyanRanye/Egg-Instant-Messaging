@@ -160,10 +160,6 @@ rocketmq:
     enabled: true
     timeout-millis: 10000
 
-# RSA 私钥(单行 PKCS#8 Base64)
-rsa-key:
-  private-key: ${RSA_PRIVATE_KEY}
-
 # SFU 媒体服务(容器内通过服务名)
 im:
   # RTC 媒体面模式（服务启动时读取，运行期不切换，缺省 native）

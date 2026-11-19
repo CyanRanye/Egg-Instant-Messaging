@@ -1,6 +1,5 @@
 package com.im.pivot.controller;
 
-import com.im.common.crypto.EncryptedApi;
 import com.im.common.result.R;
 import com.im.pivot.entity.UserReport;
 import com.im.pivot.service.UserReportService;
@@ -22,7 +21,6 @@ public class UserReportController {
      * 提交举报
      */
     @PostMapping("/submit")
-    @EncryptedApi
     public R<?> submitReport(@RequestBody Map<String, Object> requestBody,
                              @RequestHeader("X-Username") String username) {
         String reportedUsername = (String) requestBody.get("reportedUsername");
@@ -35,7 +33,6 @@ public class UserReportController {
      * 我提交的举报
      */
     @GetMapping("/my-reports")
-    @EncryptedApi
     public R<List<UserReport>> getMyReports(@RequestHeader("X-Username") String username) {
         return R.ok(userReportService.getMyReports(username));
     }
@@ -44,7 +41,6 @@ public class UserReportController {
      * 撤回举报
      */
     @PostMapping("/withdraw/{id}")
-    @EncryptedApi
     public R<?> withdrawReport(@PathVariable Long id,
                                @RequestHeader("X-Username") String username) {
         return userReportService.withdrawReport(id, username)
