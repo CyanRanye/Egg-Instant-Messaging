@@ -2,14 +2,6 @@ import { getDeviceId } from './device-id.js'
 
 /**
  * WebSocket 握手地址统一构造入口
- * ------------------------------------------------------------
- * 解决的问题：
- *   后端 AuthHandshakeInterceptor 从握手 URL 上取 `did`（设备标识），
- *   写进 session 属性后由 OnlineUserService 做设备校验。
- *   但各处手动拼接容易遗漏，因此统一在这里拼接 `did=` ——
- *   漏拼时 deviceId 为 null，markOnline 里的设备校验会被直接跳过，
- *   整条「顶号兜底」链路失效。
- *
  * 约定：
  *   - 值不做 encodeURIComponent。后端 AuthHandshakeInterceptor 用
  *     split('&') / indexOf('=') 手工解析且不做 URL 解码，
