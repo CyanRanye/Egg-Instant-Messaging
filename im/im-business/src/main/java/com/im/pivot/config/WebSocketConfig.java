@@ -40,6 +40,7 @@ public class WebSocketConfig implements WebSocketConfigurer {
     private final LocationShareHandler locationShareHandler;
     private final LiveStreamHandler liveStreamHandler;
     private final RemoteControlHandler remoteControlHandler;
+    private final SecretChatHandler secretChatHandler;
     private final AuthHandshakeInterceptor authHandshakeInterceptor;
     private final OnlineUserService onlineUserService;
 
@@ -82,6 +83,10 @@ public class WebSocketConfig implements WebSocketConfigurer {
                 .addInterceptors(authHandshakeInterceptor);
         // 远程控屏配置
         registry.addHandler(withHeartbeat(remoteControlHandler), "/wss/remote-control")
+                .setAllowedOriginPatterns("https://*:5173")
+                .addInterceptors(authHandshakeInterceptor);
+        // 密聊配置：不落库、仅双方在线可见；接收模式为 none 的用户不允许接入
+        registry.addHandler(withHeartbeat(secretChatHandler), "/wss/secret-chat")
                 .setAllowedOriginPatterns("https://*:5173")
                 .addInterceptors(authHandshakeInterceptor);
     }

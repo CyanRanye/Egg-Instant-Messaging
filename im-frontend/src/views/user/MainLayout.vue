@@ -144,6 +144,7 @@ import { getAccessToken, refreshAccessToken, ensureAccessToken, clearTokens } fr
 import { probeSession } from '@/js/common/session-probe.js'
 import { resetWsSession, markSessionEnded } from '@/utils/wsHeartbeat.js'
 import { useMessagePopupStore } from '@/stores/messagePopup.js'
+import { useSecretChatStore } from '@/stores/secretChat.js'
 import { useUserStore } from '@/stores/user.js'
 /** 全局来电层必须静态导入：来电可能发生在任意页面，需要在主界面挂载时立即可用 */
 import VoiceCallOverlay from '@/components/VoiceCallOverlay.vue'
@@ -157,6 +158,7 @@ import { readStartPage } from '@/js/common/settings.js'
 const WorldChat = defineAsyncComponent(() => import('@/views/user/chat/WorldChat.vue'))
 const PrivateChat = defineAsyncComponent(() => import('@/views/user/chat/PrivateChat.vue'))
 const GroupChat = defineAsyncComponent(() => import('@/views/user/chat/GroupChat.vue'))
+const SecretChat = defineAsyncComponent(() => import('@/views/user/chat/SecretChat.vue'))
 const ContactsAndGroups = defineAsyncComponent(() => import('@/views/user/chat/ContactsAndGroups.vue'))
 const FileTransfer = defineAsyncComponent(() => import('@/views/user/tools/FileTransfer.vue'))
 const Phone = defineAsyncComponent(() => import('@/views/user/media/Phone.vue'))
@@ -174,6 +176,7 @@ const WebSettings = defineAsyncComponent(() => import('@/views/user/mine/WebSett
 const DownloadManager = defineAsyncComponent(() => import('@/views/user/mine/DownloadManager.vue'))
 
 const popupStore = useMessagePopupStore()
+const secretStore = useSecretChatStore()
 const userStore = useUserStore()
 const { connectVoiceSocket, disconnectVoiceSocket, hangUp: hangUpVoiceCall } = useVoiceCall()
 
@@ -194,6 +197,7 @@ const currentPageKey = ref(null)
 const chatTargetUser = ref(null)
 const chatTargetGroupName = ref(null)
 const profileTargetUser = ref(null)
+const secretTargetUser = ref(null)
 
 /** 侧边栏折叠状态（持久化，刷新后保持） */
 const SIDEBAR_STATE_KEY = 'sidebar-collapsed'
@@ -236,6 +240,7 @@ const serviceList = [
   { key: 'world-chat', group: 'chat', type: 'vue', component: WorldChat, icon: 'fas fa-globe', label: '世界大厅' },
   { key: 'private-chat', group: 'chat', type: 'vue', component: PrivateChat, icon: 'fas fa-comment', label: '好友聊天' },
   { key: 'group-chat', group: 'chat', type: 'vue', component: GroupChat, icon: 'fas fa-comments', label: '多人群聊' },
+  { key: 'secret-chat', group: 'chat', type: 'vue', component: SecretChat, icon: 'fas fa-lock', label: '密聊' },
   { key: 'contacts', group: 'chat', type: 'vue', component: ContactsAndGroups, icon: 'fas fa-address-book', label: '通讯录与群组' },
   { key: 'plaza', group: 'chat', type: 'vue', component: Plaza, icon: 'fas fa-compass', label: '广场' },
   { key: 'nim', group: 'chat', type: 'vue', component: SoulMatch, icon: 'fas fa-random', label: '灵魂匹配' },
@@ -466,6 +471,9 @@ function navigateTo(key, params) {
     if (key === 'profile' && params && params.user) {
       profileTargetUser.value = params.user
     }
+    if (key === 'secret-chat' && params && params.user) {
+      secretTargetUser.value = params.user
+    }
     return
   }
 
@@ -476,6 +484,7 @@ provide('navigateTo', navigateTo)
 provide('chatTargetUser', chatTargetUser)
 provide('chatTargetGroupName', chatTargetGroupName)
 provide('profileTargetUser', profileTargetUser)
+provide('secretTargetUser', secretTargetUser)
 
 watch(
   () => popupStore.pendingChatUser,
@@ -560,6 +569,7 @@ async function handleLogoutConfirm() {
    */
   markSessionEnded()
   popupStore.closePopupWebSocket()
+  secretStore.closeWebSocket()
   hangUpVoiceCall()
   disconnectVoiceSocket()
   try {
@@ -600,6 +610,10 @@ onMounted(async () => {
   // 再叠一条 WSS 握手容易和视频/语音页面的握手抢带宽；5 秒足够让首屏稳定。
   popupWsTimer = setTimeout(() => {
     popupWsTimer = null
+    // 密聊：先拉取服务端偏好（跨设备一致），非 none 才建立常驻密聊 WSS。
+    // 接收模式为 none 的用户永远不会接入密聊端点。
+    // 注意必须在下面的私聊页提前返回之前执行，否则 5 秒内进私聊会导致密聊 WSS 永不连接。
+    secretStore.loadPreferences().then(() => secretStore.initWebSocket())
     // 用户可能在 5 秒内就点进了私聊页——那时私聊页自己持有一条 WS，
     // 服务端按 username 投递，再建一条弹窗连接会把页面那条顶掉，必须跳过。
     // 私聊页卸载时会自行 resume，不会漏连。
@@ -609,6 +623,12 @@ onMounted(async () => {
     popupStore.resumePopupWebSocket()
   }, 5000)
 
+  // 密聊弹窗点击 → 切到密聊页
+  watch(
+    () => secretStore.openRequest,
+    () => navigateTo('secret-chat')
+  )
+
   // 勿扰开关切换语音连接：与消息弹窗连接（由 store 内部管理）保持同一语义——
   // 勿扰 = 断开两条常驻 WSS；关闭 = 恢复。进入私聊/电话页面仍会按需自建。
   watch(
@@ -616,8 +636,11 @@ onMounted(async () => {
     (on) => {
       if (on) {
         disconnectVoiceSocket()
+        // 勿扰模式：断开常驻密聊 WSS（发起方查不到路由会被拒绝）；关闭勿扰后按偏好重连
+        secretStore.closeWebSocket()
       } else {
         connectVoiceSocket()
+        if (secretStore.isEnabled()) secretStore.initWebSocket()
       }
     }
   )
@@ -682,6 +705,7 @@ function handleKicked() {
    */
   markSessionEnded()
   popupStore.closePopupWebSocket()
+  secretStore.closeWebSocket()
   hangUpVoiceCall()
   showForceLogout.value = true
 }
@@ -712,6 +736,7 @@ onUnmounted(() => {
   disconnectVoiceSocket()
   // 兜底：任何离开主界面的路径（登出/被踢/路由异常）都不能把弹窗 WS 留在登录页
   popupStore.closePopupWebSocket()
+  secretStore.closeWebSocket()
 })
 </script>
 

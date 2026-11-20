@@ -56,7 +56,8 @@ public class WebConfig implements WebMvcConfigurer {
                         "/api/profile/avatar",
                         "/api/profile/works/**",
                         "/api/plaza/post/publish",
-                        "/api/v1/monitor/**");
+                        "/api/v1/monitor/**",
+                        "/api/v1/secret-chat/**");
 
         // 管理端统一鉴权：/api/admin/** 必须是超级管理员；登录接口本身不要求已认证。
         // 新增管理接口时只要挂到这个前缀下，就自动获得鉴权与角色校验。

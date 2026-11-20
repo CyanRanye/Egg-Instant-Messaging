@@ -23,7 +23,8 @@ async function initSettingsStore() {
                 messagePreview: true,
                 hardwareAcceleration: true,
                 maxMemory: '0',
-                downloadPath: ''
+                downloadPath: '',
+                secretChatAntiCapture: false
             }
         })
     } catch (e) {
@@ -38,7 +39,8 @@ async function initSettingsStore() {
                 messagePreview: true,
                 hardwareAcceleration: true,
                 maxMemory: '0',
-                downloadPath: ''
+                downloadPath: '',
+                secretChatAntiCapture: false
             })[key],
             set: () => {},
             store: {
@@ -49,7 +51,8 @@ async function initSettingsStore() {
                 messagePreview: true,
                 hardwareAcceleration: true,
                 maxMemory: '0',
-                downloadPath: ''
+                downloadPath: '',
+                secretChatAntiCapture: false
             }
         }
     }
@@ -713,6 +716,13 @@ function registerIPCHandlers() {
                 window.setAlwaysOnTop(partial.alwaysOnTop)
             }
 
+        }
+
+        // 密聊防截屏：实时应用到所有窗口（Windows/macOS 生效）
+        if (partial.secretChatAntiCapture !== undefined) {
+            for (const w of BrowserWindow.getAllWindows()) {
+                try { w.setContentProtection(!!partial.secretChatAntiCapture) } catch (e) { /* 平台不支持则忽略 */ }
+            }
         }
 
         return { success: true, restartNeeded }
@@ -1447,6 +1457,13 @@ async function createWindow() {
         autoHideMenuBar: true,
         icon: path.join(__dirname, 'resources/icon.ico')
     })
+
+    // 密聊防截屏：按启动时保存的偏好应用（Windows/macOS 生效；Web 端不做）
+    try {
+        if (settingsStore.get('secretChatAntiCapture')) {
+            mainWindow.setContentProtection(true)
+        }
+    } catch (e) { /* 平台不支持则忽略 */ }
 
     // preload注入检测
     const DEATH_TIMER = setTimeout(() => {

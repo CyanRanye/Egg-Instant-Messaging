@@ -4,12 +4,15 @@ import { useRoute, useRouter } from 'vue-router'
 import { startProactiveTokenRefresh, AUTH_EXPIRED_EVENT } from '@/js/common/api-client.js'
 import { bootstrapAuth, BootstrapResult } from '@/js/common/token-manager.js'
 import { useMessagePopupStore } from '@/stores/messagePopup.js'
+import { useSecretChatStore } from '@/stores/secretChat.js'
 import { markSessionEnded } from '@/utils/wsHeartbeat.js'
 import MessagePopup from '@/views/MessagePopup.vue'
+import SecretMessagePopup from '@/views/SecretMessagePopup.vue'
 
 const route = useRoute()
 const router = useRouter()
 const popupStore = useMessagePopupStore()
+const secretStore = useSecretChatStore()
 
 const excludedRoutes = [
   'home',
@@ -84,6 +87,7 @@ function handleAuthExpired(e) {
   markSessionEnded()
   popupStore.closePopupWebSocket()
   popupStore.hidePopup()
+  secretStore.closeWebSocket()
 
   if (route.path !== '/login') {
     router.replace('/login')
@@ -109,6 +113,7 @@ onMounted(async () => {
 onUnmounted(() => {
   window.removeEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired)
   popupStore.closePopupWebSocket()
+  secretStore.closeWebSocket()
 })
 </script>
 
@@ -116,6 +121,8 @@ onUnmounted(() => {
   <router-view />
   <!-- Web / Electron 桌面提醒（右下角浮层） -->
   <MessagePopup />
+  <!-- 密聊提醒：固定文案，不显示发送者与内容 -->
+  <SecretMessagePopup />
 </template>
 
 <style>

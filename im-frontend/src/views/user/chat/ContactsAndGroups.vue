@@ -600,6 +600,14 @@
                   <i class="fas fa-chevron-right cag-member-arrow"></i>
                 </div>
                 <button
+                  v-if="!member.isSelf"
+                  class="cag-btn ghost sm"
+                  title="发起密聊"
+                  @click.stop="startSecretWithMember(member.username)"
+                >
+                  <i class="fas fa-lock"></i> 密聊
+                </button>
+                <button
                   v-if="membersMode === 'manage' && !member.isOwner && !member.isSelf"
                   class="cag-btn ghost danger-text sm"
                   @click.stop="kickMember(member.username)"
@@ -706,6 +714,7 @@ import CagPager from '@/components/CagPager.vue'
 import { useAvatar } from '@/composables/useAvatar.js'
 import FriendPanel from './FriendPanel.vue'
 import GroupPanel from './GroupPanel.vue'
+import { useSecretChatStore } from '@/stores/secretChat.js'
 
 const navigateTo = inject('navigateTo')
 const mainTab = ref('contacts')
@@ -1949,6 +1958,18 @@ function viewMemberProfile(username) {
   if (!username) return
   showMembersModal.value = false
   navigateTo('profile', { user: username })
+}
+
+/** 群成员发起密聊 */
+const secretStore = useSecretChatStore()
+function startSecretWithMember(username) {
+  if (!username) return
+  if (!secretStore.isEnabled()) {
+    showMessage('<i class="fas fa-exclamation-circle"></i> 请先在系统设置中开启密聊接收', false)
+    return
+  }
+  showMembersModal.value = false
+  navigateTo('secret-chat', { user: username })
 }
 
 async function kickMember(username) {

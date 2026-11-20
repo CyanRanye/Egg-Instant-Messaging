@@ -15,6 +15,12 @@ export const DANMAKU_DEFAULT_KEY = 'eim.live.danmaku.default'
 /** 是否接收异地登录提醒 */
 export const REMOTE_LOGIN_ALERT_KEY = 'eim.security.remote_login_alert'
 
+/** 密聊接收模式：none（默认，不接收任何密聊）/ friends（只接收好友）/ all（接收所有） */
+export const SECRET_RECEIVE_MODE_KEY = 'eim.secret-chat.receive-mode'
+
+/** 密聊接收弹窗：popup（默认，弹窗）/ silent（拒绝弹窗，完全静默） */
+export const SECRET_POPUP_MODE_KEY = 'eim.secret-chat.popup-mode'
+
 /** 起始界面可选项：key 与 MainLayout 的 serviceList 一一对应 */
 export const START_PAGE_OPTIONS = [
   { key: 'world-chat', label: '世界频道' },
@@ -75,6 +81,42 @@ export function readRemoteLoginAlert() {
 export function writeRemoteLoginAlert(enabled) {
   try {
     localStorage.setItem(REMOTE_LOGIN_ALERT_KEY, enabled ? '1' : '0')
+  } catch (e) {
+    // 同上
+  }
+}
+
+/** 密聊接收模式，默认 none（不接收任何密聊） */
+export function readSecretReceiveMode() {
+  try {
+    const saved = localStorage.getItem(SECRET_RECEIVE_MODE_KEY)
+    return ['none', 'friends', 'all'].includes(saved) ? saved : 'none'
+  } catch (e) {
+    return 'none'
+  }
+}
+
+export function writeSecretReceiveMode(mode) {
+  try {
+    localStorage.setItem(SECRET_RECEIVE_MODE_KEY, mode)
+  } catch (e) {
+    // 同上
+  }
+}
+
+/** 密聊接收弹窗，默认 popup */
+export function readSecretPopupMode() {
+  try {
+    const saved = localStorage.getItem(SECRET_POPUP_MODE_KEY)
+    return saved === 'silent' ? 'silent' : 'popup'
+  } catch (e) {
+    return 'popup'
+  }
+}
+
+export function writeSecretPopupMode(mode) {
+  try {
+    localStorage.setItem(SECRET_POPUP_MODE_KEY, mode)
   } catch (e) {
     // 同上
   }

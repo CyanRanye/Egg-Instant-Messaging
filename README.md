@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  基于 <b>Spring Cloud Alibaba 微服务 + Vue 3 + Electron</b> 的即时通讯平台：私聊、群聊、世界大厅、广场社区、语音通话、实时直播与远程控屏，以及经火山方舟接入的 AI 对话与对话助手。附带 Windows 桌面端安装包与 Docker 一键部署。
+  基于 <b>Spring Cloud Alibaba 微服务 + Vue 3 + Electron</b> 的即时通讯平台：私聊、群聊、密聊、世界大厅、广场社区、语音通话、实时直播与远程控屏，以及经火山方舟接入的 AI 对话与对话助手。附带 Windows 桌面端安装包与 Docker 一键部署。
 </p>
 
 > 压测方法与实测数据见 [`WS压测报告.md`](压测数据报告/WS压测报告.md) / [`HTTP压测报告.md`](压测数据报告/HTTP压测报告.md)
@@ -85,6 +85,7 @@
 | --- | --- |
 | 私聊 | 文字 / 图片 / 语音 / 视频消息，含撤回、正在输入提示、未读计数 |
 | 群聊 | 建群、入群审批、成员管理；消息批量落库后按群分组扇出 |
+| 密聊 | 独立的一对一会话，入口为好友头像菜单与群成员头像菜单；消息只存活 30 秒，；接收模式为「不接收任何密聊 / 只接收好友 / 接收所有」，勿扰时拒绝发起 |
 | 世界大厅 | 全局公开频道，纯实时转发，不保留历史 |
 | 匿名匹配 | 全局匹配池 + 排队队列，池满时排队并显示前方人数 |
 | 临时聊天室 | 按房间号加入，消息只投递给房间内连接 |
@@ -367,6 +368,7 @@ Redis 中的登录快照与提醒额度按上表期限过期。服务启动时�
 | 多媒体 | 系统音频回环捕获、屏幕捕捉、fluent-ffmpeg |
 | 网络 | multicast-dns / bonjour-service |
 | 存储 | electron-store |
+| 窗口保护 | setContentProtection |
 
 ---
 
@@ -393,14 +395,14 @@ flowchart TB
 
     subgraph Service["微服务层"]
         AUTH["im-auth :8081<br/>JWT 签发 / 刷新 · 密钥托管<br/>邮箱验证码"]
-        BIZ["im-business :8080 × N<br/>REST API + 9 个 WS 端点<br/>本地二次验签 · 多频道扇出<br/>私聊异步持久化消费者<br/>ObjectStorageService 路由"]
+        BIZ["im-business :8080 × N<br/>REST API + 10 个 WS 端点<br/>本地二次验签 · 多频道扇出<br/>私聊异步持久化消费者<br/>ObjectStorageService 路由"]
         SFU["sfu-server :3350<br/>Node.js + mediasoup<br/>simulcast · 观众选层"]
     end
 
     subgraph Data["数据 / 基础设施"]
         NACOS["Nacos<br/>注册中心 + 配置中心"]
         MYSQL[("MySQL 8<br/>users / private_messages / chatql ...")]
-        REDIS[("Redis<br/>online / unread / user-node<br/>node channel / world cache<br/>voice presence / voice call / IP blacklist")]
+        REDIS[("Redis<br/>online / unread / user-node<br/>node channel / world cache<br/>voice presence / voice call / IP blacklist<br/>secret session & message")]
         MQ["RocketMQ<br/>PRIVATE_CHAT_PERSIST<br/>GROUP_CHAT / GROUP_FANOUT"]
         FS[("SeaweedFS 4.51<br/>S3 :8333 · Filer :8888 · Admin :12535<br/>eim-uploads 桶")]
         LOCAL[("uploads/ 本地盘<br/>仅回退")]
@@ -440,6 +442,7 @@ flowchart TB
 - **私聊**：发送方 WS → 好友关系校验 → Snowflake ID + `client_id` → 在途闸门 → RocketMQ `PRIVATE_CHAT_PERSIST` → 消费者批量 `INSERT IGNORE` → 会话未读 UPSERT → 按 `user → node` 路由投递。ACK 在落库之后由消费端批量回推，「已送达」等于「已入库」；过载时闸门直接回 `SERVER_BUSY`，不排队。
 - **群聊**：`GROUP_CHAT` 批量落库（500 条 / 事务）→ 事务提交后发 `GROUP_FANOUT`（32 条合并为一条消息）→ 消费端按群分组批量投递到 `group:{id}` 频道。
 - **世界频道**：上行经 `WorldFanoutEngine` 的 `world` 频道本地扇出 + Redis 跨节点广播；不保留历史，新连接不补发。
+- **密聊**：独立端点 `/wss/secret-chat`，会话与消息只写 Redis，消息 key 带 30 秒 TTL，到期由 Redis 物理删除；不经过 RocketMQ、不落 MySQL。跨节点投递同样按 `im:secret:user-node:{username}` 路由，消息走独立频道 `im:secret:node:{nodeId}`。
 - **直播 / 临时聊天室**：`live:{roomId}:chat`、`live:{roomId}:danmaku`、`lts:lobby`、`lts:room:{name}` 频道隔离，一条房间消息只投递给订阅该频道的连接。
 - **匿名匹配**：新用户进入全局排队队列，按容量补入匹配池（默认 3000 / 队列 200，由 Nacos 下发）；入池、退池、断开、超时均触发贪心扫描，池人数 1 分钟不变时主动扫描，单次最多配对 500 对。状态存 Redis，匹配通知经跨节点频道投递。
 - **媒体**：直播媒体流经 `sfu-server` 中转；语音通话为 WebRTC P2P，仅 SDP / ICE 经 WebSocket 转发；远程控屏公网形态由 TRTC 中转屏幕视频、内网形态走 P2P，键鼠输入公网经 `/wss/remote-control` 转发、内网走 P2P DataChannel。
@@ -450,6 +453,7 @@ flowchart TB
 | --- | --- |
 | `/wss/chat` | 世界大厅（纯实时，不补发历史） |
 | `/wss/private-chat` | 私聊（消息 / 撤回 / 正在输入） |
+| `/wss/secret-chat` | 密聊（发起 / 消息 / 结束会话） |
 | `/wss/group-chat` | 群聊 |
 | `/wss/anonymous-chat` | 匿名匹配聊天 |
 | `/wss/lts-chat` | 临时聊天室 |
@@ -467,6 +471,7 @@ flowchart TB
 - **私聊多连接**：同一用户允许多条私聊连接，投递时发给该用户所有在线 session；只有最后一条连接关闭时才摘除 `user → node` 路由。
 - **语音通道单账号单连接**：后建立的连接顶替旧连接，旧连接以 `4001` 关闭；关闭回调只删除自己那一条，不会误删新连接。
 - **语音在线表**：`im:voice:user-node:{username}` 与私聊的 `im:private:user-node:{username}` 按命名空间隔离。
+- **密聊常驻连接**：登录后建立，接收模式为「不接收任何密聊」时前端不建立、服务端拒绝握手；路由键 `im:secret:user-node:{username}` 与私聊的 `im:private:user-node:{username}` 按命名空间隔离，TTL 16 分钟，连接存续期间每 5 分钟续期一次。勿扰开启时前端断开该连接。
 - **WS buffer 必须显式配置**：`ws.max-text-buffer-size` / `ws.max-binary-buffer-size` 在代码中不提供默认值，缺失即启动失败。缓冲区按连接预分配，512KB / 1MB 时每连接约占 2.37MB（2,000 连接即 4.7GB）；模板配置为 8KB / 8KB，实测每连接约 119KB。
 - **应用层心跳**：客户端每 8 分钟发一次 `__ping__`，服务端在进入业务 handler 之前拦下并回 `{"type":"pong"}`，不广播、不落库；配合容器 `maxSessionIdleTimeout`（10 分钟）回收僵尸连接。
 - **统一扇出引擎**：世界频道 / 群聊 / 直播 / 聊天室共用 `WorldFanoutEngine`，每连接一个有界队列、分片 dispatcher、虚拟线程 worker，慢客户端丢弃或关闭。
@@ -494,7 +499,7 @@ flowchart TB
 | `nginx` | 8443（HTTPS） | 统一入口：TLS 终结、IP 黑名单、WS 并发与握手限流、`/api/**` 每 IP 速率限流（含 `/api/auth/refreshToken` 专项）、前端静态托管（容器编排中由 `im-frontend` 兼任） |
 | `im-gateway` | 8444（内网明文） | HTTP 层 JWT 本地验签、IP 黑名单过滤、Sentinel 限流、真实 IP 透传、剥离伪造的内部密钥头 |
 | `im-auth` | 8081 | 令牌签发与密钥托管：登录 / 注册 / 邮箱验证码、JWT 签发与刷新、内部服务密钥校验 |
-| `im-business` | 8080 | 业务核心：用户 / 好友 / 群组 / 消息 / 广场 / 文件 / AI / 举报反馈 / IP 黑名单 / 控制台 RBAC 的 REST API；9 个 WebSocket 端点；多频道扇出；异步持久化消费者；对象存储与 `/uploads/**` 回源 |
+| `im-business` | 8080 | 业务核心：用户 / 好友 / 群组 / 消息 / 密聊 / 广场 / 文件 / AI / 举报反馈 / IP 黑名单 / 控制台 RBAC 的 REST API；10 个 WebSocket 端点；多频道扇出；异步持久化消费者；对象存储与 `/uploads/**` 回源 |
 | `sfu-server` | 3350 | 流媒体服务（Node.js + mediasoup）：WebRTC SFU 媒体中转、房间管理、simulcast 多层转发与观众选层 |
 
 > 模块间通过 Nacos 服务发现通信。`im-business` 调用 `im-auth` 签发 Token 时携带 `X-Internal-Secret`，网关会剥离外部请求伪造的该请求头。`im-gateway`、`im-business` 与 `im-auth` 共用同一份 HS512 密钥，前两者在本地完成验签。`sfu-server` 只承载直播的媒体流，语音通话走 P2P 直连。
@@ -1371,7 +1376,7 @@ EIM即时通讯平台/
 │   │       ├── security/           #   AdminPrincipal、@CurrentAdmin 与参数解析器
 │   │       ├── interceptor/        #   AdminAuthInterceptor / JwtAuthInterceptor
 │   │       ├── storage/            #   ObjectStorageService / Local / S3 / Resilient
-│   │       ├── handler/            #   9 个 WebSocket 端点 + MQ 消费者
+│   │       ├── handler/            #   10 个 WebSocket 端点 + MQ 消费者
 │   │       ├── mq/                 #   MqSendGate 反压闸门 / 三通道配额 / 消费 lag 背压
 │   │       ├── fanout/             #   WorldFanoutEngine / SessionSink(分片 + 批量投递)
 │   │       ├── monitor/            #   ServerMonitor / SessionRegistry 连接统计
@@ -1381,7 +1386,7 @@ EIM即时通讯平台/
 ├── im-frontend/                    # Web 前端(Vue 3 + Vite,含 Dockerfile + nginx.conf)
 │   └── src/
 │       ├── views/                  #   页面
-│       ├── components/             #   公共组件(VoiceCallOverlay 全局来电层、ReplyAssistant AI 助手弹窗)
+│       ├── components/             #   公共组件(VoiceCallOverlay 全局来电层、ReplyAssistant AI 助手弹窗、AvatarActionMenu 头像菜单)
 │       ├── composables/            #   组合式逻辑(useVoiceCall、useSfuSession、useAiAssist)
 │       ├── rtc/                    #   自建媒体面(capture / config / contract)
 │       ├── rtc-trtc/               #   TRTC 实现(liveHost / liveViewer / call / voiceRoom / remoteControlRtc)
@@ -1735,6 +1740,7 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 7. **两层 IP 黑名单**：边缘层由 Nginx `deny` 承担长期与批量封禁（reload 生效）；应用层由管理端维护，MySQL 持久化 + Redis 缓存，网关在认证之前解析真实 IP，命中即 403。Redis 异常时 fail-open 放行，保证可用性。
 8. **连接标识**：握手阶段记录 `username`、`deviceId` 与客户端真实 IP，业务侧按 `sessionId` 登记每条真实连接，支持多连接识别与顶号治理。
 9. **存储与日志边界**：SeaweedFS 桶默认私有，`/uploads/**` 由 `im-business` 回源，ZIP 走独立鉴权下载接口；Filer UI 未鉴权、Admin UI 有密码，两者默认只映射到 `127.0.0.1`，生产环境必须替换 `S3_SECRET_KEY` / `S3_ADMIN_PASSWORD`。文件日志默认关闭，开启后只写本地 `los/`，不进入 SeaweedFS。
+10. **密聊的隐私边界**：密聊消息只写 Redis 且 TTL 30 秒，不落 MySQL、不进 RocketMQ（MQ 的 CommitLog 保留 72 小时且没有单条删除接口，与「定时真删」互斥）；勿扰与接收模式在服务端发起阶段校验，直连端点无法绕过；Electron 端开启内容保护使窗口不可被系统截取。该链路的机密性由 TLS 承担，服务端在消息存活的 30 秒内可读明文，Web 端无法阻止系统截图与拍照。
 
 ---
 

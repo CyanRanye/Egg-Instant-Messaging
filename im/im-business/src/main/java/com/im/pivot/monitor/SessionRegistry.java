@@ -233,6 +233,7 @@ public class SessionRegistry {
             Map.entry("/wss/voice-chat", "语音通话"),
             Map.entry("/wss/location-share", "位置共享"),
             Map.entry("/wss/live-stream", "直播"),
-            Map.entry("/wss/remote-control", "远程控屏")
+            Map.entry("/wss/remote-control", "远程控屏"),
+            Map.entry("/wss/secret-chat", "密聊")
     ));
 }

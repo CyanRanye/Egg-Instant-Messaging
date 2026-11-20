@@ -34,6 +34,36 @@
         </div>
       </section>
 
+      <!-- 密聊 -->
+      <section class="settings-section">
+        <h3 class="section-title"><i class="fas fa-lock"></i> 密聊</h3>
+        <div class="setting-item">
+          <div class="setting-info">
+            <span class="setting-label">接收模式</span>
+            <span class="setting-desc">控制谁可以给你发起密聊；「不接收任何密聊」时登录不会接入密聊</span>
+          </div>
+          <div class="setting-control">
+            <select v-model="secretReceiveMode" class="setting-select" @change="onSecretReceiveModeChange">
+              <option value="none">不接收任何密聊</option>
+              <option value="friends">只接收好友</option>
+              <option value="all">接收所有</option>
+            </select>
+          </div>
+        </div>
+        <div class="setting-item">
+          <div class="setting-info">
+            <span class="setting-label">消息提示</span>
+            <span class="setting-desc">「拒绝弹窗」时不会有任何提示，完全静默；已打开密聊页面时不弹窗</span>
+          </div>
+          <div class="setting-control">
+            <select v-model="secretPopupMode" class="setting-select" @change="onSecretPopupModeChange">
+              <option value="popup">接收弹窗</option>
+              <option value="silent">拒绝弹窗（完全静默）</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
       <!-- 直播与弹幕 -->
       <section class="settings-section">
         <h3 class="section-title"><i class="fas fa-comment-dots"></i> 直播与弹幕</h3>
@@ -133,7 +163,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { api } from '@/js/common/api-client.js'
 import {
   START_PAGE_OPTIONS,
@@ -144,10 +174,14 @@ import {
   readRemoteLoginAlert,
   writeRemoteLoginAlert,
 } from '@/js/common/settings.js'
+import { useSecretChatStore } from '@/stores/secretChat.js'
 
 const startPage = ref(readStartPage())
 const danmakuDefault = ref(readDanmakuDefault())
 const remoteLoginAlert = ref(readRemoteLoginAlert())
+const secretStore = useSecretChatStore()
+const secretReceiveMode = ref(secretStore.receiveMode)
+const secretPopupMode = ref(secretStore.popupMode)
 
 function onStartPageChange() {
   writeStartPage(startPage.value)
@@ -170,6 +204,20 @@ async function onRemoteLoginAlertChange() {
   }
   showToast(remoteLoginAlert.value ? '异地登录提醒已开启' : '异地登录提醒已关闭')
 }
+
+async function onSecretReceiveModeChange() {
+  await secretStore.setReceiveMode(secretReceiveMode.value)
+  showToast(secretReceiveMode.value === 'none' ? '已关闭密聊接收' : '密聊接收模式已保存')
+}
+
+async function onSecretPopupModeChange() {
+  await secretStore.setPopupMode(secretPopupMode.value)
+  showToast('接收弹窗设置已保存')
+}
+
+// 服务端偏好是异步拉取的（登录后 5 秒），拉到后同步到本页控件，避免显示旧值
+watch(() => secretStore.receiveMode, (v) => { secretReceiveMode.value = v })
+watch(() => secretStore.popupMode, (v) => { secretPopupMode.value = v })
 
 // ==================== 浏览器权限 ====================
 
@@ -287,6 +335,8 @@ function clearSiteData() {
   startPage.value = readStartPage()
   danmakuDefault.value = readDanmakuDefault()
   remoteLoginAlert.value = readRemoteLoginAlert()
+  secretReceiveMode.value = 'none'
+  secretPopupMode.value = 'popup'
   showToast('已清除本地数据')
 }
 

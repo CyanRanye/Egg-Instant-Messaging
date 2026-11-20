@@ -129,8 +129,8 @@
             <div
               class="pc-contact-avatar pc-avatar-sm clickable-avatar"
               :style="getAvatarStyle(currentContact)"
-              @click.stop="viewProfile(currentContact)"
-              title="查看资料"
+              @click.stop="openAvatarMenu(currentContact, $event)"
+              title="查看资料 / 发起密聊"
             >
               <template v-if="!avatarCache[currentContact]">
                 {{ getContactInitial(currentContact) }}
@@ -175,8 +175,8 @@
                 <div
                   class="pc-contact-avatar pc-avatar-xs clickable-avatar"
                   :style="getAvatarStyle(msg.type === 'sent' ? currentUser : (msg.sender || currentContact))"
-                  @click.stop="viewProfile(msg.type === 'sent' ? currentUser : (msg.sender || currentContact))"
-                  title="查看资料"
+                  @click.stop="openAvatarMenu(msg.type === 'sent' ? currentUser : (msg.sender || currentContact), $event)"
+                  title="查看资料 / 发起密聊"
                 >
                   <template v-if="!avatarCache[msg.type === 'sent' ? currentUser : (msg.sender || currentContact)]">
                     {{ getContactInitial(msg.type === 'sent' ? currentUser : (msg.sender || currentContact)) }}
@@ -394,6 +394,14 @@
 
     <!-- 统一图片查看器：点击聊天图片在应用内预览，避免打开 Electron 原生窗口 -->
     <ImageViewer v-model="imagePreviewUrl" />
+
+    <!-- 头像操作菜单：查看资料 / 发起密聊 -->
+    <AvatarActionMenu
+      :visible="avatarMenu.visible"
+      :menu-style="avatarMenu.style"
+      @view-profile="onAvatarViewProfile"
+      @start-secret-chat="onAvatarStartSecret"
+    />
   </div>
 </template>
 
@@ -408,6 +416,8 @@ import { useScrollPagedList, watchDebounced, DEFAULT_PAGE_SIZE } from '@/js/comm
 import { buildAssistSnapshot } from '@/composables/useAiAssist.js'
 import ReplyAssistant from '@/components/ReplyAssistant.vue'
 import ImageViewer from '@/components/ImageViewer.vue'
+import AvatarActionMenu from '@/components/AvatarActionMenu.vue'
+import { useSecretChatStore } from '@/stores/secretChat.js'
 import { attachHeartbeat } from '../../../utils/wsHeartbeat'
 import { buildWsUrl } from '../../../js/common/ws-url.js'
 import { useAvatar } from '@/composables/useAvatar.js'
@@ -675,6 +685,37 @@ const navigateTo = inject('navigateTo')
 function viewProfile(username) {
   if (!username) return
   navigateTo('profile', { user: username })
+}
+
+/** 头像操作菜单：查看资料 / 发起密聊 */
+const secretStore = useSecretChatStore()
+const avatarMenu = reactive({ visible: false, user: '', style: {} })
+function openAvatarMenu(username, event) {
+  if (!username) return
+  const rect = event.currentTarget.getBoundingClientRect()
+  avatarMenu.visible = true
+  avatarMenu.user = username
+  avatarMenu.style = {
+    top: Math.min(rect.bottom + 6, window.innerHeight - 100) + 'px',
+    left: Math.min(rect.left, window.innerWidth - 160) + 'px'
+  }
+}
+function closeAvatarMenu() {
+  avatarMenu.visible = false
+}
+function onAvatarViewProfile() {
+  const user = avatarMenu.user
+  closeAvatarMenu()
+  viewProfile(user)
+}
+function onAvatarStartSecret() {
+  const user = avatarMenu.user
+  closeAvatarMenu()
+  if (!secretStore.isEnabled()) {
+    showError('你当前未开启密聊接收，请先在系统设置中开启')
+    return
+  }
+  navigateTo('secret-chat', { user })
 }
 
 /** 已处理过的目标好友：翻页也会触发 watch，同一个目标只自动打开一次 */
@@ -1852,6 +1893,9 @@ function closeSoundPanel(e) {
   if (soundPanelVisible.value && !e.target.closest('.pc-sound-panel') && !e.target.closest('.pc-icon-btn')) {
     soundPanelVisible.value = false
   }
+  if (avatarMenu.visible && !e.target.closest('.aam-menu') && !e.target.closest('.clickable-avatar')) {
+    avatarMenu.visible = false
+  }
 }
 
 onMounted(async () => {
@@ -1919,12 +1963,12 @@ onUnmounted(() => {
   --pc-danger: #dc2626;
 
   display: flex;
-  gap: 16px;
+  gap: 0;
   width: 100%;
   height: 100%;
-  padding: 16px;
+  padding: 0;
   box-sizing: border-box;
-  background: var(--pc-bg);
+  background: var(--pc-panel);
   color: var(--pc-text);
   font-family: 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
   overflow: hidden;
@@ -1939,9 +1983,10 @@ onUnmounted(() => {
   flex-direction: column;
   position: relative;
   background: var(--pc-panel);
-  border: 1px solid #e8ecf1;
-  border-radius: 12px;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  border: none;
+  border-right: 1px solid var(--pc-line-soft);
+  border-radius: 0;
+  box-shadow: none;
   overflow: hidden;
   flex-shrink: 0;
 }
@@ -2328,9 +2373,9 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   background: var(--pc-panel);
-  border: 1px solid #e8ecf1;
-  border-radius: 12px;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
   overflow: hidden;
 }
 
@@ -3223,11 +3268,6 @@ onUnmounted(() => {
 }
 
 @media (max-width: 760px) {
-  .pc-layout {
-    gap: 10px;
-    padding: 10px;
-  }
-
   .pc-sidebar {
     width: 220px;
     min-width: 200px;

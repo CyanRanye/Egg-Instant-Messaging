@@ -173,14 +173,14 @@
                   v-else-if="msg.avatarUrl"
                   class="gc-member-avatar clickable-avatar"
                   :style="{ backgroundImage: 'url(' + msg.avatarUrl + ')' }"
-                  @click.stop="viewProfile(msg)"
-                  title="查看资料"
+                  @click.stop="openAvatarMenu(msg, $event)"
+                  title="查看资料 / 发起密聊"
                 ></div>
                 <div
                   v-else
                   class="gc-member-avatar gc-default-avatar clickable-avatar"
-                  @click.stop="viewProfile(msg)"
-                  title="查看资料"
+                  @click.stop="openAvatarMenu(msg, $event)"
+                  title="查看资料 / 发起密聊"
                 >
                   {{ msg.avatarLetter }}
                 </div>
@@ -385,6 +385,14 @@
 
     <!-- 统一图片查看器：点击聊天图片在应用内预览，避免打开 Electron 原生窗口 -->
     <ImageViewer v-model="imagePreviewUrl" />
+
+    <!-- 群成员头像操作菜单：查看资料 / 发起密聊 -->
+    <AvatarActionMenu
+      :visible="avatarMenu.visible"
+      :menu-style="avatarMenu.style"
+      @view-profile="onAvatarViewProfile"
+      @start-secret-chat="onAvatarStartSecret"
+    />
   </div>
 </template>
 
@@ -400,6 +408,8 @@ import { useVoiceRecorder, isVoiceRecordSupported, MAX_VOICE_SECONDS } from '@/c
 import { buildGroupAssistSnapshot } from '@/composables/useAiAssist.js'
 import ReplyAssistant from '@/components/ReplyAssistant.vue'
 import ImageViewer from '@/components/ImageViewer.vue'
+import AvatarActionMenu from '@/components/AvatarActionMenu.vue'
+import { useSecretChatStore } from '@/stores/secretChat.js'
 import { useAvatar } from '@/composables/useAvatar.js'
 import { useChatSound } from '@/composables/useChatSound.js'
 import { formatTime, isSameDay, isYesterday, toLocalDateTimeString, getDateDividerText, shouldInsertDateDivider } from '@/composables/useChatTime.js'
@@ -563,6 +573,37 @@ function viewProfile(msg) {
   const user = msg.sender
   if (!user) return
   navigateTo('profile', { user })
+}
+
+/** 群成员头像操作菜单：查看资料 / 发起密聊 */
+const secretStore = useSecretChatStore()
+const avatarMenu = reactive({ visible: false, user: '', style: {} })
+function openAvatarMenu(msg, event) {
+  if (!msg || msg.isBot || !msg.sender) return
+  const rect = event.currentTarget.getBoundingClientRect()
+  avatarMenu.visible = true
+  avatarMenu.user = msg.sender
+  avatarMenu.style = {
+    top: Math.min(rect.bottom + 6, window.innerHeight - 100) + 'px',
+    left: Math.min(rect.left, window.innerWidth - 160) + 'px'
+  }
+}
+function closeAvatarMenu() {
+  avatarMenu.visible = false
+}
+function onAvatarViewProfile() {
+  const user = avatarMenu.user
+  closeAvatarMenu()
+  navigateTo('profile', { user })
+}
+function onAvatarStartSecret() {
+  const user = avatarMenu.user
+  closeAvatarMenu()
+  if (!secretStore.isEnabled()) {
+    showError('你当前未开启密聊接收，请先在系统设置中开启')
+    return
+  }
+  navigateTo('secret-chat', { user })
 }
 
 /** 已处理过的目标群：翻页也会触发 watch，同一个目标只自动打开一次 */
@@ -1704,6 +1745,9 @@ function closeSoundPanel(e) {
   if (soundPanelVisible.value && !e.target.closest('.gc-sound-panel') && !e.target.closest('.gc-icon-btn')) {
     soundPanelVisible.value = false
   }
+  if (avatarMenu.visible && !e.target.closest('.aam-menu') && !e.target.closest('.clickable-avatar')) {
+    avatarMenu.visible = false
+  }
 }
 
 onMounted(async () => {
@@ -1762,12 +1806,12 @@ onUnmounted(() => {
   --gc-success: #16a34a;
 
   display: flex;
-  gap: 16px;
+  gap: 0;
   width: 100%;
   height: 100%;
-  padding: 16px;
+  padding: 0;
   box-sizing: border-box;
-  background: var(--gc-bg);
+  background: var(--gc-panel);
   color: var(--gc-text);
   font-family: 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
   overflow: hidden;
@@ -1782,9 +1826,10 @@ onUnmounted(() => {
   flex-direction: column;
   position: relative;
   background: var(--gc-panel);
-  border: 1px solid #e8ecf1;
-  border-radius: 12px;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  border: none;
+  border-right: 1px solid var(--gc-line-soft);
+  border-radius: 0;
+  box-shadow: none;
   overflow: hidden;
   flex-shrink: 0;
 }
@@ -2164,9 +2209,9 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   background: var(--gc-panel);
-  border: 1px solid #e8ecf1;
-  border-radius: 12px;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
   overflow: hidden;
 }
 
@@ -3098,11 +3143,6 @@ onUnmounted(() => {
 }
 
 @media (max-width: 760px) {
-  .gc-layout {
-    gap: 10px;
-    padding: 10px;
-  }
-
   .gc-sidebar {
     width: 220px;
     min-width: 200px;

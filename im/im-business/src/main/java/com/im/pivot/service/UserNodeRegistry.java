@@ -27,6 +27,8 @@ public class UserNodeRegistry {
 
     public static final String NAMESPACE_PRIVATE = "private";
     public static final String NAMESPACE_VOICE = "voice";
+    /** 密聊：只有接收模式非 none 且已建立常驻密聊连接的用户才注册，查找不到即视为"无法发起" */
+    public static final String NAMESPACE_SECRET = "secret";
 
     /**
      * 路由 TTL 必须显著大于客户端心跳间隔（WS 心跳 8 分钟）：

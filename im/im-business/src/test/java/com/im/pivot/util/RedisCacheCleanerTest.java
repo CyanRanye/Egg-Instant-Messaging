@@ -2,9 +2,12 @@ package com.im.pivot.util;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import com.im.pivot.config.NodeIdentity;
 import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ScanOptions;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
@@ -30,12 +33,18 @@ class RedisCacheCleanerTest {
 
     @SuppressWarnings("unchecked")
     private final RedisTemplate<String, Object> template = mock(RedisTemplate.class);
+    @SuppressWarnings("unchecked")
+    private final StringRedisTemplate stringTemplate = mock(StringRedisTemplate.class);
+    private final NodeIdentity nodeIdentity = mock(NodeIdentity.class);
     private RedisCacheCleaner cleaner;
 
     @BeforeEach
     void setUp() {
-        cleaner = new RedisCacheCleaner(template);
+        cleaner = new RedisCacheCleaner(template, stringTemplate, nodeIdentity);
         ReflectionTestUtils.setField(cleaner, "cleanOnStartup", true);
+        when(nodeIdentity.getNodeId()).thenReturn("node-local-001");
+        // 路由 SCAN 默认空；stringTemplate.scan 返回类型需显式转型以匹配 Cursor<String>
+        when(stringTemplate.scan(any(ScanOptions.class))).thenAnswer(inv -> cursorOf(List.of()));
     }
 
     /** 用迭代器伪造一个可 try-with-resources 的 Cursor */
@@ -89,5 +98,58 @@ class RedisCacheCleanerTest {
         cleaner.onApplicationReady();
 
         verify(template, never()).unlink(anyCollection());
+    }
+
+    /** 节点路由只清理 value == 本 nodeId 的 key，其它节点的路由必须保留 */
+    @Test
+    @SuppressWarnings("unchecked")
+    void nodeRoutesOnlyCleanLocalNode() {
+        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+        when(stringTemplate.opsForValue()).thenReturn(valueOps);
+        // 私聊路由：一条属于本节点，一条属于其它节点
+        when(stringTemplate.scan(any(ScanOptions.class))).thenAnswer(inv -> {
+            ScanOptions options = inv.getArgument(0);
+            String pattern = options == null || options.getPattern() == null ? "" : options.getPattern();
+            if (pattern.startsWith("im:private:user-node:")) {
+                return cursorOf(List.of("im:private:user-node:alice", "im:private:user-node:bob"));
+            }
+            return cursorOf(List.of());
+        });
+        when(valueOps.get("im:private:user-node:alice")).thenReturn("node-local-001");
+        when(valueOps.get("im:private:user-node:bob")).thenReturn("node-remote-999");
+        when(template.scan(any(ScanOptions.class))).thenAnswer(inv -> cursorOf(List.of()));
+
+        List<String> unlinked = new ArrayList<>();
+        when(template.unlink(anyCollection())).thenAnswer(inv -> {
+            Collection<String> batch = inv.getArgument(0);
+            unlinked.addAll(batch);
+            return (long) batch.size();
+        });
+
+        cleaner.onApplicationReady();
+
+        assertEquals(List.of("im:private:user-node:alice"), unlinked);
+    }
+
+    /** 密聊会话与消息 key 必须全部清理，且用户偏好 pref 不在清理范围 */
+    @Test
+    @SuppressWarnings("unchecked")
+    void secretChatKeysAreCleanedButPrefIsPreserved() {
+        List<String> scannedPrefixes = new ArrayList<>();
+        when(template.scan(any(ScanOptions.class))).thenAnswer(inv -> {
+            ScanOptions options = inv.getArgument(0);
+            String pattern = options == null || options.getPattern() == null ? "" : options.getPattern();
+            scannedPrefixes.add(pattern);
+            return cursorOf(List.of());
+        });
+
+        cleaner.onApplicationReady();
+
+        assertEquals(1, scannedPrefixes.stream().filter(p -> p.equals("im:secret:session:*")).count());
+        assertEquals(1, scannedPrefixes.stream().filter(p -> p.equals("im:secret:user-sessions:*")).count());
+        assertEquals(1, scannedPrefixes.stream().filter(p -> p.equals("im:secret:msg:*")).count());
+        assertEquals(1, scannedPrefixes.stream().filter(p -> p.equals("im:secret:session-msgs:*")).count());
+        // pref 是用户配置，绝不能被启动清理掉
+        assertEquals(0, scannedPrefixes.stream().filter(p -> p.startsWith("im:secret:pref:")).count());
     }
 }

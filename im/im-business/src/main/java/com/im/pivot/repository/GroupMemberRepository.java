@@ -31,6 +31,13 @@ public interface GroupMemberRepository extends JpaRepository<GroupMember, GroupM
     /** 群的成员列表 */
     List<GroupMember> findByGroupId(Long groupId);
 
+    /** 两人是否同群：统计双方都在的群数量（密聊发起校验用） */
+    @org.springframework.data.jpa.repository.Query(
+            "select count(m) from GroupMember m where m.username = :u1 " +
+            "and exists (select 1 from GroupMember o where o.groupId = m.groupId and o.username = :u2)")
+    long countSharedGroups(@org.springframework.data.repository.query.Param("u1") String u1,
+                           @org.springframework.data.repository.query.Param("u2") String u2);
+
     /** 踢人 / 退群：返回实际删除行数，人数以此为准 */
     long deleteByGroupIdAndUsername(Long groupId, String username);
 

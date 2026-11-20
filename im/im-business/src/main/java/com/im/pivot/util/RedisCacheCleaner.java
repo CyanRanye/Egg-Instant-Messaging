@@ -1,5 +1,6 @@
 package com.im.pivot.util;
 
+import com.im.pivot.config.NodeIdentity;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -8,6 +9,7 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ScanOptions;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,6 +35,7 @@ public class RedisCacheCleaner {
     // 用户 -> 业务节点路由（TTL 仅 120 秒，属于可自愈数据，随重启一并清理避免瞬时错路）
     private static final String NODE_ROUTE_PRIVATE_PREFIX = "im:private:user-node:";
     private static final String NODE_ROUTE_VOICE_PREFIX = "im:voice:user-node:";
+    private static final String NODE_ROUTE_SECRET_PREFIX = "im:secret:user-node:";
     // 世界频道消息 Key
     private static final String WORLD_CHAT_KEY = "world:chat:messages";
     // 直播间元数据（live:room:{roomId}）与各节点观众数（live:viewers:{roomId}）
@@ -51,11 +54,30 @@ public class RedisCacheCleaner {
     // 匿名匹配：池 / 排队队列 / 匹配关系 / 存活标记 / 状态与锁
     private static final String ANONYMOUS_MATCH_PREFIX = "im:anonymous:match:";
 
+    /**
+     * 密聊会话类 Key（必须清理）。
+     * 密聊的机制是「接收方下线 = 主动断开会话」，而本清理器会一并清掉全局 token
+     * 强制全体用户下线，因此重启时所有密聊会话都应被视为已结束，会话与消息 Key 必须删除，
+     * 否则会留下「双方都不在线但数据仍在」的僵尸会话。
+     * 注意：im:secret:pref:* 是用户接收偏好配置，不是会话数据，不在清理范围。
+     */
+    private static final String SECRET_SESSION_PREFIX = "im:secret:session:";
+    private static final String SECRET_USER_SESSIONS_PREFIX = "im:secret:user-sessions:";
+    private static final String SECRET_MSG_PREFIX = "im:secret:msg:";
+    private static final String SECRET_SESSION_MSGS_PREFIX = "im:secret:session-msgs:";
+
     /** 全局 Redis 启动清理开关：开发环境 true，生产环境建议 false */
     @Value("${im.cache.clean-on-startup:true}")
     private boolean cleanOnStartup;
 
     private final RedisTemplate<String, Object> redisTemplate;
+    /**
+     * 路由 value 由 UserNodeRegistry 用 StringRedisTemplate 写成纯字符串；
+     * 必须用同样的模板读取，否则 RedisTemplate<String,Object> 的 JSON 反序列化会失败。
+     */
+    private final StringRedisTemplate stringRedisTemplate;
+    /** 用于按 nodeId 定向清理本节点路由，避免多节点部署时误删其它节点在线用户的路由 */
+    private final NodeIdentity nodeIdentity;
 
     /**
      * 应用启动完成后按全局开关清理Redis缓存
@@ -86,8 +108,10 @@ public class RedisCacheCleaner {
             cleanConnectionCounters();
             // 清理用户踢下线标记
             cleanUserKickKeys();
-            // 清理用户 -> 节点路由
+            // 清理本节点用户 -> 业务节点路由（只删 value == 本 nodeId 的条目）
             cleanNodeRoutes();
+            // 清理密聊会话与消息（下线即结束会话；全局 token 清除等价于全体下线）
+            cleanSecretChatKeys();
             // 清理在线用户集合
             cleanOnlineUsersSet();
             // 清理邮箱验证码缓存
@@ -153,11 +177,79 @@ public class RedisCacheCleaner {
     }
 
     /**
-     * 清理用户 -> 业务节点路由（im:private:user-node:* / im:voice:user-node:*）
+     * 清理本节点写入的用户 -> 业务节点路由（private / voice / secret）。
+     *
+     * <p>路由 value 是本节点 nodeId。这里逐 key 比对，只删除 value 等于当前
+     * {@code nodeIdentity.getNodeId()} 的路由，避免多节点部署时一个节点重启
+     * 把其它节点在线用户的路由一起清掉（会被误判为「未开启密聊 / 离线」）。
+     * 其它节点的路由由各自节点重启时自行清理，或由 16 分钟 TTL 自然过期。</p>
      */
     private void cleanNodeRoutes() {
-        cleanByPrefix(NODE_ROUTE_PRIVATE_PREFIX, "私聊节点路由");
-        cleanByPrefix(NODE_ROUTE_VOICE_PREFIX, "语音节点路由");
+        String localNodeId = nodeIdentity.getNodeId();
+        cleanLocalNodeRoutes(NODE_ROUTE_PRIVATE_PREFIX, "私聊节点路由", localNodeId);
+        cleanLocalNodeRoutes(NODE_ROUTE_VOICE_PREFIX, "语音节点路由", localNodeId);
+        // 密聊节点路由同样只清本节点的；会话数据由 cleanSecretChatKeys 全清
+        cleanLocalNodeRoutes(NODE_ROUTE_SECRET_PREFIX, "密聊节点路由", localNodeId);
+    }
+
+    /**
+     * 按前缀扫描路由 key，仅删除 value 等于本节点 nodeId 的条目。
+     */
+    private void cleanLocalNodeRoutes(String prefix, String desc, String localNodeId) {
+        try {
+            long total = 0;
+            List<String> batch = new ArrayList<>(SCAN_BATCH_SIZE);
+            try (Cursor<String> cursor = stringRedisTemplate.scan(
+                    ScanOptions.scanOptions().match(prefix + "*").count(SCAN_BATCH_SIZE).build())) {
+                while (cursor.hasNext()) {
+                    String key = cursor.next();
+                    String value;
+                    try {
+                        value = stringRedisTemplate.opsForValue().get(key);
+                    } catch (Exception e) {
+                        log.warn("读取节点路由值失败，保留该 key: key={}, error={}", key, e.getMessage());
+                        continue;
+                    }
+                    // 只清归属本节点的路由；value 读取失败或属于其它节点一律保留
+                    if (localNodeId.equals(value)) {
+                        batch.add(key);
+                        if (batch.size() >= SCAN_BATCH_SIZE) {
+                            total += unlink(batch);
+                            batch.clear();
+                        }
+                    }
+                }
+            }
+            if (!batch.isEmpty()) {
+                total += unlink(batch);
+            }
+            if (total > 0) {
+                log.info("已清理本节点 {} 个{} [{}*]", total, desc, prefix);
+            } else {
+                log.info("本节点无{}残留 [{}*]", desc, prefix);
+            }
+        } catch (Exception e) {
+            log.error("清理本节点{}时发生异常: {}", desc, e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 清理密聊会话与消息的全部缓存。
+     *
+     * <p>与路由不同，密聊会话数据按业务语义必须全清：接收方下线即主动断开会话，
+     * 而本清理器同时清掉全局 token 强制全体下线，重启后所有密聊连接都会断开，
+     * 因此任何残留的会话都会成为「双方均已下线、却仍占用 Redis」的僵尸数据。
+     * 这里的键都带 TTL 兜底也不影响——主动即时清理比等 TTL 过期更符合下线语义，
+     * 也避免 24h 的会话 key 在强杀后长时间残留。</p>
+     *
+     * <p>清理范围：会话本体、用户会话索引、消息体、会话消息索引。
+     * 不含 im:secret:pref:*（用户接收偏好，属持久配置）。</p>
+     */
+    private void cleanSecretChatKeys() {
+        cleanByPrefix(SECRET_SESSION_PREFIX, "密聊会话");
+        cleanByPrefix(SECRET_USER_SESSIONS_PREFIX, "密聊用户会话索引");
+        cleanByPrefix(SECRET_MSG_PREFIX, "密聊消息");
+        cleanByPrefix(SECRET_SESSION_MSGS_PREFIX, "密聊会话消息索引");
     }
 
     /**

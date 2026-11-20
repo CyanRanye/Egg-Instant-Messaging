@@ -1,7 +1,9 @@
 package com.im.pivot.config;
 
 import com.im.pivot.handler.PrivateChatNodeSubscriber;
+import com.im.pivot.handler.SecretChatNodeSubscriber;
 import com.im.pivot.service.PrivateChatDeliveryPublisher;
+import com.im.pivot.service.SecretChatDeliveryPublisher;
 import com.im.pivot.service.RedisMessageSubscriber;
 import com.im.pivot.service.SensitiveWordRefreshPublisher;
 import com.im.pivot.service.SensitiveWordRefreshSubscriber;
@@ -68,6 +70,7 @@ public class RedisConfig {
             RedisConnectionFactory connectionFactory,
             RedisMessageSubscriber subscriber,
             PrivateChatNodeSubscriber privateChatNodeSubscriber,
+            SecretChatNodeSubscriber secretChatNodeSubscriber,
             SensitiveWordRefreshSubscriber sensitiveWordRefreshSubscriber,
             NodeIdentity nodeIdentity) {
         RedisMessageListenerContainer container = new RedisMessageListenerContainer();
@@ -76,6 +79,9 @@ public class RedisConfig {
         // Phase 2: 每个节点只订阅属于自己的私聊投递频道
         container.addMessageListener(privateChatNodeSubscriber,
                 new ChannelTopic(PrivateChatDeliveryPublisher.NODE_CHANNEL_PREFIX + nodeIdentity.getNodeId()));
+        // 密聊：独立频道，每个节点只处理属于自己的密聊投递
+        container.addMessageListener(secretChatNodeSubscriber,
+                new ChannelTopic(SecretChatDeliveryPublisher.NODE_CHANNEL_PREFIX + nodeIdentity.getNodeId()));
         // 敏感词词表变更：任意节点写入后广播，各节点重建本地自动机
         container.addMessageListener(sensitiveWordRefreshSubscriber,
                 new ChannelTopic(SensitiveWordRefreshPublisher.CHANNEL));
