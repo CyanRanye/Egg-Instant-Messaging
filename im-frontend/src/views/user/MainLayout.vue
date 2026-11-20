@@ -150,6 +150,7 @@ import { useUserStore } from '@/stores/user.js'
 import VoiceCallOverlay from '@/components/VoiceCallOverlay.vue'
 import { useVoiceCall } from '@/composables/useVoiceCall.js'
 import { readStartPage } from '@/js/common/settings.js'
+import { returnToLogin } from '@/js/common/desktop-nav.js'
 /**
  * 页面按需加载：19 个重页面（私聊 99KB、通讯录 119KB、群聊 84KB…）全部静态 import
  * 会让它们无条件进入首个 chunk。改成异步组件后，只有切到对应菜单时才拉取各自 chunk。
@@ -304,14 +305,14 @@ async function checkAuth() {
     if (!token) {
       // 被动失效路径：仅本地清理，不通知后端登出
       await clearTokens({ server: false })
-      router.push('/login')
+      await returnToLogin(router)
       return false
     }
   }
   const decoded = decodeJWT(token)
   if (!decoded || !decoded.exp) {
     await clearTokens({ server: false })
-    router.push('/login')
+    await returnToLogin(router)
     return false
   }
   const exp = decoded.exp * 1000
@@ -321,7 +322,7 @@ async function checkAuth() {
       return true
     }
     await clearTokens({ server: false })
-    router.push('/login')
+    await returnToLogin(router)
     return false
   }
   return true
@@ -537,7 +538,7 @@ async function terminateSession() {
    * 清掉会让下次进入登录页重新生成随机 ID，滑动验证的免验证凭证
    * （按 deviceId 绑定）随之作废，表现为「每次登录都要重新滑动」。
    */
-  router.push('/login')
+  await returnToLogin(router)
 }
 
 async function handleForceLogoutConfirm() {
@@ -577,11 +578,13 @@ async function handleLogoutConfirm() {
     const response = await api.post('/users/logout?deviceId=' + encodeURIComponent(getDeviceId() || ''))
     if (response.ok) {
       await clearTokens()
+      // 退出仅断开会话；账号仍保留在账号列表中，下次可一键登录
       /**
        * 只清会话，不清设备标识：deviceId 参与滑动验证凭证的绑定，
        * 登出即销毁会让「本设备已验证」失效，下次登录又被要求滑动。
        */
-      router.push('/login')
+      // 桌面端退回桌面登录页（账号仍在列表）；Web 端回登录页
+      await returnToLogin(router)
     } else {
       // 登出失败：恢复连接能力，避免用户停在“已断连但未登出”的中间态
       resetWsSession()

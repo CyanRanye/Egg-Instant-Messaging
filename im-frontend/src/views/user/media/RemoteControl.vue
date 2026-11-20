@@ -205,6 +205,7 @@ import { startHeartbeat, stopHeartbeat } from '@/js/common/online.js'
 import { api } from '@/js/common/api-client.js'
 import { useScrollPagedList, watchDebounced } from '@/js/common/use-scroll-paged-list.js'
 import { getAccessToken, getValidAccessToken } from '@/js/common/token-manager.js'
+import { returnToLogin } from '@/js/common/desktop-nav.js'
 import { RemoteControl } from '@/js/remote-control.js'
 
 const router = useRouter()
@@ -357,7 +358,7 @@ async function init() {
     accessToken = await getValidAccessToken()
   }
   if (!accessToken) {
-    router.push('/login')
+    returnToLogin(router)
     return
   }
 

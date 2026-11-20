@@ -152,6 +152,7 @@ import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useAvatar } from '@/composables/useAvatar.js'
 import { startHeartbeat as startHttpHeartbeat, stopHeartbeat as stopHttpHeartbeat } from '@/js/common/online.js'
 import { api } from '@/js/common/api-client.js'
+import { kickToLogin } from '@/js/common/desktop-nav.js'
 import { getAccessToken as _getAccessToken, ensureAccessToken } from '@/js/common/token-manager.js'
 import { createSfuRequester, createMediasoupDevice, createSendTransport, produceTrack, closeProducer, updateProducerEncodings } from '@/composables/useSfuSession.js'
 import { RtcMode, RtcScene } from '@/rtc/contract.js'
@@ -1528,7 +1529,7 @@ function getPerformanceStats() {
 onMounted(async () => {
   // accessToken 仅存内存，刷新后为空；需经 refreshToken(HttpOnly Cookie) 静默换取
   if (!getAccessToken() && !await ensureAccessToken()) {
-    window.location.href = 'login.html'
+    kickToLogin()
     return
   }
   startHttpHeartbeat()

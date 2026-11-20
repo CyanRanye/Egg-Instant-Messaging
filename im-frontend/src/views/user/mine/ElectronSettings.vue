@@ -10,19 +10,6 @@
         <h3 class="section-title"><i class="fas fa-window-maximize"></i> 通用</h3>
         <div class="setting-item">
           <div class="setting-info">
-            <span class="setting-label">记住窗口大小和位置</span>
-            <span class="setting-desc">关闭应用后自动保存窗口位置和尺寸，下次启动时恢复</span>
-          </div>
-          <div class="setting-control">
-            <label class="switch">
-              <input type="checkbox" v-model="settings.rememberWindowBounds" @change="saveSetting('rememberWindowBounds')">
-              <span class="switch-slider"></span>
-            </label>
-          </div>
-        </div>
-
-        <div class="setting-item">
-          <div class="setting-info">
             <span class="setting-label">关闭行为</span>
             <span class="setting-desc">点击窗口关闭按钮时的默认操作</span>
           </div>
@@ -401,6 +388,7 @@ import { useRouter } from 'vue-router'
 import { api } from '@/js/common/api-client.js'
 import { clearTokens } from '@/js/common/token-manager.js'
 import { clearCaptchaPass } from '@/js/common/captcha-store.js'
+import { returnToLogin } from '@/js/common/desktop-nav.js'
 import {
   START_PAGE_OPTIONS,
   readStartPage,
@@ -463,7 +451,6 @@ watch(() => secretStore.receiveMode, (v) => { secretReceiveMode.value = v })
 watch(() => secretStore.popupMode, (v) => { secretPopupMode.value = v })
 
 const settings = reactive({
-  rememberWindowBounds: true,
   closeBehavior: 'ask',
 
   alwaysOnTop: false,
@@ -598,10 +585,12 @@ async function performLogout() {
     console.error('退出登录请求失败:', e)
   }
   await clearTokens()
+  // 退出仅断开会话；账号仍保留在账号列表中，下次可一键登录
   // 用户显式清除全部本地数据：设备身份与免验证凭证一起作废，下次需重新滑动
   localStorage.removeItem('deviceId')
   clearCaptchaPass()
-  router.push('/login')
+  // 桌面端退回桌面登录页；Web 端回登录页
+  await returnToLogin(router)
 }
 
 function handleConfirm() {

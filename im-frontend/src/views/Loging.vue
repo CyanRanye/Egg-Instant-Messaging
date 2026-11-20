@@ -54,6 +54,7 @@ import { useRouter } from 'vue-router'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
 import { readRemoteLoginAlert, readStartPage } from '@/js/common/settings.js'
+import { returnToLogin } from '@/js/common/desktop-nav.js'
 import { useUserStore } from '@/stores/user.js'
 import { loadRtcConfig } from '@/rtc/config.js'
 import { RtcMode, RtcScene } from '@/rtc/contract.js'
@@ -190,7 +191,7 @@ function decodeJWT(token) {
 function displayUserInfo() {
   const accessToken = getAccessToken()
   if (!accessToken) {
-    router.push('/login')
+    returnToLogin(router)
     return
   }
 

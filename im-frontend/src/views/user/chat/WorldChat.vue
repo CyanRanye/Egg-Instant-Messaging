@@ -40,6 +40,7 @@
 <script setup>
 import { ref, onMounted, onUnmounted, nextTick } from 'vue'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
+import { kickToLogin } from '@/js/common/desktop-nav.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
 import { attachHeartbeat } from '../../../utils/wsHeartbeat'
 import { buildWsUrl } from '../../../js/common/ws-url.js'
@@ -273,7 +274,7 @@ function sendMessage() {
 onMounted(() => {
   const token = getAccessToken()
   if (!token) {
-    window.location.href = '/login'
+    kickToLogin()
     return
   }
 

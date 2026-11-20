@@ -123,6 +123,7 @@ import { useAvatar } from '@/composables/useAvatar.js'
 import { useRouter } from 'vue-router'
 import { startHeartbeat, stopHeartbeat } from '@/js/common/online.js'
 import { api } from '@/js/common/api-client.js'
+import { kickToLogin } from '@/js/common/desktop-nav.js'
 import { getAccessToken as _getAccessToken, ensureAccessToken } from '@/js/common/token-manager.js'
 import LiveStreamHost from './LiveStreamHost.vue'
 import LiveStreamViewer from './LiveStreamViewer.vue'
@@ -390,7 +391,7 @@ onMounted(async () => {
   let token = getAccessToken()
   if (!token) token = await ensureAccessToken()
   if (!token) {
-    window.location.href = 'login'
+    kickToLogin()
     return
   }
   startHeartbeat()

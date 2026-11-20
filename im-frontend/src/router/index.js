@@ -44,6 +44,18 @@ const routes = [
     meta: { title: '注册 - ' + DEFAULT_TITLE, guestOnly: true },
   },
   {
+    path: '/desktop-login',
+    name: 'desktop-login',
+    component: () => import('@/views/DesktopLogin.vue'),
+    meta: { title: '登录 - ' + DEFAULT_TITLE, guestOnly: true },
+  },
+  {
+    path: '/auto-login',
+    name: 'auto-login',
+    component: () => import('@/views/AutoLogin.vue'),
+    meta: { title: '正在登录 - ' + DEFAULT_TITLE, guestOnly: true },
+  },
+  {
     path: '/logging',
     name: 'logging',
     component: () => import('@/views/Loging.vue'),
@@ -84,6 +96,20 @@ const routes = [
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes,
+})
+
+// 桌面登录页 / 自动登录是 Electron 端专属：Web 端直接回到登录页
+// 反向也守住：Electron 端任何落到 /login 的情况（旧路径、会话失效兜底）都回桌面登录窗，
+// 桌面端永远不出现带「平台官网」的 Web 表单
+router.beforeEach((to) => {
+  const isElectron = !!(window.electronAPI)
+  if (!isElectron && (to.name === 'desktop-login' || to.name === 'auto-login')) {
+    return { path: '/login', replace: true }
+  }
+  if (isElectron && to.name === 'login') {
+    return { path: '/desktop-login', replace: true }
+  }
+  return true
 })
 
 router.afterEach((to) => {

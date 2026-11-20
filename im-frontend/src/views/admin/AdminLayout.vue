@@ -230,14 +230,35 @@ function showToast(message, isError = false) {
   }, 3000)
 }
 
+/**
+ * 退出控制台：桌面端必须走主进程回到账号列表
+ * ------------------------------------------------------------
+ * 不能只 router.push('/admin-login')：控制台窗口是「账号窗口 + kind=console」，
+ * 一旦把它的页面切到登录页，主进程仍认为它是该账号的控制台窗口，
+ * 之后在账号列表点这个账号会被误判为「窗口已存在」而只 show()，
+ * 结果既不开新窗口也不进主界面——表现就是点了没反应。
+ */
+async function exitAdmin() {
+  await clearTokens()
+  const eapi = window.electronAPI
+  if (eapi && eapi.backToSelector) {
+    try {
+      await eapi.backToSelector()
+      return
+    } catch (e) {
+      console.error('[控制台] 返回账号列表失败:', e)
+    }
+  }
+  router.push('/admin-login')
+}
+
 async function checkAdminLogin() {
   let token = getAccessToken()
   if (!token) {
     // 内存无 token（页面刷新）：用 HttpOnly Cookie 静默续期，失败则回登录页
     token = await ensureAccessToken()
     if (!token) {
-      await clearTokens()
-      router.push('/admin-login')
+      await exitAdmin()
       return false
     }
   }
@@ -245,13 +266,11 @@ async function checkAdminLogin() {
     const payload = JSON.parse(atob(token.split('.')[1]))
     const exp = payload.exp * 1000
     if (Date.now() >= exp) {
-      await clearTokens()
-      router.push('/admin-login')
+      await exitAdmin()
       return false
     }
   } catch (e) {
-    await clearTokens()
-    router.push('/admin-login')
+    await exitAdmin()
     return false
   }
   return true
@@ -259,8 +278,7 @@ async function checkAdminLogin() {
 
 async function handleLogout() {
   showLogoutConfirm.value = false
-  await clearTokens()
-  router.push('/admin-login')
+  await exitAdmin()
 }
 
 function handleIframeMessage(event) {
@@ -288,8 +306,7 @@ async function loadAdminProfile() {
     const response = await api.get('/admin/me')
     if (!response.ok) {
       if (response.status === 401) {
-        await clearTokens()
-        router.push('/admin-login')
+        await exitAdmin()
         return
       }
       throw new Error('加载管理员信息失败')

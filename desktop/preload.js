@@ -22,6 +22,31 @@ const electronAPI = {
     getLoginData: () => ipcRenderer.invoke('get-login-data'),
     storeAgreedTerms: (agreed) => ipcRenderer.invoke('store-agreed-terms', agreed),
     getAgreedTerms: () => ipcRenderer.invoke('get-agreed-terms'),
+    // 账号管理
+    getAccounts: () => ipcRenderer.invoke('get-accounts'),
+    getCurrentAccount: () => ipcRenderer.invoke('get-current-account'),
+    getDefaultAccount: () => ipcRenderer.invoke('get-default-account'),
+    setDefaultAccount: (accountId) => ipcRenderer.invoke('set-default-account', accountId),
+    // 启动时的自动登录目标（3 秒倒计时用），以及取消自动登录
+    getAutoLogin: () => ipcRenderer.invoke('get-auto-login'),
+    cancelAutoLogin: () => ipcRenderer.invoke('cancel-auto-login'),
+    saveAccount: (options) => ipcRenderer.invoke('save-account', options),
+    removeAccount: (accountId) => ipcRenderer.invoke('remove-account', accountId),
+    launchAccount: (accountId) => ipcRenderer.invoke('launch-account', accountId),
+    // 用该账号进控制台：主进程先开隐藏窗口验管理员身份，验过才显示
+    launchConsole: (accountId) => ipcRenderer.invoke('launch-console', accountId),
+    // 登录表单里「控制台登录」：把当前登录窗原地转控制台窗（不必先退出登录）
+    enterConsoleWindow: () => ipcRenderer.invoke('enter-console-window'),
+    revealWindow: () => ipcRenderer.invoke('reveal-window'),
+    consoleDenied: (reason) => ipcRenderer.invoke('console-denied', reason),
+    takeConsoleDenial: () => ipcRenderer.invoke('take-console-denial'),
+    onConsoleDenied: (cb) => {
+        const handler = (_e, payload) => cb(payload)
+        ipcRenderer.on('console-denied', handler)
+        return () => ipcRenderer.removeListener('console-denied', handler)
+    },
+    backToSelector: () => ipcRenderer.invoke('back-to-selector'),
+    fetchAvatarBase64: (avatarPath) => ipcRenderer.invoke('fetch-avatar-base64', avatarPath),
     // 窗口控制
     windowControl: (action) => ipcRenderer.send('window-control', action),
     // 打开外部链接

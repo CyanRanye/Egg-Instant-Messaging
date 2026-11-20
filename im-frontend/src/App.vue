@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { startProactiveTokenRefresh, AUTH_EXPIRED_EVENT } from '@/js/common/api-client.js'
 import { bootstrapAuth, BootstrapResult } from '@/js/common/token-manager.js'
+import { returnToLogin } from '@/js/common/desktop-nav.js'
 import { useMessagePopupStore } from '@/stores/messagePopup.js'
 import { useSecretChatStore } from '@/stores/secretChat.js'
 import { markSessionEnded } from '@/utils/wsHeartbeat.js'
@@ -21,7 +22,9 @@ const excludedRoutes = [
   'logging',
   'email-login',
   'admin-login',
-  'admin'
+  'admin',
+  'desktop-login',
+  'auto-login'
 ]
 
 /* ============================================================
@@ -89,8 +92,9 @@ function handleAuthExpired(e) {
   popupStore.hidePopup()
   secretStore.closeWebSocket()
 
-  if (route.path !== '/login') {
-    router.replace('/login')
+  // 桌面端回桌面登录页（账号仍在列表），Web 端回登录页
+  if (route.path !== '/login' && route.path !== '/desktop-login') {
+    returnToLogin(router)
   }
 }
 

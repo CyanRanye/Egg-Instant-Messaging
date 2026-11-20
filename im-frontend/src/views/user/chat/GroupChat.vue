@@ -399,6 +399,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick, reactive, inject, watch } from 'vue'
 import { api } from '@/js/common/api-client.js'
+import { kickToLogin } from '@/js/common/desktop-nav.js'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
 import { attachHeartbeat } from '../../../utils/wsHeartbeat'
@@ -1753,7 +1754,7 @@ function closeSoundPanel(e) {
 onMounted(async () => {
   const token = getAccessToken()
   if (!token) {
-    window.location.href = '/login'
+    kickToLogin()
     return
   }
   currentUser = getCurrentUsername()

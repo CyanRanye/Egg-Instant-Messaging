@@ -122,6 +122,7 @@
 import { ref, computed, onMounted, onUnmounted, reactive, nextTick } from 'vue'
 import { useAvatar } from '@/composables/useAvatar.js'
 import { api } from '@/js/common/api-client.js'
+import { kickToLogin } from '@/js/common/desktop-nav.js'
 import { useScrollPagedList, watchDebounced } from '@/js/common/use-scroll-paged-list.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
 import { ensureBaiduMap } from '@/js/baidu-map-loader.js'
@@ -658,7 +659,7 @@ function cleanupLocationServices() {
 
 onMounted(async () => {
   if (!accessToken.value) {
-    window.location.href = '/login'
+    kickToLogin()
     return
   }
 
