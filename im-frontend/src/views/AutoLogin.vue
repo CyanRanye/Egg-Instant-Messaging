@@ -62,7 +62,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import DesktopAuthPanel from '@/components/DesktopAuthPanel.vue'
 import { saveAccountToDevice } from '@/js/common/account-save.js'
@@ -79,6 +79,30 @@ const displayName = ref('正在恢复登录')
 const avatar = ref('')
 const failReason = ref('')
 const notice = ref('登录凭据已失效，请重新登录')
+
+/**
+ * 需要用户动手时（失效重登 / 自动登录失败）把窗口缩成登录窗尺寸：
+ * 整屏窗口里放一张小卡片既空荡，也容易让人以为主界面卡住了。
+ * 登录成功后再放回最大化（见 onAfterLogin）。
+ */
+function setCompact(on) {
+  const e = window.electronAPI
+  if (e && e.setWindowCompact) e.setWindowCompact(on).catch(() => {})
+}
+watch(phase, (p) => {
+  if (p === 'form' || p === 'failed') setCompact(true)
+})
+
+/**
+ * 失效提示的措辞
+ * 服务端对「被顶号」与「自然过期」都只回 401（旧 refreshToken 被覆盖后一律判定无效），
+ * 所以不能硬说成过期，也不能断言被顶号，用「可能已在其他设备登录」覆盖两种可能
+ */
+function expiredNotice(cause) {
+  const who = displayName.value || '该账号'
+  if (cause === 'no_credential') return `${who}在本机的登录信息已清理，请重新登录`
+  return `${who}的登录状态已失效，可能已在其他设备登录，请重新登录`
+}
 
 /** 精确读取本窗口对应的账号展示信息（主进程按窗口标记的 accountId 查表） */
 async function resolveAccount() {
@@ -100,12 +124,14 @@ async function autoLogin() {
   try {
     const { result, cause } = await bootstrapAuth()
     if (result === BootstrapResult.OK) {
+      // 失败态里点「重试」成功时窗口还停在小尺寸，进主界面前先放回最大化
+      setCompact(false)
       router.replace('/logging')
       return
     }
     if (result === BootstrapResult.NO_CREDENTIAL) {
       // 凭据没了：原地展开登录表单，不打断用户
-      notice.value = `${displayName.value} 的登录已失效，请重新登录`
+      notice.value = expiredNotice(cause)
       phase.value = 'form'
       return
     }
@@ -161,13 +187,14 @@ function retry() {
 }
 
 function usePassword() {
-  notice.value = `${displayName.value} 请重新登录`
+  notice.value = `${displayName.value}，请重新登录`
   phase.value = 'form'
 }
 
-/** 原地重登成功后刷新账号展示信息（昵称、头像可能已变） */
+/** 原地重登成功了：把窗口放回主界面尺寸，再继续进主界面 */
 async function onAfterLogin(uname) {
   await saveAccountToDevice(uname)
+  setCompact(false)
 }
 
 async function goSelector() {

@@ -37,6 +37,8 @@ const electronAPI = {
     launchConsole: (accountId) => ipcRenderer.invoke('launch-console', accountId),
     // 登录表单里「控制台登录」：把当前登录窗原地转控制台窗（不必先退出登录）
     enterConsoleWindow: () => ipcRenderer.invoke('enter-console-window'),
+    // 登录态失效原地重登：窗口缩成登录窗尺寸 / 登录成功后放回最大化
+    setWindowCompact: (compact) => ipcRenderer.invoke('set-window-compact', !!compact),
     revealWindow: () => ipcRenderer.invoke('reveal-window'),
     consoleDenied: (reason) => ipcRenderer.invoke('console-denied', reason),
     takeConsoleDenial: () => ipcRenderer.invoke('take-console-denial'),

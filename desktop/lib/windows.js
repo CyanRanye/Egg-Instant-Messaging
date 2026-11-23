@@ -1,0 +1,540 @@
+'use strict'
+
+const path = require('path')
+const { app, BrowserWindow, Tray, Menu, session, screen, shell, ipcMain } = require('electron')
+const state = require('./state')
+const { CONFIG } = require('./config')
+const {
+    initStorage, initSettingsStore, readStorage, readAccounts,
+    newAccountId, dedupeAccounts, getDefaultAccountId, touchAccount
+} = require('./storage')
+const { showCustomDialog } = require('./dialog')
+const { setupSessionPermissions, requestPermissions } = require('./permissions')
+const { getLocalIP } = require('./network')
+const { cleanupAndExit } = require('./lifecycle')
+
+/** 从 IPC 发送方反查所属窗口的窗口标记 */
+function windowMetaOfSender(sender) {
+    const window = BrowserWindow.fromWebContents(sender)
+    return window && window.eimWindow ? window.eimWindow : null
+}
+
+// 创建启动过渡窗口
+function createSplashWindow() {
+    const splashWindow = new BrowserWindow({
+        width: 420,
+        height: 380,
+        frame: false,
+        transparent: false,
+        resizable: false,
+        alwaysOnTop: true,
+        skipTaskbar: true,
+        center: true,
+        show: false,
+        webPreferences: {
+            nodeIntegration: false,
+            contextIsolation: true,
+            devTools: false
+        }
+    })
+
+    splashWindow.loadFile(path.join(__dirname, '..', 'splash.html'))
+    splashWindow.once('ready-to-show', () => {
+        splashWindow.show()
+    })
+
+    return splashWindow
+}
+
+// 销毁启动过渡窗口（多窗口恢复时可能不存在）
+function closeSplashWindow(splash) {
+    if (splash && !splash.isDestroyed()) splash.destroy()
+}
+
+// 创建应用窗口
+// options: { type: 'login'|'account'|'selector', accountId, route }
+//   - login    ：手动登录窗口，新分区，登录后可被保存为正式账号
+//   - account  ：账号窗口，用该账号自己的分区（Cookie 隔离）
+//   - selector ：账号选择页，独立分区，不持有任何账号凭据
+async function createWindow(options = {}) {
+    const type = options.type === 'account' ? 'account' : 'login'
+    const accountId = options.accountId || newAccountId()
+    const route = options.route || (type === 'login' ? '/desktop-login' : '/auto-login')
+    // 先隐藏、等页面校验通过再显示（用于「用这个账号进控制台」，非管理员不留空窗）
+    const revealOnDemand = !!options.revealOnDemand
+
+    // 初始化存储
+    initStorage()
+
+    // 初始化设置存储（异步）
+    await initSettingsStore()
+
+    // 权限请求放在启动画面之前，避免被 alwaysOnTop 的启动画面遮挡
+    const storage = readStorage()
+    if (!storage.permissionsGranted) {
+        const granted = await requestPermissions(null)
+        if (!granted) {
+            cleanupAndExit(1)
+            return
+        }
+    }
+
+    // 获取本地 IP（内含网络检测逻辑），缓存复用
+    if (!state.appLocalIP) state.appLocalIP = await getLocalIP()
+    const localIP = state.appLocalIP
+
+    // 启动过渡窗口只在首个窗口显示
+    const splashWindow = state.windows.size === 0 ? createSplashWindow() : null
+
+    // 主界面窗口不再记忆尺寸：统一按屏幕工作区铺满（最大化，仍保留标题栏与任务栏）
+    const workArea = screen.getPrimaryDisplay().workAreaSize
+    const windowBounds = {
+        width: Math.min(1600, workArea.width),
+        height: Math.min(900, workArea.height)
+    }
+
+    // 每个账号独立分区：窗口之间 Cookie / localStorage 完全隔离
+    const partition = `persist:eim-${accountId}`
+    const mainWindow = new BrowserWindow({
+        ...windowBounds,
+        show: false,
+        webPreferences: {
+            nodeIntegration: false,
+            contextIsolation: true,
+            webSecurity: true,
+            sandbox: true,
+            webviewTag: false,
+            nodeIntegrationInSubFrames: false,
+            allowRunningInsecureContent: false,
+            spellcheck: false,
+            enableWebSQL: false,
+            experimentalFeatures: false,
+            devTools: false,
+            partition: partition,
+            preload: path.join(__dirname, '..', 'preload.js')
+        },
+        autoHideMenuBar: true,
+        icon: path.join(__dirname, '..', 'resources/icon.ico')
+    })
+    // 窗口标记挂到实例上，IPC 才能按窗口识别账号
+    mainWindow.eimWindow = { type, accountId }
+
+    // 主界面一律最大化铺满工作区（不是 F11 那种全屏，标题栏/任务栏都还在）
+    mainWindow.maximize()
+
+    // 密聊防截屏：按启动时保存的偏好应用（Windows/macOS 生效；Web 端不做）
+    try {
+        if (state.settingsStore.get('secretChatAntiCapture')) {
+            mainWindow.setContentProtection(true)
+        }
+    } catch (e) { /* 平台不支持则忽略 */ }
+
+    // preload注入检测
+    const DEATH_TIMER = setTimeout(() => {
+        if (state.PRELOAD_DEATH_COUNTER >= CONFIG.PRELOAD_MAX_ATTEMPTS) {
+            cleanupAndExit(666)
+        }
+        state.PRELOAD_DEATH_COUNTER++
+    }, 20000)// 20秒内未收到心跳，认为preload注入失败
+
+    ipcMain.once('PRELOAD_HEARTBEAT', () => {
+        clearTimeout(DEATH_TIMER)
+    })
+
+    // 调用远程服务器
+    state.windows.add(mainWindow)
+    mainWindow.loadURL(`https://${localIP}:5173${route}`, {
+        strictSSL: false,// 允许加载不安全的证书
+        allowRunningInsecureContent: true // 允许运行不安全的脚本
+    })
+
+    // 证书验证
+    mainWindow.webContents.session.setCertificateVerifyProc((request, callback) => {
+        callback(0)
+    })
+
+    // 权限与屏幕采集源（display-capture / getDisplayMedia）
+    setupSessionPermissions(mainWindow.webContents.session, `https://${localIP}:5173`)
+
+    // 远程服务器连接超时处理
+    let serverConnected = false
+    const connectTimer = setTimeout(() => {
+        if (!serverConnected) {
+            serverConnected = true
+            closeSplashWindow(splashWindow)
+            showCustomDialog(null, {
+                type: 'error',
+                title: '连接失败',
+                message: '无法连接服务器',
+                detail: '连接远程服务器超时，请检查网络连接后重新启动应用。',
+                buttons: ['确定']
+            }).then(() => {
+                cleanupAndExit(1)
+            })
+        }
+    }, CONFIG.SERVER_CONNECT_TIMEOUT)
+
+    // 页面加载失败处理
+    mainWindow.webContents.on('did-fail-load', (_event, _errorCode, _errorDescription, _validatedURL, isMainFrame) => {
+        if (isMainFrame && !serverConnected) {
+            serverConnected = true
+            clearTimeout(connectTimer)
+            closeSplashWindow(splashWindow)
+            showCustomDialog(null, {
+                type: 'error',
+                title: '连接失败',
+                message: '无法连接服务器',
+                detail: '无法连接到远程服务器，请检查网络连接后重新启动应用。',
+                buttons: ['确定']
+            }).then(() => {
+                cleanupAndExit(1)
+            })
+        }
+    })
+
+    // 页面加载成功后关闭过渡窗口并显示主窗口
+    mainWindow.once('ready-to-show', () => {
+        if (serverConnected) return
+        serverConnected = true
+        clearTimeout(connectTimer)
+        closeSplashWindow(splashWindow)
+        // 显示前再确认一次最大化，避免个别平台在隐藏状态下忽略 maximize()
+        if (!mainWindow.isMaximized()) mainWindow.maximize()
+        // 需要先验权限的窗口（如「用这个账号进控制台」）保持隐藏，验完再由页面调 reveal-window
+        if (!revealOnDemand) {
+            mainWindow.show()
+            mainWindow.focus()
+        }
+    })
+
+    // 应用置顶设置
+    if (state.settingsStore.get('alwaysOnTop')) {
+        mainWindow.setAlwaysOnTop(true)
+    }
+
+    // 窗口获得焦点时自动停止闪烁并通知渲染进程
+    mainWindow.on('focus', () => {
+        mainWindow.flashFrame(false)
+        try {
+            mainWindow.webContents.send('window-focused')
+        } catch (e) {
+            // 窗口可能已销毁
+        }
+    })
+
+    // 创建系统托盘
+    if (!state.tray) createTray()
+
+    // 窗口关闭处理
+    mainWindow.on('close', async (event) => {
+        if (!state.isQuitting) {
+            event.preventDefault()
+
+            const closeBehavior = state.settingsStore.get('closeBehavior')
+
+            if (closeBehavior === 'minimize') {
+                mainWindow.hide()
+                return
+            }
+
+            if (closeBehavior === 'quit') {
+                cleanupAndExit()
+                return
+            }
+
+            // closeBehavior === 'ask'，显示确认弹框
+            const isLastWindow = state.windows.size === 1
+            const response = await showCustomDialog(mainWindow, {
+                type: 'question',
+                title: '关闭确认',
+                message: '您想要如何操作？',
+                detail: isLastWindow ? '这是最后一个窗口，关闭将退出应用。' : '选择"最小化到托盘"将隐藏窗口。',
+                buttons: ['最小化到托盘', isLastWindow ? '退出应用' : '关闭窗口', '取消']
+            })
+
+            if (response === 0) {
+                mainWindow.hide()
+            } else if (response === 1) {
+                if (isLastWindow) {
+                    cleanupAndExit()
+                } else {
+                    state.windows.delete(mainWindow)
+                    mainWindow.destroy()
+                }
+            }
+        }
+    })
+
+    mainWindow.on('closed', () => state.windows.delete(mainWindow))
+    return mainWindow
+}
+
+// 桌面登录窗口全局唯一：已存在则直接复用并聚焦
+function findDesktopLoginWindow() {
+    for (const win of Array.from(state.windows)) {
+        const meta = win.eimWindow
+        if (meta && meta.kind === 'desktop-login' && !win.isDestroyed()) return win
+    }
+    return null
+}
+
+// 找真正的聊天主窗口：账号窗口、不是控制台、不是登录页
+// 多开（切换/添加账号）之后 windows 里会有好几种窗口，托盘「打开主窗口」不能随便取第一个
+function findPrimaryWindow() {
+    const alive = Array.from(state.windows).filter(w => w && !w.isDestroyed())
+    return alive.find(w => w.eimWindow && w.eimWindow.type === 'account' && w.eimWindow.kind !== 'console')
+        || alive.find(w => w.eimWindow && w.eimWindow.kind !== 'desktop-login')
+        || alive[0]
+        || null
+}
+
+// 关闭桌面登录窗口（选中账号 / 进入主界面时调用，保证「选完即关」）
+function closeDesktopLoginWindows() {
+    for (const win of Array.from(state.windows)) {
+        const meta = win.eimWindow
+        if (meta && meta.kind === 'desktop-login' && !win.isDestroyed()) {
+            state.windows.delete(win)
+            win.destroy()
+        }
+    }
+}
+
+// 「进入控制台」校验失败：收掉隐藏窗口，把账号选择页交还给用户并告诉他原因
+function denyConsole(win, reason) {
+    const accountId = win && !win.isDestroyed() && win.eimWindow ? win.eimWindow.accountId : ''
+    try {
+        if (win && !win.isDestroyed() && win.eimWindow && win.eimWindow.consoleGuard) {
+            clearTimeout(win.eimWindow.consoleGuard)
+            win.eimWindow.consoleGuard = null
+        }
+    } catch (e) { /* ignore */ }
+
+    if (win && !win.isDestroyed()) {
+        state.windows.delete(win)
+        win.destroy()
+    }
+
+    state.lastConsoleDenial = { accountId, reason: reason || 'not-admin' }
+
+    const selector = findDesktopLoginWindow()
+    if (selector && !selector.isDestroyed()) {
+        if (selector.isMinimized()) selector.restore()
+        selector.show()
+        selector.focus()
+        selector.webContents.send('console-denied', state.lastConsoleDenial)
+        state.lastConsoleDenial = null
+    }
+    // 没有登录窗时补一个：新页启动后会用 take-console-denial 自己把原因取走
+    else {
+        createDesktopLoginWindow()
+    }
+}
+
+// 创建桌面登录窗口：账号列表 + 四种登录模式，Electron 端唯一的登录入口
+// options.autoLoginId：启动时自动登录的目标账号，页面据此做 3 秒倒计时
+async function createDesktopLoginWindow(options = {}) {
+    // 全局唯一：避免重复点击托盘或「返回列表」时多开一个
+    const existing = findDesktopLoginWindow()
+    if (existing) {
+        if (existing.isMinimized()) existing.restore()
+        existing.show()
+        existing.focus()
+        return existing
+    }
+
+    initStorage()
+    await initSettingsStore()
+
+    if (!state.appLocalIP) state.appLocalIP = await getLocalIP()
+    const localIP = state.appLocalIP
+
+    // 每次都用全新的待定分区：登录成功后这个 id 直接成为账号 id，
+    // Cookie 原地保留，既不与其他账号串数据，也不需要跨分区搬移凭据
+    const pendingAccountId = newAccountId()
+
+    // 登录窗高度给足注册表单（字段最多的一屏），同时不超过当前屏幕工作区
+    const workArea = screen.getPrimaryDisplay().workAreaSize
+    const loginHeight = Math.max(640, Math.min(820, workArea.height - 60))
+
+    const splashWindow = state.windows.size === 0 ? createSplashWindow() : null
+    const selectorWindow = new BrowserWindow({
+        width: 460,
+        height: loginHeight,
+        minWidth: 420,
+        minHeight: 600,
+        show: false,
+        center: true,
+        resizable: true,
+        webPreferences: {
+            nodeIntegration: false,
+            contextIsolation: true,
+            webSecurity: true,
+            sandbox: true,
+            webviewTag: false,
+            nodeIntegrationInSubFrames: false,
+            allowRunningInsecureContent: false,
+            spellcheck: false,
+            enableWebSQL: false,
+            experimentalFeatures: false,
+            devTools: false,
+            partition: `persist:eim-${pendingAccountId}`,
+            preload: path.join(__dirname, '..', 'preload.js')
+        },
+        autoHideMenuBar: true,
+        icon: path.join(__dirname, '..', 'resources/icon.ico')
+    })
+    // type 必须是 login，save-account 才能把本窗口提升为正式账号；kind 仅用于窗口识别
+    selectorWindow.eimWindow = {
+        type: 'login',
+        accountId: pendingAccountId,
+        kind: 'desktop-login',
+        autoLoginId: options.autoLoginId || ''
+    }
+
+    selectorWindow.loadURL(`https://${localIP}:5173/desktop-login`, {
+        strictSSL: false,
+        allowRunningInsecureContent: true
+    })
+    selectorWindow.webContents.session.setCertificateVerifyProc((request, callback) => callback(0))
+
+    // 登录成功后页面会原地跳到主界面（路由离开 /desktop-login），这时把窗口拉大铺满工作区。
+    // 用最大化而非 F11 全屏：标题栏、任务栏、窗口控制按钮都保持可用
+    const expandAfterLogin = (url) => {
+        if (!url || url.includes('/desktop-login')) return
+        try {
+            if (!selectorWindow.isDestroyed() && !selectorWindow.isMaximized()) {
+                selectorWindow.maximize()
+            }
+        } catch (e) { /* 窗口已销毁则忽略 */ }
+    }
+    selectorWindow.webContents.on('did-navigate-in-page', (_e, url) => expandAfterLogin(url))
+    selectorWindow.webContents.on('did-navigate', (_e, url) => expandAfterLogin(url))
+
+    let serverConnected = false
+    const connectTimer = setTimeout(() => {
+        if (!serverConnected) {
+            serverConnected = true
+            closeSplashWindow(splashWindow)
+            showCustomDialog(null, {
+                type: 'error', title: '连接失败', message: '无法连接服务器',
+                detail: '连接远程服务器超时，请检查网络连接后重新启动应用。', buttons: ['确定']
+            }).then(() => cleanupAndExit(1))
+        }
+    }, CONFIG.SERVER_CONNECT_TIMEOUT)
+
+    selectorWindow.webContents.on('did-fail-load', (_e, _code, _desc, _url, isMainFrame) => {
+        if (isMainFrame && !serverConnected) {
+            serverConnected = true
+            clearTimeout(connectTimer)
+            closeSplashWindow(splashWindow)
+            showCustomDialog(null, {
+                type: 'error', title: '连接失败', message: '无法连接服务器',
+                detail: '无法连接到远程服务器，请检查网络连接后重新启动应用。', buttons: ['确定']
+            }).then(() => cleanupAndExit(1))
+        }
+    })
+
+    selectorWindow.once('ready-to-show', () => {
+        if (serverConnected) return
+        serverConnected = true
+        clearTimeout(connectTimer)
+        closeSplashWindow(splashWindow)
+        selectorWindow.show()
+        selectorWindow.focus()
+    })
+
+    selectorWindow.on('focus', () => {
+        selectorWindow.flashFrame(false)
+    })
+
+    state.windows.add(selectorWindow)
+    selectorWindow.on('closed', () => {
+        state.windows.delete(selectorWindow)
+        // 本窗口若始终没登录、或登录了但没保存账号，它的待定分区就是垃圾数据，
+        // 顺手清掉，避免用户目录里堆积无主的用户数据目录
+        const stillSaved = readAccounts().accounts.some(a => a && a.id === pendingAccountId)
+        if (!stillSaved) {
+            session.fromPartition(`persist:eim-${pendingAccountId}`).clearStorageData({
+                storages: ['localstorage', 'cookies', 'indexdb', 'shadercache', 'websql']
+            }).catch(() => {})
+        }
+    })
+    if (!state.tray) createTray()
+    return selectorWindow
+}
+
+// 应用启动：设了「启动时自动登录」时，先亮出账号选择页做 3 秒倒计时，
+// 让用户有机会取消这次自动登录；没设置就直接打开账号选择页
+async function bootstrapWindows() {
+    // 启动先把历史遗留的同名账号合并掉，避免列表里出现两条同账号
+    dedupeAccounts()
+    const defaultId = getDefaultAccountId()
+    if (defaultId) {
+        touchAccount(defaultId)
+        await createDesktopLoginWindow({ autoLoginId: defaultId })
+        return
+    }
+    await createDesktopLoginWindow()
+}
+
+// 创建系统托盘
+function createTray() {
+    state.tray = new Tray(path.join(__dirname, '..', 'resources/icon.ico'));
+    const contextMenu = Menu.buildFromTemplate([
+        { label: '打开主窗口', click: () => {
+            const win = findPrimaryWindow()
+            if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus() }
+            else bootstrapWindows()
+        } },
+        { label: '切换 / 添加账号', click: () => createDesktopLoginWindow() },
+        { type: 'separator' },
+        {
+            label: '卸载应用',
+            click: async () => {
+                const response = await showCustomDialog(Array.from(state.windows)[0], {
+                    type: 'question',
+                    title: '确认卸载',
+                    message: '确定要卸载 EIM即时通讯平台 吗？',
+                    detail: '这将从您的计算机中移除该应用程序及其所有组件。',
+                    buttons: ['确定卸载', '取消']
+                })
+                if (response === 0) {
+                    shell.openPath(path.join(path.dirname(app.getPath('exe')), 'Uninstall EIM即时通讯平台.exe'))
+                    cleanupAndExit()
+                }
+            }
+        },
+        { type: 'separator' },
+        { label: '退出', click: () => cleanupAndExit() }
+    ])
+
+    state.tray.setToolTip('EIM即时通讯平台')
+    state.tray.setContextMenu(contextMenu)
+    state.tray.on('double-click', () => {
+        const win = findPrimaryWindow()
+        if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus() }
+        else bootstrapWindows()
+    })
+
+    // 点击托盘气泡通知时恢复窗口
+    state.tray.on('balloon-click', () => {
+        const win = findPrimaryWindow()
+        if (win) {
+            if (!win.isVisible()) win.show()
+            if (win.isMinimized()) win.restore()
+            win.focus()
+        }
+    })
+}
+
+module.exports = {
+    windowMetaOfSender,
+    createWindow,
+    createDesktopLoginWindow,
+    bootstrapWindows,
+    createTray,
+    findDesktopLoginWindow,
+    findPrimaryWindow,
+    closeDesktopLoginWindows,
+    denyConsole
+}
