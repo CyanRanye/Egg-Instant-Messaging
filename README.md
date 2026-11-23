@@ -126,11 +126,12 @@
 | --- | --- |
 | 用户体系 | 账户注册、个人资料、等级头衔 |
 | 举报 | 举报列表检索与处理：通过时填写处罚说明与封禁到期时间，驳回时填写驳回理由，均记录审批人 |
-| 管理控制台 | 14 个功能页：管理员管理、菜单管理、权限配置、服务监控、数据统计、用户管理、举报处理、IP 黑名单、敏感词管理、AI 角色、AI 模型、OSS 文件管理、群聊管理、广场管理 |
+| 管理控制台 | 15 个功能页：管理员管理、菜单管理、权限配置、服务监控、数据统计、用户管理、举报处理、IP 黑名单、敏感词管理、AI 角色、AI 模型、OSS 文件管理、群聊管理、广场管理、公告管理 |
 | 控制台权限 | 侧边栏由当前管理员可见的菜单渲染：超管为全量，普通管理员为授权交集；菜单、管理员、授权三页标记为仅超管可见；登录后默认落在服务监控，无该页权限时落到第一个可见菜单 |
 | 用户管理 | 账号检索、字段排序与分页，新增、编辑、删除用户 |
 | 群聊管理 | 全平台群组分页检索；查看群资料、成员与历史消息；删除单条群消息、清空群消息；解散群时可选择是否保留消息，成员、入群申请与群消息分批清理 |
 | 广场管理 | 全可见性帖子分页检索，支持关键词搜索与公开 / 仅好友 / 私密筛选；查看帖子详情与留言；删除帖子时级联删除其留言，并清理对象存储中的图片与语音 |
+| 公告管理 | 平台公告的分页检索、发布、编辑与删除；用户在「广场 - 公告」中分页查看，按发布时间倒序排列 |
 | IP 黑名单 | Nginx 静态 deny 与应用层动态封禁 |
 | 敏感词 | 词库维护，命中后由后端统一打码 |
 | AI 角色与模型 | 维护角色提示词与 `ai_model` 模型清单，模型清单驱动前端可选模型 |
@@ -200,13 +201,16 @@ Redis 中的登录快照与提醒额度按上表期限过期。服务启动时�
 ---
 
 ## 三、效果展示
-
-截图均为 Electron 桌面端界面，点击可查看原图。
-
-### 登录页
+### 桌面端登录页
 
 <p align="center">
-  <a href="docs/img/登录页.png"><img src="docs/img/登录页.png" alt="登录页" width="760"></a>
+  <a href="docs/img/electron端登录页.png"><img src="docs/img/electron端登录页.png" alt="登录页" width="760"></a>
+</p>
+
+### web端登录页
+
+<p align="center">
+  <a href="docs/img/web端登录页.png"><img src="docs/img/web端登录页.png" alt="登录页" width="760"></a>
 </p>
 
 ### 邮件验证码
@@ -1112,11 +1116,11 @@ flowchart LR
 
 ## 八、数据库设计
 
-数据库为 MySQL 8.0，库名 `im`，全量建表脚本见 [`数据库表文件/im.sql`](数据库表文件/im.sql)。
+数据库为 MySQL 8.0，库名 `im`，全量建表脚本见 [`数据库表文件/im.sql`](数据库表文件/im.sql)；已有库补充平台公告表可执行 [`数据库表文件/announcement.sql`](数据库表文件/announcement.sql)。
 
 > 所有表统一使用 InnoDB 引擎与 `utf8mb4_0900_ai_ci` 字符集，不使用物理外键；核心表之间是逻辑外键 + 应用层校验，索引覆盖高频查询路径。
 
-### 8.1 ER 图（全部 22 张表）
+### 8.1 ER 图（全部 23 张表）
 
 ```mermaid
 erDiagram
@@ -1143,6 +1147,8 @@ erDiagram
     users ||--o{ plaza_posts : "广场发帖(user_id)"
     plaza_posts ||--o{ plaza_comments : "帖子留言(post_id)"
     users ||--o{ plaza_comments : "留言(user_id)"
+    %% ================= 公告 =================
+    users ||--o{ platform_announcement : "发布公告(账户号快照)"
     %% ================= 文件 / 治理 =================
     users ||--o{ hy_file_transfer : "收发文件(sender/receiver)"
     users ||--o{ user_report : "举报(reporter/reported)"
@@ -1283,6 +1289,15 @@ erDiagram
         varchar ip_region "留言IP属地"
         datetime created_at
     }
+    platform_announcement {
+        bigint id PK
+        varchar tag "公告标签"
+        varchar title "公告名称"
+        text content "公告内容"
+        datetime publish_time "发布时间"
+        varchar publisher "发布人账户号"
+        datetime updated_at "最后修改时间"
+    }
     hy_file_transfer {
         bigint id PK
         varchar sender_username
@@ -1401,7 +1416,8 @@ EIM即时通讯平台/
 ├── sfu-server/                     #   SFU 媒体服务(:3350, Node.js + mediasoup)
 ├── docs/                           # 架构与流程 SVG(均附 Mermaid 源码)
 ├── 数据库表文件/
-│   └── im.sql                      #   全量建表与初始化数据
+│   ├── im.sql                      #   全量建表与初始化数据
+│   └── announcement.sql            #   平台公告增量脚本(已有库执行)
 ├── 压测数据报告/                    #   压测方法与数据
 └── 各配置示例/                      #   各服务 Nacos / Nginx 配置参考
 ```

@@ -10,6 +10,13 @@
             <small>全站公开帖</small>
           </span>
         </button>
+        <button class="side-tab" :class="{ active: mode === 'announcement' }" @click="setMode('announcement')">
+          <span class="side-tab-icon"><i class="fas fa-bullhorn"></i></span>
+          <span class="side-tab-text">
+            <em>公告</em>
+            <small>平台最新通知</small>
+          </span>
+        </button>
         <button class="side-tab" :class="{ active: mode === 'friends' }" @click="openFriendPanel">
           <span class="side-tab-icon"><i class="fas fa-user-group"></i></span>
           <span class="side-tab-text">
@@ -109,7 +116,7 @@
               <i class="fas" :class="tipIcon"></i>
               <p>{{ tipText }}</p>
             </div>
-            <ul class="tip-list">
+            <ul class="tip-list" v-if="mode !== 'announcement'">
               <li><i class="fas fa-globe"></i> 公开：全站可见</li>
               <li><i class="fas fa-user-group"></i> 仅限好友：好友可见</li>
               <li><i class="fas fa-lock"></i> 私密：仅自己可见</li>
@@ -128,7 +135,7 @@
         </div>
 
         <div class="head-tools">
-          <div class="head-search" v-if="mode !== 'friends'">
+          <div class="head-search" v-if="mode !== 'friends' && mode !== 'announcement'">
             <i class="fas fa-search"></i>
             <input
               v-model="searchKeyword"
@@ -140,7 +147,7 @@
               <i class="fas fa-times"></i>
             </button>
           </div>
-          <button class="btn-publish" @click="openPublish">
+          <button class="btn-publish" v-if="mode !== 'announcement'" @click="openPublish">
             <i class="fas fa-pen"></i>
             <span>发帖</span>
           </button>
@@ -148,7 +155,9 @@
       </header>
 
       <div class="main-body" ref="feedRef" @scroll="onFeedScroll">
-        <div class="feed">
+        <PlazaAnnouncement v-if="mode === 'announcement'" />
+
+        <div class="feed" v-else>
           <!-- 首屏加载 -->
           <div v-if="loadingPosts && posts.length === 0" class="state-box">
             <span class="spinner big"></span>
@@ -532,6 +541,7 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { api } from '@/js/common/api-client.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
 import ImageViewer from '@/components/ImageViewer.vue'
+import PlazaAnnouncement from './PlazaAnnouncement.vue'
 
 const API_BASE_URL = typeof window !== 'undefined' ? `https://${window.location.hostname}:8443` : ''
 const PAGE_SIZE = 10
@@ -613,6 +623,7 @@ const visibilityOptions = [
 
 /* ==================== 计算属性 ==================== */
 const headTitle = computed(() => {
+  if (mode.value === 'announcement') return '平台公告'
   if (mode.value === 'mine') return '我的帖子'
   if (mode.value === 'friends') {
     return selectedFriend.value ? `${selectedFriendName.value || selectedFriend.value} 的帖子` : '好友动态'
@@ -621,6 +632,7 @@ const headTitle = computed(() => {
 })
 
 const headSubtitle = computed(() => {
+  if (mode.value === 'announcement') return '平台动态与通知，按发布时间倒序排列'
   if (mode.value === 'mine') return '公开、仅限好友、私密帖都在这里'
   if (mode.value === 'friends') {
     return selectedFriend.value
@@ -652,9 +664,13 @@ const searchPlaceholder = computed(() => {
   return '搜索广场帖子'
 })
 
-const tipIcon = computed(() => (mode.value === 'mine' ? 'fa-user' : 'fa-compass'))
+const tipIcon = computed(() => {
+  if (mode.value === 'announcement') return 'fa-bullhorn'
+  return mode.value === 'mine' ? 'fa-user' : 'fa-compass'
+})
 
 const tipText = computed(() => {
+  if (mode.value === 'announcement') return '平台公告集中在这里查看，按发布时间倒序排列。'
   if (mode.value === 'mine') return '这里汇总你自己的全部帖子，私密帖只有你能看到。'
   return '广场汇总全站公开帖，任何人的帖子都可以留言互动。'
 })
@@ -753,6 +769,10 @@ function setMode(next) {
   selectedFriendName.value = ''
   searchKeyword.value = ''
   resetFeed()
+  if (next === 'announcement') {
+    // 公告由独立组件自行分页加载，不触发帖子接口
+    return
+  }
   if (next === 'friends') {
     loadContacts(true)
   }

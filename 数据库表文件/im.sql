@@ -416,6 +416,23 @@ CREATE TABLE `ql_ai_bot`  (
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '群已开启的 AI 机器人' ROW_FORMAT = Dynamic;
 
 -- ----------------------------
+-- Table structure for platform_announcement
+-- ----------------------------
+DROP TABLE IF EXISTS `platform_announcement`;
+CREATE TABLE `platform_announcement`  (
+  `id`           bigint(20)   NOT NULL AUTO_INCREMENT,
+  `tag`          varchar(64)  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '公告标签',
+  `title`        varchar(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '公告名称',
+  `content`      text         CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '公告内容',
+  `publish_time` datetime(0)  NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '发布时间',
+  `publisher`    varchar(64)  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '发布人（管理员账户号）',
+  `updated_at`   datetime(0)  DEFAULT NULL COMMENT '最后修改时间',
+  PRIMARY KEY (`id`) USING BTREE,
+  INDEX `idx_publish_time`(`publish_time`) USING BTREE,
+  INDEX `idx_tag`(`tag`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '平台公告' ROW_FORMAT = Dynamic;
+
+-- ----------------------------
 -- Table structure for admin_user
 -- ----------------------------
 DROP TABLE IF EXISTS `admin_user`;
@@ -485,4 +502,5 @@ INSERT INTO `admin_menu` (`menu_code`, `menu_name`, `perm_code`, `icon`, `sort`,
 ('ai-models',         'AI 模型管理',  'admin:ai-model',        'fas fa-microchip',             11, 1, 0),
 ('oss-files',         'OSS 文件管理', 'admin:oss',             'fas fa-folder-open',           12, 1, 0),
 ('group-management',  '群聊管理',     'admin:group',           'fas fa-comments',              13, 1, 0),
-('plaza-management',  '广场管理',     'admin:plaza',           'fas fa-globe',                 14, 1, 0);
+('plaza-management',  '广场管理',     'admin:plaza',           'fas fa-globe',                 14, 1, 0),
+('announcement-management', '公告管理', 'admin:announcement',  'fas fa-bullhorn',              15, 1, 0);
