@@ -322,6 +322,16 @@ const btnMap = { 0: 'left', 1: 'middle', 2: 'right' }
 const MOVE_FLUSH_INTERVAL = 8
 let moveTimer = null
 let pendingMove = null
+
+// RC-METRICS-START（临时测量：控制端，测试后删除）
+const rcCtlMetrics = { pointerMoves: 0, mergedOverwrites: 0, movesSent: 0, downs: 0 }
+if (typeof window !== 'undefined') {
+  window.__rcCtlMetrics = rcCtlMetrics
+  setInterval(() => {
+    try { window.electronAPI?.rcMetricsReport?.({ controller: { ...rcCtlMetrics } }) } catch (e) { /* ignore */ }
+  }, 5000)
+}
+// RC-METRICS-END
 let wheelTimer = null
 let wheelAccumY = 0
 let wheelAccumX = 0
@@ -631,23 +641,29 @@ function sendMoveNow(pos) {
   }
   pendingMove = null
   if (pos && pos.inside) {
+    rcCtlMetrics.movesSent++ // RC-METRICS
     sendControl({ type: 'mouse_move', x: pos.x, y: pos.y })
   }
 }
 
 function queueMove(pos) {
   if (!pos) return
+  rcCtlMetrics.pointerMoves++ // RC-METRICS
   if (!pos.inside) {
     pendingMove = null
     return
   }
+  if (pendingMove) rcCtlMetrics.mergedOverwrites++ // RC-METRICS
   pendingMove = { x: pos.x, y: pos.y }
   if (moveTimer) return
   moveTimer = setTimeout(() => {
     moveTimer = null
     const move = pendingMove
     pendingMove = null
-    if (move) sendControl({ type: 'mouse_move', x: move.x, y: move.y })
+    if (move) {
+      rcCtlMetrics.movesSent++ // RC-METRICS
+      sendControl({ type: 'mouse_move', x: move.x, y: move.y })
+    }
   }, MOVE_FLUSH_INTERVAL)
 }
 
@@ -660,6 +676,7 @@ function onPointerDown(e) {
   // 指针捕获：拖出覆盖层/窗口后仍然能收到 pointerup，避免被控端按钮卡在按下状态
   try { e.currentTarget.setPointerCapture(e.pointerId) } catch (err) { /* ignore */ }
   sendMoveNow(pos)
+  rcCtlMetrics.downs++ // RC-METRICS
   sendControl({ type: 'mouse_down', button: btnMap[e.button] || 'left' })
 }
 

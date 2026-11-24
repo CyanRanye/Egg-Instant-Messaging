@@ -6,6 +6,23 @@ const state = require('./state')
 const { showCustomDialog } = require('./dialog')
 const { cleanupAndExit } = require('./lifecycle')
 
+// 头像 base64 缓存：账号列表每次渲染都会取头像，不缓存等于每次重下一遍
+const AVATAR_CACHE_TTL = 10 * 60 * 1000
+const AVATAR_CACHE_MAX_CHARS = 8 * 1024 * 1024
+const avatarCache = new Map()      // path -> { value, at }
+const avatarInflight = new Map()   // path -> Promise（同一路径并发请求只发一次）
+
+function trimAvatarCache() {
+    let total = 0
+    for (const entry of avatarCache.values()) total += entry.value.length
+    // Map 按插入顺序迭代，先淘汰最旧的
+    while (total > AVATAR_CACHE_MAX_CHARS && avatarCache.size > 1) {
+        const oldestKey = avatarCache.keys().next().value
+        total -= avatarCache.get(oldestKey).value.length
+        avatarCache.delete(oldestKey)
+    }
+}
+
 /**
  * 主进程下载头像并转 base64
  * 只接受相对路径，避免被当作任意 URL 请求
@@ -14,6 +31,28 @@ async function fetchAvatarBase64(avatarPath) {
     if (!avatarPath || typeof avatarPath !== 'string') return ''
     const clean = avatarPath.replace(/^\/+/, '')
     if (!clean || clean.includes('://') || clean.includes('..') || clean.includes('\\')) return ''
+
+    const cached = avatarCache.get(clean)
+    if (cached && Date.now() - cached.at < AVATAR_CACHE_TTL) return cached.value
+
+    const inflight = avatarInflight.get(clean)
+    if (inflight) return inflight
+
+    const task = downloadAvatarBase64(clean)
+        .then((value) => {
+            if (value) {
+                avatarCache.set(clean, { value, at: Date.now() })
+                trimAvatarCache()
+            }
+            return value
+        })
+        .finally(() => avatarInflight.delete(clean))
+
+    avatarInflight.set(clean, task)
+    return task
+}
+
+async function downloadAvatarBase64(clean) {
     if (!state.appLocalIP) state.appLocalIP = await getLocalIP()
 
     return new Promise((resolve) => {

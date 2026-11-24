@@ -14,6 +14,7 @@ const { spawn } = require('child_process');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
+const rcMetrics = require('./lib/rc-metrics'); // RC-METRICS
 
 const CMD_TIMEOUT = 3000;          // 单条命令超时
 const RELEASE_TIMEOUT = 1500;      // release_all 超时
@@ -78,6 +79,10 @@ class InputSimulator {
         this._lastMoveX = -1;
         this._lastMoveY = -1;
         this._moveThreshold = 2;
+
+        // RC-METRICS: 鼠标移动序号与进程启动时间
+        this._moveSeq = 0;
+        this._spawnAt = 0;
 
         // 鼠标移动合并
         this._pendingMove = null;
@@ -337,12 +342,48 @@ function Release-All {
 # Ready handshake: lets Node distinguish "spawned" from "Add-Type finished"
 [Console]::Out.WriteLine('{"ready":true}')
 
+# RC-METRICS-START (临时测量，测试后删除)
+$StatSw = New-Object System.Diagnostics.Stopwatch
+$StatCount = 0
+$StatTicks = [long]0
+$StatMaxTicks = [long]0
+$StatMoves = 0
+$StatClicks = 0
+$StatKeys = 0
+$StatScrolls = 0
+$StatLastSeq = -1
+$StatLastX = -1
+$StatLastY = -1
+
+function Write-Stats {
+    $proc = [System.Diagnostics.Process]::GetCurrentProcess()
+    $avgUs = 0
+    if ($StatCount -gt 0) { $avgUs = [math]::Round(($StatTicks / $StatCount) / 10, 1) }
+    $payload = @{
+        count = $StatCount
+        avgUs = $avgUs
+        maxUs = [math]::Round($StatMaxTicks / 10, 1)
+        moves = $StatMoves
+        clicks = $StatClicks
+        keys = $StatKeys
+        scrolls = $StatScrolls
+        lastSeq = $StatLastSeq
+        lastX = $StatLastX
+        lastY = $StatLastY
+        workingSetMB = [math]::Round($proc.WorkingSet64 / 1MB, 1)
+        cpuMs = [math]::Round($proc.TotalProcessorTime.TotalMilliseconds, 1)
+    }
+    [Console]::Out.WriteLine('{"stats":' + ($payload | ConvertTo-Json -Compress) + '}')
+}
+# RC-METRICS-END
+
 $running = $true
 while ($running) {
     $line = [Console]::In.ReadLine()
     if ($null -eq $line) { break }
     if (-not $line) { continue }
 
+    $StatSw.Restart() # RC-METRICS
     $cmd = $null
     try {
         $cmd = $line | ConvertFrom-Json
@@ -351,11 +392,18 @@ while ($running) {
         switch ($cmd.type) {
             "mouse_move" {
                 [WinInput]::MoveCursor([int]$cmd.x, [int]$cmd.y)
+                # RC-METRICS-START
+                $StatMoves = $StatMoves + 1
+                if ($null -ne $cmd.s) { $StatLastSeq = [int]$cmd.s }
+                $StatLastX = [int]$cmd.x
+                $StatLastY = [int]$cmd.y
+                # RC-METRICS-END
             }
             "mouse_down" {
                 $button = if ($cmd.button) { [string]$cmd.button } else { "left" }
                 [WinInput]::MouseDown($button)
                 $PressedButtons[$button] = $true
+                $StatClicks = $StatClicks + 1 # RC-METRICS
             }
             "mouse_up" {
                 $button = if ($cmd.button) { [string]$cmd.button } else { "left" }
@@ -365,16 +413,20 @@ while ($running) {
             "mouse_click" {
                 $button = if ($cmd.button) { [string]$cmd.button } else { "left" }
                 [WinInput]::MouseClick($button, [bool]$cmd.double)
+                $StatClicks = $StatClicks + 1 # RC-METRICS
             }
             "mouse_scroll" {
                 [WinInput]::MouseScroll([int]$cmd.delta)
+                $StatScrolls = $StatScrolls + 1 # RC-METRICS
             }
             "mouse_hscroll" {
                 [WinInput]::MouseHScroll([int]$cmd.delta)
+                $StatScrolls = $StatScrolls + 1 # RC-METRICS
             }
             "key_down" {
                 [WinInput]::KeyDown([byte]$cmd.vk, [bool]$cmd.extended)
                 $PressedKeys[[int]$cmd.vk] = [bool]$cmd.extended
+                $StatKeys = $StatKeys + 1 # RC-METRICS
             }
             "key_up" {
                 [WinInput]::KeyUp([byte]$cmd.vk, [bool]$cmd.extended)
@@ -382,12 +434,16 @@ while ($running) {
             }
             "key_tap" {
                 [WinInput]::KeyTap([byte]$cmd.vk, [bool]$cmd.extended)
+                $StatKeys = $StatKeys + 1 # RC-METRICS
             }
             "type_text" {
                 [WinInput]::TypeText([string]$cmd.text)
             }
             "release_all" {
                 Release-All
+            }
+            "stats" {
+                Write-Stats # RC-METRICS
             }
             "screen_info" {
                 $result.dpiAwareness = [WinInput]::GetDpiAwareness()
@@ -413,6 +469,12 @@ while ($running) {
                 $result.error = "unknown command: $($cmd.type)"
             }
         }
+        # RC-METRICS-START
+        $StatSw.Stop()
+        $StatCount = $StatCount + 1
+        $StatTicks = $StatTicks + $StatSw.Elapsed.Ticks
+        if ($StatSw.Elapsed.Ticks -gt $StatMaxTicks) { $StatMaxTicks = $StatSw.Elapsed.Ticks }
+        # RC-METRICS-END
         # Commands without id (high-frequency mouse move) get no reply frame
         if ($respond) {
             [Console]::Out.WriteLine(($result | ConvertTo-Json -Compress))
@@ -424,6 +486,10 @@ while ($running) {
         }
     }
 }
+
+# RC-METRICS-START: 进程退出前回传最终统计
+Write-Stats
+# RC-METRICS-END
 
 # Best-effort release before the process exits (stdin closed or app quit)
 Release-All
@@ -446,6 +512,7 @@ Release-All
 
         const gen = ++this._gen;
         this._ready = false;
+        this._spawnAt = Date.now(); // RC-METRICS
 
         try {
             const ps = spawn('powershell', [
@@ -515,6 +582,13 @@ Release-All
                 const resp = JSON.parse(line);
                 if (resp.ready === true) {
                     this._ready = true;
+                    // RC-METRICS: 进程启动 + Add-Type 编译耗时
+                    if (this._spawnAt) rcMetrics.noteReady(Date.now() - this._spawnAt);
+                    continue;
+                }
+                if (resp.stats) {
+                    // RC-METRICS: PowerShell 侧统计
+                    rcMetrics.onPsStats(resp.stats);
                     continue;
                 }
                 const { id, ok, error } = resp;
@@ -643,9 +717,14 @@ Release-All
      */
     _sendFireAndForget(cmd) {
         if (!this._ensureProcess()) return;
-        if (this._backpressured) return;
+        if (this._backpressured) {
+            if (cmd.type === 'mouse_move') rcMetrics.noteDrop(); // RC-METRICS
+            return;
+        }
         const json = JSON.stringify(cmd) + '\n';
         const ok = this._writeRaw(json);
+        rcMetrics.noteWritten(); // RC-METRICS
+        if (cmd.type === 'mouse_move') rcMetrics.noteMoveSent(cmd.s, cmd.x, cmd.y); // RC-METRICS
         if (!ok && this._ps && this._ps.stdin) {
             this._backpressured = true;
             this._ps.stdin.once('drain', () => {
@@ -661,7 +740,10 @@ Release-All
             this._moveTimer = null;
             const move = this._pendingMove;
             this._pendingMove = null;
-            if (move) this._sendFireAndForget({ type: 'mouse_move', x: move.x, y: move.y });
+            if (move) {
+                this._sendFireAndForget({ type: 'mouse_move', x: move.x, y: move.y, s: move.s });
+                rcMetrics.noteFlush(); // RC-METRICS
+            }
         }, MOVE_FLUSH_INTERVAL);
     }
 
@@ -679,8 +761,10 @@ Release-All
         this._pendingMove = null;
         if (move) {
             // 这里必须无视背压标志直接写：保证 move 与随后的 down/up 在同一管道里保序
-            const json = JSON.stringify({ type: 'mouse_move', x: move.x, y: move.y }) + '\n';
+            const json = JSON.stringify({ type: 'mouse_move', x: move.x, y: move.y, s: move.s }) + '\n';
             this._writeRaw(json);
+            rcMetrics.noteWritten(); // RC-METRICS
+            rcMetrics.noteMoveSent(move.s, move.x, move.y); // RC-METRICS
         }
     }
 
@@ -690,13 +774,16 @@ Release-All
     mouseMove(x, y) {
         x = Math.round(x);
         y = Math.round(y);
-        if (Math.abs(x - this._lastMoveX) < this._moveThreshold &&
-            Math.abs(y - this._lastMoveY) < this._moveThreshold) {
+        const dx = x - this._lastMoveX;
+        const dy = y - this._lastMoveY;
+        if (Math.abs(dx) < this._moveThreshold &&
+            Math.abs(dy) < this._moveThreshold) {
+            if (this._lastMoveX >= 0) rcMetrics.noteDedupe(dx, dy); // RC-METRICS
             return;
         }
         this._lastMoveX = x;
         this._lastMoveY = y;
-        this._pendingMove = { x, y };
+        this._pendingMove = { x, y, s: this._moveSeq++ }; // RC-METRICS: s 仅用于测量
         this._scheduleMoveFlush();
     }
 

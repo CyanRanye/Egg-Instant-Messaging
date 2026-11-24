@@ -23,6 +23,9 @@ class ScreenRecorder {
     this.currentVolume = 1.0
     this.frameRate = 60
     this.resolution = '1080p'
+    // Electron 录制会话：分片实时写入主进程临时文件，不在渲染进程堆积整段视频
+    this.recordingSessionId = null
+    this._chunkQueue = Promise.resolve()
   }
 
   setAudioSource(source) {
@@ -134,12 +137,22 @@ class ScreenRecorder {
 
   async startRecording() {
     try {
+      // 上一次没保存的录制直接丢弃，避免临时文件残留
+      this.abortRecording()
+
       this.audioContext = new (window.AudioContext || window.webkitAudioContext)()
       this.gainNode = this.audioContext.createGain()
       this.gainNode.gain.value = this.currentVolume
       this.gainNode.connect(this.audioContext.destination)
 
       await window.electronAPI.startRecording()
+
+      // 分片直接落临时文件：录制期间渲染进程不保留视频数据
+      const session = await window.electronAPI.startRecordingSession()
+      if (!session || !session.success || !session.sessionId) {
+        throw new Error(session && session.message ? session.message : '创建录制会话失败')
+      }
+      this.recordingSessionId = session.sessionId
 
       await this.getScreenStream()
 
@@ -170,10 +183,14 @@ class ScreenRecorder {
       this.mediaRecorder = new MediaRecorder(combinedStream, options)
       this.recordedChunks = []
 
+      const sessionId = this.recordingSessionId
       this.mediaRecorder.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-          this.recordedChunks.push(event.data)
-        }
+        if (!event.data || event.data.size === 0) return
+        // arrayBuffer 是异步的，串行化以保证分片按顺序写入
+        this._chunkQueue = this._chunkQueue
+          .then(() => event.data.arrayBuffer())
+          .then((buffer) => window.electronAPI.appendRecordingChunk(sessionId, buffer))
+          .catch((err) => console.error('录制分片写入失败:', err))
       }
 
       this.mediaRecorder.onerror = (error) => {
@@ -232,17 +249,17 @@ class ScreenRecorder {
 
   async saveRecording() {
     try {
-      if (this.recordedChunks.length === 0) {
+      if (!this.recordingSessionId) {
         throw new Error('没有录制内容可保存')
       }
 
-      const blob = new Blob(this.recordedChunks, { type: 'video/webm' })
-      const arrayBuffer = await blob.arrayBuffer()
-      const result = await window.electronAPI.saveRecording(arrayBuffer)
+      // 等已产出的分片全部写进临时文件，再让主进程收尾
+      await this._chunkQueue
+      const result = await window.electronAPI.saveRecordingSession(this.recordingSessionId)
 
       if (result.success) {
         console.log('视频已保存:', result.filePath)
-        this.recordedChunks = []
+        this.recordingSessionId = null
       }
 
       return result
@@ -252,7 +269,16 @@ class ScreenRecorder {
     }
   }
 
+  /** 放弃当前录制：删除主进程里的临时文件 */
+  abortRecording() {
+    if (!this.recordingSessionId) return
+    window.electronAPI.abortRecordingSession(this.recordingSessionId)
+    this.recordingSessionId = null
+    this._chunkQueue = Promise.resolve()
+  }
+
   cleanup() {
+    this.abortRecording()
     if (this.screenStream) {
       this.screenStream.getTracks().forEach(track => track.stop())
     }

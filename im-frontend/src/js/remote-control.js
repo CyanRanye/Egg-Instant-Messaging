@@ -21,6 +21,22 @@ const RC_CONFIG = {
     STATS_INTERVAL: 3000
 }
 
+// RC-METRICS-START（临时测量：被控端渲染进程，测试后删除）
+const rcHostMetrics = {
+    received: {},
+    ipcTotalMs: 0,
+    ipcMaxMs: 0,
+    inactiveDropped: 0
+}
+if (typeof window !== 'undefined') {
+    window.__rcMetrics = rcHostMetrics
+    window.__rcMetricsDump = () => JSON.stringify(rcHostMetrics)
+    setInterval(() => {
+        try { window.electronAPI?.rcMetricsReport?.({ ...rcHostMetrics }) } catch (e) { /* ignore */ }
+    }, 5000)
+}
+// RC-METRICS-END
+
 const RC_BANDWIDTH = {
     MIN_BITRATE: 500 * 1024, START_BITRATE: 2000 * 1024, MAX_BITRATE: 10000 * 1024,
     LOSS_THRESHOLD_POOR: 0.1, LOSS_THRESHOLD_AVERAGE: 0.05,
@@ -1038,14 +1054,24 @@ export class RemoteControl {
     }
 
     handleDataChannelMessage(msg) {
-        if (this.role !== 'host' || !this.isElectron || !this.isActive) return
+        if (this.role !== 'host' || !this.isElectron || !this.isActive) {
+            if (msg && msg.type) rcHostMetrics.inactiveDropped++ // RC-METRICS
+            return
+        }
+        if (msg && msg.type) rcHostMetrics.received[msg.type] = (rcHostMetrics.received[msg.type] || 0) + 1 // RC-METRICS
         const api = window.electronAPI
         const call = (fn, ...args) => {
             if (typeof fn !== 'function') return
+            const start = performance.now() // RC-METRICS
             try {
                 const p = fn(...args)
                 if (p && typeof p.catch === 'function') p.catch(() => {})
             } catch (e) { /* ignore */ }
+            // RC-METRICS-START
+            const cost = performance.now() - start
+            rcHostMetrics.ipcTotalMs += cost
+            if (cost > rcHostMetrics.ipcMaxMs) rcHostMetrics.ipcMaxMs = cost
+            // RC-METRICS-END
         }
         switch (msg.type) {
             case 'mouse_move': call(api.rcMouseMove, msg.x, msg.y); break

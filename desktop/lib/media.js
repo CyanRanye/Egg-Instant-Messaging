@@ -33,7 +33,9 @@ function registerMediaIPCHandlers() {
         try {
             const sources = await desktopCapturer.getSources({
                 types: options.types || ['screen', 'window'],
-                thumbnailSize: options.thumbnailSize || { width: 1600, height: 900 }
+                // 默认不生成缩略图：1600x900 的缩略图会给每个窗口都截一张，开销很大；
+                // 需要预览的调用方显式传 thumbnailSize
+                thumbnailSize: options.thumbnailSize || { width: 0, height: 0 }
             });
             return sources;
         } catch (error) {

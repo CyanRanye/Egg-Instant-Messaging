@@ -3,11 +3,168 @@
 const fs = require('fs')
 const path = require('path')
 const https = require('https')
-const { ipcMain, BrowserWindow, dialog, shell } = require('electron')
+const { app, ipcMain, BrowserWindow, dialog, shell } = require('electron')
 const state = require('./state')
 const { showCustomDialog } = require('./dialog')
 const { readStorage, writeStorage } = require('./storage')
 const { requestScreenPermission, requestAudioPermission } = require('./permissions')
+
+// 下载进度节流间隔：每个数据块都发 IPC 会把主进程和渲染进程一起拖慢
+const PROGRESS_INTERVAL_MS = 200
+
+function newTaskId(prefix = 'download') {
+    return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`
+}
+
+// 窗口可能已关闭：向已销毁的 webContents 发送会抛异常并冒泡成 uncaughtException
+function sendToWindow(window, channel, payload) {
+    if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return false
+    try {
+        window.webContents.send(channel, payload)
+        return true
+    } catch (e) {
+        return false
+    }
+}
+
+/**
+ * 边收边写：写不动时暂停 response，等 drain 再继续
+ * 避免大文件整个堆在内存里，也避免忽略背压导致内存无限增长
+ */
+function pipeResponseToFile(response, fullPath, onProgress) {
+    return new Promise((resolve, reject) => {
+        const writeStream = fs.createWriteStream(fullPath)
+        let received = 0
+        let settled = false
+
+        const fail = (err) => {
+            if (settled) return
+            settled = true
+            try { response.destroy() } catch (e) { /* ignore */ }
+            try { writeStream.destroy() } catch (e) { /* ignore */ }
+            reject(err)
+        }
+
+        writeStream.on('error', fail)
+        response.on('error', fail)
+        // 连接被中途掐断时 'end' 不会触发，避免 Promise 永远挂着
+        response.on('aborted', () => fail(new Error('下载已中断')))
+
+        response.on('data', (chunk) => {
+            received += chunk.length
+            if (onProgress) onProgress(received)
+            if (!writeStream.write(chunk)) {
+                response.pause()
+                writeStream.once('drain', () => response.resume())
+            }
+        })
+
+        response.on('end', () => {
+            writeStream.end(() => {
+                if (settled) return
+                settled = true
+                resolve(received)
+            })
+        })
+    })
+}
+
+// 通过 Node https 直连下载（支持自签名证书）；accessToken 可选
+async function streamUrlToFile({ window, url, filename, accessToken, downloadPath, taskId }) {
+    const fullPath = path.join(downloadPath, filename)
+    await fs.promises.mkdir(path.dirname(fullPath), { recursive: true })
+
+    sendToWindow(window, 'download-started', { taskId, filename, totalBytes: 0, savePath: fullPath })
+
+    const parsedUrl = new URL(url)
+    const headers = {}
+    if (accessToken) headers['Authorization'] = `Bearer ${accessToken}`
+
+    const response = await new Promise((resolve, reject) => {
+        const req = https.request({
+            hostname: parsedUrl.hostname,
+            port: parsedUrl.port,
+            path: parsedUrl.pathname + parsedUrl.search,
+            method: 'GET',
+            headers,
+            rejectUnauthorized: false
+        }, resolve)
+        req.on('error', reject)
+        req.end()
+    })
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+        response.resume()
+        sendToWindow(window, 'download-done', {
+            taskId, state: 'failed', savePath: fullPath, filename, totalBytes: 0
+        })
+        return { success: false, message: `服务器返回 ${response.statusCode}` }
+    }
+
+    const totalBytes = parseInt(response.headers['content-length'] || '0')
+    let lastAt = 0
+    let lastBytes = 0
+
+    const receivedBytes = await pipeResponseToFile(response, fullPath, (received) => {
+        const now = Date.now()
+        if (now - lastAt < PROGRESS_INTERVAL_MS) return
+        const elapsed = (now - lastAt) / 1000
+        const speed = elapsed > 0 ? Math.round((received - lastBytes) / elapsed) : 0
+        lastAt = now
+        lastBytes = received
+        sendToWindow(window, 'download-progress', {
+            taskId, state: 'progressing', receivedBytes: received, totalBytes, speed
+        })
+    })
+
+    sendToWindow(window, 'download-done', {
+        taskId, state: 'completed', savePath: fullPath, filename, totalBytes: receivedBytes
+    })
+
+    return { success: true, taskId, filename, savePath: fullPath, totalBytes: receivedBytes }
+}
+
+// ============================================================
+// 录屏：分片直写临时文件
+// ------------------------------------------------------------
+// 渲染进程每 1s 产出一个分片，直接 append 到临时文件；
+// 保存时只做一次 rename，不再把整段视频经 IPC 拷进主进程。
+// ============================================================
+const recordingSessions = new Map()
+
+function createRecordingSession(window) {
+    const sessionId = newTaskId('rec')
+    const tempPath = path.join(app.getPath('temp'), `eim-recording-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.webm`)
+    const session = {
+        id: sessionId,
+        tempPath,
+        stream: fs.createWriteStream(tempPath),
+        bytes: 0,
+        closed: false,
+        error: null,
+        window
+    }
+    session.stream.on('error', (err) => {
+        session.error = err
+        console.error('录制临时文件写入失败:', err)
+    })
+    recordingSessions.set(sessionId, session)
+    return session
+}
+
+function closeRecordingStream(session) {
+    if (session.closed) return Promise.resolve()
+    session.closed = true
+    return new Promise((resolve) => {
+        session.stream.end(() => resolve())
+    })
+}
+
+function disposeRecordingSession(session) {
+    recordingSessions.delete(session.id)
+    try { session.stream.destroy() } catch (e) { /* ignore */ }
+    fs.promises.unlink(session.tempPath).catch(() => {})
+}
 
 function getDownloadPath(window) {
     const downloadPath = state.settingsStore.get('downloadPath');
@@ -155,108 +312,13 @@ function registerDownloadIPCHandlers() {
             return { success: false, requireConfig: true, message: '请先配置默认下载路径' };
         }
 
-        const taskId = `download-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-
+        const taskId = newTaskId();
         try {
-            const fullPath = path.join(downloadPath, filename);
-
-            // 确保下载目录存在
-            const dir = path.dirname(fullPath);
-            if (!fs.existsSync(dir)) {
-                fs.mkdirSync(dir, { recursive: true });
-            }
-
-            // 发送下载开始事件（通知 DownloadManager）
-            window.webContents.send('download-started', {
-                taskId,
-                filename,
-                totalBytes: 0,
-                savePath: fullPath
-            });
-
-            // 使用 Node.js https 模块下载（支持自签名证书）
-            const parsedUrl = new URL(url);
-
-            const response = await new Promise((resolve, reject) => {
-                const opts = {
-                    hostname: parsedUrl.hostname,
-                    port: parsedUrl.port,
-                    path: parsedUrl.pathname + parsedUrl.search,
-                    method: 'GET',
-                    headers: { 'Authorization': `Bearer ${accessToken}` },
-                    rejectUnauthorized: false
-                };
-
-                const req = https.request(opts, (res) => resolve(res));
-                req.on('error', (err) => reject(err));
-                req.end();
-            });
-
-            if (response.statusCode < 200 || response.statusCode >= 300) {
-                window.webContents.send('download-done', {
-                    taskId,
-                    state: 'failed',
-                    savePath: fullPath,
-                    filename,
-                    totalBytes: 0
-                });
-                return { success: false, message: `服务器返回 ${response.statusCode}` };
-            }
-
-            const totalBytes = parseInt(response.headers['content-length'] || '0');
-            const writeStream = fs.createWriteStream(fullPath);
-            let receivedBytes = 0;
-            let lastTime = Date.now();
-            let lastBytes = 0;
-
-            await new Promise((resolve, reject) => {
-                response.on('data', (chunk) => {
-                    writeStream.write(chunk);
-                    receivedBytes += chunk.length;
-
-                    const now = Date.now();
-                    const elapsed = (now - lastTime) / 1000;
-                    let speed = 0;
-                    if (elapsed >= 0.5) {
-                        speed = Math.round((receivedBytes - lastBytes) / elapsed);
-                        lastTime = now;
-                        lastBytes = receivedBytes;
-                    }
-
-                    window.webContents.send('download-progress', {
-                        taskId,
-                        state: 'progressing',
-                        receivedBytes,
-                        totalBytes,
-                        speed
-                    });
-                });
-
-                response.on('end', () => {
-                    writeStream.end();
-                    resolve();
-                });
-
-                response.on('error', (err) => reject(err));
-            });
-
-            window.webContents.send('download-done', {
-                taskId,
-                state: 'completed',
-                savePath: fullPath,
-                filename,
-                totalBytes: receivedBytes
-            });
-
-            return { success: true, taskId, filename, savePath: fullPath, totalBytes: receivedBytes };
+            return await streamUrlToFile({ window, url, filename, accessToken, downloadPath, taskId });
         } catch (error) {
             console.error('文件下载失败:', error);
-            window.webContents.send('download-done', {
-                taskId,
-                state: 'failed',
-                savePath: '',
-                filename,
-                totalBytes: 0
+            sendToWindow(window, 'download-done', {
+                taskId, state: 'failed', savePath: '', filename, totalBytes: 0
             });
             return { success: false, message: error.message };
         }
@@ -272,104 +334,13 @@ function registerDownloadIPCHandlers() {
             return { success: false, requireConfig: true, message: '请先配置默认下载路径' };
         }
 
-        const taskId = `download-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-
+        const taskId = newTaskId();
         try {
-            const fullPath = path.join(downloadPath, filename);
-
-            const dir = path.dirname(fullPath);
-            if (!fs.existsSync(dir)) {
-                fs.mkdirSync(dir, { recursive: true });
-            }
-
-            window.webContents.send('download-started', {
-                taskId,
-                filename,
-                totalBytes: 0,
-                savePath: fullPath
-            });
-
-            const parsedUrl = new URL(url);
-
-            const response = await new Promise((resolve, reject) => {
-                const opts = {
-                    hostname: parsedUrl.hostname,
-                    port: parsedUrl.port,
-                    path: parsedUrl.pathname + parsedUrl.search,
-                    method: 'GET',
-                    rejectUnauthorized: false
-                };
-
-                const req = https.request(opts, (res) => resolve(res));
-                req.on('error', (err) => reject(err));
-                req.end();
-            });
-
-            if (response.statusCode < 200 || response.statusCode >= 300) {
-                window.webContents.send('download-done', {
-                    taskId,
-                    state: 'failed',
-                    savePath: fullPath,
-                    filename,
-                    totalBytes: 0
-                });
-                return { success: false, message: `服务器返回 ${response.statusCode}` };
-            }
-
-            const totalBytes = parseInt(response.headers['content-length'] || '0');
-            const writeStream = fs.createWriteStream(fullPath);
-            let receivedBytes = 0;
-            let lastTime = Date.now();
-            let lastBytes = 0;
-
-            await new Promise((resolve, reject) => {
-                response.on('data', (chunk) => {
-                    writeStream.write(chunk);
-                    receivedBytes += chunk.length;
-
-                    const now = Date.now();
-                    const elapsed = (now - lastTime) / 1000;
-                    let speed = 0;
-                    if (elapsed >= 0.5) {
-                        speed = Math.round((receivedBytes - lastBytes) / elapsed);
-                        lastTime = now;
-                        lastBytes = receivedBytes;
-                    }
-
-                    window.webContents.send('download-progress', {
-                        taskId,
-                        state: 'progressing',
-                        receivedBytes,
-                        totalBytes,
-                        speed
-                    });
-                });
-
-                response.on('end', () => {
-                    writeStream.end();
-                    resolve();
-                });
-
-                response.on('error', (err) => reject(err));
-            });
-
-            window.webContents.send('download-done', {
-                taskId,
-                state: 'completed',
-                savePath: fullPath,
-                filename,
-                totalBytes: receivedBytes
-            });
-
-            return { success: true, taskId, filename, savePath: fullPath, totalBytes: receivedBytes };
+            return await streamUrlToFile({ window, url, filename, downloadPath, taskId });
         } catch (error) {
             console.error('文件下载失败:', error);
-            window.webContents.send('download-done', {
-                taskId,
-                state: 'failed',
-                savePath: '',
-                filename,
-                totalBytes: 0
+            sendToWindow(window, 'download-done', {
+                taskId, state: 'failed', savePath: '', filename, totalBytes: 0
             });
             return { success: false, message: error.message };
         }
@@ -417,39 +388,81 @@ function registerDownloadIPCHandlers() {
         return { success: true };
     });
 
-    ipcMain.handle('save-recording', async (event, buffer) => {
+    // 开始一次录制会话：只建临时文件，不要求先配置下载路径
+    ipcMain.handle('recording-start', (event) => {
+        const window = BrowserWindow.fromWebContents(event.sender);
+        if (!window) return { success: false, message: '无法找到窗口' };
+        const session = createRecordingSession(window);
+        return { success: true, sessionId: session.id };
+    });
+
+    // 分片落盘：高频且不需要回包，用 on + send
+    ipcMain.on('recording-chunk', (event, payload) => {
+        const { sessionId, chunk } = payload || {};
+        const session = recordingSessions.get(sessionId);
+        if (!session || session.closed || session.error || !chunk) return;
+
+        let buf
+        try {
+            buf = chunk instanceof Uint8Array ? chunk : Buffer.from(chunk)
+        } catch (e) {
+            console.error('录制分片格式异常:', e.message)
+            return
+        }
+        session.bytes += buf.length;
+        session.stream.write(buf);
+    });
+
+    // 放弃录制：销毁临时文件（重新开始录制、组件卸载、录制出错时调用）
+    ipcMain.on('recording-abort', (event, sessionId) => {
+        const session = recordingSessions.get(sessionId);
+        if (session) disposeRecordingSession(session);
+    });
+
+    // 保存录制：关闭写入流后把临时文件移到下载目录
+    ipcMain.handle('recording-save', async (event, sessionId) => {
         const window = BrowserWindow.fromWebContents(event.sender);
         if (!window) throw new Error('无法找到窗口');
 
+        const session = recordingSessions.get(sessionId);
+        if (!session) throw new Error('录制会话不存在或已保存');
+
         const downloadPath = getDownloadPath(window);
         if (!downloadPath) {
+            // 分片已在临时文件里，配置好路径后可以再点一次保存
             return { success: false, requireConfig: true, message: '请先配置默认下载路径' };
         }
 
         try {
+            await closeRecordingStream(session);
+            if (session.error) throw session.error;
+
             const filename = `screen-recording-${Date.now()}.webm`;
             const filePath = path.join(downloadPath, filename);
+            await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
 
-            const dir = path.dirname(filePath);
-            if (!fs.existsSync(dir)) {
-                fs.mkdirSync(dir, { recursive: true });
+            try {
+                await fs.promises.rename(session.tempPath, filePath);
+            } catch (e) {
+                // 跨盘符 rename 会失败：退化为复制后删除
+                await fs.promises.copyFile(session.tempPath, filePath);
+                await fs.promises.unlink(session.tempPath).catch(() => {});
             }
 
-            const videoBuffer = Buffer.from(buffer);
-            fs.writeFileSync(filePath, videoBuffer);
+            recordingSessions.delete(sessionId);
+            const taskId = newTaskId('rec');
 
-            const taskId = `rec-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-
-            window.webContents.send('download-done', {
+            sendToWindow(window, 'download-done', {
                 taskId,
                 state: 'completed',
                 savePath: filePath,
                 filename,
-                totalBytes: videoBuffer.length
+                totalBytes: session.bytes
             });
 
-            return { success: true, filePath, filename, totalBytes: videoBuffer.length, taskId };
+            return { success: true, filePath, filename, totalBytes: session.bytes, taskId };
         } catch (error) {
+            disposeRecordingSession(session);
             throw new Error(`保存视频失败: ${error.message}`);
         }
     });

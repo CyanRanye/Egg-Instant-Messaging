@@ -263,6 +263,18 @@ let unwatchMessages = null
 let unwatchError = null
 let unwatchSessions = null
 
+/** 密聊防截屏只在密聊页面生效：进入按设置开启，离开立即恢复 */
+async function applyAntiCapture() {
+  try {
+    const settings = await window.electronAPI?.getSettings?.()
+    await window.electronAPI?.setContentProtection?.(!!(settings && settings.secretChatAntiCapture))
+  } catch (e) { /* 平台不支持则忽略 */ }
+}
+
+function disableAntiCapture() {
+  try { window.electronAPI?.setContentProtection?.(false) } catch (e) { /* ignore */ }
+}
+
 onMounted(() => {
   try {
     const payload = JSON.parse(atob(getAccessToken().split('.')[1]))
@@ -273,6 +285,7 @@ onMounted(() => {
   secretStore.setInSecretChat(true)
   secretStore.initWebSocket()
   tryStartFromTarget()
+  applyAntiCapture()
 
   unwatchMessages = watch(
     () => secretStore.lastMessageFrame,
@@ -304,6 +317,7 @@ onMounted(() => {
 onUnmounted(() => {
   secretStore.setInSecretChat(false)
   secretStore.clearPendingStart()
+  disableAntiCapture()
   if (unwatchMessages) unwatchMessages()
   if (unwatchError) unwatchError()
   if (unwatchSessions) unwatchSessions()

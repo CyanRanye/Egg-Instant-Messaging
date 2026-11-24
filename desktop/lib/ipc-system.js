@@ -2,20 +2,63 @@
 
 const os = require('os')
 const path = require('path')
+const v8 = require('v8')
+const vm = require('vm')
 const { app, ipcMain, BrowserWindow, shell, dialog } = require('electron')
 const state = require('./state')
 const { showCustomDialog } = require('./dialog')
 const { writeStorage } = require('./storage')
 const { createDesktopLoginWindow } = require('./windows')
 const { cleanupAndExit } = require('./lifecycle')
+const { openExternalUrl } = require('./security')
+
+// 上一次 CPU 采样，用于计算两次请求之间的使用率
+let lastCpuSample = null
+
+function readCpuTimes() {
+    const cpus = os.cpus()
+    let idle = 0
+    let total = 0
+    for (const cpu of cpus) {
+        for (const type in cpu.times) total += cpu.times[type]
+        idle += cpu.times.idle
+    }
+    return { idle, total }
+}
+
+// app.commandLine 的 js-flags 不会作用于已经启动的主进程 V8，
+// 只能在运行时打开 --expose_gc，再从一个新上下文里取 gc 函数
+let mainGcFn = null
+
+function getMainGc() {
+    if (typeof global.gc === 'function') return global.gc
+    if (mainGcFn) return mainGcFn
+    try {
+        v8.setFlagsFromString('--expose_gc')
+        const fn = vm.runInNewContext('gc')
+        if (typeof fn === 'function') mainGcFn = fn
+    } catch (e) {
+        console.error('启用主进程 GC 失败:', e)
+    }
+    return mainGcFn
+}
+
+// 渲染进程：通过调试协议触发完整 GC，不依赖 --expose-gc
+async function collectRendererGarbage(contents) {
+    const dbg = contents.debugger
+    try {
+        if (!dbg.isAttached()) dbg.attach('1.3')
+        await dbg.sendCommand('HeapProfiler.collectGarbage')
+        return true
+    } catch (e) {
+        return false
+    } finally {
+        try { if (dbg.isAttached()) dbg.detach() } catch (e) { /* ignore */ }
+    }
+}
 
 // 系统 / 窗口 / 设置类 IPC
 function registerSystemIPCHandlers() {
-    // preload心跳检测
-    ipcMain.on('PRELOAD_HEARTBEAT', () => {
-        state.PRELOAD_DEATH_COUNTER = 0
-    })
-
     // 应用卸载
     ipcMain.handle('uninstall-app', async () => {
         const uninstallerPath = path.join(
@@ -52,9 +95,9 @@ function registerSystemIPCHandlers() {
         }
     })
 
-    // 打开外部链接
+    // 打开外部链接：统一交给系统默认浏览器，且只放行 http(s)/mailto
     ipcMain.on('open-external', (event, url) => {
-        shell.openExternal(url)
+        openExternalUrl(url)
     })
 
     // 窗口状态查询 - 用于消息弹窗联动
@@ -64,6 +107,19 @@ function registerSystemIPCHandlers() {
         return {
             minimized: window.isMinimized(),
             visible: window.isVisible()
+        }
+    })
+
+    // 密聊防截屏：只作用于发起调用的窗口，进入密聊开、离开密聊关
+    ipcMain.handle('set-content-protection', (event, enabled) => {
+        const window = BrowserWindow.fromWebContents(event.sender)
+        if (!window) return { success: false }
+        try {
+            window.setContentProtection(!!enabled)
+            return { success: true }
+        } catch (e) {
+            // Windows/macOS 之外或系统不支持时忽略
+            return { success: false, message: e.message }
         }
     })
 
@@ -116,13 +172,7 @@ function registerSystemIPCHandlers() {
 
         }
 
-        // 密聊防截屏：实时应用到所有窗口（Windows/macOS 生效）
-        if (partial.secretChatAntiCapture !== undefined) {
-            for (const w of BrowserWindow.getAllWindows()) {
-                try { w.setContentProtection(!!partial.secretChatAntiCapture) } catch (e) { /* 平台不支持则忽略 */ }
-            }
-        }
-
+        // 密聊防截屏由密聊页面挂载时自行开关，这里只保存偏好，不再影响所有窗口
         return { success: true, restartNeeded }
     })
 
@@ -149,80 +199,151 @@ function registerSystemIPCHandlers() {
         return { success: true }
     })
 
-    // 获取系统资源信息（CPU、内存等）
-    ipcMain.handle('get-system-info', async () => {
-        const getCpuSample = () => {
-            const cpus = os.cpus()
-            let idle = 0, total = 0
-            for (const cpu of cpus) {
-                for (const type in cpu.times) {
-                    total += cpu.times[type]
-                }
-                idle += cpu.times.idle
-            }
-            return { idle, total }
+    // 获取系统资源信息（CPU、内存、各进程占用）
+    ipcMain.handle('get-system-info', () => {
+        // 用上一次采样做差分，避免每次请求都 sleep 100ms 阻塞回复
+        const sample = readCpuTimes()
+        let cpuPercent = 0
+        if (lastCpuSample) {
+            const idleDiff = sample.idle - lastCpuSample.idle
+            const totalDiff = sample.total - lastCpuSample.total
+            cpuPercent = totalDiff > 0 ? Math.round((1 - idleDiff / totalDiff) * 100) : 0
         }
+        lastCpuSample = sample
 
-        const sample1 = getCpuSample()
-        await new Promise(resolve => setTimeout(resolve, 100))
-        const sample2 = getCpuSample()
-
-        const idleDiff = sample2.idle - sample1.idle
-        const totalDiff = sample2.total - sample1.total
-        const cpuPercent = totalDiff > 0 ? Math.round((1 - idleDiff / totalDiff) * 100) : 0
+        // app.getAppMetrics 直接给出每个进程的工作集与 CPU，不需要额外采样
+        const metrics = app.getAppMetrics()
+        let totalBytes = 0
+        const processes = metrics.map((m) => {
+            const bytes = ((m.memory && m.memory.workingSetSize) || 0) * 1024
+            totalBytes += bytes
+            return {
+                type: m.type,
+                pid: m.pid,
+                memory: bytes,
+                cpu: Math.round((m.cpu && m.cpu.percentCPUUsage) || 0)
+            }
+        })
 
         const totalMem = os.totalmem()
         const freeMem = os.freemem()
         const memUsage = process.memoryUsage()
 
         return {
-            cpu: cpuPercent,
+            cpu: Math.max(0, Math.min(100, cpuPercent)),
             memory: {
                 total: totalMem,
                 used: totalMem - freeMem,
                 usagePercent: Math.round(((totalMem - freeMem) / totalMem) * 100)
             },
             process: {
-                rss: memUsage.rss,
+                // rss 是桌面端所有进程的工作集总和（主进程 + 渲染进程 + GPU 等）
+                rss: totalBytes,
+                // 堆数据只反映主进程
                 heapUsed: memUsage.heapUsed,
                 heapTotal: memUsage.heapTotal
-            }
+            },
+            processes
         }
     })
 
-    // 清理桌面端非核心缓存（不影响登录状态、设置、权限等）
-    ipcMain.handle('clean-memory', async (event) => {
+    // 当前窗口所在分区的磁盘缓存大小
+    ipcMain.handle('get-cache-size', async (event) => {
+        const window = BrowserWindow.fromWebContents(event.sender)
+        if (!window) return { success: false, message: '无法获取窗口实例' }
         try {
-            const window = BrowserWindow.fromWebContents(event.sender)
-            if (!window) return { success: false, message: '无法获取窗口实例' }
+            const bytes = await window.webContents.session.getCacheSize()
+            return { success: true, bytes }
+        } catch (e) {
+            return { success: false, message: e.message }
+        }
+    })
 
-            const ses = window.webContents.session
+    // 清理磁盘缓存：只清缓存类数据，绝不动 cookies / localstorage / indexdb（会掉登录）
+    ipcMain.handle('clean-cache', async (event) => {
+        const window = BrowserWindow.fromWebContents(event.sender)
+        if (!window) return { success: false, message: '无法获取窗口实例' }
 
-            // 清理 HTTP 缓存（图片、文件请求等浏览器缓存）
+        const ses = window.webContents.session
+        try {
             await ses.clearCache()
-
-            // 清理 Cache Storage 和 Shader Cache（不影响 localStorage/cookies/indexedDB）
-            await ses.clearStorageData({
-                storages: ['cachestorage', 'shadercache']
-            })
-
-            // 清理 Code Cache（V8 代码缓存）
-            window.webContents.clearHistory()
-
-            // 注销 Service Workers
-            try {
-                const registrations = await ses.getAllServiceWorkerRegistrations()
-                for (const reg of registrations) {
-                    await ses.unregisterServiceWorker(reg.scope)
-                }
-            } catch (e) {
-                // Service Worker 清理失败不影响整体结果
+            if (typeof ses.clearCodeCaches === 'function') {
+                await ses.clearCodeCaches({})
             }
-
-            return { success: true, message: '缓存清理完成，已释放磁盘缓存和 Code Cache' }
+            await ses.clearStorageData({ storages: ['cachestorage', 'shadercache'] })
+            await ses.clearHostResolverCache()
+            return { success: true, message: '磁盘缓存已清理' }
         } catch (e) {
             console.error('清理缓存失败:', e)
-            return { success: false, message: '缓存清理失败: ' + e.message }
+            return { success: false, message: '清理缓存失败: ' + e.message }
+        }
+    })
+
+    /**
+     * 清理内存：每种方式单独执行，由用户自己选择
+     *   renderer-cache    清理渲染进程 Blink 内存缓存
+     *   renderer-gc       触发渲染进程 V8 GC
+     *   main-gc           触发主进程 V8 GC
+     *   reload-background 重载隐藏的后台窗口（最有效，但会丢界面状态）
+     *   crash-restart     强制结束渲染进程并重启应用
+     */
+    ipcMain.handle('clean-memory', async (event, target) => {
+        const window = BrowserWindow.fromWebContents(event.sender)
+        if (!window) return { success: false, message: '无法获取窗口实例' }
+
+        try {
+            switch (target) {
+                case 'renderer-cache': {
+                    await window.webContents.executeJavaScript(
+                        'window.electronAPI && window.electronAPI.clearBlinkCache && window.electronAPI.clearBlinkCache()'
+                    )
+                    return { success: true, message: '渲染进程缓存已清理' }
+                }
+                case 'renderer-gc': {
+                    const ok = await collectRendererGarbage(window.webContents)
+                    if (ok) return { success: true, message: '渲染进程内存已回收' }
+                    // 调试器被占用（例如开发者工具已打开）时，退回页面内的 gc
+                    const fallback = await window.webContents.executeJavaScript(
+                        'typeof gc === "function" ? (gc(), true) : false'
+                    ).catch(() => false)
+                    return fallback
+                        ? { success: true, message: '渲染进程内存已回收' }
+                        : { success: false, message: '渲染进程 GC 执行失败' }
+                }
+                case 'main-gc': {
+                    const gcFn = getMainGc()
+                    if (!gcFn) {
+                        return { success: false, message: '主进程 GC 不可用' }
+                    }
+                    gcFn()
+                    return { success: true, message: '主进程内存已回收' }
+                }
+                case 'reload-background': {
+                    let count = 0
+                    for (const w of BrowserWindow.getAllWindows()) {
+                        if (w === window || w.isDestroyed() || w.isVisible()) continue
+                        w.webContents.reload()
+                        count++
+                    }
+                    return count > 0
+                        ? { success: true, count, message: `已重载 ${count} 个后台窗口` }
+                        : { success: true, count: 0, message: '没有可重载的后台窗口' }
+                }
+                case 'crash-restart': {
+                    // 先结束渲染进程强制释放它占用的内存，再重启整个应用
+                    app.relaunch()
+                    setTimeout(() => {
+                        try { window.webContents.forcefullyCrashRenderer() } catch (e) { /* ignore */ }
+                        cleanupAndExit(0)
+                    }, 300)
+                    return { success: true, message: '正在重启应用' }
+                }
+                default:
+                    return { success: false, message: '未知的清理类型' }
+            }
+        } catch (e) {
+            console.error('清理内存失败:', e)
+            return { success: false, message: '清理内存失败: ' + e.message }
         }
     })
 

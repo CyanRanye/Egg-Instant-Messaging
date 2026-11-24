@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webFrame } = require('electron');
 // 使用Symbol作为唯一标识
 const ELECTRON_API_KEY = Symbol.for('electron.api');
 // 安全封装屏幕捕捉方法
@@ -64,7 +64,11 @@ const electronAPI = {
     // 视频录制功能
     startRecording: () => ipcRenderer.invoke('start-recording'),
     stopRecording: () => ipcRenderer.invoke('stop-recording'),
-    saveRecording: (buffer) => ipcRenderer.invoke('save-recording', buffer),
+    // 录制分片直写主进程临时文件，避免整段视频经 IPC 拷贝
+    startRecordingSession: () => ipcRenderer.invoke('recording-start'),
+    appendRecordingChunk: (sessionId, chunk) => ipcRenderer.send('recording-chunk', { sessionId, chunk }),
+    abortRecordingSession: (sessionId) => ipcRenderer.send('recording-abort', sessionId),
+    saveRecordingSession: (sessionId) => ipcRenderer.invoke('recording-save', sessionId),
     // 检查权限状态
     checkPermissions: async () => {
         return {
@@ -113,26 +117,37 @@ const electronAPI = {
     rcKeyUp: (key) => ipcRenderer.send('rc-key-up', { key }),
     // 文本输入
     rcTypeText: (text) => ipcRenderer.send('rc-type-text', { text }),
+    // RC-METRICS-START（临时测量，测试后删除）
+    rcMetricsReport: (data) => ipcRenderer.send('rc-metrics-renderer', data),
+    rcMetricsDump: () => ipcRenderer.invoke('rc-metrics-dump'),
+    // RC-METRICS-END
     // 消息通知 - 查询窗口状态
     getWindowState: () => ipcRenderer.invoke('get-window-state'),
     // 消息通知 - 任务栏图标闪烁控制
     flashFrame: (flash) => ipcRenderer.invoke('flash-frame', flash),
     // 消息通知 - 托盘气泡通知（窗口隐藏时使用）
     showTrayNotification: (data) => ipcRenderer.invoke('show-tray-notification', data),
-    // 消息通知 - 监听窗口获得焦点
+    // 消息通知 - 监听窗口获得焦点（返回取消订阅函数）
     onWindowFocused: (callback) => {
-        ipcRenderer.on('window-focused', () => callback())
+        const handler = () => callback()
+        ipcRenderer.on('window-focused', handler)
+        return () => ipcRenderer.removeListener('window-focused', handler)
     },
-    // 消息通知 - 移除窗口焦点监听
-    removeWindowFocusedListener: () => {ipcRenderer.removeAllListeners('window-focused')},
     // 获取所有设置
     getSettings: () => ipcRenderer.invoke('get-settings'),
     // 更新设置
     setSettings: (partial) => ipcRenderer.invoke('set-settings', partial),
+    // 密聊防截屏：只作用于当前窗口
+    setContentProtection: (enabled) => ipcRenderer.invoke('set-content-protection', !!enabled),
     // 获取系统资源信息
     getSystemInfo: () => ipcRenderer.invoke('get-system-info'),
-    // 清理内存
-    cleanMemory: () => ipcRenderer.invoke('clean-memory'),
+    // 磁盘缓存：读取占用 / 手动清理
+    getCacheSize: () => ipcRenderer.invoke('get-cache-size'),
+    cleanCache: () => ipcRenderer.invoke('clean-cache'),
+    // 清理内存：renderer-cache | renderer-gc | main-gc | reload-background | crash-restart
+    cleanMemory: (target) => ipcRenderer.invoke('clean-memory', target),
+    // 清理渲染进程 Blink 内存缓存（在主进程通过 executeJavaScript 调用）
+    clearBlinkCache: () => webFrame.clearCache(),
     // 选择下载路径
     selectDownloadPath: () => ipcRenderer.invoke('select-download-path'),
     // 清除本地数据
@@ -143,15 +158,21 @@ const electronAPI = {
     downloadFromUrl: (url, filename) => ipcRenderer.invoke('download-file-from-url', { url, filename }),
     cancelDownload: (taskId) => ipcRenderer.invoke('cancel-download', taskId),
     openFolder: (filePath) => ipcRenderer.invoke('open-folder', filePath),
-    // 下载事件监听
-    onDownloadStarted: (callback) => {ipcRenderer.on('download-started', (event, data) => callback(data))},
-    onDownloadProgress: (callback) => {ipcRenderer.on('download-progress', (event, data) => callback(data))},
-    onDownloadDone: (callback) => {ipcRenderer.on('download-done', (event, data) => callback(data))},
-    // 移除下载事件监听（移除所有）
-    removeDownloadListeners: () => {
-        ipcRenderer.removeAllListeners('download-started')
-        ipcRenderer.removeAllListeners('download-progress')
-        ipcRenderer.removeAllListeners('download-done')
+    // 下载事件监听（返回取消订阅函数，避免 removeAllListeners 误删其它组件）
+    onDownloadStarted: (callback) => {
+        const handler = (event, data) => callback(data)
+        ipcRenderer.on('download-started', handler)
+        return () => ipcRenderer.removeListener('download-started', handler)
+    },
+    onDownloadProgress: (callback) => {
+        const handler = (event, data) => callback(data)
+        ipcRenderer.on('download-progress', handler)
+        return () => ipcRenderer.removeListener('download-progress', handler)
+    },
+    onDownloadDone: (callback) => {
+        const handler = (event, data) => callback(data)
+        ipcRenderer.on('download-done', handler)
+        return () => ipcRenderer.removeListener('download-done', handler)
     },
     // 添加单个下载事件监听器（返回 handler 引用，用于后续移除）
     addDownloadListener: (channel, callback) => {
@@ -180,7 +201,7 @@ try {
     }
 }
 
-// 死亡倒计时拦截器
+// 死亡倒计时拦截器：心跳只用于清除本窗口的 preload 注入计时器
 setInterval(() => {
     ipcRenderer.send('PRELOAD_HEARTBEAT');
-}, 3000);
+}, 5000);

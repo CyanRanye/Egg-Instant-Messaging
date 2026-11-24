@@ -94,7 +94,7 @@
         <div class="setting-item">
           <div class="setting-info">
             <span class="setting-label">密聊防截屏</span>
-            <span class="setting-desc">开启后系统会阻止对 EIM 窗口的截屏与录屏</span>
+            <span class="setting-desc">开启后在密聊页面阻止系统截屏与录屏，离开密聊自动恢复</span>
           </div>
           <div class="setting-control">
             <label class="switch">
@@ -171,7 +171,7 @@
         <div class="setting-item">
           <div class="setting-info">
             <span class="setting-label">最大内存限制</span>
-            <span class="setting-desc">限制桌面端进程可使用的最大堆内存（需重启应用生效）</span>
+            <span class="setting-desc">限制 Chromium 渲染进程的 JS 堆上限（经 V8 参数生效，主进程不受影响）；设置过小可能导致页面内存不足，需重启应用生效</span>
           </div>
           <div class="setting-control">
             <select v-model="settings.maxMemory" @change="saveSetting('maxMemory')" class="setting-select">
@@ -220,18 +220,40 @@
             </div>
             <div class="monitor-value">{{ formatBytes(systemInfo.process.rss) }}<span class="monitor-unit"></span></div>
             <div class="monitor-sub">
-              堆内存：{{ formatBytes(systemInfo.process.heapUsed) }} / {{ formatBytes(systemInfo.process.heapTotal) }}
+              主进程 {{ formatBytes(systemInfo.byType.main) }} · 渲染 {{ formatBytes(systemInfo.byType.renderer) }} · GPU {{ formatBytes(systemInfo.byType.gpu) }}
             </div>
           </div>
         </div>
         <div class="monitor-actions">
-          <button class="btn-clean" :disabled="cleaning" @click="cleanMemory">
-            <i :class="cleaning ? 'fas fa-spinner fa-spin' : 'fas fa-broom'"></i>
-            {{ cleaning ? '清理中...' : '清理缓存' }}
+          <button class="btn-clean" :disabled="cleaning" @click="handleCleanCache">
+            <i :class="cleaning && cleaningTarget === '缓存' ? 'fas fa-spinner fa-spin' : 'fas fa-broom'"></i>
+            {{ cleaning && cleaningTarget === '缓存' ? '清理中...' : `清理磁盘缓存（${formatBytes(cacheBytes)}）` }}
           </button>
           <span class="monitor-hint">
-            <i class="fas fa-sync-alt"></i> 每 3 秒自动刷新
+            <i class="fas fa-hand-pointer"></i> 仅手动触发 · 数据每 5 秒刷新
           </span>
+        </div>
+
+        <div class="clean-actions">
+          <button class="btn-primary" :disabled="cleaning" @click="handleCleanRendererCache">
+            清理渲染进程缓存
+          </button>
+          <button class="btn-primary" :disabled="cleaning" @click="handleCleanRendererGC">
+            回收渲染进程内存
+          </button>
+          <button class="btn-primary" :disabled="cleaning" @click="handleCleanMainGC">
+            回收主进程内存
+          </button>
+          <button class="btn-danger" :disabled="cleaning" @click="confirmReloadBackground">
+            重载后台窗口
+          </button>
+          <button class="btn-danger" :disabled="cleaning" @click="confirmCrashRestart">
+            强制重启 EIM
+          </button>
+        </div>
+        <div class="clean-note">
+          <i class="fas fa-info-circle"></i>
+          「重载后台窗口」会丢失后台窗口的未发送输入与滚动位置；「强制重启 EIM」会关闭平台并自动重启。
         </div>
       </section>
 
@@ -479,10 +501,18 @@ const systemInfo = reactive({
     rss: 0,
     heapUsed: 0,
     heapTotal: 0
+  },
+  // 按进程类型拆分的工作集，用于展示内存构成
+  byType: {
+    main: 0,
+    renderer: 0,
+    gpu: 0
   }
 })
 
+const cacheBytes = ref(0)
 const cleaning = ref(false)
+const cleaningTarget = ref('')
 let monitorTimer = null
 
 const showConfirmModal = ref(false)
@@ -701,43 +731,132 @@ async function loadSystemInfo() {
   try {
     if (window.electronAPI && window.electronAPI.getSystemInfo) {
       const info = await window.electronAPI.getSystemInfo()
-      if (info) {
-        systemInfo.cpu = info.cpu
-        systemInfo.memory = info.memory
-        systemInfo.process = info.process
+      if (!info) return
+      systemInfo.cpu = info.cpu
+      systemInfo.memory = info.memory
+      systemInfo.process = info.process
+
+      const byType = { main: 0, renderer: 0, gpu: 0 }
+      for (const proc of info.processes || []) {
+        const bytes = proc.memory || 0
+        if (proc.type === 'Browser') byType.main += bytes
+        else if (proc.type === 'Tab') byType.renderer += bytes
+        else if (proc.type === 'GPU') byType.gpu += bytes
       }
+      systemInfo.byType = byType
     }
   } catch (e) {
     console.error('获取系统信息失败:', e)
   }
 }
 
-async function cleanMemory() {
-  if (cleaning.value) return
-  cleaning.value = true
+async function loadCacheSize() {
   try {
-    if (window.electronAPI && window.electronAPI.cleanMemory) {
-      const result = await window.electronAPI.cleanMemory()
-      if (result.success) {
-        showToast(result.message, false)
-        await loadSystemInfo()
-      } else {
-        showToast(result.message, true)
-      }
+    if (window.electronAPI && window.electronAPI.getCacheSize) {
+      const res = await window.electronAPI.getCacheSize()
+      if (res && res.success) cacheBytes.value = res.bytes || 0
     }
   } catch (e) {
-    console.error('清理缓存失败:', e)
-    showToast('清理缓存失败', true)
+    console.error('获取缓存大小失败:', e)
+  }
+}
+
+/** 各项内存清理共用：加锁、提示结果、刷新监控数据 */
+async function runClean(target, label) {
+  if (cleaning.value) return
+  if (!window.electronAPI || !window.electronAPI.cleanMemory) {
+    showToast('当前环境不支持该操作', true)
+    return
+  }
+  cleaning.value = true
+  cleaningTarget.value = label
+  try {
+    const result = await window.electronAPI.cleanMemory(target)
+    const ok = !!(result && result.success)
+    showToast(result && result.message ? result.message : (ok ? '清理完成' : '清理失败'), !ok)
+    await Promise.all([loadSystemInfo(), loadCacheSize()])
+  } catch (e) {
+    console.error('清理内存失败:', e)
+    showToast('清理失败: ' + e.message, true)
   } finally {
     cleaning.value = false
+    cleaningTarget.value = ''
   }
+}
+
+async function handleCleanCache() {
+  if (cleaning.value) return
+  if (!window.electronAPI || !window.electronAPI.cleanCache) {
+    showToast('当前环境不支持该操作', true)
+    return
+  }
+  cleaning.value = true
+  cleaningTarget.value = '缓存'
+  try {
+    const result = await window.electronAPI.cleanCache()
+    const ok = !!(result && result.success)
+    showToast(ok ? '磁盘缓存已清理' : ('清理失败' + (result && result.message ? ': ' + result.message : '')), !ok)
+    await Promise.all([loadCacheSize(), loadSystemInfo()])
+  } catch (e) {
+    console.error('清理缓存失败:', e)
+    showToast('清理缓存失败: ' + e.message, true)
+  } finally {
+    cleaning.value = false
+    cleaningTarget.value = ''
+  }
+}
+
+function handleCleanRendererCache() {
+  runClean('renderer-cache', '渲染进程缓存')
+}
+
+function handleCleanRendererGC() {
+  runClean('renderer-gc', '渲染进程内存')
+}
+
+function handleCleanMainGC() {
+  runClean('main-gc', '主进程内存')
+}
+
+function confirmReloadBackground() {
+  confirmMessage.value = '将重载所有隐藏的后台窗口以释放内存。\n\n后台窗口里未发送的输入、滚动位置等界面状态会丢失，登录状态不受影响。是否继续？'
+  confirmActionText.value = '确认重载'
+  confirmCallback = () => {
+    showConfirmModal.value = false
+    runClean('reload-background', '后台窗口')
+  }
+  showConfirmModal.value = true
+}
+
+function confirmCrashRestart() {
+  confirmMessage.value = '清理后会关闭 EIM 平台，然后自动重启 EIM。\n\n请确认当前没有正在进行的通话、录屏或文件下载。是否继续？'
+  confirmActionText.value = '确认重启'
+  confirmCallback = () => {
+    showConfirmModal.value = false
+    runClean('crash-restart', '强制重启')
+  }
+  showConfirmModal.value = true
+}
+
+function startMonitor() {
+  if (monitorTimer) clearInterval(monitorTimer)
+  // 页面不可见时跳过采样，回来立即刷新一次
+  monitorTimer = setInterval(() => {
+    if (document.visibilityState === 'visible') loadSystemInfo()
+  }, 5000)
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState === 'visible') loadSystemInfo()
 }
 
 onMounted(() => {
   loadSettings()
   loadPermissions()
   loadSystemInfo()
-  monitorTimer = setInterval(loadSystemInfo, 3000)
+  loadCacheSize()
+  startMonitor()
+  document.addEventListener('visibilitychange', onVisibilityChange)
 })
 
 onBeforeUnmount(() => {
@@ -745,6 +864,7 @@ onBeforeUnmount(() => {
     clearInterval(monitorTimer)
     monitorTimer = null
   }
+  document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>
 
@@ -1277,5 +1397,35 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+/* 内存清理：每项单独执行 */
+.clean-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid #f1f5f9;
+}
+
+.clean-actions .btn-primary,
+.clean-actions .btn-danger {
+  padding: 7px 14px;
+  font-size: 13px;
+}
+
+.clean-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #94a3b8;
+}
+
+.clean-note i {
+  margin-top: 3px;
 }
 </style>

@@ -196,15 +196,22 @@ function touchAccount(accountId) {
 /**
  * 清理孤立分区（启动时跑一次）
  * 每次登录都会新建一个 persist:eim-<accountId> 分区，重复登录同名账号
+ *
+ * 全部使用异步 fs：分区目录里带 HTTP cache / Code Cache，单个可能几百 MB，
+ * 同步删除会把主进程事件循环阻塞数秒（启动后界面假死）。
  */
-function pruneOrphanPartitions() {
+async function pruneOrphanPartitions() {
     try {
         const partitionsDir = path.join(userDataPath, 'Partitions')
-        if (!fs.existsSync(partitionsDir)) return 0
+        try {
+            await fs.promises.access(partitionsDir)
+        } catch (e) {
+            return 0
+        }
 
         let data
         try {
-            data = JSON.parse(fs.readFileSync(accountsPath, 'utf-8'))
+            data = JSON.parse(await fs.promises.readFile(accountsPath, 'utf-8'))
         } catch (e) {
             return 0
         }
@@ -224,16 +231,21 @@ function pruneOrphanPartitions() {
         keep.add('eim-selector')
 
         const now = Date.now()
-        let removed = 0
-        for (const name of fs.readdirSync(partitionsDir)) {
+        const orphanDirs = []
+        for (const name of await fs.promises.readdir(partitionsDir)) {
             if (!name.startsWith('eim-') || keep.has(name)) continue
             const dir = path.join(partitionsDir, name)
             let stat
-            try { stat = fs.statSync(dir) } catch (e) { continue }
+            try { stat = await fs.promises.stat(dir) } catch (e) { continue }
             if (!stat.isDirectory()) continue
             if (now - stat.mtimeMs < ORPHAN_SKIP_RECENT_MS) continue
+            orphanDirs.push({ name, dir })
+        }
+
+        let removed = 0
+        for (const { name, dir } of orphanDirs) {
             try {
-                fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+                await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 3 })
                 removed++
             } catch (e) {
                 console.warn(`[分区清理] 跳过 ${name}:`, e.message)

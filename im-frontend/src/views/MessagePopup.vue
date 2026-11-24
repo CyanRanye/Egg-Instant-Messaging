@@ -42,17 +42,20 @@ function handleClick() {
   router.push('/main')
 }
 
+let offWindowFocused = null
+
 onMounted(() => {
-  if (window.electronAPI) {
-    window.electronAPI.onWindowFocused(() => {
+  if (window.electronAPI && window.electronAPI.onWindowFocused) {
+    offWindowFocused = window.electronAPI.onWindowFocused(() => {
       popupStore.stopElectronFlash()
     })
   }
 })
 
 onUnmounted(() => {
-  if (window.electronAPI) {
-    window.electronAPI.removeWindowFocusedListener()
+  if (offWindowFocused) {
+    offWindowFocused()
+    offWindowFocused = null
   }
 })
 </script>

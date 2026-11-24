@@ -370,20 +370,27 @@ function handleDownloadDone(data) {
   }
 }
 
+let offDownloadStarted = null
+let offDownloadProgress = null
+let offDownloadDone = null
+
 onMounted(() => {
   loadHistoryTasks()
 
   if (window.electronAPI) {
-    window.electronAPI.onDownloadStarted(handleDownloadStarted)
-    window.electronAPI.onDownloadProgress(handleDownloadProgress)
-    window.electronAPI.onDownloadDone(handleDownloadDone)
+    offDownloadStarted = window.electronAPI.onDownloadStarted(handleDownloadStarted)
+    offDownloadProgress = window.electronAPI.onDownloadProgress(handleDownloadProgress)
+    offDownloadDone = window.electronAPI.onDownloadDone(handleDownloadDone)
   }
 })
 
 onUnmounted(() => {
-  if (window.electronAPI) {
-    window.electronAPI.removeDownloadListeners()
-  }
+  if (offDownloadStarted) offDownloadStarted()
+  if (offDownloadProgress) offDownloadProgress()
+  if (offDownloadDone) offDownloadDone()
+  offDownloadStarted = null
+  offDownloadProgress = null
+  offDownloadDone = null
 })
 </script>
 

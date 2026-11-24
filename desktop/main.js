@@ -35,8 +35,12 @@ const { registerDownloadIPCHandlers } = require('./lib/downloads')
 const { registerRemoteControlIPCHandlers } = require('./lib/remote-control')
 const { registerAccountIPCHandlers } = require('./lib/ipc-accounts')
 const { registerSystemIPCHandlers } = require('./lib/ipc-system')
+const { applyAppSecurity } = require('./lib/security')
 
 app.whenReady().then(() => {
+    // 生产模式去掉默认应用菜单（含开发者工具 / 重新加载等加速键）
+    applyAppSecurity()
+
     // 添加进程未捕获异常处理
     process.on('uncaughtException', (error) => {
         console.error('未捕获异常:', error)

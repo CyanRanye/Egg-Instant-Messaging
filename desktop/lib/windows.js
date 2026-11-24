@@ -12,12 +12,59 @@ const { showCustomDialog } = require('./dialog')
 const { setupSessionPermissions, requestPermissions } = require('./permissions')
 const { getLocalIP } = require('./network')
 const { cleanupAndExit } = require('./lifecycle')
+const { IS_DEV, hardenWebContents } = require('./security')
 
 /** 从 IPC 发送方反查所属窗口的窗口标记 */
 function windowMetaOfSender(sender) {
     const window = BrowserWindow.fromWebContents(sender)
     return window && window.eimWindow ? window.eimWindow : null
 }
+
+// ------------------------------------------------------------
+// preload 心跳看护（按 webContents 区分）
+// 之前每个窗口都注册一次 ipcMain.once，任一窗口的心跳都会清掉别的窗口的计时器，
+// 加载失败的窗口还会把监听器永久留下。
+// ------------------------------------------------------------
+const preloadTimers = new Map()      // webContents.id -> timer
+const preloadFailures = new Map()    // webContents.id -> 失败次数
+
+function clearPreloadTimer(id) {
+    const timer = preloadTimers.get(id)
+    if (timer) clearTimeout(timer)
+    preloadTimers.delete(id)
+    preloadFailures.delete(id)
+}
+
+function watchPreloadHeartbeat(win) {
+    const id = win.webContents.id
+
+    const arm = () => {
+        const timer = setTimeout(() => {
+            preloadTimers.delete(id)
+            if (win.isDestroyed()) return
+
+            const failures = (preloadFailures.get(id) || 0) + 1
+            preloadFailures.set(id, failures)
+            if (failures >= CONFIG.PRELOAD_MAX_ATTEMPTS) {
+                preloadFailures.delete(id)
+                cleanupAndExit(666)
+                return
+            }
+            // 注入失败：重载一次，等下一轮心跳
+            try { win.webContents.reload() } catch (e) { /* ignore */ }
+            arm()
+        }, 20000) // 20 秒内没有心跳，认为 preload 注入失败
+        preloadTimers.set(id, timer)
+    }
+    arm()
+
+    win.on('closed', () => clearPreloadTimer(id))
+}
+
+// 心跳只清自己窗口的计时器
+ipcMain.on('PRELOAD_HEARTBEAT', (event) => {
+    clearPreloadTimer(event.sender.id)
+})
 
 // 创建启动过渡窗口
 function createSplashWindow() {
@@ -109,7 +156,8 @@ async function createWindow(options = {}) {
             spellcheck: false,
             enableWebSQL: false,
             experimentalFeatures: false,
-            devTools: false,
+            // 生产模式彻底禁用开发者工具；开发模式保留，由 F12 控制
+            devTools: IS_DEV,
             partition: partition,
             preload: path.join(__dirname, '..', 'preload.js')
         },
@@ -118,28 +166,16 @@ async function createWindow(options = {}) {
     })
     // 窗口标记挂到实例上，IPC 才能按窗口识别账号
     mainWindow.eimWindow = { type, accountId }
+    hardenWebContents(mainWindow.webContents, `https://${localIP}:5173`)
 
     // 主界面一律最大化铺满工作区（不是 F11 那种全屏，标题栏/任务栏都还在）
     mainWindow.maximize()
 
-    // 密聊防截屏：按启动时保存的偏好应用（Windows/macOS 生效；Web 端不做）
-    try {
-        if (state.settingsStore.get('secretChatAntiCapture')) {
-            mainWindow.setContentProtection(true)
-        }
-    } catch (e) { /* 平台不支持则忽略 */ }
+    // 密聊防截屏不再对所有窗口常驻开启（会影响 GPU 合成），
+    // 由密聊页面挂载/卸载时通过 set-content-protection 动态开关
 
-    // preload注入检测
-    const DEATH_TIMER = setTimeout(() => {
-        if (state.PRELOAD_DEATH_COUNTER >= CONFIG.PRELOAD_MAX_ATTEMPTS) {
-            cleanupAndExit(666)
-        }
-        state.PRELOAD_DEATH_COUNTER++
-    }, 20000)// 20秒内未收到心跳，认为preload注入失败
-
-    ipcMain.once('PRELOAD_HEARTBEAT', () => {
-        clearTimeout(DEATH_TIMER)
-    })
+    // preload 注入检测：按窗口独立计时
+    watchPreloadHeartbeat(mainWindow)
 
     // 调用远程服务器
     state.windows.add(mainWindow)
@@ -376,13 +412,16 @@ async function createDesktopLoginWindow(options = {}) {
             spellcheck: false,
             enableWebSQL: false,
             experimentalFeatures: false,
-            devTools: false,
+            // 与主窗口一致：生产禁用开发者工具，开发模式仅 F12 可开
+            devTools: IS_DEV,
             partition: `persist:eim-${pendingAccountId}`,
             preload: path.join(__dirname, '..', 'preload.js')
         },
         autoHideMenuBar: true,
         icon: path.join(__dirname, '..', 'resources/icon.ico')
     })
+    hardenWebContents(selectorWindow.webContents, `https://${localIP}:5173`)
+    watchPreloadHeartbeat(selectorWindow)
     // type 必须是 login，save-account 才能把本窗口提升为正式账号；kind 仅用于窗口识别
     selectorWindow.eimWindow = {
         type: 'login',

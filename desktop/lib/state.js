@@ -22,9 +22,6 @@ module.exports = {
     // 本机 IP（启动时获取一次，头像下载与窗口加载共用）
     appLocalIP: '',
 
-    // preload 心跳检测
-    PRELOAD_DEATH_COUNTER: 0,
-
     // getDisplayMedia 的采集源：webContents.id -> { sourceId, audio }
     pendingDisplaySources: new Map(),
 

@@ -114,12 +114,6 @@
         :is="currentPageItem.component"
         :key="currentPageItem.key"
       />
-      <div class="iframe-container" v-else ref="iframeContainerRef">
-        <div class="iframe-loading" v-if="iframeLoading">
-          <div class="loading-spinner"></div>
-          <span>{{ iframeLoadingText }}</span>
-        </div>
-      </div>
     </div>
     <!-- 全局语音通话层：来电可在任意页面弹出，通话期间锁屏 -->
     <VoiceCallOverlay />
@@ -191,9 +185,6 @@ const dateText = ref('')
 const timeText = ref('')
 const showForceLogout = ref(false)
 const showLogoutConfirm = ref(false)
-const iframeContainerRef = ref(null)
-const iframeLoading = ref(false)
-const iframeLoadingText = ref('页面加载中...')
 const currentPageKey = ref(null)
 const chatTargetUser = ref(null)
 const chatTargetGroupName = ref(null)
@@ -226,8 +217,8 @@ function hideNavTip() {
   navTip.value = { ...navTip.value, show: false }
 }
 
-const iframeCache = new Map()
 let timeInterval = null
+
 /**
  * 登录后延迟建立「消息弹窗」常驻 WS 的定时器。
  * App.vue 在应用启动时调过一次 initPopupWebSocket，但那个时刻通常还在登录页、
@@ -378,107 +369,29 @@ async function displayUserInfo() {
   }
 }
 
-function destroyAllIframes() {
-  iframeCache.forEach((iframe) => {
-    try {
-      iframe.contentWindow?.postMessage({ type: 'CLEANUP_RESOURCES' }, '*')
-    } catch (e) {}
-    iframe.remove()
-  })
-  iframeCache.clear()
-  currentPageKey.value = null
-}
-
-function switchToIframe(item) {
-  const cached = iframeCache.get(item.key)
-  if (cached) {
-    iframeCache.forEach((iframe, key) => {
-      iframe.style.display = key === item.key ? 'block' : 'none'
-    })
-    iframeLoading.value = false
-    currentPageKey.value = item.key
-    return
-  }
-
-  iframeLoading.value = true
-  iframeLoadingText.value = `正在加载 ${item.label}...`
-
-  const iframe = document.createElement('iframe')
-  iframe.style.cssText = `
-    width: 100%;
-    margin: 0;
-    padding: 0;
-    height: 100%;
-    border: none;
-    position: absolute;
-    top: 0;
-    left: 0;
-    opacity: 0;
-    transition: opacity 0.3s ease;
-  `
-
-  const fullUrl = `https://${window.location.hostname}:8443/${item.url}`
-  iframe.src = fullUrl
-
-  iframe.onload = function () {
-    this.style.opacity = '1'
-    iframeLoading.value = false
-  }
-
-  iframe.onerror = function () {
-    console.error(`加载页面 ${item.url} 失败`)
-    iframeLoading.value = false
-    iframeLoadingText.value = '页面加载失败，请重试'
-    this.remove()
-    iframeCache.delete(item.key)
-    return
-  }
-
-  iframeContainerRef.value.appendChild(iframe)
-  iframeCache.set(item.key, iframe)
-
-  iframeCache.forEach((cachedIframe, key) => {
-    cachedIframe.style.display = key === item.key ? 'block' : 'none'
-  })
-
-  currentPageKey.value = item.key
-
-  if (item.redirect) {
-    window.location.href = fullUrl
-  }
-}
-
 function navigateTo(key, params) {
   const item = serviceList.find(s => s.key === key)
   if (!item) return
 
+  // 直播 / 视频录制 / 远程控制是独立路由页
   if (item.redirect) {
     router.push({ name: key })
     return
   }
 
-  if (item.type === 'vue') {
-    iframeCache.forEach((iframe) => {
-      iframe.style.display = 'none'
-    })
-    iframeLoading.value = false
-    currentPageKey.value = key
-    if (key === 'private-chat' && params && params.user) {
-      chatTargetUser.value = params.user
-    }
-    if (key === 'group-chat' && params && params.groupName) {
-      chatTargetGroupName.value = params.groupName
-    }
-    if (key === 'profile' && params && params.user) {
-      profileTargetUser.value = params.user
-    }
-    if (key === 'secret-chat' && params && params.user) {
-      secretTargetUser.value = params.user
-    }
-    return
+  currentPageKey.value = key
+  if (key === 'private-chat' && params && params.user) {
+    chatTargetUser.value = params.user
   }
-
-  switchToIframe(item)
+  if (key === 'group-chat' && params && params.groupName) {
+    chatTargetGroupName.value = params.groupName
+  }
+  if (key === 'profile' && params && params.user) {
+    profileTargetUser.value = params.user
+  }
+  if (key === 'secret-chat' && params && params.user) {
+    secretTargetUser.value = params.user
+  }
 }
 
 provide('navigateTo', navigateTo)
@@ -493,7 +406,6 @@ watch(
     if (username) {
       popupStore.clearPendingChatUser()
       popupStore.hidePopup()
-      destroyAllIframes()
       navigateTo('private-chat', { user: username })
     }
   }
@@ -663,7 +575,6 @@ onMounted(async () => {
   if (pendingUser) {
     popupStore.clearPendingChatUser()
     popupStore.hidePopup()
-    destroyAllIframes()
     navigateTo('private-chat', { user: pendingUser })
   } else {
     // 起始界面由系统设置决定，默认世界频道；非法值在 readStartPage 内已回落
@@ -734,7 +645,6 @@ onUnmounted(() => {
     navResizeObserver = null
   }
 
-  destroyAllIframes()
   // 退出主界面才释放语音信令连接（账号级资源）
   disconnectVoiceSocket()
   // 兜底：任何离开主界面的路径（登出/被踢/路由异常）都不能把弹窗 WS 留在登录页
@@ -761,43 +671,6 @@ onUnmounted(() => {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-}
-
-.iframe-container {
-  position: relative;
-  flex: 1;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  margin: 0;
-  padding: 0;
-}
-
-.iframe-loading {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  background: #f7f8fa;
-  z-index: 10;
-  gap: 14px;
-  color: #94a3b8;
-  font-size: 13px;
-}
-
-.loading-spinner {
-  width: 28px;
-  height: 28px;
-  border: 2px solid #e6e8ee;
-  border-top-color: var(--accent, #2f6bff);
-  border-radius: 50%;
-  animation: ml-spin 0.7s linear infinite;
-}
-
-@keyframes ml-spin {
-  to { transform: rotate(360deg); }
 }
 
 /* ============ 侧边栏 ============ */
