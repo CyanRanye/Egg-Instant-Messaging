@@ -221,7 +221,14 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { api } from '@/js/common/api-client.js'
+import {
+  getAllAiModels,
+  getAiRolePage,
+  createAiRole,
+  updateAiRole,
+  setAiRoleStatus,
+  removeAiRole
+} from '@/api/admin/management/AdminAiRoleManagement.js'
 
 const list = ref([])
 const allModels = ref([])
@@ -299,22 +306,11 @@ function showToast(msg) {
   setTimeout(() => (toast.value = ''), 2200)
 }
 
-// 失败时优先展示后端返回的业务提示（如「该角色标识已被占用」）
-async function readMessage(res, fallback) {
-  try {
-    return (await res.text()) || fallback
-  } catch (e) {
-    return fallback
-  }
-}
-
 async function loadModels() {
   try {
     // 与对话页共用同一个数据源；返回全部模型（含停用），状态由 modelOptions 过滤
-    const res = await api.get('/ai/models/list')
-    if (!res.ok) return
-    const body = await res.json()
-    // unwrapR 已拆包：成功时 json() 直接是 data（此处为模型数组）
+    const body = await getAllAiModels()
+    // 请求层已拆包：成功时直接是 data（此处为模型数组）
     allModels.value = Array.isArray(body) ? body : (body && body.data) || []
   } catch (e) {
     console.error('加载模型列表失败:', e)
@@ -324,19 +320,14 @@ async function loadModels() {
 async function loadPage(p) {
   loading.value = true
   try {
-    const res = await api.get(`/admin/ai-roles/page?page=${p}&size=${size}`)
-    if (!res.ok) {
-      showToast(await readMessage(res, '加载失败'))
-      return
-    }
-    const data = await res.json()
+    const data = await getAiRolePage(p, size)
     list.value = (data && data.records) || []
     total.value = (data && data.total) || 0
     totalPages.value = (data && data.totalPages) || 0
     page.value = p
   } catch (e) {
     console.error('加载角色列表失败:', e)
-    showToast('加载失败')
+    showToast(e.message || '加载失败')
   } finally {
     loading.value = false
   }
@@ -390,20 +381,18 @@ async function save() {
       summonCooldownSeconds: f.summonCooldownSeconds,
       systemPrompt: f.systemPrompt
     }
-    const res = editingId.value
-      ? await api.post(`/admin/ai-roles/${editingId.value}`, payload)
-      : await api.post('/admin/ai-roles', payload)
-
-    if (res.ok) {
-      showToast(editingId.value ? '保存成功' : '创建成功')
-      showModal.value = false
-      loadPage(editingId.value ? page.value : 0)
+    if (editingId.value) {
+      await updateAiRole(editingId.value, payload)
     } else {
-      showToast(await readMessage(res, '保存失败'))
+      await createAiRole(payload)
     }
+
+    showToast(editingId.value ? '保存成功' : '创建成功')
+    showModal.value = false
+    loadPage(editingId.value ? page.value : 0)
   } catch (e) {
     console.error('保存角色失败:', e)
-    showToast('保存失败')
+    showToast(e.message || '保存失败')
   } finally {
     saving.value = false
   }
@@ -419,32 +408,24 @@ async function toggle(item) {
     : `确认启用「${item.roleName}」？`
   if (!window.confirm(confirmText)) return
   try {
-    const res = await api.post(`/admin/ai-roles/${item.id}/status?status=${next}`)
-    if (res.ok) {
-      showToast(next === 1 ? '已启用' : '已停用')
-      loadPage(page.value)
-    } else {
-      showToast(await readMessage(res, '操作失败'))
-    }
+    await setAiRoleStatus(item.id, next)
+    showToast(next === 1 ? '已启用' : '已停用')
+    loadPage(page.value)
   } catch (e) {
     console.error('切换角色状态失败:', e)
-    showToast('操作失败')
+    showToast(e.message || '操作失败')
   }
 }
 
 async function remove(item) {
   if (!window.confirm(`确认删除「${item.roleName}」？删除后无法恢复。`)) return
   try {
-    const res = await api.post(`/admin/ai-roles/delete/${item.id}`)
-    if (res.ok) {
-      showToast('删除成功')
-      loadPage(page.value)
-    } else {
-      showToast(await readMessage(res, '删除失败'))
-    }
+    await removeAiRole(item.id)
+    showToast('删除成功')
+    loadPage(page.value)
   } catch (e) {
     console.error('删除角色失败:', e)
-    showToast('删除失败')
+    showToast(e.message || '删除失败')
   }
 }
 

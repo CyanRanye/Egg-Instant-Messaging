@@ -7,14 +7,12 @@
  * 真正让模型「停止思考」的是服务端看到连接断开。
  */
 import { ref, onUnmounted } from 'vue'
-import { getAccessToken } from '@/js/common/token-manager.js'
+import { assistStream } from '@/api/composables/useAiAssist.js'
 
 export const ASSIST_IDLE = 'idle'
 export const ASSIST_STREAMING = 'streaming'
 export const ASSIST_DONE = 'done'
 export const ASSIST_ERROR = 'error'
-
-const ENDPOINT = '/api/ai/assist/stream'
 
 export function useAiAssist() {
   const status = ref(ASSIST_IDLE)
@@ -57,20 +55,8 @@ export function useAiAssist() {
     let finished = false
 
     try {
-      const token = getAccessToken()
-      const headers = { 'Content-Type': 'application/json' }
-      if (token) headers.Authorization = `Bearer ${token}`
+      const response = await assistStream(payload, current.signal)
 
-      const response = await fetch(ENDPOINT, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(payload),
-        signal: current.signal
-      })
-
-      if (!response.ok) {
-        throw new Error(response.status === 401 ? '登录已过期，请重新登录' : `请求失败（${response.status}）`)
-      }
       if (!response.body) {
         throw new Error('当前环境不支持流式响应')
       }

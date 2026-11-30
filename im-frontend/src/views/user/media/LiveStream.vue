@@ -122,7 +122,7 @@ import { ref, computed, reactive, onMounted, onUnmounted } from 'vue'
 import { useAvatar } from '@/composables/useAvatar.js'
 import { useRouter } from 'vue-router'
 import { startHeartbeat, stopHeartbeat } from '@/js/common/online.js'
-import { api } from '@/js/common/api-client.js'
+import { getProfileByUsername } from '@/api/user/media/LiveStream.js'
 import { kickToLogin } from '@/js/common/desktop-nav.js'
 import { getAccessToken as _getAccessToken, ensureAccessToken } from '@/js/common/token-manager.js'
 import LiveStreamHost from './LiveStreamHost.vue'
@@ -175,13 +175,10 @@ const { getAvatarLetter, getAvatarStyle } = useAvatar({ avatarCache: avatarCache
 async function fetchAvatar(username) {
   if (!username || avatarCache[username] !== undefined) return avatarCache[username]
   try {
-    const response = await api.get('/profile/by-username?username=' + encodeURIComponent(username))
-    if (response.ok) {
-      const profile = await response.json()
-      const url = profile.avatar ? '/uploads/' + profile.avatar : null
-      avatarCache[username] = url
-      return url
-    }
+    const profile = await getProfileByUsername(username)
+    const url = profile.avatar ? '/uploads/' + profile.avatar : null
+    avatarCache[username] = url
+    return url
   } catch (e) {
     console.error('获取头像失败:', e)
   }

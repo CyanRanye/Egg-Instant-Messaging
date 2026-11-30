@@ -398,7 +398,6 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick, reactive, inject, watch } from 'vue'
-import { api } from '@/js/common/api-client.js'
 import { kickToLogin } from '@/js/common/desktop-nav.js'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
@@ -414,6 +413,18 @@ import { useSecretChatStore } from '@/stores/secretChat.js'
 import { useAvatar } from '@/composables/useAvatar.js'
 import { useChatSound } from '@/composables/useChatSound.js'
 import { formatTime, isSameDay, isYesterday, toLocalDateTimeString, getDateDividerText, shouldInsertDateDivider } from '@/composables/useChatTime.js'
+import {
+  getGroupChatSummaries,
+  getGroupChatHistory,
+  getOlderGroupMessages,
+  getNewerGroupMessages,
+  getCurrentUserProfile,
+  getProfileByUsername,
+  getGroupBotStatus,
+  uploadChatVoiceFile,
+  uploadChatImageFile,
+  uploadChatVideoFile
+} from '@/api/user/chat/GroupChat.js'
 
 const API_BASE_URL = window.location.origin.replace(/^http:/, 'https:')
 
@@ -462,13 +473,9 @@ function updateGroupLastMessage(groupId, content, time, msgType) {
 
 /** 分页拉取我加入的群聊摘要，搜索词变化后按群名关键字重新拉第一页 */
 async function fetchGroupPage({ page, size, keyword }) {
-  const params = new URLSearchParams({ page: String(page), size: String(size) })
   const kw = keyword === undefined ? searchKeyword.value.trim() : keyword
-  if (kw) params.set('keyword', kw)
 
-  const response = await api.get(`/group-chat/summary?${params.toString()}`)
-  if (!response.ok) throw new Error('网络响应不正常')
-  const data = await response.json()
+  const data = await getGroupChatSummaries({ page, size, keyword: kw })
   // 接口可能返回数组，也可能返回分页对象
   const pageData = Array.isArray(data)
     ? { records: data, page, total: data.length, size, totalPages: 1 }
@@ -727,9 +734,8 @@ async function fetchUserAvatar(username) {
   if (!username) return null
   if (avatarCache[username] !== undefined) return avatarCache[username]
   try {
-    const response = await api.get(`/profile/by-username?username=${encodeURIComponent(username)}`)
-    if (response.ok) {
-      const profile = await response.json()
+    const profile = await getProfileByUsername(username)
+    if (profile) {
       const url = profile.avatar ? `${API_BASE_URL}/uploads/${profile.avatar}` : null
       avatarCache[username] = url
       return url
@@ -1148,10 +1154,9 @@ async function uploadChatVoice(blob) {
   const file = new File([blob], fileName, { type: 'audio/mpeg' })
   const formData = new FormData()
   formData.append('file', file)
-  const response = await api.post('/v1/files/upload-chat-voice', formData)
-  const result = await response.json().catch(() => ({}))
-  if (!response.ok || !result.success) {
-    throw new Error(result.error || '语音上传失败')
+  const result = await uploadChatVoiceFile(formData)
+  if (!result || !result.success) {
+    throw new Error((result && result.error) || '语音上传失败')
   }
   return { path: sanitize(result.path) }
 }
@@ -1332,9 +1337,10 @@ function processImageFile(file) {
 async function uploadChatImage(file) {
   const formData = new FormData()
   formData.append('file', file)
-  const response = await api.post('/v1/files/upload-chat-image', formData)
-  const result = await response.json()
-  if (!response.ok) throw new Error(result.error || result.message || '上传失败')
+  const result = await uploadChatImageFile(formData)
+  if (!result || !result.success) {
+    throw new Error((result && (result.error || result.message)) || '上传失败')
+  }
   return { success: true, path: sanitize(result.path) }
 }
 
@@ -1392,9 +1398,10 @@ async function handleVideoSelect(e) {
 async function uploadChatVideo(file) {
   const formData = new FormData()
   formData.append('file', file)
-  const response = await api.post('/v1/files/upload-chat-video', formData)
-  const result = await response.json()
-  if (!response.ok) throw new Error(result.error || result.message || '上传失败')
+  const result = await uploadChatVideoFile(formData)
+  if (!result || !result.success) {
+    throw new Error((result && (result.error || result.message)) || '上传失败')
+  }
   return { success: true, path: sanitize(result.path) }
 }
 
@@ -1460,12 +1467,7 @@ async function loadBotStatus() {
     return
   }
   try {
-    const res = await api.get(`/groups/${currentGroupId.value}/ai-bot`)
-    if (!res.ok) {
-      botStatus.value = null
-      return
-    }
-    botStatus.value = await res.json()
+    botStatus.value = await getGroupBotStatus(currentGroupId.value)
   } catch (e) {
     // 状态拉不到就当不可用：宁可少一个按钮，也不要在不可用的群里让用户点了报错
     console.error('加载群聊小悠状态失败:', e)
@@ -1583,9 +1585,7 @@ async function loadChatHistory() {
   isLoading.value = true
 
   try {
-    const response = await api.get(`/group-chat/history/${currentGroupId.value}?page=0&size=${PAGE_SIZE}`)
-    if (!response.ok) throw new Error('网络响应不正常')
-    const data = await response.json()
+    const data = await getGroupChatHistory(currentGroupId.value, { page: 0, size: PAGE_SIZE })
     const msgs = data.content || []
 
     if (msgs.length > 0) {
@@ -1631,12 +1631,12 @@ async function loadOlderMessages() {
   const scrollTopBefore = container ? container.scrollTop : 0
 
   try {
-    const beforeTime = encodeURIComponent(toLocalDateTimeString(new Date(oldestMessageTime)))
-    const response = await api.get(
-      `/group-chat/history/${currentGroupId.value}/older?beforeTime=${beforeTime}&lastDisplayedId=${lastDisplayedMessageId}&size=${PAGE_SIZE}`
-    )
-    if (!response.ok) throw new Error('网络响应不正常')
-    const data = await response.json()
+    const beforeTime = toLocalDateTimeString(new Date(oldestMessageTime))
+    const data = await getOlderGroupMessages(currentGroupId.value, {
+      beforeTime,
+      lastDisplayedId: lastDisplayedMessageId,
+      size: PAGE_SIZE
+    })
     const msgs = data.content || []
 
     if (msgs.length > 0) {
@@ -1685,10 +1685,8 @@ async function loadNewerMessages() {
   isLoading.value = true
 
   try {
-    const afterTime = encodeURIComponent(toLocalDateTimeString(new Date(newestMessageTime)))
-    const response = await api.get(`/group-chat/history/${currentGroupId.value}/newer?afterTime=${afterTime}`)
-    if (!response.ok) throw new Error('网络响应不正常')
-    const data = await response.json()
+    const afterTime = toLocalDateTimeString(new Date(newestMessageTime))
+    const data = await getNewerGroupMessages(currentGroupId.value, { afterTime })
     const msgs = data.content || []
 
     if (msgs.length > 0) {
@@ -1760,9 +1758,8 @@ onMounted(async () => {
   currentUser = getCurrentUsername()
   // 获取当前用户 ID
   try {
-    const profileResp = await api.get('/profile')
-    if (profileResp.ok) {
-      const profile = await profileResp.json()
+    const profile = await getCurrentUserProfile()
+    if (profile) {
       currentUserId.value = profile.id
     }
   } catch (e) {

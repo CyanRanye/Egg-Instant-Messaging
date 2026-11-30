@@ -1,7 +1,6 @@
 <template>
   <div class="auto-login" :class="{ 'auto-login--form': phase === 'form' }">
     <div class="auto-card" :class="{ 'auto-card--form': phase === 'form' }">
-      <!-- 表单态不出现 logo：与「添加账号」那张表单保持同一副外壳 -->
       <div v-if="phase !== 'form'" class="auto-bar">
         <img src="@/img/头像.png" alt="EIM" class="auto-logo">
         <button
@@ -67,7 +66,7 @@ import { useRoute, useRouter } from 'vue-router'
 import DesktopAuthPanel from '@/components/DesktopAuthPanel.vue'
 import { saveAccountToDevice } from '@/js/common/account-save.js'
 import { bootstrapAuth, BootstrapResult } from '@/js/common/token-manager.js'
-import { api } from '@/js/common/api-client.js'
+import { getAdminProfile } from '@/api/AutoLogin.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -157,10 +156,12 @@ async function enterConsole() {
       return denyConsole(result === BootstrapResult.NO_CREDENTIAL ? 'expired' : 'network')
     }
 
-    const resp = await api.get('/admin/me')
-    if (!resp || !resp.ok) {
-      // 403：该账号没有管理员身份；401：会话已失效
-      return denyConsole(resp && resp.status === 401 ? 'expired' : 'not-admin')
+    try {
+      await getAdminProfile()
+    } catch (e) {
+      // 403：该账号没有管理员身份；401：会话已失效；fetch 抛 TypeError 表示网络异常
+      if (e instanceof TypeError) return denyConsole('network')
+      return denyConsole(e.status === 401 ? 'expired' : 'not-admin')
     }
 
     await router.replace('/admin')

@@ -133,8 +133,8 @@
 import { defineAsyncComponent, ref, computed, nextTick, onMounted, onUnmounted, provide, watch } from 'vue'
 import { getDeviceId } from '@/js/common/device-id.js'
 import { useRouter } from 'vue-router'
-import { api } from '@/js/common/api-client.js'
 import { getAccessToken, refreshAccessToken, ensureAccessToken, clearTokens } from '@/js/common/token-manager.js'
+import { getProfile, logout } from '@/api/user/MainLayout.js'
 import { probeSession } from '@/js/common/session-probe.js'
 import { resetWsSession, markSessionEnded } from '@/utils/wsHeartbeat.js'
 import { useMessagePopupStore } from '@/stores/messagePopup.js'
@@ -350,19 +350,16 @@ async function displayUserInfo() {
   }
 
   try {
-    const response = await api.get('/profile')
-    if (response.ok) {
-      const profile = await response.json()
-      // 昵称用于侧边栏展示，同时写入 store 供其他页面复用
-      nickname.value = profile.nickname || profile.username || ''
-      userStore.setNickname(nickname.value)
-      if (profile.avatar) {
-        const avatarUrl = `https://${window.location.hostname}:8443/uploads/${profile.avatar}`
-        const img = new Image()
-        img.onload = () => { avatarSrc.value = avatarUrl }
-        img.onerror = () => {}
-        img.src = avatarUrl
-      }
+    const profile = await getProfile()
+    // 昵称用于侧边栏展示，同时写入 store 供其他页面复用
+    nickname.value = profile.nickname || profile.username || ''
+    userStore.setNickname(nickname.value)
+    if (profile.avatar) {
+      const avatarUrl = `https://${window.location.hostname}:8443/uploads/${profile.avatar}`
+      const img = new Image()
+      img.onload = () => { avatarSrc.value = avatarUrl }
+      img.onerror = () => {}
+      img.src = avatarUrl
     }
   } catch (error) {
     console.error('获取用户头像失败:', error)
@@ -487,24 +484,21 @@ async function handleLogoutConfirm() {
   disconnectVoiceSocket()
   try {
     // deviceId 走 query：/users/logout 未启用请求体加密，JSON body 会被前端加密导致后端解析失败
-    const response = await api.post('/users/logout?deviceId=' + encodeURIComponent(getDeviceId() || ''))
-    if (response.ok) {
-      await clearTokens()
-      // 退出仅断开会话；账号仍保留在账号列表中，下次可一键登录
-      /**
-       * 只清会话，不清设备标识：deviceId 参与滑动验证凭证的绑定，
-       * 登出即销毁会让「本设备已验证」失效，下次登录又被要求滑动。
-       */
-      // 桌面端退回桌面登录页（账号仍在列表）；Web 端回登录页
-      await returnToLogin(router)
-    } else {
-      // 登出失败：恢复连接能力，避免用户停在“已断连但未登出”的中间态
-      resetWsSession()
-      popupStore.resumePopupWebSocket()
-      alert('退出登录失败')
-    }
+    await logout(getDeviceId() || '')
+    await clearTokens()
+    // 退出仅断开会话；账号仍保留在账号列表中，下次可一键登录
+    /**
+     * 只清会话，不清设备标识：deviceId 参与滑动验证凭证的绑定，
+     * 登出即销毁会让「本设备已验证」失效，下次登录又被要求滑动。
+     */
+    // 桌面端退回桌面登录页（账号仍在列表）；Web 端回登录页
+    await returnToLogin(router)
   } catch (error) {
     console.error('退出登录错误:', error)
+    // 登出失败：恢复连接能力，避免用户停在“已断连但未登出”的中间态
+    resetWsSession()
+    popupStore.resumePopupWebSocket()
+    alert('退出登录失败')
   }
 }
 

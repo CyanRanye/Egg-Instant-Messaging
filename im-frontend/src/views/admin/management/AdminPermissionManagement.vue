@@ -75,7 +75,12 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { api } from '@/js/common/api-client.js'
+import {
+  getAdminList,
+  getGrantableMenuList,
+  getAdminMenuIds,
+  updateAdminMenus
+} from '@/api/admin/management/AdminPermissionManagement.js'
 
 const admins = ref([])
 const menus = ref([])
@@ -95,14 +100,14 @@ function showToast(message) {
 async function loadAll() {
   loading.value = true
   try {
-    const [adminResponse, menuResponse] = await Promise.all([
-      api.get('/admin/admins'),
-      api.get('/admin/menus/grantable')
+    const [adminResult, menuResult] = await Promise.allSettled([
+      getAdminList(),
+      getGrantableMenuList()
     ])
-    if (!adminResponse.ok) throw new Error('加载管理员失败')
-    if (!menuResponse.ok) throw new Error('加载菜单失败')
-    admins.value = await adminResponse.json()
-    menus.value = await menuResponse.json()
+    if (adminResult.status === 'rejected') throw new Error('加载管理员失败')
+    if (menuResult.status === 'rejected') throw new Error('加载菜单失败')
+    admins.value = adminResult.value
+    menus.value = menuResult.value
 
     const firstNormal = admins.value.find(item => !item.superAdmin)
     if (firstNormal) {
@@ -120,11 +125,9 @@ async function selectAdmin(admin) {
   checkedMenuIds.value = []
   if (admin.superAdmin) return
   try {
-    const response = await api.get(`/admin/admins/${admin.adminId}/menus`)
-    if (!response.ok) throw new Error('加载授权失败')
-    checkedMenuIds.value = await response.json()
+    checkedMenuIds.value = await getAdminMenuIds(admin.adminId)
   } catch (error) {
-    showToast(error.message)
+    showToast(error.message || '加载授权失败')
   }
 }
 
@@ -140,10 +143,7 @@ async function saveGrant() {
   if (!currentAdmin.value) return
   saving.value = true
   try {
-    const response = await api.post(`/admin/admins/${currentAdmin.value.adminId}/menus`, {
-      menuIds: checkedMenuIds.value
-    })
-    if (!response.ok) throw new Error(await response.text())
+    await updateAdminMenus(currentAdmin.value.adminId, checkedMenuIds.value)
     showToast('权限已保存')
   } catch (error) {
     showToast(error.message || '保存失败')

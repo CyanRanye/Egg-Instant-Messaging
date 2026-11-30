@@ -198,7 +198,12 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { api } from '@/js/common/api-client.js'
+import {
+  getAdminUserPage,
+  createUser,
+  updateUser,
+  removeUser
+} from '@/api/admin/management/AdminUserManagement.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
 
 const router = useRouter()
@@ -306,32 +311,24 @@ async function loadEmployees(targetPage = page.value) {
   inFlight = true
   try {
     tableLoading.value = true
-    const term = searchQuery.value.trim()
-    const query = new URLSearchParams({
-      page: String(targetPage),
-      size: String(PAGE_SIZE),
+    const data = await getAdminUserPage({
+      page: targetPage,
+      size: PAGE_SIZE,
       sortField: sortField.value,
-      sortDirection: sortDirection.value
-    })
-    if (term) query.set('keyword', term)
-
-    const response = await api.get(`/admin/users?${query.toString()}`)
-
-    if (!response.ok) {
-      if (response.status === 401) {
-        router.push('/admin-login')
-      }
-      throw new Error('获取用户数据失败')
-    }
-
-    const data = (await response.json()) || {}
+      sortDirection: sortDirection.value,
+      keyword: searchQuery.value.trim()
+    }) || {}
     employees.value = data.records || []
     total.value = data.total || 0
     totalPages.value = data.totalPages || 0
     page.value = data.page || targetPage
     updateRefreshTime()
   } catch (error) {
-    showToast(error.message, true)
+    if (error.status === 401) {
+      router.push('/admin-login')
+      return
+    }
+    showToast(error.message || '获取用户数据失败', true)
     console.error('加载用户数据错误:', error)
   } finally {
     tableLoading.value = false
@@ -442,23 +439,17 @@ async function saveEmployee() {
   try {
     formSubmitting.value = true
 
-    let response
     if (isEditing.value) {
-      response = await api.post(`/admin/users/${editingId.value}`, payload)
+      await updateUser(editingId.value, payload)
     } else {
-      response = await api.post('/admin/users/addEmployee', payload)
-    }
-
-    if (!response.ok) {
-      const errorData = await response.json()
-      throw new Error(errorData.message || '保存失败')
+      await createUser(payload)
     }
 
     showToast(isEditing.value ? '用户信息更新成功' : '用户添加成功')
     closeFormModal()
     loadEmployees()
   } catch (error) {
-    showToast(error.message, true)
+    showToast(error.message || '保存失败', true)
     console.error('保存用户错误:', error)
   } finally {
     formSubmitting.value = false
@@ -480,12 +471,7 @@ async function deleteEmployee() {
 
   try {
     deleteSubmitting.value = true
-    const response = await api.post(`/admin/users/delete/${deletingId.value}`)
-
-    if (!response.ok) {
-      const errorData = await response.json()
-      throw new Error(errorData.message || '删除失败')
-    }
+    await removeUser(deletingId.value)
 
     showToast('用户删除成功')
     closeDeleteModal()
@@ -496,7 +482,7 @@ async function deleteEmployee() {
       loadEmployees()
     }
   } catch (error) {
-    showToast(error.message, true)
+    showToast(error.message || '删除失败', true)
     console.error('删除用户错误:', error)
   } finally {
     deleteSubmitting.value = false

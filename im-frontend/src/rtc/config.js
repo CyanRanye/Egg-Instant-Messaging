@@ -11,7 +11,7 @@
  *
  */
 
-import { api } from '@/js/common/api-client.js'
+import { getRtcConfig } from '@/api/rtc/config.js'
 import { RtcMode, RtcScene } from './contract.js'
 
 const CACHE_TTL_MS = 60_000
@@ -91,11 +91,7 @@ export async function loadRtcConfig({ scene = RtcScene.CALL, roomKey = null, rol
 
   // 3. 后端下发
   try {
-    const qs = new URLSearchParams({ scene: normalized })
-    if (roomKey) qs.set('roomKey', roomKey)
-    if (role) qs.set('role', role)
-    const res = await api.get(`/rtc/config?${qs.toString()}`)
-    const data = await res.json()
+    const data = await getRtcConfig({ scene: normalized, roomKey, role })
     const mode = VALID_MODES.has(data?.mode) ? data.mode : RtcMode.NATIVE
 
     if (data?.mode && !VALID_MODES.has(data.mode)) {

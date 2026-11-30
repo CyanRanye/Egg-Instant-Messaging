@@ -407,8 +407,8 @@
 <script setup>
 import { ref, reactive, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { api } from '@/js/common/api-client.js'
 import { clearTokens } from '@/js/common/token-manager.js'
+import { resetRemoteLoginSnapshot, logout } from '@/api/user/mine/ElectronSettings.js'
 import { clearCaptchaPass } from '@/js/common/captcha-store.js'
 import { returnToLogin } from '@/js/common/desktop-nav.js'
 import {
@@ -446,7 +446,7 @@ async function onRemoteLoginAlertChange() {
   writeRemoteLoginAlert(remoteLoginAlert.value)
   if (!remoteLoginAlert.value) {
     try {
-      await api.post('/users/remote-login/snapshot', {})
+      await resetRemoteLoginSnapshot()
     } catch (e) {
       console.error('清除异地登录快照失败:', e)
     }
@@ -610,7 +610,7 @@ async function handleClearData() {
 
 async function performLogout() {
   try {
-    await api.post('/users/logout')
+    await logout()
   } catch (e) {
     console.error('退出登录请求失败:', e)
   }

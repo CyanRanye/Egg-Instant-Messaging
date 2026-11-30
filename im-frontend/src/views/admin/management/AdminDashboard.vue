@@ -69,8 +69,8 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { Chart, registerables } from 'chart.js'
 import 'chartjs-adapter-luxon'
-import { api } from '@/js/common/api-client.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
+import { getDashboardData } from '@/api/admin/management/AdminDashboard.js'
 
 Chart.register(...registerables)
 
@@ -104,13 +104,8 @@ async function fetchDashboardData() {
   if (!token) return
 
   try {
-    const response = await api.get('/admin/users/dashboard')
-    if (response.ok) {
-      const data = await response.json()
-      updateDashboard(data)
-    } else {
-      console.error('获取数据失败:', response.status)
-    }
+    const data = await getDashboardData()
+    updateDashboard(data)
   } catch (error) {
     console.error('获取数据时出错:', error)
   }

@@ -345,8 +345,17 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted, watch, inject } from 'vue'
-import { api } from '@/js/common/api-client.js'
 import { useUserStore } from '@/stores/user.js'
+import {
+  getProfile,
+  getUserProfileByKeyword,
+  checkBanStatus,
+  updateProfile,
+  uploadAvatar,
+  uploadWork,
+  updatePassword,
+  removeWork
+} from '@/api/user/mine/Profile.js'
 
 const API_BASE_URL = computed(() => {
   if (typeof window !== 'undefined') {
@@ -660,9 +669,7 @@ function updateProfileUIData(data) {
 
 async function loadMyProfile() {
   try {
-    const response = await api.get('/profile')
-    if (!response.ok) throw new Error('获取资料失败')
-    const data = await response.json()
+    const data = await getProfile()
     updateProfileUIData(data)
     works.value = data.works || []
     await checkAccountBanStatus(data.username)
@@ -688,12 +695,7 @@ async function loadUserProfile(username) {
   }
 
   try {
-    const response = await api.get(`/users/search/${encodeURIComponent(keyword)}`)
-    if (!response.ok) {
-      const err = await response.json()
-      throw new Error(err.message || '加载失败')
-    }
-    const data = await response.json()
+    const data = await getUserProfileByKeyword(keyword)
     if (data.message === '用户不存在') {
       showToast('用户不存在', 'error')
       return
@@ -719,7 +721,7 @@ async function loadUserProfile(username) {
     isViewingOther.value = true
     await checkViewingUserBanStatus(user.username)
   } catch (error) {
-    showToast('加载用户资料失败：' + error.message, 'error')
+    showToast('加载用户资料失败：' + (error.message || '加载失败'), 'error')
   }
 }
 
@@ -729,9 +731,7 @@ async function checkAccountBanStatus(username) {
     return
   }
   try {
-    const response = await api.post('/users/check-ban', { credential: username })
-    if (!response.ok) throw new Error('检查封禁状态失败')
-    const result = await response.json()
+    const result = await checkBanStatus(username)
     isBanned.value = result.isBanned
   } catch (error) {
     isBanned.value = false
@@ -744,9 +744,7 @@ async function checkViewingUserBanStatus(username) {
     return
   }
   try {
-    const response = await api.post('/users/check-ban', { credential: username })
-    if (!response.ok) throw new Error('检查封禁状态失败')
-    const result = await response.json()
+    const result = await checkBanStatus(username)
     viewingUserBanned.value = result.isBanned
   } catch (error) {
     viewingUserBanned.value = false
@@ -818,23 +816,18 @@ async function handleSaveProfile() {
 
   saving.value = true
   try {
-    const response = await api.post('/profile/update', updates)
-    if (!response.ok) {
-      const err = await response.json()
-      if (err.message && err.message.includes('邮箱')) {
-        emailError.value = err.message
-        return
-      }
-      throw new Error(err.message || '更新失败')
-    }
-    const data = await response.json()
+    const data = await updateProfile(updates)
     showToast(data.message || '资料更新成功', 'success')
     // 昵称改了要立刻反映到全局展示名（侧边栏、聊天页读的是 store）
     userStore.setNickname(nickname)
     showEditProfile.value = false
     await loadMyProfile()
   } catch (error) {
-    showToast(error.message, 'error')
+    if (error.message && error.message.includes('邮箱')) {
+      emailError.value = error.message
+      return
+    }
+    showToast(error.message || '更新失败', 'error')
   } finally {
     saving.value = false
   }
@@ -852,16 +845,14 @@ async function handleAvatarUpload() {
   const payload = new FormData()
   payload.append('file', file)
   try {
-    const response = await api.post('/profile/avatar', payload)
-    if (!response.ok) throw new Error('上传失败')
-    const data = await response.json()
+    const data = await uploadAvatar(payload)
     if (data.avatar) {
       avatarSrc.value = `${API_BASE_URL.value}/uploads/${data.avatar}`
       profileData.avatar = data.avatar
       showToast('头像上传成功', 'success')
     }
   } catch (error) {
-    showToast('上传头像失败: ' + error.message, 'error')
+    showToast('上传头像失败: ' + (error.message || '上传失败'), 'error')
   } finally {
     // 允许重复选择同一张图
     if (avatarInputRef.value) avatarInputRef.value.value = ''
@@ -891,7 +882,7 @@ async function handleWorkUpload() {
     const uploads = Array.from(files).map((file) => {
       const payload = new FormData()
       payload.append('file', file)
-      return api.post('/profile/works', payload)
+      return uploadWork(payload)
     })
     await Promise.all(uploads)
     showToast(`成功上传 ${files.length} 个作品`, 'success')
@@ -938,15 +929,11 @@ async function confirmDeleteWork() {
   deleteTargetId.value = null
   if (!workId) return
   try {
-    const response = await api.post(`/profile/works/${workId}`)
-    if (!response.ok) {
-      const err = await response.json()
-      throw new Error(err.message || '删除失败')
-    }
+    await removeWork(workId)
     showToast('作品删除成功', 'success')
     await loadMyProfile()
   } catch (error) {
-    showToast('删除作品失败: ' + error.message, 'error')
+    showToast('删除作品失败: ' + (error.message || '删除失败'), 'error')
   }
 }
 
@@ -959,14 +946,10 @@ async function handleChangePassword() {
     return
   }
   try {
-    const response = await api.post('/users/changePassword', {
+    await updatePassword({
       oldPassword: passwordForm.oldPassword,
       newPassword: passwordForm.newPassword
     })
-    if (!response.ok) {
-      const err = await response.json()
-      throw new Error(err.message || '修改失败')
-    }
     showToast('密码修改成功', 'success')
     showPasswordModal.value = false
     passwordForm.oldPassword = ''

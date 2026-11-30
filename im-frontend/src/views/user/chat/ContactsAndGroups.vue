@@ -708,8 +708,37 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted, watch, inject, provide } from 'vue'
-import { api } from '@/js/common/api-client.js'
 import { useScrollPagedList, watchDebounced } from '@/js/common/use-scroll-paged-list.js'
+import {
+  getContactList,
+  getFriendRequests,
+  getBlacklist,
+  getRecommendedUsers,
+  searchContacts,
+  getGroupMembers,
+  getMyGroups,
+  getManagedGroups,
+  getMyGroupRequests,
+  getPendingGroupRequests,
+  searchGroupChats,
+  getProfileByUsername,
+  getGroupBotInfo,
+  createFriendRequest,
+  handleContactRequest,
+  createGroup as createGroupApi,
+  uploadGroupAvatarFile,
+  createGroupJoinRequest,
+  cancelGroupJoinRequest,
+  handleGroupJoinRequest,
+  enableGroupBot,
+  leaveGroup,
+  kickGroupMember,
+  updateGroupInfo,
+  blockContact,
+  unblockContact,
+  removeContact,
+  removeGroupBot
+} from '@/api/user/chat/ContactsAndGroups.js'
 import CagPager from '@/components/CagPager.vue'
 import { useAvatar } from '@/composables/useAvatar.js'
 import FriendPanel from './FriendPanel.vue'
@@ -843,9 +872,7 @@ async function fetchContactPage({ page, size }) {
   const keyword = friendSearch.value.trim()
   if (keyword) body.keyword = keyword
 
-  const response = await api.post('/v1/contacts/list', body)
-  if (!response.ok) throw new Error('加载好友失败')
-  const data = await response.json().catch(() => null)
+  const data = await getContactList(body)
   // 接口可能返回数组，也可能返回分页对象
   const pageData = Array.isArray(data)
       ? { records: data, page, total: data.length, size, totalPages: 1 }
@@ -918,9 +945,7 @@ const GROUP_SEARCH_SIZE = 20
  */
 async function fetchMembersPage({ page, size }) {
   const groupId = currentManageGroupId.value
-  const response = await api.get(`/groups/${groupId}/members?page=${page}&size=${size}`)
-  if (!response.ok) throw new Error('获取群成员失败')
-  const data = await response.json()
+  const data = await getGroupMembers(groupId, { page, size })
   const pageData = Array.isArray(data)
       ? { records: data, page, total: data.length, size, totalPages: 1 }
       : (data || {})
@@ -946,9 +971,7 @@ const {
 const isLoadingMyRequests = ref(false)
 const isLoadingPendingRequests = ref(false)
 async function fetchMyGroupsPage({ page, size }) {
-  const response = await api.get(`/groups/my-groups?page=${page}&size=${size}`)
-  if (!response.ok) throw new Error('获取群聊失败')
-  const data = await response.json()
+  const data = await getMyGroups({ page, size })
   const pageData = Array.isArray(data)
       ? { records: data, page, total: data.length, size, totalPages: 1 }
       : (data || {})
@@ -957,9 +980,7 @@ async function fetchMyGroupsPage({ page, size }) {
 
 /** 我管理的群聊：分页拉取 */
 async function fetchManagedGroupsPage({ page, size }) {
-  const response = await api.get(`/groups/managed-groups?page=${page}&size=${size}`)
-  if (!response.ok) throw new Error('获取管理的群聊失败')
-  const data = await response.json()
+  const data = await getManagedGroups({ page, size })
   const pageData = Array.isArray(data)
       ? { records: data, page, total: data.length, size, totalPages: 1 }
       : (data || {})
@@ -1168,9 +1189,8 @@ function getGroupAvatarStyle(item) {
 async function fetchAvatar(username) {
   if (avatarCache[username] !== undefined) return avatarCache[username]
   try {
-    const response = await api.get('/profile/by-username?username=' + encodeURIComponent(username))
-    if (response.ok) {
-      const profile = await response.json()
+    const profile = await getProfileByUsername(username)
+    if (profile) {
       // 顺带缓存昵称，供只拿到账户号的地方（如群成员操作）展示
       if (profile.nickname) contactNicknames[username] = profile.nickname
       const url = profile.avatar ? '/uploads/' + profile.avatar : null
@@ -1203,8 +1223,7 @@ function loadContacts() {
 
 async function loadFriendRequests() {
   try {
-    const response = await api.post('/v1/contacts/request-list', {})
-    const data = await response.json().catch(() => [])
+    const data = await getFriendRequests()
     friendRequests.value = data || []
     friendRequests.value.forEach(r => { if (r.fromUser) fetchAvatar(r.fromUser) })
   } catch (error) {
@@ -1215,8 +1234,7 @@ async function loadFriendRequests() {
 
 async function loadBlacklist() {
   try {
-    const response = await api.post('/v1/contacts/blacklist', {})
-    const data = await response.json().catch(() => [])
+    const data = await getBlacklist()
     blacklistUsers.value = data || []
     blacklistUsers.value.forEach(u => { if (u.username) fetchAvatar(u.username) })
   } catch (error) {
@@ -1236,16 +1254,11 @@ async function fetchRecommendedUsers(page = 1, newSeed = false) {
   isLoadingRecommend.value = true
   recommendedUsers.value = []
   try {
-    const response = await api.post('/users/recommend', {
+    const data = await getRecommendedUsers({
       page: pageNum,
       currentUsername: currentUsername,
       seed: newSeed ? null : recommendSeed.value
     })
-    if (!response.ok) {
-      const error = await response.text().catch(() => '获取推荐用户失败')
-      throw new Error(error)
-    }
-    const data = await response.json()
     if (newSeed || recommendSeed.value == null) {
       recommendSeed.value = data.seed || null
     }
@@ -1281,16 +1294,11 @@ async function searchUsers(page = 1) {
   isSearchingUsers.value = true
   searchResults.value = []
   try {
-    const response = await api.post('/v1/contacts/search', {
+    const data = await searchContacts({
       searchQuery: query,
       page: pageNum,
       size: USER_SEARCH_SIZE,
     })
-    if (!response.ok) {
-      const error = await response.text().catch(() => '搜索用户失败')
-      throw new Error(error)
-    }
-    const data = await response.json()
     searchResults.value = data.records || []
     userSearchPage.value = data.page || 1
     userSearchTotalPages.value = data.totalPages || 1
@@ -1298,7 +1306,7 @@ async function searchUsers(page = 1) {
     searchResults.value.forEach(u => { if (u.username) fetchAvatar(u.username) })
   } catch (error) {
     console.error('搜索用户失败:', error)
-    showMessage('<i class="fas fa-exclamation-circle"></i> ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> ' + (error.message || '搜索用户失败'), false)
   } finally {
     isSearchingUsers.value = false
   }
@@ -1337,22 +1345,17 @@ function closeAddFriendModal() {
 
 async function sendFriendRequest(toUsername) {
   try {
-    const response = await api.post('/v1/contacts/send-request', { targetUsername: toUsername })
-    if (!response.ok) {
-      const errorMessage = await response.text().catch(() => '发送好友请求失败')
-      throw new Error(errorMessage)
-    }
-    const message = await response.text()
+    const message = await createFriendRequest({ targetUsername: toUsername })
     showMessage('<i class="fas fa-check-circle"></i> ' + message, true)
     showAddFriendModal.value = false
   } catch (error) {
-    showMessage('<i class="fas fa-exclamation-circle"></i> ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> ' + (error.message || '发送好友请求失败'), false)
   }
 }
 
 async function handleFriendRequest(requestId, accept) {
   try {
-    await api.post('/v1/contacts/handle-request', { requestId, accept })
+    await handleContactRequest({ requestId, accept })
     showMessage(
         accept ? '<i class="fas fa-check-circle"></i> 好友请求已接受' : '<i class="fas fa-check-circle"></i> 好友请求已拒绝',
         true
@@ -1383,13 +1386,11 @@ async function deleteContact() {
   const targetUsername = confirmTarget.value
   showDeleteModal.value = false
   try {
-    const response = await api.post('/v1/contacts/delete', { targetUsername })
-    if (!response.ok) throw new Error('删除失败')
-    const message = await response.text()
+    const message = await removeContact({ targetUsername })
     showMessage('<i class="fas fa-check-circle"></i> ' + message, true)
     loadContacts()
   } catch (error) {
-    showMessage('<i class="fas fa-exclamation-circle"></i> ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> ' + (error.message || '删除失败'), false)
   }
 }
 
@@ -1397,14 +1398,12 @@ async function blockUser() {
   const targetUsername = confirmTarget.value
   showBlockModal.value = false
   try {
-    const response = await api.post('/v1/contacts/block', { targetUsername })
-    if (!response.ok) throw new Error('拉黑失败')
-    const message = await response.text()
+    const message = await blockContact({ targetUsername })
     showMessage('<i class="fas fa-check-circle"></i> ' + message, true)
     loadContacts()
     loadBlacklist()
   } catch (error) {
-    showMessage('<i class="fas fa-exclamation-circle"></i> ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> ' + (error.message || '拉黑失败'), false)
   }
 }
 
@@ -1412,13 +1411,11 @@ async function unblockUser() {
   const targetUsername = confirmTarget.value
   showUnblockModal.value = false
   try {
-    const response = await api.post('/v1/contacts/unblock', { targetUsername })
-    if (!response.ok) throw new Error('解除拉黑失败')
-    const message = await response.text()
+    const message = await unblockContact({ targetUsername })
     showMessage('<i class="fas fa-check-circle"></i> ' + message, true)
     loadBlacklist()
   } catch (error) {
-    showMessage('<i class="fas fa-exclamation-circle"></i> ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> ' + (error.message || '解除拉黑失败'), false)
   }
 }
 
@@ -1461,12 +1458,10 @@ function loadManagedGroups() {
 async function loadMyRequests() {
   isLoadingMyRequests.value = true
   try {
-    const response = await api.get('/groups/my-requests')
-    if (!response.ok) throw new Error('获取我的申请失败')
-    const data = await response.json()
+    const data = await getMyGroupRequests()
     myRequests.value = data || []
   } catch (error) {
-    showMessage('<i class="fas fa-exclamation-circle"></i> 加载我的申请失败: ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 加载我的申请失败: ' + (error.message || '获取我的申请失败'), false)
   } finally {
     isLoadingMyRequests.value = false
   }
@@ -1475,12 +1470,10 @@ async function loadMyRequests() {
 async function loadPendingRequests() {
   isLoadingPendingRequests.value = true
   try {
-    const response = await api.get('/groups/pending-requests')
-    if (!response.ok) throw new Error('获取待处理申请失败')
-    const data = await response.json()
+    const data = await getPendingGroupRequests()
     pendingRequests.value = data || []
   } catch (error) {
-    showMessage('<i class="fas fa-exclamation-circle"></i> 加载待处理申请失败: ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 加载待处理申请失败: ' + (error.message || '获取待处理申请失败'), false)
   } finally {
     isLoadingPendingRequests.value = false
   }
@@ -1511,13 +1504,12 @@ async function confirmLeaveGroup() {
   const groupId = leaveTargetId.value
   showLeaveModal.value = false
   try {
-    const response = await api.post('/groups/' + groupId + '/leave')
-    if (!response.ok) throw new Error('操作失败')
+    await leaveGroup(groupId)
     showMessage('<i class="fas fa-check-circle"></i> ' + (leaveTargetIsOwner.value ? '群聊已解散' : '已退出群聊'), true)
     loadMyGroups()
     loadManagedGroups()
   } catch (error) {
-    showMessage('<i class="fas fa-exclamation-circle"></i> 操作失败: ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 操作失败: ' + (error.message || '操作失败'), false)
   }
 }
 
@@ -1581,12 +1573,7 @@ function compressAvatarFile(file) {
 async function uploadGroupAvatar(groupId, file) {
   const formData = new FormData()
   formData.append('file', file)
-  const response = await api.post('/groups/' + groupId + '/avatar', formData)
-  if (!response.ok) {
-    const err = await response.json().catch(() => null)
-    throw new Error((err && err.message) || '群头像上传失败')
-  }
-  const data = await response.json().catch(() => null)
+  const data = await uploadGroupAvatarFile(groupId, formData)
   return data && data.avatar
 }
 
@@ -1693,16 +1680,11 @@ async function createGroup() {
   }
   isCreatingGroup.value = true
   try {
-    const response = await api.post('/groups', {
+    const data = await createGroupApi({
       name,
       description: createGroupDesc.value.trim(),
       members: createGroupMembers.value
     })
-    if (!response.ok) {
-      const err = await response.json().catch(() => null)
-      throw new Error((err && err.message) || '创建群聊失败，可能是群名已存在')
-    }
-    const data = await response.json().catch(() => null)
     const newGroupId = data && data.group && data.group.id
 
     // 头像在拿到群 ID 之后再传，避免新建的群没有可挂载的对象
@@ -1719,7 +1701,7 @@ async function createGroup() {
     loadManagedGroups()
     loadMyGroups()
   } catch (error) {
-    showMessage('<i class="fas fa-exclamation-circle"></i> 创建群聊失败: ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 创建群聊失败: ' + (error.message || '创建群聊失败，可能是群名已存在'), false)
   } finally {
     isCreatingGroup.value = false
   }
@@ -1777,8 +1759,7 @@ async function loadBotInfo() {
   if (!settingsGroupId.value) return
   botLoading.value = true
   try {
-    const res = await api.get(`/groups/${settingsGroupId.value}/ai-bot`)
-    botInfo.value = res.ok ? await res.json() : null
+    botInfo.value = await getGroupBotInfo(settingsGroupId.value)
   } catch (e) {
     console.error('加载群机器人状态失败:', e)
     botInfo.value = null
@@ -1791,15 +1772,10 @@ async function enableBot() {
   if (!settingsGroupId.value || botSaving.value) return
   botSaving.value = true
   try {
-    const res = await api.post(`/groups/${settingsGroupId.value}/ai-bot`)
-    if (!res.ok) {
-      const err = await res.json().catch(() => null)
-      throw new Error((err && err.message) || '开启失败')
-    }
-    botInfo.value = await res.json()
+    botInfo.value = await enableGroupBot(settingsGroupId.value)
     showMessage('<i class="fas fa-check-circle"></i> 小悠已开启', true)
   } catch (e) {
-    showMessage('<i class="fas fa-exclamation-circle"></i> ' + e.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> ' + (e.message || '开启失败'), false)
   } finally {
     botSaving.value = false
   }
@@ -1810,15 +1786,10 @@ async function removeBot() {
   if (!window.confirm('确认移除群机器人小悠？移除后群成员将无法召唤。')) return
   botSaving.value = true
   try {
-    const res = await api.post(`/groups/${settingsGroupId.value}/ai-bot/remove`)
-    if (!res.ok) {
-      const err = await res.json().catch(() => null)
-      throw new Error((err && err.message) || '移除失败')
-    }
-    botInfo.value = await res.json()
+    botInfo.value = await removeGroupBot(settingsGroupId.value)
     showMessage('<i class="fas fa-check-circle"></i> 小悠已移除', true)
   } catch (e) {
-    showMessage('<i class="fas fa-exclamation-circle"></i> ' + e.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> ' + (e.message || '移除失败'), false)
   } finally {
     botSaving.value = false
   }
@@ -1840,19 +1811,15 @@ async function saveGroupSettings() {
     if (settingsAvatarFile.value) {
       await uploadGroupAvatar(settingsGroupId.value, settingsAvatarFile.value)
     }
-    const response = await api.post('/groups/' + settingsGroupId.value + '/info', {
+    await updateGroupInfo(settingsGroupId.value, {
       description: settingsDesc.value.trim()
     })
-    if (!response.ok) {
-      const err = await response.json().catch(() => null)
-      throw new Error((err && err.message) || '保存失败')
-    }
     showMessage('<i class="fas fa-check-circle"></i> 群信息已更新', true)
     closeGroupSettings()
     loadManagedGroups()
     loadMyGroups()
   } catch (error) {
-    showMessage('<i class="fas fa-exclamation-circle"></i> 保存失败: ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 保存失败: ' + (error.message || '保存失败'), false)
   } finally {
     isSavingGroupInfo.value = false
   }
@@ -1874,17 +1841,13 @@ async function searchGroups(page = 1) {
   isSearchingGroups.value = true
   groupSearchResults.value = []
   try {
-    const response = await api.get(
-      '/groups/search?query=' + encodeURIComponent(query) + '&page=' + pageNum + '&size=' + GROUP_SEARCH_SIZE,
-    )
-    if (!response.ok) throw new Error('搜索群聊失败')
-    const data = await response.json()
+    const data = await searchGroupChats({ query, page: pageNum, size: GROUP_SEARCH_SIZE })
     groupSearchResults.value = data.records || []
     groupSearchPage.value = data.page || 1
     groupSearchTotalPages.value = data.totalPages || 1
     groupSearchTotal.value = data.total != null ? data.total : groupSearchResults.value.length
   } catch (error) {
-    showMessage('<i class="fas fa-exclamation-circle"></i> 搜索群聊失败: ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 搜索群聊失败: ' + (error.message || '搜索群聊失败'), false)
   } finally {
     isSearchingGroups.value = false
   }
@@ -1904,30 +1867,28 @@ function closeJoinGroupModal() {
 
 async function requestJoinGroup(groupId) {
   try {
-    const response = await api.post('/groups/join-request', { groupId })
-    if (!response.ok) throw new Error('您已是该群员')
+    await createGroupJoinRequest({ groupId })
     showMessage('<i class="fas fa-check-circle"></i> 加入申请已提交', true)
     showJoinGroupModal.value = false
     loadMyRequests()
   } catch (error) {
-    showMessage('<i class="fas fa-exclamation-circle"></i> 申请加入失败: ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 申请加入失败: ' + (error.message || '您已是该群员'), false)
   }
 }
 
 async function cancelJoinRequest(requestId) {
   try {
-    const response = await api.post('/groups/cancel-request', { requestId: parseInt(requestId) })
-    if (!response.ok) throw new Error('取消申请失败')
+    await cancelGroupJoinRequest({ requestId: parseInt(requestId) })
     showMessage('<i class="fas fa-check-circle"></i> 已取消加入申请', true)
     loadMyRequests()
   } catch (error) {
-    showMessage('<i class="fas fa-exclamation-circle"></i> 取消申请失败: ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 取消申请失败: ' + (error.message || '取消申请失败'), false)
   }
 }
 
 async function handleJoinRequest(requestId, accept) {
   try {
-    await api.post('/groups/handle-request', { requestId: parseInt(requestId), accept })
+    await handleGroupJoinRequest({ requestId: parseInt(requestId), accept })
     showMessage('<i class="fas fa-check-circle"></i> ' + (accept ? '已接受加入申请' : '已拒绝加入申请'), true)
     loadPendingRequests()
     loadManagedGroups()
@@ -1974,15 +1935,14 @@ function startSecretWithMember(username) {
 
 async function kickMember(username) {
   try {
-    const response = await api.post('/groups/' + currentManageGroupId.value + '/kick', { username })
-    if (!response.ok) throw new Error('踢出成员失败')
+    await kickGroupMember(currentManageGroupId.value, { username })
     showMessage('<i class="fas fa-check-circle"></i> 已成功踢出成员 ' + username, true)
     // 踢人后列表长度变了，重新拉第一页
     await reloadMembers()
     loadManagedGroups()
     loadMyGroups()
   } catch (error) {
-    showMessage('<i class="fas fa-exclamation-circle"></i> 踢出成员失败: ' + error.message, false)
+    showMessage('<i class="fas fa-exclamation-circle"></i> 踢出成员失败: ' + (error.message || '踢出成员失败'), false)
   }
 }
 

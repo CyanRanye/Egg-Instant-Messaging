@@ -141,7 +141,13 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
-import { api } from '@/js/common/api-client.js'
+import {
+  getAiModelPage,
+  createAiModel,
+  updateAiModel,
+  setAiModelStatus,
+  removeAiModel
+} from '@/api/admin/management/AdminAiModelManagement.js'
 
 const list = ref([])
 const page = ref(0)
@@ -168,31 +174,17 @@ function showToast(msg) {
   setTimeout(() => (toast.value = ''), 2600)
 }
 
-// 失败时优先展示后端返回的业务提示（如「该模型正被 2 个角色引用」）
-async function readMessage(res, fallback) {
-  try {
-    return (await res.text()) || fallback
-  } catch (e) {
-    return fallback
-  }
-}
-
 async function loadPage(p) {
   loading.value = true
   try {
-    const res = await api.get(`/admin/ai-models/page?page=${p}&size=${size}`)
-    if (!res.ok) {
-      showToast(await readMessage(res, '加载失败'))
-      return
-    }
-    const data = await res.json()
+    const data = await getAiModelPage(p, size)
     list.value = (data && data.records) || []
     total.value = (data && data.total) || 0
     totalPages.value = (data && data.totalPages) || 0
     page.value = p
   } catch (e) {
     console.error('加载模型列表失败:', e)
-    showToast('加载失败')
+    showToast(e.message || '加载失败')
   } finally {
     loading.value = false
   }
@@ -231,22 +223,18 @@ async function save() {
       sortOrder: f.sortOrder,
       status: f.status
     }
-    const res = editingId.value
-      ? await api.post(`/admin/ai-models/${editingId.value}`, payload)
-      : await api.post('/admin/ai-models', payload)
-
-    if (res.ok) {
-      // 后端在「改名但仍有角色引用」时会把提醒放在 message 里，这里统一展示返回文案
-      const tip = await res.text()
-      showToast(tip || (editingId.value ? '保存成功' : '创建成功'))
-      showModal.value = false
-      loadPage(editingId.value ? page.value : 0)
+    if (editingId.value) {
+      await updateAiModel(editingId.value, payload)
     } else {
-      showToast(await readMessage(res, '保存失败'))
+      await createAiModel(payload)
     }
+
+    showToast(editingId.value ? '保存成功' : '创建成功')
+    showModal.value = false
+    loadPage(editingId.value ? page.value : 0)
   } catch (e) {
     console.error('保存模型失败:', e)
-    showToast('保存失败')
+    showToast(e.message || '保存失败')
   } finally {
     saving.value = false
   }
@@ -256,32 +244,24 @@ async function toggle(item) {
   const next = item.status === 1 ? 0 : 1
   if (next === 0 && !window.confirm(`确认停用「${item.displayName}」？停用后用户侧将选不到该模型。`)) return
   try {
-    const res = await api.post(`/admin/ai-models/${item.id}/status?status=${next}`)
-    if (res.ok) {
-      showToast((await res.text()) || (next === 1 ? '已启用' : '已停用'))
-      loadPage(page.value)
-    } else {
-      showToast(await readMessage(res, '操作失败'))
-    }
+    await setAiModelStatus(item.id, next)
+    showToast(next === 1 ? '已启用' : '已停用')
+    loadPage(page.value)
   } catch (e) {
     console.error('切换模型状态失败:', e)
-    showToast('操作失败')
+    showToast(e.message || '操作失败')
   }
 }
 
 async function remove(item) {
   if (!window.confirm(`确认删除「${item.displayName}」？被角色引用的模型无法删除。`)) return
   try {
-    const res = await api.post(`/admin/ai-models/delete/${item.id}`)
-    if (res.ok) {
-      showToast('删除成功')
-      loadPage(page.value)
-    } else {
-      showToast(await readMessage(res, '删除失败'))
-    }
+    await removeAiModel(item.id)
+    showToast('删除成功')
+    loadPage(page.value)
   } catch (e) {
     console.error('删除模型失败:', e)
-    showToast('删除失败')
+    showToast(e.message || '删除失败')
   }
 }
 

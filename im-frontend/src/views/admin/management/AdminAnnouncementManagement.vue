@@ -148,7 +148,12 @@
 
 <script setup>
 import { onUnmounted, ref } from 'vue'
-import { api } from '@/js/common/api-client.js'
+import {
+  getAnnouncementPage,
+  createAnnouncement,
+  updateAnnouncement,
+  removeAnnouncement
+} from '@/api/admin/management/AdminAnnouncementManagement.js'
 
 const PAGE_SIZE = 10
 const list = ref([])
@@ -174,14 +179,6 @@ function showToast(message, isError = false) {
   window.parent.postMessage({ type: 'showToast', message, isError }, '*')
 }
 
-async function readMessage(res, fallback) {
-  try {
-    return (await res.text()) || fallback
-  } catch (e) {
-    return fallback
-  }
-}
-
 function formatTime(value) {
   if (!value) return '—'
   const d = new Date(value)
@@ -197,26 +194,19 @@ function excerpt(content) {
 async function loadPage(p) {
   loading.value = true
   try {
-    const params = new URLSearchParams({
-      page: String(p),
-      size: String(PAGE_SIZE)
+    const data = await getAnnouncementPage({
+      page: p,
+      size: PAGE_SIZE,
+      keyword: keyword.value.trim(),
+      tag: tagFilter.value.trim()
     })
-    if (keyword.value.trim()) params.set('keyword', keyword.value.trim())
-    if (tagFilter.value.trim()) params.set('tag', tagFilter.value.trim())
-
-    const res = await api.get(`/admin/announcements/page?${params}`)
-    if (!res.ok) {
-      showToast(await readMessage(res, '公告加载失败'), true)
-      return
-    }
-    const data = await res.json()
     list.value = (data && data.records) || []
     total.value = (data && data.total) || 0
     totalPages.value = (data && data.totalPages) || 0
     page.value = p
   } catch (e) {
     console.error('加载公告列表失败:', e)
-    showToast('公告加载失败', true)
+    showToast(e.message || '公告加载失败', true)
   } finally {
     loading.value = false
   }
@@ -260,23 +250,18 @@ async function save() {
   saving.value = true
   formError.value = ''
   try {
-    let res
     if (editing.value) {
       const item = list.value.find(entry => entry.id === form.value.id)
-      res = await api.post('/admin/announcements/update', { id: item && item.id, ...payload })
+      await updateAnnouncement({ id: item && item.id, ...payload })
     } else {
-      res = await api.post('/admin/announcements/create', payload)
+      await createAnnouncement(payload)
     }
-    if (res.ok) {
-      showToast(editing.value ? '公告已更新' : '公告已发布')
-      closeEditor()
-      await loadPage(page.value)
-    } else {
-      formError.value = await readMessage(res, '保存失败')
-    }
+    showToast(editing.value ? '公告已更新' : '公告已发布')
+    closeEditor()
+    await loadPage(page.value)
   } catch (e) {
     console.error('保存公告失败:', e)
-    formError.value = '保存失败'
+    formError.value = e.message || '保存失败'
   } finally {
     saving.value = false
   }
@@ -291,17 +276,13 @@ async function confirmDelete() {
   if (!pendingDelete.value || !pendingDelete.value.id) return
   deleting.value = true
   try {
-    const res = await api.post(`/admin/announcements/delete/${pendingDelete.value.id}`)
-    if (res.ok) {
-      showToast('公告已删除')
-      showDelete.value = false
-      await loadPage(page.value)
-    } else {
-      showToast(await readMessage(res, '删除失败'), true)
-    }
+    await removeAnnouncement(pendingDelete.value.id)
+    showToast('公告已删除')
+    showDelete.value = false
+    await loadPage(page.value)
   } catch (e) {
     console.error('删除公告失败:', e)
-    showToast('删除失败', true)
+    showToast(e.message || '删除失败', true)
   } finally {
     deleting.value = false
   }

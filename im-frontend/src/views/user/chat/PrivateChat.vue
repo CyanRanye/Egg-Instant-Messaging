@@ -407,7 +407,6 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick, reactive, inject, watch } from 'vue'
-import { api } from '@/js/common/api-client.js'
 import { kickToLogin } from '@/js/common/desktop-nav.js'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
@@ -424,6 +423,21 @@ import { buildWsUrl } from '../../../js/common/ws-url.js'
 import { useAvatar } from '@/composables/useAvatar.js'
 import { useChatSound } from '@/composables/useChatSound.js'
 import { formatTime, isSameDay, isYesterday, toLocalDateTimeString, getDateDividerText, shouldInsertDateDivider } from '@/composables/useChatTime.js'
+import {
+  getCurrentUserProfile,
+  getUserProfileByUsername,
+  getConversationSummaries,
+  getUnreadCounts,
+  getChatHistory,
+  getOlderChatHistory,
+  getNewerChatHistory,
+  getContactsPage,
+  markContactMessagesAsRead,
+  markAllMessagesAsRead,
+  uploadChatVoiceFile,
+  uploadChatImageFile,
+  uploadChatVideoFile
+} from '@/api/user/chat/PrivateChat.js'
 
 const API_BASE_URL = window.location.origin.replace(/^http:/, 'https:')
 
@@ -590,10 +604,9 @@ async function uploadChatVoice(blob) {
   const file = new File([blob], fileName, { type: 'audio/mpeg' })
   const formData = new FormData()
   formData.append('file', file)
-  const response = await api.post('/v1/files/upload-chat-voice', formData)
-  const result = await response.json().catch(() => ({}))
-  if (!response.ok || !result.success) {
-    throw new Error(result.error || '语音上传失败')
+  const result = await uploadChatVoiceFile(formData)
+  if (!result || !result.success) {
+    throw new Error((result && result.error) || '语音上传失败')
   }
   return { path: sanitize(result.path) }
 }
@@ -831,9 +844,8 @@ function contactName(username) {
 async function fetchUserAvatar(username) {
   if (avatarCache[username] !== undefined) return avatarCache[username]
   try {
-    const response = await api.get(`/profile/by-username?username=${encodeURIComponent(username)}`)
-    if (response.ok) {
-      const profile = await response.json()
+    const profile = await getUserProfileByUsername(username)
+    if (profile) {
       // 顺带缓存昵称，联系人列表/会话标题统一用它展示
       if (profile.nickname) contactNicknames[username] = profile.nickname
       const url = profile.avatar ? `${API_BASE_URL}/uploads/${profile.avatar}` : null
@@ -1112,12 +1124,9 @@ function initWebSocket() {
   async function triggerMessagePopup(message) {
     let avatar = null
     try {
-      const response = await api.get(`/profile/by-username?username=${encodeURIComponent(message.sender)}`)
-      if (response.ok) {
-        const profile = await response.json()
-        if (profile.avatar) {
-          avatar = `https://${window.location.hostname}:8443/uploads/${profile.avatar}`
-        }
+      const profile = await getUserProfileByUsername(message.sender)
+      if (profile && profile.avatar) {
+        avatar = `https://${window.location.hostname}:8443/uploads/${profile.avatar}`
       }
     } catch (e) {
       console.error('获取头像用于弹窗失败:', e)
@@ -1362,9 +1371,7 @@ function processImageFile(file) {
 async function uploadChatImage(file) {
   const formData = new FormData()
   formData.append('file', file)
-  const response = await api.post('/v1/files/upload-chat-image', formData)
-  const result = await response.json()
-  if (!response.ok) throw new Error(result.error || result.message || '上传失败')
+  const result = await uploadChatImageFile(formData)
   return { success: true, path: sanitize(result.path) }
 }
 
@@ -1425,9 +1432,7 @@ async function handleVideoSelect(e) {
 async function uploadChatVideo(file) {
   const formData = new FormData()
   formData.append('file', file)
-  const response = await api.post('/v1/files/upload-chat-video', formData)
-  const result = await response.json()
-  if (!response.ok) throw new Error(result.error || result.message || '上传失败')
+  const result = await uploadChatVideoFile(formData)
   return { success: true, path: sanitize(result.path) }
 }
 
@@ -1455,9 +1460,7 @@ async function fetchContactsPage({ page, size, keyword }) {
   const kw = keyword === undefined ? searchKeyword.value.trim() : keyword
   if (kw) body.keyword = kw
 
-  const response = await api.post('/v1/contacts/list', body)
-  if (!response.ok) throw new Error('网络响应不正常')
-  const data = await response.json()
+  const data = await getContactsPage(body)
   // 接口可能返回数组，也可能返回分页对象
   const pageData = Array.isArray(data)
     ? { records: data, page, total: data.length, size, totalPages: 1 }
@@ -1518,9 +1521,7 @@ async function loadContacts() {
  */
 async function loadConversationSummaries() {
   try {
-    const response = await api.get('/v1/private-messages/conversation-summaries')
-    if (!response.ok) return
-    const summaries = await response.json()
+    const summaries = await getConversationSummaries()
     for (const [username, item] of Object.entries(summaries || {})) {
       const type = Number(item.msgType)
       const text = type === 3
@@ -1569,9 +1570,8 @@ async function selectContact(contact) {
   // 如果没有 contact.id，通过 profile 接口获取
   if (!currentContactId.value) {
     try {
-      const resp = await api.get(`/profile/by-username?username=${encodeURIComponent(contact.username)}`)
-      if (resp.ok) {
-        const profile = await resp.json()
+      const profile = await getUserProfileByUsername(contact.username)
+      if (profile) {
         currentContactId.value = profile.id
         contact.id = profile.id
       }
@@ -1646,7 +1646,7 @@ function insertSuggestion(text) {
 /** 标记与联系人的消息全部已读；contactId 无效时直接跳过，避免后端类型转换报错 */
 function markAllAsRead(contactId) {
   if (!isValidContactId(contactId)) return
-  api.post(`/v1/private-messages/mark-all-as-read?contactId=${contactId}`, {})
+  markContactMessagesAsRead(contactId).catch(() => {})
 }
 
 async function loadChatHistory(contact) {
@@ -1656,9 +1656,7 @@ async function loadChatHistory(contact) {
   }
   isLoading.value = true
   try {
-    const response = await api.get(`/v1/private-messages/history?contactId=${contact}&page=0&size=${PAGE_SIZE}`)
-    if (!response.ok) throw new Error('网络响应不正常')
-    const data = await response.json()
+    const data = await getChatHistory(contact, 0, PAGE_SIZE)
     const msgs = data.content || []
     const sorted = [...msgs].sort((a, b) => {
       const timeA = new Date(a.sentTime).getTime()
@@ -1707,10 +1705,8 @@ async function loadOlderMessages() {
   const scrollTopBefore = container ? container.scrollTop : 0
 
   try {
-    const beforeTime = encodeURIComponent(toLocalDateTimeString(new Date(oldestMessageTime)))
-    const response = await api.get(`/v1/private-messages/history/older?contactId=${currentContactId.value}&beforeTime=${beforeTime}&lastDisplayedId=${lastDisplayedMessageId}&size=${PAGE_SIZE}`)
-    if (!response.ok) throw new Error('网络响应不正常')
-    const data = await response.json()
+    const beforeTime = toLocalDateTimeString(new Date(oldestMessageTime))
+    const data = await getOlderChatHistory(currentContactId.value, beforeTime, lastDisplayedMessageId, PAGE_SIZE)
     const msgs = data.content || []
 
     if (msgs.length > 0) {
@@ -1758,10 +1754,8 @@ async function loadNewerMessages() {
       || !newestMessageTime || isLoading.value) return
   isLoading.value = true
   try {
-    const afterTime = encodeURIComponent(toLocalDateTimeString(new Date(newestMessageTime)))
-    const response = await api.get(`/v1/private-messages/history/newer?contactId=${currentContactId.value}&afterTime=${afterTime}`)
-    if (!response.ok) throw new Error('网络响应不正常')
-    const msgs = await response.json()
+    const afterTime = toLocalDateTimeString(new Date(newestMessageTime))
+    const msgs = await getNewerChatHistory(currentContactId.value, afterTime)
     if (msgs.length > 0) {
       const sorted = [...msgs].sort((a, b) => {
         const timeA = new Date(a.sentTime).getTime()
@@ -1822,9 +1816,8 @@ function rememberRecalledMessage(id) {
 
 async function updateUnreadBadges() {
   try {
-    const response = await api.get('/v1/private-messages/unread-counts')
-    if (response.ok) {
-      const counts = await response.json()
+    const counts = await getUnreadCounts()
+    if (counts) {
       // 先清零，避免服务端已清空但本地残留旧 key
       Object.keys(unreadCounts).forEach(contact => { unreadCounts[contact] = 0 })
       Object.entries(counts).forEach(([contact, count]) => {
@@ -1839,8 +1832,7 @@ async function updateUnreadBadges() {
 /** 一键已读：清空服务端所有未读，并同步本地会话徽标 */
 async function markAllConversationsAsRead() {
   try {
-    const response = await api.post('/v1/private-messages/mark-all-read', {})
-    if (!response.ok) throw new Error('一键已读失败')
+    await markAllMessagesAsRead()
     Object.keys(unreadCounts).forEach(contact => { unreadCounts[contact] = 0 })
     updateUnreadBadges()
   } catch (error) {
@@ -1908,9 +1900,8 @@ onMounted(async () => {
   currentUser = getCurrentUsername()
   // 获取当前用户 ID
   try {
-    const profileResp = await api.get('/profile')
-    if (profileResp.ok) {
-      const profile = await profileResp.json()
+    const profile = await getCurrentUserProfile()
+    if (profile) {
       currentUserId.value = profile.id
     }
   } catch (e) {

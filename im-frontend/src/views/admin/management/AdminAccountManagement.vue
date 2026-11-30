@@ -121,7 +121,13 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
-import { api } from '@/js/common/api-client.js'
+import {
+  getAdminList,
+  searchAdminCandidates,
+  createAdmin,
+  updateAdmin,
+  removeAdmin
+} from '@/api/admin/management/AdminAccountManagement.js'
 
 const list = ref([])
 const loading = ref(true)
@@ -149,11 +155,9 @@ function formatTime(value) {
 async function loadAdmins() {
   loading.value = true
   try {
-    const response = await api.get('/admin/admins')
-    if (!response.ok) throw new Error('加载管理员失败')
-    list.value = await response.json()
+    list.value = await getAdminList()
   } catch (error) {
-    showToast(error.message)
+    showToast(error.message || '加载管理员失败')
   } finally {
     loading.value = false
   }
@@ -176,14 +180,12 @@ function onKeywordInput() {
 async function searchCandidates() {
   searching.value = true
   try {
-    const response = await api.get(`/admin/admins/candidates?keyword=${encodeURIComponent(keyword.value.trim())}`)
-    if (!response.ok) throw new Error('搜索失败')
-    candidates.value = await response.json()
+    candidates.value = await searchAdminCandidates(keyword.value.trim())
     if (candidates.value.length === 1) {
       selectedUserId.value = candidates.value[0].userId
     }
   } catch (error) {
-    showToast(error.message)
+    showToast(error.message || '搜索失败')
   } finally {
     searching.value = false
   }
@@ -193,12 +195,11 @@ async function save() {
   if (!selectedUserId.value) return
   saving.value = true
   try {
-    const response = await api.post('/admin/admins', {
+    await createAdmin({
       userId: selectedUserId.value,
       isSuper: isSuper.value,
       remark: remark.value
     })
-    if (!response.ok) throw new Error(await response.text())
     showAdd.value = false
     showToast('管理员已添加')
     await loadAdmins()
@@ -211,8 +212,7 @@ async function save() {
 
 async function patchAdmin(admin, payload, successMessage) {
   try {
-    const response = await api.post(`/admin/admins/${admin.adminId}`, payload)
-    if (!response.ok) throw new Error(await response.text())
+    await updateAdmin(admin.adminId, payload)
     showToast(successMessage)
     await loadAdmins()
   } catch (error) {
@@ -236,8 +236,7 @@ function toggleStatus(admin) {
 async function remove(admin) {
   if (!confirm(`确定移除「${admin.username}」的管理员身份？`)) return
   try {
-    const response = await api.post(`/admin/admins/delete/${admin.adminId}`)
-    if (!response.ok) throw new Error(await response.text())
+    await removeAdmin(admin.adminId)
     showToast('已移除')
     await loadAdmins()
   } catch (error) {

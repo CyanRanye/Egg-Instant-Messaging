@@ -246,7 +246,10 @@
 <script setup>
 import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { api } from '@/js/common/api-client.js'
+import {
+  getAdminReportPage,
+  processAdminReport
+} from '@/api/admin/management/AdminReportManagement.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
 import ImageViewer from '@/components/ImageViewer.vue'
 
@@ -428,28 +431,12 @@ async function loadReports(targetPage = page.value) {
   const currentPage = Math.max(0, Number(targetPage) || 0)
   try {
     tableLoading.value = true
-    const params = new URLSearchParams({
-      page: String(currentPage),
-      size: String(size)
+    const data = await getAdminReportPage({
+      page: currentPage,
+      size,
+      status: currentFilter.value !== 'all' ? currentFilter.value : '',
+      keyword: searchQuery.value.trim()
     })
-    if (currentFilter.value !== 'all') {
-      params.set('status', currentFilter.value)
-    }
-    const keyword = searchQuery.value.trim()
-    if (keyword) {
-      params.set('keyword', keyword)
-    }
-
-    const response = await api.get(`/admin/reports?${params.toString()}`)
-
-    if (!response.ok) {
-      if (response.status === 401) {
-        router.push('/admin-login')
-      }
-      throw new Error('获取举报数据失败')
-    }
-
-    const data = await response.json()
     reports.value = (data.records || []).map(report => ({
       ...report,
       approver: report.approver || '',
@@ -460,7 +447,11 @@ async function loadReports(targetPage = page.value) {
     totalPages.value = data.totalPages ?? 0
     total.value = data.total ?? 0
   } catch (error) {
-    showToast(error.message, true)
+    if (error.status === 401) {
+      router.push('/admin-login')
+      return
+    }
+    showToast(error.message || '获取举报数据失败', true)
     console.error('加载举报数据错误:', error)
   } finally {
     tableLoading.value = false
@@ -582,23 +573,18 @@ async function processReport() {
       ? modalData.punishment.trim()
       : modalData.rejectionReason.trim()
 
-    const response = await api.post(`/admin/reports/process/${currentReportId.value}`, {
+    await processAdminReport(currentReportId.value, {
       status: status,
       reason: reason,
       banExpireTime: modalData.processAction === 'process' ? modalData.banExpireLocal : null,
       approver: modalData.approver.trim()
     })
 
-    if (!response.ok) {
-      const errorData = await response.json()
-      throw new Error(errorData.message || '处理失败')
-    }
-
     showToast(`举报已${modalData.processAction === 'process' ? '处理' : '驳回'}`)
     closeModal()
     await loadReports()
   } catch (error) {
-    showToast(error.message, true)
+    showToast(error.message || '处理失败', true)
     console.error('处理举报错误:', error)
   } finally {
     modalLoading.value = false

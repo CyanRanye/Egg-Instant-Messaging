@@ -86,7 +86,11 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
-import { api } from '@/js/common/api-client.js'
+import {
+  getIpBlacklistPage,
+  addIpBlacklist,
+  removeIpBlacklist
+} from '@/api/admin/management/AdminIpBlacklist.js'
 
 const list = ref([])
 const page = ref(0)
@@ -106,12 +110,7 @@ function showToast(msg) {
 async function loadPage(p) {
   loading.value = true
   try {
-    const res = await api.get(`/admin/ip-blacklist?page=${p}&size=${size}`)
-    if (!res.ok) {
-      showToast('加载失败')
-      return
-    }
-    const data = await res.json()
+    const data = await getIpBlacklistPage(p, size)
     list.value = (data && data.records) || []
     totalPages.value = (data && data.totalPages) || 0
     page.value = p
@@ -150,12 +149,10 @@ async function save() {
   }
   saving.value = true
   try {
-    const res = await api.post('/admin/ip-blacklist', { ip, remark: (form.value.remark || '').trim() || null })
-    showToast(res.ok ? '添加成功' : '添加失败')
-    if (res.ok) {
-      showModal.value = false
-      loadPage(page.value)
-    }
+    await addIpBlacklist({ ip, remark: (form.value.remark || '').trim() || null })
+    showToast('添加成功')
+    showModal.value = false
+    loadPage(page.value)
   } catch (e) {
     console.error('添加黑名单失败:', e)
     showToast('添加失败')
@@ -167,11 +164,9 @@ async function save() {
 async function remove(item) {
   if (!window.confirm(`确认将 IP「${item.ip}」移出黑名单？`)) return
   try {
-    const res = await api.post(`/admin/ip-blacklist/delete/${encodeURIComponent(item.ip)}`)
-    showToast(res.ok ? '删除成功' : '删除失败')
-    if (res.ok) {
-      loadPage(page.value)
-    }
+    await removeIpBlacklist(item.ip)
+    showToast('删除成功')
+    loadPage(page.value)
   } catch (e) {
     console.error('删除黑名单失败:', e)
     showToast('删除失败')

@@ -118,7 +118,7 @@
  */
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { useAiAssist } from '@/composables/useAiAssist.js'
-import { api } from '@/js/common/api-client.js'
+import { getAssistRoles } from '@/api/components/ReplyAssistant.js'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -208,19 +208,15 @@ const roleCodeCache = new Map()
 const roleError = ref('')
 
 /**
- * 从错误响应里取出后端给的中文提示。
- * 业务错误体是 {code,message}；Spring 默认错误体也带 message，但值可能是
- * "Internal Server Error"，这种英文原文对用户没有意义，直接丢弃。
+ * 把请求异常映射回原有的用户提示：优先按 HTTP 状态兜底，
+ * 其次透出后端的中文提示。
  */
-async function readBackendMessage(res) {
-  try {
-    const body = await res.json()
-    const msg = body && body.message
-    if (msg && /[\u4e00-\u9fa5]/.test(msg)) return msg
-  } catch (e) {
-    /* 非 JSON 响应，忽略 */
-  }
-  return ''
+function resolveRoleError(e) {
+  if (e instanceof TypeError) return '无法连接服务器，请检查网络后重试'
+  if (e && e.status === 404) return '助手接口不存在，说明 im-business 还是旧版本，请重启后端服务'
+  if (e && e.status === 401) return '登录状态已失效，请重新登录后再试'
+  const message = (e && e.message) || ''
+  return /[\u4e00-\u9fa5]/.test(message) ? message : '获取助手配置失败'
 }
 
 async function resolveRoleCode() {
@@ -231,22 +227,9 @@ async function resolveRoleCode() {
   if (cached) return cached
   resolving.value = true
   try {
-    const res = await api.get(`/ai/assist/roles?roleType=${cfg.value.roleType}`)
-
-    if (!res.ok) {
-      if (res.status === 404) {
-        roleError.value = '助手接口不存在，说明 im-business 还是旧版本，请重启后端服务'
-      } else if (res.status === 401) {
-        roleError.value = '登录状态已失效，请重新登录后再试'
-      } else {
-        roleError.value = (await readBackendMessage(res)) || `获取助手配置失败（HTTP ${res.status}）`
-      }
-      return ''
-    }
-
-    const body = await res.json()
-    // api-client 的 unwrapR 已经把 R 拆包：成功时 res.json() 直接是 data 本身，
-    // 这里两种形状都兼容，避免再次出现「库里明明有角色却报没有」的误判
+    const body = await getAssistRoles(cfg.value.roleType)
+    // request 已把 R 拆包：成功时直接是 data 本身，这里两种形状都兼容，
+    // 避免再次出现「库里明明有角色却报没有」的误判
     const list = Array.isArray(body) ? body : (body && body.data) || []
     if (list.length === 0) {
       roleError.value = isGroup.value
@@ -258,7 +241,7 @@ async function resolveRoleCode() {
     return list[0].roleCode
   } catch (e) {
     console.error('[AI助手] 获取角色失败:', e)
-    roleError.value = '无法连接服务器，请检查网络后重试'
+    roleError.value = resolveRoleError(e)
     return ''
   } finally {
     resolving.value = false

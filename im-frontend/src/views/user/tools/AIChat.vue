@@ -150,7 +150,7 @@
 
 <script setup>
 import { ref, computed, onMounted, nextTick } from 'vue'
-import { getAccessToken } from '@/js/common/token-manager.js'
+import { getAiModels, chatStream } from '@/api/user/tools/AIChat.js'
 
 const messagesContainerRef = ref(null)
 const streamingMessageRef = ref(null)
@@ -191,16 +191,9 @@ async function loadModels() {
   modelsLoading.value = true
   modelsError.value = ''
   try {
-    // 与流式请求保持一致，这里也用裸 fetch：响应是标准 {code,message,data}，
-    // 不经过 api-client 的 unwrapR 拆包，读 data 即可
-    const res = await fetch('/api/ai/models/list', { headers: getAuthHeaders() })
-    if (!res.ok) {
-      modelsError.value = res.status === 401 ? '登录已过期，请重新登录' : '模型列表加载失败'
-      return
-    }
-    const body = await res.json()
-    const list = (body && Array.isArray(body.data)) ? body.data : []
-    models.value = list
+    // 该接口返回全部模型（含停用），这里过滤掉停用项
+    const list = await getAiModels()
+    models.value = (Array.isArray(list) ? list : [])
       .filter(item => Number(item.status) === 1)
       .map(item => ({ key: item.key, label: item.label || item.key }))
     // 默认选第一个；已选的模型若被管理员停用，回落到第一个可用项
@@ -209,7 +202,13 @@ async function loadModels() {
     }
   } catch (e) {
     console.error('[AI对话] 加载模型列表失败:', e)
-    modelsError.value = '无法连接服务器'
+    if (e instanceof TypeError) {
+      modelsError.value = '无法连接服务器'
+    } else if (e.status === 401) {
+      modelsError.value = '登录已过期，请重新登录'
+    } else {
+      modelsError.value = '模型列表加载失败'
+    }
   } finally {
     modelsLoading.value = false
   }
@@ -217,15 +216,6 @@ async function loadModels() {
 
 // 是否存在真实对话（模型切换提示行不计入），用于控制欢迎语显隐
 const hasConversation = computed(() => messagePairs.value.some(p => p.type !== 'notice'))
-
-const getAuthHeaders = () => {
-  const accessToken = getAccessToken()
-  const headers = {}
-  if (accessToken) {
-    headers['Authorization'] = `Bearer ${accessToken}`
-  }
-  return headers
-}
 
 const buildConversationHistory = () => {
   const history = []
@@ -406,24 +396,12 @@ const sendMessage = async () => {
 
   try {
     const conversationHistory = buildConversationHistory()
-    const url = `/api/ai/chat/stream?model=${encodeURIComponent(currentModel.value)}`
-    const headers = Object.assign(
-      { 'Content-Type': 'application/json' },
-      getAuthHeaders()
-    )
-    const body = JSON.stringify({
+    const response = await chatStream({
+      model: currentModel.value,
       message: rawMessage,
-      history: conversationHistory
-    })
-
-    const response = await fetch(url, {
-      method: 'POST',
-      headers,
-      body,
+      history: conversationHistory,
       signal: abortController.signal
     })
-
-    if (!response.ok) throw new Error('请求失败: ' + response.status)
 
     isTyping.value = false
     streamingContent.value = ''

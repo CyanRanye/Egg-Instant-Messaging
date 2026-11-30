@@ -164,7 +164,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
-import { api } from '@/js/common/api-client.js'
+import { resetRemoteLoginSnapshot } from '@/api/user/mine/WebSettings.js'
 import {
   START_PAGE_OPTIONS,
   readStartPage,
@@ -197,7 +197,7 @@ async function onRemoteLoginAlertChange() {
   writeRemoteLoginAlert(remoteLoginAlert.value)
   if (!remoteLoginAlert.value) {
     try {
-      await api.post('/users/remote-login/snapshot', {})
+      await resetRemoteLoginSnapshot()
     } catch (e) {
       console.error('清除异地登录快照失败:', e)
     }

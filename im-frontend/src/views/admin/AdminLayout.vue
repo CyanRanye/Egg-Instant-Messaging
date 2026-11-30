@@ -97,7 +97,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import { useRouter } from 'vue-router'
-import { api } from '@/js/common/api-client.js'
+import { getAdminProfile } from '@/api/admin/AdminLayout.js'
 import { getAccessToken, ensureAccessToken, clearTokens } from '@/js/common/token-manager.js'
 
 const router = useRouter()
@@ -304,18 +304,14 @@ function initDefaultPage() {
  */
 async function loadAdminProfile() {
   try {
-    const response = await api.get('/admin/me')
-    if (!response.ok) {
-      if (response.status === 401) {
-        await exitAdmin()
-        return
-      }
-      throw new Error('加载管理员信息失败')
-    }
-    const profile = await response.json()
+    const profile = await getAdminProfile()
     adminMenus.value = profile.menus || []
   } catch (error) {
     adminMenus.value = []
+    if (error.status === 401) {
+      await exitAdmin()
+      return
+    }
     showToast(error.message || '加载管理员权限失败', true)
   }
 }

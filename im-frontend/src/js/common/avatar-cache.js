@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import { api } from './api-client.js'
+import { getUserProfileByUsername } from '@/api/common/avatar-cache.js'
 
 /**
  * 头像加载器：本地缓存 + 并发上限。
@@ -23,13 +23,8 @@ export function createAvatarCache({ concurrency = 3 } = {}) {
 
   async function load({ username, resolve }) {
     try {
-      const response = await api.get('/profile/by-username?username=' + encodeURIComponent(username))
-      if (response.ok) {
-        const profile = await response.json()
-        cache[username] = profile.avatar ? '/uploads/' + profile.avatar : null
-      } else {
-        cache[username] = null
-      }
+      const profile = await getUserProfileByUsername(username)
+      cache[username] = profile?.avatar ? '/uploads/' + profile.avatar : null
     } catch (e) {
       console.error('获取头像失败:', e)
       cache[username] = null

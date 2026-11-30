@@ -309,7 +309,12 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { api } from '@/js/common/api-client.js'
+import {
+  getMonitorServer,
+  getMonitorWs,
+  getMonitorMq,
+  getMonitorFanout
+} from '@/api/admin/management/AdminServerMonitor.js'
 
 const server = ref(null)
 const ws = ref({ endpoints: [], total: 0 })
@@ -371,15 +376,15 @@ async function refresh() {
   loading.value = true
   try {
     const [s, w, m, f] = await Promise.all([
-      api.get('/admin/monitor/server'),
-      api.get('/admin/monitor/ws'),
-      api.get('/admin/monitor/mq'),
-      api.get('/admin/monitor/fanout')
+      getMonitorServer().catch(() => null),
+      getMonitorWs().catch(() => null),
+      getMonitorMq().catch(() => null),
+      getMonitorFanout().catch(() => null)
     ])
-    if (s.ok) server.value = await s.json()
-    if (w.ok) ws.value = await w.json()
-    if (m.ok) mq.value = await m.json()
-    if (f.ok) fanout.value = await f.json()
+    if (s) server.value = s
+    if (w) ws.value = w
+    if (m) mq.value = m
+    if (f) fanout.value = f
     lastUpdated.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
   } catch (e) {
     console.error('加载监控数据失败:', e)

@@ -259,8 +259,15 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
-import { api } from '@/js/common/api-client.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
+import {
+  getProfile,
+  getMyReports,
+  searchContacts,
+  uploadReportImage,
+  createReport,
+  withdrawReport as withdrawMyReport
+} from '@/api/user/mine/ReportCenter.js'
 import ImageViewer from '@/components/ImageViewer.vue'
 
 /** 顶部展示用（昵称优先） */
@@ -359,15 +366,10 @@ function getStatusIcon(status) {
 
 async function loadReports() {
   try {
-    const response = await api.get('/report/my-reports')
-    if (response.ok) {
-      reports.value = await response.json()
-    } else {
-      showToast('获取举报列表失败，请稍后重试')
-    }
+    reports.value = await getMyReports()
   } catch (error) {
     console.error('获取举报列表失败:', error)
-    showToast('系统繁忙，请稍后重试')
+    showToast('获取举报列表失败，请稍后重试')
   }
 }
 
@@ -424,16 +426,11 @@ async function searchReportUsers() {
   userSearchLoading.value = true
   userSearchError.value = ''
   try {
-    const response = await api.post('/v1/contacts/search', {
+    const data = await searchContacts({
       searchQuery: query,
       page: 1,
       size: 20
     })
-    if (!response.ok) {
-      const error = await response.text().catch(() => '')
-      throw new Error(error || '搜索用户失败')
-    }
-    const data = await response.json()
     const records = Array.isArray(data.records) ? data.records : []
     // 过滤掉自己，避免把自己列为被举报人
     userSearchResults.value = records.filter(
@@ -546,30 +543,24 @@ async function submitReport() {
     // 1. 先上传证据图片，固定落到 /uploads/report/
     const formData = new FormData()
     formData.append('file', evidenceFile.value)
-    const uploadResponse = await api.post('/v1/files/upload-report-image', formData)
-    const uploadResult = await uploadResponse.json()
-    if (!uploadResponse.ok || !uploadResult?.success || !uploadResult.path) {
+    const uploadResult = await uploadReportImage(formData)
+    if (!uploadResult?.success || !uploadResult.path) {
       throw new Error(uploadResult?.error || uploadResult?.message || '证据图片上传失败')
     }
 
     // 2. 携带证据路径提交举报
-    const response = await api.post('/report/submit', {
+    await createReport({
       reportedUsername: user,
       reportReason: reason,
       evidencePath: uploadResult.path
     })
 
-    if (response.ok) {
-      showToast('举报已成功提交，我们将在1-3个工作日内处理')
-      closeReportModal()
-      await loadReports()
-    } else {
-      const error = await response.json()
-      showToast(error.message || '提交失败，请检查信息后重试')
-    }
+    showToast('举报已成功提交，我们将在1-3个工作日内处理')
+    closeReportModal()
+    await loadReports()
   } catch (error) {
     console.error('举报提交失败:', error)
-    showToast(error.message || '网络错误，请稍后重试')
+    showToast(error.message || '提交失败，请检查信息后重试')
   } finally {
     submitting.value = false
   }
@@ -581,17 +572,12 @@ async function withdrawReport(reportId) {
   }
 
   try {
-    const response = await api.post(`/report/withdraw/${reportId}`)
-    if (response.ok) {
-      showToast('举报已成功撤回')
-      await loadReports()
-    } else {
-      const error = await response.json()
-      showToast(error.message || '撤回失败，请稍后重试')
-    }
+    await withdrawMyReport(reportId)
+    showToast('举报已成功撤回')
+    await loadReports()
   } catch (error) {
     console.error('撤回举报失败:', error)
-    showToast('网络错误，请稍后重试')
+    showToast(error.message || '撤回失败，请稍后重试')
   }
 }
 
@@ -600,13 +586,10 @@ onMounted(async () => {
   myUsername.value = username.value
 
   try {
-    const response = await api.get('/profile')
-    if (response.ok) {
-      const profile = await response.json()
-      // 顶部展示昵称；页面内部仍用账户号做数据比对
-      myUsername.value = profile.username || myUsername.value
-      username.value = profile.nickname || profile.username
-    }
+    const profile = await getProfile()
+    // 顶部展示昵称；页面内部仍用账户号做数据比对
+    myUsername.value = profile.username || myUsername.value
+    username.value = profile.nickname || profile.username
   } catch (error) {
     console.error('获取用户信息失败:', error)
   }

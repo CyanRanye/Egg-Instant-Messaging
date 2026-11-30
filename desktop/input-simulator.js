@@ -78,6 +78,7 @@ class InputSimulator {
 
         this._lastMoveX = -1;
         this._lastMoveY = -1;
+        // 传导像素，当控制移动多少传递输入
         this._moveThreshold = 2;
 
         // RC-METRICS: 鼠标移动序号与进程启动时间
@@ -921,6 +922,9 @@ Release-All
 
     /**
      * 设置鼠标移动去重阈值（像素），默认 2
+     */
+    /**
+     * 设置鼠标移动去重阈值（像素），默认 1：仅丢弃完全相同的坐标
      */
     setMoveThreshold(threshold) {
         this._moveThreshold = Math.max(0, threshold);

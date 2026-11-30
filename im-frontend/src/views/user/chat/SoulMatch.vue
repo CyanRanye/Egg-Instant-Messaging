@@ -174,9 +174,9 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
-import { api } from '@/js/common/api-client.js'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
+import { getUserProfile } from '@/api/user/chat/SoulMatch.js'
 import { attachHeartbeat } from '../../../utils/wsHeartbeat'
 import { buildWsUrl } from '../../../js/common/ws-url.js'
 
@@ -322,9 +322,8 @@ function switchToRegionMode() {
 /** 加载自己属地，判断是否海外用户（海外只能随机匹配） */
 async function loadMyRegion() {
   try {
-    const response = await api.get('/profile')
-    if (response && response.ok) {
-      const profile = await response.json()
+    const profile = await getUserProfile()
+    if (profile) {
       const region = profile.ipRegion
       if (region && !provinceOptions.includes(region)) {
         isOverseas.value = true

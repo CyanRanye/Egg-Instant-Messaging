@@ -1,6 +1,6 @@
 import { reactive, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { api } from '@/js/common/api-client.js'
+import { getUserProfileByUsername, updateDndSetting } from '@/api/stores/messagePopup.js'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken, ensureAccessToken } from '@/js/common/token-manager.js'
 import { wsBaseUrl, avatarUrl as buildAvatarUrl } from '@/js/common/asset-url.js'
@@ -145,7 +145,7 @@ export const useMessagePopupStore = defineStore('messagePopup', () => {
       initPopupWebSocket()
     }
     // 上报失败静默：勿扰状态以本地为准，服务端只是用来让主叫拿到更准确的提示
-    api.post('/users/dnd', { enabled: dndEnabled.value }).catch(() => {})
+    updateDndSetting(dndEnabled.value).catch(() => {})
   }
 
   async function showPopup(data) {
@@ -320,15 +320,12 @@ export const useMessagePopupStore = defineStore('messagePopup', () => {
         let avatar = null
         let nickname = message.senderNickname || ''
         try {
-          const response = await api.get(`/profile/by-username?username=${encodeURIComponent(message.sender)}`)
-          if (response.ok) {
-            const profile = await response.json()
-            if (profile.avatar) {
-              avatar = buildAvatarUrl(profile.avatar)
-            }
-            if (profile.nickname) {
-              nickname = profile.nickname
-            }
+          const profile = await getUserProfileByUsername(message.sender)
+          if (profile?.avatar) {
+            avatar = buildAvatarUrl(profile.avatar)
+          }
+          if (profile?.nickname) {
+            nickname = profile.nickname
           }
         } catch (e) {
           console.error('获取头像用于弹窗失败:', e)

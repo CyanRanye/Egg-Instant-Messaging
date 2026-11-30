@@ -538,10 +538,19 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import { api } from '@/js/common/api-client.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
 import ImageViewer from '@/components/ImageViewer.vue'
 import PlazaAnnouncement from './PlazaAnnouncement.vue'
+import {
+  getUserProfile,
+  getPlazaPosts,
+  getContactsPage,
+  getPostComments,
+  createPostComment,
+  publishPlazaPost,
+  updatePlazaPost,
+  removePlazaPost
+} from '@/api/user/chat/Plaza.js'
 
 const API_BASE_URL = typeof window !== 'undefined' ? `https://${window.location.hostname}:8443` : ''
 const PAGE_SIZE = 10
@@ -732,9 +741,8 @@ onMounted(async () => {
     return
   }
   try {
-    const response = await api.get('/profile')
-    if (response.ok) {
-      const profile = await response.json()
+    const profile = await getUserProfile()
+    if (profile) {
       myUsername.value = profile.username || ''
       myNickname.value = profile.nickname || profile.username || ''
       myAvatar.value = profile.avatar || ''
@@ -855,26 +863,20 @@ async function loadPosts(reset) {
       body.targetUsername = selectedFriend.value
     }
 
-    const response = await api.post('/plaza/posts', body)
+    const pageData = await getPlazaPosts(body)
     if (token !== fetchToken) return
 
-    if (response.ok) {
-      const pageData = await response.json()
-      const records = (pageData && pageData.records ? pageData.records : []).map(post => ({
-        ...post,
-        _expanded: false
-      }))
-      posts.value = reset ? records : posts.value.concat(records)
-      postPage.value = pageData ? pageData.page : nextPage
-      postTotalPages.value = pageData ? pageData.totalPages : 0
-    } else {
-      const errorData = await response.json().catch(() => ({}))
-      showToast(errorData.message || '帖子加载失败')
-      if (reset) resetFeed()
-    }
+    const records = (pageData && pageData.records ? pageData.records : []).map(post => ({
+      ...post,
+      _expanded: false
+    }))
+    posts.value = reset ? records : posts.value.concat(records)
+    postPage.value = pageData ? pageData.page : nextPage
+    postTotalPages.value = pageData ? pageData.totalPages : 0
   } catch (error) {
     console.error('[广场] 加载帖子失败:', error)
-    showToast('帖子加载失败')
+    showToast(error.message || '帖子加载失败')
+    if (reset) resetFeed()
   } finally {
     if (token === fetchToken) loadingPosts.value = false
   }
@@ -895,24 +897,18 @@ async function loadContacts(reset) {
   contactsLoading.value = true
 
   try {
-    const response = await api.post('/v1/contacts/list', {
+    const pageData = await getContactsPage({
       page: nextPage,
       size: CONTACT_PAGE_SIZE,
       keyword: searchKeyword.value.trim() || null
     })
-    if (response.ok) {
-      const pageData = await response.json()
-      const records = pageData && pageData.records ? pageData.records : []
-      contacts.value = reset ? records : contacts.value.concat(records)
-      contactPage.value = pageData ? pageData.page : nextPage
-      contactTotalPages.value = pageData ? pageData.totalPages : 0
-    } else {
-      const errorData = await response.json().catch(() => ({}))
-      showToast(errorData.message || '好友加载失败')
-    }
+    const records = pageData && pageData.records ? pageData.records : []
+    contacts.value = reset ? records : contacts.value.concat(records)
+    contactPage.value = pageData ? pageData.page : nextPage
+    contactTotalPages.value = pageData ? pageData.totalPages : 0
   } catch (error) {
     console.error('[广场] 加载好友失败:', error)
-    showToast('好友加载失败')
+    showToast(error.message || '好友加载失败')
   } finally {
     contactsLoading.value = false
   }
@@ -974,24 +970,18 @@ async function loadDetailComments(reset) {
   detail.loading = true
 
   try {
-    const response = await api.post('/plaza/comments', {
+    const pageData = await getPostComments({
       postId: detail.post.id,
       page: nextPage,
       size: DETAIL_COMMENT_SIZE
     })
-    if (response.ok) {
-      const pageData = await response.json()
-      const records = pageData && pageData.records ? pageData.records : []
-      detail.comments = reset ? records : detail.comments.concat(records)
-      detail.page = pageData ? pageData.page : nextPage
-      detail.totalPages = pageData ? pageData.totalPages : 0
-    } else {
-      const errorData = await response.json().catch(() => ({}))
-      showToast(errorData.message || '留言加载失败')
-    }
+    const records = pageData && pageData.records ? pageData.records : []
+    detail.comments = reset ? records : detail.comments.concat(records)
+    detail.page = pageData ? pageData.page : nextPage
+    detail.totalPages = pageData ? pageData.totalPages : 0
   } catch (error) {
     console.error('[广场] 加载留言失败:', error)
-    showToast('留言加载失败')
+    showToast(error.message || '留言加载失败')
   } finally {
     detail.loading = false
   }
@@ -1003,23 +993,17 @@ async function submitDetailComment() {
   detail.sending = true
 
   try {
-    const response = await api.post('/plaza/comment', { postId: detail.post.id, content })
-    if (response.ok) {
-      const created = await response.json()
-      detail.draft = ''
-      // 列表与详情共用同一个帖子对象，计数改一次两边同步
-      detail.post.commentCount = (detail.post.commentCount || 0) + 1
-      if (detail.page >= detail.totalPages) {
-        detail.comments.push(created)
-      }
-      showToast('留言成功')
-    } else {
-      const errorData = await response.json().catch(() => ({}))
-      showToast(errorData.message || '留言失败')
+    const created = await createPostComment({ postId: detail.post.id, content })
+    detail.draft = ''
+    // 列表与详情共用同一个帖子对象，计数改一次两边同步
+    detail.post.commentCount = (detail.post.commentCount || 0) + 1
+    if (detail.page >= detail.totalPages) {
+      detail.comments.push(created)
     }
+    showToast('留言成功')
   } catch (error) {
     console.error('[广场] 留言失败:', error)
-    showToast('留言失败')
+    showToast(error.message || '留言失败')
   } finally {
     detail.sending = false
   }
@@ -1214,27 +1198,22 @@ async function submitDraft() {
     }
     submitting.value = true
     try {
-      const response = await api.post('/plaza/post/update', {
+      await updatePlazaPost({
         postId: editingPost.value.id,
         content,
         visibility: draft.visibility
       })
-      if (response.ok) {
-        showToast('已保存')
-        const target = posts.value.find(item => item.id === editingPost.value.id)
-        if (target) {
-          target.content = content || null
-          target.visibility = draft.visibility
-          target.updatedAt = new Date().toISOString()
-        }
-        closeEditor()
-      } else {
-        const errorData = await response.json().catch(() => ({}))
-        showToast(errorData.message || '保存失败')
+      showToast('已保存')
+      const target = posts.value.find(item => item.id === editingPost.value.id)
+      if (target) {
+        target.content = content || null
+        target.visibility = draft.visibility
+        target.updatedAt = new Date().toISOString()
       }
+      closeEditor()
     } catch (error) {
       console.error('[广场] 编辑失败:', error)
-      showToast('保存失败')
+      showToast(error.message || '保存失败')
     } finally {
       submitting.value = false
     }
@@ -1261,20 +1240,15 @@ async function submitDraft() {
 
   submitting.value = true
   try {
-    const response = await api.post('/plaza/post/publish', formData)
-    if (response.ok) {
-      showToast('发布成功')
-      closeEditor()
-      resetFeed()
-      await loadPosts(true)
-      if (feedRef.value) feedRef.value.scrollTop = 0
-    } else {
-      const errorData = await response.json().catch(() => ({}))
-      showToast(errorData.message || '发布失败')
-    }
+    await publishPlazaPost(formData)
+    showToast('发布成功')
+    closeEditor()
+    resetFeed()
+    await loadPosts(true)
+    if (feedRef.value) feedRef.value.scrollTop = 0
   } catch (error) {
     console.error('[广场] 发布失败:', error)
-    showToast('发布失败')
+    showToast(error.message || '发布失败')
   } finally {
     submitting.value = false
   }
@@ -1283,21 +1257,16 @@ async function submitDraft() {
 async function removePost(post) {
   if (!window.confirm('删除这条帖子？留言会一并删除，且无法恢复。')) return
   try {
-    const response = await api.post('/plaza/post/delete', { postId: post.id })
-    if (response.ok) {
-      showToast('已删除')
-      posts.value = posts.value.filter(item => item.id !== post.id)
-      // 详情里删的：直接关掉弹窗，避免停留在一个已不存在的帖子上
-      if (detail.post && detail.post.id === post.id) {
-        closeDetail()
-      }
-    } else {
-      const errorData = await response.json().catch(() => ({}))
-      showToast(errorData.message || '删除失败')
+    await removePlazaPost(post.id)
+    showToast('已删除')
+    posts.value = posts.value.filter(item => item.id !== post.id)
+    // 详情里删的：直接关掉弹窗，避免停留在一个已不存在的帖子上
+    if (detail.post && detail.post.id === post.id) {
+      closeDetail()
     }
   } catch (error) {
     console.error('[广场] 删除失败:', error)
-    showToast('删除失败')
+    showToast(error.message || '删除失败')
   }
 }
 

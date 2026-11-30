@@ -121,7 +121,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, reactive, nextTick } from 'vue'
 import { useAvatar } from '@/composables/useAvatar.js'
-import { api } from '@/js/common/api-client.js'
+import { getContactsPage, getUserProfileByUsername } from '@/api/user/tools/LocationShare.js'
 import { kickToLogin } from '@/js/common/desktop-nav.js'
 import { useScrollPagedList, watchDebounced } from '@/js/common/use-scroll-paged-list.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
@@ -146,9 +146,7 @@ async function fetchFriendPage({ page, size }) {
   const keyword = searchTerm.value.trim()
   if (keyword) body.keyword = keyword
 
-  const response = await api.post('/v1/contacts/list', body)
-  if (!response.ok) throw new Error('加载好友列表失败')
-  const data = await response.json().catch(() => null)
+  const data = await getContactsPage(body)
   // 接口可能返回数组，也可能返回分页对象
   const pageData = Array.isArray(data)
     ? { records: data, page, total: data.length, size, totalPages: 1 }
@@ -229,15 +227,12 @@ const filteredFriends = computed(() => {
 async function fetchAvatar(username) {
   if (avatarCache[username]) return
   try {
-    const response = await api.get(`/profile/by-username?username=${encodeURIComponent(username)}`)
-    if (response.ok) {
-      const profile = await response.json()
-      if (profile.avatar) {
-        const avatarUrl = profile.avatar.startsWith('http')
-          ? profile.avatar
-          : `https://${window.location.hostname}:8443/uploads/${profile.avatar}`
-        avatarCache[username] = avatarUrl
-      }
+    const profile = await getUserProfileByUsername(username)
+    if (profile && profile.avatar) {
+      const avatarUrl = profile.avatar.startsWith('http')
+        ? profile.avatar
+        : `https://${window.location.hostname}:8443/uploads/${profile.avatar}`
+      avatarCache[username] = avatarUrl
     }
   } catch {
     // 静默处理错误

@@ -109,7 +109,12 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
-import { api } from '@/js/common/api-client.js'
+import {
+  getMenuList,
+  createMenu,
+  updateMenu,
+  removeMenu
+} from '@/api/admin/management/AdminMenuManagement.js'
 
 const list = ref([])
 const loading = ref(true)
@@ -143,11 +148,9 @@ function toggleStatus(event) {
 async function loadMenus() {
   loading.value = true
   try {
-    const response = await api.get('/admin/menus')
-    if (!response.ok) throw new Error('加载菜单失败')
-    list.value = await response.json()
+    list.value = await getMenuList()
   } catch (error) {
-    showToast(error.message)
+    showToast(error.message || '加载菜单失败')
   } finally {
     loading.value = false
   }
@@ -182,8 +185,7 @@ async function toggleMenuStatus(menu) {
     return
   }
   try {
-    const response = await api.post(`/admin/menus/${menu.id}`, { ...menu, status: next })
-    if (!response.ok) throw new Error(await response.text())
+    await updateMenu(menu.id, { ...menu, status: next })
     showToast(next === 1 ? '已启用' : '已停用')
     await loadMenus()
   } catch (error) {
@@ -198,9 +200,11 @@ async function save() {
   }
   saving.value = true
   try {
-    const url = editingId.value ? `/admin/menus/${editingId.value}` : '/admin/menus'
-    const response = await api.post(url, form.value)
-    if (!response.ok) throw new Error(await response.text())
+    if (editingId.value) {
+      await updateMenu(editingId.value, form.value)
+    } else {
+      await createMenu(form.value)
+    }
     showModal.value = false
     showToast('保存成功')
     await loadMenus()
@@ -214,8 +218,7 @@ async function save() {
 async function remove(menu) {
   if (!confirm(`确定删除菜单「${menu.menuName}」？`)) return
   try {
-    const response = await api.post(`/admin/menus/delete/${menu.id}`)
-    if (!response.ok) throw new Error(await response.text())
+    await removeMenu(menu.id)
     showToast('已删除')
     await loadMenus()
   } catch (error) {

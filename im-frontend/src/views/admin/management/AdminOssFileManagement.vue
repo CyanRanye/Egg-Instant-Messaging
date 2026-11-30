@@ -145,7 +145,13 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { api } from '@/js/common/api-client.js'
+import {
+  getOssObjects,
+  downloadOssFile,
+  uploadOssFile,
+  createOssFolder,
+  removeOssObject
+} from '@/api/admin/management/AdminOssFileManagement.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
 
 const bucket = ref('')
@@ -211,14 +217,7 @@ async function load(targetPrefix = prefix.value, append = false, token = '') {
     loading.value = true
   }
   try {
-    const params = new URLSearchParams({ prefix: targetPrefix })
-    if (token) params.set('token', token)
-    const res = await api.get(`/admin/oss/objects?${params.toString()}`)
-    if (!res.ok) {
-      showToast((await res.text()) || '加载失败', true)
-      return
-    }
-    const data = await res.json()
+    const data = await getOssObjects({ prefix: targetPrefix, token })
     bucket.value = data.bucket || bucket.value
     prefix.value = targetPrefix
     folders.value = append ? folders.value.concat(data.folders || []) : (data.folders || [])
@@ -226,7 +225,7 @@ async function load(targetPrefix = prefix.value, append = false, token = '') {
     nextToken.value = data.nextToken || ''
   } catch (error) {
     console.error('加载 OSS 目录失败:', error)
-    showToast('加载失败', true)
+    showToast(error.message || '加载失败', true)
   } finally {
     loading.value = false
     loadingMore.value = false
@@ -269,9 +268,10 @@ async function onFilesSelected(event) {
       const form = new FormData()
       form.append('prefix', prefix.value)
       form.append('file', file)
-      const res = await api.post('/admin/oss/upload', form)
-      if (!res.ok) {
-        showToast(`${file.name} 上传失败：${(await res.text()) || res.status}`, true)
+      try {
+        await uploadOssFile(form)
+      } catch (error) {
+        showToast(`${file.name} 上传失败：${error.message}`, true)
         return
       }
     }
@@ -298,17 +298,13 @@ async function createFolder() {
   }
   savingFolder.value = true
   try {
-    const res = await api.post('/admin/oss/folder', { prefix: prefix.value, name })
-    if (!res.ok) {
-      showToast((await res.text()) || '创建失败', true)
-      return
-    }
+    await createOssFolder({ prefix: prefix.value, name })
     showFolderModal.value = false
     showToast('文件夹已创建')
     await load(prefix.value)
   } catch (error) {
     console.error('新建 OSS 文件夹失败:', error)
-    showToast('创建失败', true)
+    showToast(error.message || '创建失败', true)
   } finally {
     savingFolder.value = false
   }
@@ -317,16 +313,12 @@ async function createFolder() {
 async function removeFile(file) {
   if (!window.confirm(`确认删除文件「${file.name}」？该操作不可恢复。`)) return
   try {
-    const res = await api.post('/admin/oss/delete', { key: file.key })
-    if (!res.ok) {
-      showToast((await res.text()) || '删除失败', true)
-      return
-    }
+    await removeOssObject(file.key)
     showToast('删除成功')
     await load(prefix.value)
   } catch (error) {
     console.error('删除 OSS 文件失败:', error)
-    showToast('删除失败', true)
+    showToast(error.message || '删除失败', true)
   }
 }
 
@@ -334,16 +326,12 @@ async function removeFolder(folderKey) {
   const name = folderName(folderKey)
   if (!window.confirm(`确认删除文件夹「${name}」及其中全部文件？该操作不可恢复。`)) return
   try {
-    const res = await api.post('/admin/oss/delete', { key: folderKey })
-    if (!res.ok) {
-      showToast((await res.text()) || '删除失败', true)
-      return
-    }
+    await removeOssObject(folderKey)
     showToast('文件夹已删除')
     await load(prefix.value)
   } catch (error) {
     console.error('删除 OSS 文件夹失败:', error)
-    showToast('删除失败', true)
+    showToast(error.message || '删除失败', true)
   }
 }
 
@@ -378,12 +366,7 @@ async function download(file) {
   }
 
   try {
-    const res = await api.get(`/admin/oss/download?key=${encodeURIComponent(file.key)}`)
-    if (!res.ok) {
-      showToast('下载失败', true)
-      return
-    }
-    const blob = await res.blob()
+    const { blob } = await downloadOssFile(file.key)
     const link = document.createElement('a')
     link.href = URL.createObjectURL(blob)
     link.download = file.name

@@ -321,7 +321,18 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
-import { api } from '@/js/common/api-client.js'
+import {
+  getAdminProfile,
+  getCaptchaStatus,
+  checkAccountBan,
+  verifyCredentials,
+  checkAccountLogin,
+  login,
+  forceLogin,
+  sendEmailCode,
+  loginByEmail,
+  registerUser
+} from '@/api/components/DesktopAuthPanel.js'
 import { setAccessToken } from '@/js/common/token-manager.js'
 import TermsModal from '@/components/TermsModal.vue'
 import SlideCaptcha from '@/components/SlideCaptcha.vue'
@@ -440,9 +451,7 @@ async function verifyCaptchaPassRemote() {
   const pass = captchaPassInfo.value
   if (!pass) return
   try {
-    const response = await api.post('/captcha/status', { token: pass.token, deviceId: ensureDeviceId() })
-    if (!response.ok) return
-    const data = await response.json()
+    const data = await getCaptchaStatus({ token: pass.token, deviceId: ensureDeviceId() })
     if (!data || !data.valid) {
       dropCaptchaPass()
       return
@@ -654,16 +663,15 @@ async function performLogin(uname, pwd, deviceId, remember, captchaToken) {
   try {
     storeLoginData(uname, remember)
 
-    const response = await api.post('/users/login', {
+    const data = await login({
       username: uname,
       password: pwd,
       deviceId,
       remember,
       captchaToken
     })
-    const data = await response.json()
 
-    if (response.ok && data && data.accessToken) {
+    if (data && data.accessToken) {
       setAccessToken(data.accessToken)
       localStorage.setItem('deviceId', data.deviceId)
 
@@ -677,17 +685,18 @@ async function performLogin(uname, pwd, deviceId, remember, captchaToken) {
       }
 
       await finishLogin(uname)
-    } else if (response.status === 428) {
-      dropCaptchaPass()
-      showError((data && data.message) || '请先完成滑动验证')
-      isLoading.value = false
     } else {
-      const errorMsg = (data && data.message) || await response.text() || '登录失败'
-      showError(errorMsg)
+      showError((data && data.message) || '登录失败')
       isLoading.value = false
     }
   } catch (error) {
-    showError(error.message || '网络错误，请稍后重试')
+    if (error.status === 428) {
+      // 428：服务端要求先完成人机验证（凭证过期/被吊销/设备不匹配）
+      dropCaptchaPass()
+      showError(error.message || '请先完成滑动验证')
+    } else {
+      showError(error.message || '网络错误，请稍后重试')
+    }
     isLoading.value = false
     console.error('[桌面登录] 登录错误:', error)
   }
@@ -718,35 +727,35 @@ async function finishLogin(uname) {
 async function enterConsoleAfterLogin() {
   showSuccess('登录成功，正在校验管理员权限...')
   try {
-    const resp = await api.get('/admin/me')
-    if (resp && resp.ok) {
-      // 本窗口原地变成控制台窗口：铺满工作区并打上 console 标记，
-      // 之后从账号列表点同一账号会另开聊天窗口，不会复用这个停在 /admin 的窗口
-      const eapi = window.electronAPI
-      if (eapi && eapi.enterConsoleWindow) {
-        try {
-          await eapi.enterConsoleWindow()
-        } catch (e) {
-          console.warn('[桌面登录] 标记控制台窗口失败:', e)
-        }
+    await getAdminProfile()
+
+    // 本窗口原地变成控制台窗口：铺满工作区并打上 console 标记，
+    // 之后从账号列表点同一账号会另开聊天窗口，不会复用这个停在 /admin 的窗口
+    const eapi = window.electronAPI
+    if (eapi && eapi.enterConsoleWindow) {
+      try {
+        await eapi.enterConsoleWindow()
+      } catch (e) {
+        console.warn('[桌面登录] 标记控制台窗口失败:', e)
       }
-      await router.replace('/admin')
+    }
+    await router.replace('/admin')
+  } catch (e) {
+    console.error('[桌面登录] 进入控制台失败:', e)
+    // fetch 网络中断抛 TypeError
+    if (e instanceof TypeError) {
+      showError('网络异常，无法进入控制台')
+      isLoading.value = false
       return
     }
-
-    if (resp && resp.status === 403) {
+    if (e.status === 403) {
       // 账号能登录，只是没有后台权限。此时再让用户「重新登录」会撞上「已在其他地方登录」，
       // 直接按普通用户放行进主界面，流程不中断
       showError('该账号不是管理员，将以普通用户身份进入')
       setTimeout(() => router.push('/logging'), 1200)
       return
     }
-
-    showError(resp && resp.status === 401 ? '登录状态已失效，请重新登录' : '进入控制台失败，请重试')
-    isLoading.value = false
-  } catch (e) {
-    console.error('[桌面登录] 进入控制台失败:', e)
-    showError('网络异常，无法进入控制台')
+    showError(e.status === 401 ? '登录状态已失效，请重新登录' : '进入控制台失败，请重试')
     isLoading.value = false
   }
 }
@@ -780,32 +789,30 @@ async function handleLogin() {
   currentDeviceId = ensureDeviceId()
 
   try {
-    const banCheckResponse = await api.post('/users/check-ban', { credential: username.value })
-    if (!banCheckResponse.ok) throw new Error('账号状态检查失败')
-    const banCheckData = await banCheckResponse.json()
+    const banCheckData = await checkAccountBan(username.value)
     if (banCheckData && banCheckData.isBanned) {
       showError('该账号已封禁，禁止登录')
       isLoading.value = false
       return
     }
 
-    const verifyResponse = await api.post('/users/verifyCredentials', {
+    await verifyCredentials({
       username: username.value,
       password: password.value
     })
-    if (!verifyResponse.ok) {
-      const errorMsg = await verifyResponse.text()
-      throw new Error(errorMsg || '账户号或密码错误')
+
+    // 查询失败不阻断后续登录（与原逻辑一致）
+    let checkData = null
+    try {
+      checkData = await checkAccountLogin({ username: username.value })
+    } catch (e) {
+      // 在线状态查询失败时静默忽略
     }
 
-    const checkResponse = await api.post('/users/checkLogin', { username: username.value })
-    if (checkResponse.ok) {
-      const checkData = await checkResponse.json()
-      if (checkData && checkData.isOnline) {
-        showForceLoginModal.value = true
-        isLoading.value = false
-        return
-      }
+    if (checkData && checkData.isOnline) {
+      showForceLoginModal.value = true
+      isLoading.value = false
+      return
     }
 
     await performLogin(username.value, password.value, currentDeviceId, rememberMe.value, captchaToken)
@@ -828,11 +835,10 @@ async function confirmForceLogin() {
   isLoading.value = true
 
   try {
-    const forceResponse = await api.post('/users/forceLogin', {
+    await forceLogin({
       username: username.value,
       deviceId: currentDeviceId
     })
-    if (!forceResponse.ok) throw new Error('强制登录失败')
 
     await performLogin(username.value, password.value, currentDeviceId, rememberMe.value, captchaToken)
   } catch (error) {
@@ -876,9 +882,7 @@ async function sendVerifyCode() {
   clearMessage()
 
   try {
-    const banCheckResponse = await api.post('/users/check-ban', { credential: uname })
-    if (!banCheckResponse.ok) throw new Error('账号状态检查失败')
-    const banCheckData = await banCheckResponse.json()
+    const banCheckData = await checkAccountBan(uname)
     if (banCheckData && banCheckData.isBanned) {
       showError('该账号已封禁，禁止登录')
       sendCodeDisabled.value = false
@@ -887,18 +891,17 @@ async function sendVerifyCode() {
     }
 
     sendCodeText.value = '发送中...'
-    const response = await api.post('/auth/email/send-code', { username: uname })
-    const data = await response.json()
-    if (response.ok && data) {
+    const data = await sendEmailCode({ username: uname })
+    if (data) {
       showSuccess(data.message || '验证码已发送到您的邮箱')
       startCountdown(60)
     } else {
-      showError((data && data.message) || '发送失败')
+      showError('发送失败')
       sendCodeDisabled.value = false
       sendCodeText.value = '重新发送'
     }
   } catch (error) {
-    showError('网络错误，请稍后重试')
+    showError(error.message || '网络错误，请稍后重试')
     sendCodeDisabled.value = false
     sendCodeText.value = '重新发送'
   }
@@ -926,21 +929,19 @@ async function handleEmailLogin() {
 
   isLoading.value = true
   try {
-    const response = await api.post('/auth/email/login', { username: uname, code })
-    const data = await response.json()
+    const data = await loginByEmail({ username: uname, code })
 
-    if (response.ok && data && data.accessToken) {
+    if (data && data.accessToken) {
       setAccessToken(data.accessToken)
       localStorage.setItem('deviceId', data.deviceId)
 
       await finishLogin(uname)
     } else {
-      const errorMsg = (data && data.message) || await response.text() || '登录失败'
-      showError(errorMsg)
+      showError((data && data.message) || '登录失败')
       isLoading.value = false
     }
   } catch (error) {
-    showError('网络错误，请稍后重试')
+    showError(error.message || '网络错误，请稍后重试')
     isLoading.value = false
     console.error('[桌面登录] 邮箱登录错误:', error)
   }
@@ -971,14 +972,21 @@ async function handleRegister() {
     }
 
     isLoading.value = true
-    const response = await api.post('/users/register', {
-      username: sanitizedUsername,
-      password: sanitizedPassword,
-      nickname: nicknameValue || null
-    })
-    const data = await response.json()
 
-    if (response.ok && data) {
+    let data
+    try {
+      data = await registerUser({
+        username: sanitizedUsername,
+        password: sanitizedPassword,
+        nickname: nicknameValue || null
+      })
+    } catch (error) {
+      showError(error.message || '注册失败')
+      isLoading.value = false
+      return
+    }
+
+    if (data) {
       showSuccess('注册成功，正在切换到登录...')
       username.value = sanitizedUsername
       password.value = ''
@@ -989,8 +997,7 @@ async function handleRegister() {
         showSuccess('注册成功，请登录')
       }, 900)
     } else {
-      const errorMsg = (data && data.message) || await response.text() || '注册失败'
-      showError(errorMsg)
+      showError('注册失败')
       isLoading.value = false
     }
   } catch (error) {

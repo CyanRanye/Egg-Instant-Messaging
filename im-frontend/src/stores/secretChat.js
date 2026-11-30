@@ -1,6 +1,6 @@
 import { reactive, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { api } from '@/js/common/api-client.js'
+import { getSecretChatPreferences, updateSecretChatPreferences } from '@/api/stores/secretChat.js'
 import { getCachedPublicIp } from '@/js/common/ip-client.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
 import { wsBaseUrl } from '@/js/common/asset-url.js'
@@ -236,7 +236,7 @@ export const useSecretChatStore = defineStore('secretChat', () => {
     if (window.electronAPI && window.electronAPI.setSettings) {
       window.electronAPI.setSettings({ secretReceiveMode: next }).catch(() => {})
     }
-    try { await api.post('/v1/secret-chat/preferences', { receiveMode: next, popupMode: popupMode.value }) } catch (e) { /* ignore */ }
+    try { await updateSecretChatPreferences({ receiveMode: next, popupMode: popupMode.value }) } catch (e) { /* ignore */ }
     if (next === RECEIVE_NONE) closeWebSocket()
     else initWebSocket()
   }
@@ -252,15 +252,14 @@ export const useSecretChatStore = defineStore('secretChat', () => {
     if (window.electronAPI && window.electronAPI.setSettings) {
       window.electronAPI.setSettings({ secretPopupMode: next }).catch(() => {})
     }
-    try { await api.post('/v1/secret-chat/preferences', { receiveMode: receiveMode.value, popupMode: next }) } catch (e) { /* ignore */ }
+    try { await updateSecretChatPreferences({ receiveMode: receiveMode.value, popupMode: next }) } catch (e) { /* ignore */ }
   }
 
   /** 从服务端加载偏好（登录后调用），以服务端为准覆盖本地。 */
   async function loadPreferences() {
     try {
-      const res = await api.get('/v1/secret-chat/preferences')
-      if (res && res.ok) {
-        const data = await res.json()
+      const data = await getSecretChatPreferences()
+      if (data) {
         receiveMode.value = [RECEIVE_NONE, RECEIVE_FRIENDS, RECEIVE_ALL].includes(data.receiveMode)
           ? data.receiveMode : readSecretReceiveMode()
         popupMode.value = data.popupMode === POPUP_SILENT ? POPUP_SILENT : POPUP_ON

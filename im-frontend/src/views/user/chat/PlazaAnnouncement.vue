@@ -64,7 +64,7 @@
 
 <script setup>
 import { computed, onUnmounted, reactive, ref } from 'vue'
-import { api } from '@/js/common/api-client.js'
+import { getAnnouncementsPage } from '@/api/user/chat/PlazaAnnouncement.js'
 
 const PAGE_SIZE = 8
 
@@ -113,25 +113,17 @@ async function load(targetPage = 1) {
   const token = ++fetchToken
   loading.value = true
   try {
-    const res = await api.post('/announcements/page', {
+    const data = await getAnnouncementsPage({
       page: targetPage,
       size: PAGE_SIZE,
       keyword: keyword.value.trim() || null
     })
     if (token !== fetchToken) return
-    if (res.ok) {
-      const data = await res.json()
-      list.value = (data && data.records) || []
-      total.value = (data && data.total) || 0
-      totalPages.value = (data && data.totalPages) || 0
-      page.value = data ? data.page : targetPage
-      expanded.clear()
-    } else {
-      list.value = []
-      total.value = 0
-      totalPages.value = 0
-      page.value = 1
-    }
+    list.value = (data && data.records) || []
+    total.value = (data && data.total) || 0
+    totalPages.value = (data && data.totalPages) || 0
+    page.value = data ? data.page : targetPage
+    expanded.clear()
   } catch (error) {
     console.error('[公告] 加载失败:', error)
     if (token === fetchToken) {

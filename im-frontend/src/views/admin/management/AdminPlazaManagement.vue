@@ -193,7 +193,12 @@
 <script setup>
 import { ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { api } from '@/js/common/api-client.js'
+import {
+  getAdminPostPage,
+  getAdminPostDetail,
+  getAdminPostComments,
+  removeAdminPost
+} from '@/api/admin/management/AdminPlazaManagement.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
 
 const router = useRouter()
@@ -276,23 +281,22 @@ async function loadPosts(targetPage = page.value) {
   const currentPage = Math.max(1, Number(targetPage) || 1)
   try {
     tableLoading.value = true
-    const params = new URLSearchParams({ page: String(currentPage), size: String(PAGE_SIZE) })
-    if (currentVisibility.value !== 'all') params.set('visibility', currentVisibility.value)
-    const keyword = searchQuery.value.trim()
-    if (keyword) params.set('keyword', keyword)
-
-    const response = await api.get(`/admin/plaza/posts?${params.toString()}`)
-    if (!response.ok) {
-      if (response.status === 401) router.push('/admin-login')
-      throw new Error('获取帖子数据失败')
-    }
-    const data = await response.json()
+    const data = await getAdminPostPage({
+      page: currentPage,
+      size: PAGE_SIZE,
+      visibility: currentVisibility.value !== 'all' ? currentVisibility.value : '',
+      keyword: searchQuery.value.trim()
+    })
     posts.value = data.records || []
     page.value = data.page ?? currentPage
     total.value = data.total ?? 0
     totalPages.value = data.totalPages ?? 0
   } catch (error) {
-    showToast(error.message, true)
+    if (error.status === 401) {
+      router.push('/admin-login')
+      return
+    }
+    showToast(error.message || '获取帖子数据失败', true)
     console.error('加载帖子数据错误:', error)
   } finally {
     tableLoading.value = false
@@ -303,13 +307,11 @@ async function viewDetail(p) {
   try {
     detailLoading.value = true
     showDetail.value = true
-    const response = await api.get(`/admin/plaza/post/${p.id}`)
-    if (!response.ok) throw new Error('获取帖子详情失败')
-    detail.value = await response.json() || {}
+    detail.value = await getAdminPostDetail(p.id) || {}
     commentPage.value = 1
     await loadComments(1)
   } catch (error) {
-    showToast(error.message, true)
+    showToast(error.message || '获取帖子详情失败', true)
   } finally {
     detailLoading.value = false
   }
@@ -325,15 +327,13 @@ async function loadComments(targetPage = commentPage.value) {
   if (!pid) return
   const currentPage = Math.max(1, Number(targetPage) || 1)
   try {
-    const response = await api.get(`/admin/plaza/post/${pid}/comments?page=${currentPage}&size=10`)
-    if (!response.ok) throw new Error('获取留言失败')
-    const data = await response.json()
+    const data = await getAdminPostComments(pid, { page: currentPage, size: 10 })
     comments.value = data.records || []
     commentPage.value = data.page ?? currentPage
     commentTotal.value = data.total ?? 0
     commentTotalPages.value = data.totalPages ?? 0
   } catch (error) {
-    showToast(error.message, true)
+    showToast(error.message || '获取留言失败', true)
   }
 }
 
@@ -348,18 +348,13 @@ async function confirmDelete() {
   if (!pid) return
   try {
     deleting.value = true
-    const response = await api.post(`/admin/plaza/post/delete/${pid}`)
-    if (!response.ok) {
-      const err = await response.json()
-      throw new Error(err.message || '删除失败')
-    }
-    const data = await response.json()
+    const data = await removeAdminPost(pid)
     showToast(data?.message || '帖子已删除')
     showDelete.value = false
     showDetail.value = false
     await loadPosts(page.value)
   } catch (error) {
-    showToast(error.message, true)
+    showToast(error.message || '删除失败', true)
   } finally {
     deleting.value = false
   }

@@ -202,7 +202,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'v
 import { useAvatar } from '@/composables/useAvatar.js'
 import { useRouter } from 'vue-router'
 import { startHeartbeat, stopHeartbeat } from '@/js/common/online.js'
-import { api } from '@/js/common/api-client.js'
+import { getContactList, getProfileByUsername } from '@/api/user/media/RemoteControl.js'
 import { useScrollPagedList, watchDebounced } from '@/js/common/use-scroll-paged-list.js'
 import { getAccessToken, getValidAccessToken } from '@/js/common/token-manager.js'
 import { returnToLogin } from '@/js/common/desktop-nav.js'
@@ -243,14 +243,11 @@ function nameOf(username) {
 async function fetchAvatar(username) {
   if (!username || avatarCache[username] !== undefined) return avatarCache[username]
   try {
-    const response = await api.get('/profile/by-username?username=' + encodeURIComponent(username))
-    if (response.ok) {
-      const profile = await response.json()
-      if (profile.nickname) nicknameCache[username] = profile.nickname
-      const url = profile.avatar ? '/uploads/' + profile.avatar : null
-      avatarCache[username] = url
-      return url
-    }
+    const profile = await getProfileByUsername(username)
+    if (profile.nickname) nicknameCache[username] = profile.nickname
+    const url = profile.avatar ? '/uploads/' + profile.avatar : null
+    avatarCache[username] = url
+    return url
   } catch (e) {
     console.error('获取头像失败:', e)
   }
@@ -272,9 +269,12 @@ async function fetchContactPage({ page, size }) {
   const kw = contactSearch.value.trim()
   if (kw) body.keyword = kw
 
-  const resp = await api.post('/v1/contacts/list', body)
-  if (!resp.ok) throw new Error('加载好友列表失败')
-  const data = await resp.json().catch(() => null)
+  let data
+  try {
+    data = await getContactList(body)
+  } catch (e) {
+    throw new Error('加载好友列表失败')
+  }
   // 接口可能返回数组，也可能返回分页对象
   const pageData = Array.isArray(data)
     ? { records: data, page, total: data.length, size, totalPages: 1 }

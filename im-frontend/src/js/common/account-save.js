@@ -1,4 +1,4 @@
-import { api } from '@/js/common/api-client.js'
+import { getMyProfile } from '@/api/common/account-save.js'
 
 /**
  * 把当前登录窗口提升为「已保存账号」
@@ -16,12 +16,9 @@ export async function saveAccountToDevice(username) {
   let nickname = ''
   let avatarPath = ''
   try {
-    const resp = await api.get('/profile')
-    if (resp && resp.ok) {
-      const profile = await resp.json()
-      nickname = profile.nickname || ''
-      avatarPath = profile.avatar || ''
-    }
+    const profile = await getMyProfile()
+    nickname = profile?.nickname || ''
+    avatarPath = profile?.avatar || ''
   } catch (e) {
     console.warn('[保存账号] 拉取资料失败，将只保存账号:', e)
   }

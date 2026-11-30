@@ -179,7 +179,15 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useAvatar } from '@/composables/useAvatar.js'
-import { api } from '@/js/common/api-client.js'
+import {
+  getContactsPage,
+  getUserProfileByUsername,
+  getSharedFiles,
+  getMyFiles,
+  uploadFile,
+  downloadFileBlob,
+  deleteFileById
+} from '@/api/user/tools/FileTransfer.js'
 import { useScrollPagedList, watchDebounced } from '@/js/common/use-scroll-paged-list.js'
 import { getAccessToken as _getAccessToken } from '@/js/common/token-manager.js'
 
@@ -220,9 +228,7 @@ async function fetchContactPage({ page, size }) {
   const kw = contactSearch.value.trim()
   if (kw) body.keyword = kw
 
-  const response = await api.post('/v1/contacts/list', body)
-  if (!response.ok) throw new Error('网络响应不正常')
-  const data = await response.json()
+  const data = await getContactsPage(body)
   // 接口可能返回数组，也可能返回分页对象
   const pageData = Array.isArray(data)
     ? { records: data, page, total: data.length, size, totalPages: 1 }
@@ -284,9 +290,8 @@ const emptyText = computed(() => {
 async function fetchAvatar(username) {
   if (avatarCache[username] !== undefined) return avatarCache[username]
   try {
-    const response = await api.get('/profile/by-username?username=' + encodeURIComponent(username))
-    if (response.ok) {
-      const profile = await response.json()
+    const profile = await getUserProfileByUsername(username)
+    if (profile) {
       const url = profile.avatar ? '/uploads/' + profile.avatar : null
       avatarCache[username] = url
       return url
@@ -384,9 +389,7 @@ function loadFilesForCurrentTab() {
 async function loadSharedFiles() {
   isLoadingFiles.value = true
   try {
-    const response = await api.get('/v1/files/shared-files?contact=' + encodeURIComponent(currentContact.value))
-    if (!response.ok) throw new Error('网络响应不正常')
-    const data = await response.json()
+    const data = await getSharedFiles(currentContact.value)
     sharedFiles.value = data || []
   } catch (error) {
     console.error('加载共享文件失败:', error)
@@ -399,9 +402,7 @@ async function loadSharedFiles() {
 async function loadSentFiles() {
   isLoadingFiles.value = true
   try {
-    const response = await api.get('/v1/files/my-files')
-    if (!response.ok) throw new Error('网络响应不正常')
-    const data = await response.json()
+    const data = await getMyFiles()
     sentFiles.value = (data || []).filter(f => f.senderUsername === myUsername.value)
   } catch (error) {
     console.error('加载已发送文件失败:', error)
@@ -414,9 +415,7 @@ async function loadSentFiles() {
 async function loadReceivedFiles() {
   isLoadingFiles.value = true
   try {
-    const response = await api.get('/v1/files/my-files')
-    if (!response.ok) throw new Error('网络响应不正常')
-    const data = await response.json()
+    const data = await getMyFiles()
     receivedFiles.value = (data || []).filter(f => f.receiverUsername === myUsername.value)
   } catch (error) {
     console.error('加载已接收文件失败:', error)
@@ -453,12 +452,7 @@ async function handleFileSelect(e) {
     formData.append('file', file)
     formData.append('receiver', currentContact.value)
 
-    const response = await api.post('/v1/files/upload', formData)
-
-    if (!response.ok) {
-      const error = await response.text()
-      throw new Error(error)
-    }
+    await uploadFile(formData)
 
     showSuccess('文件上传成功')
     loadFilesForCurrentTab()
@@ -555,16 +549,7 @@ async function downloadFile(fileId) {
       return
     }
 
-    const response = await fetch('/api/v1/files/download/' + fileId, {
-      headers: { 'Authorization': 'Bearer ' + accessToken }
-    })
-
-    if (!response.ok) {
-      const error = await response.text()
-      throw new Error(error)
-    }
-
-    const blob = await response.blob()
+    const { blob, response } = await downloadFileBlob(fileId)
     const contentDisposition = response.headers.get('Content-Disposition')
     let finalFileName = fileName
 
@@ -609,11 +594,7 @@ async function deleteFile(fileId) {
   if (!confirm('确定要删除此文件吗？此操作不可撤销。')) return
 
   try {
-    const response = await api.post('/v1/files/delete/' + fileId)
-    if (!response.ok) {
-      const error = await response.text()
-      throw new Error(error)
-    }
+    await deleteFileById(fileId)
     showSuccess('文件删除成功')
     loadFilesForCurrentTab()
   } catch (error) {

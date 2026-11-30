@@ -16,7 +16,7 @@
 // ============================================================
 
 import { ref, reactive, computed } from 'vue'
-import { api } from '@/js/common/api-client.js'
+import { getUserProfileByUsername } from '@/api/composables/useVoiceCall.js'
 import { getAccessToken, getValidAccessToken } from '@/js/common/token-manager.js'
 import { RtcMode, RtcScene } from '@/rtc/contract.js'
 import { loadRtcConfig } from '@/rtc/config.js'
@@ -200,9 +200,8 @@ export async function fetchAvatar(username) {
   if (!username) return null
   if (avatarCache[username] !== undefined) return avatarCache[username]
   try {
-    const response = await api.get('/profile/by-username?username=' + encodeURIComponent(username))
-    if (response.ok) {
-      const profile = await response.json()
+    const profile = await getUserProfileByUsername(username)
+    if (profile) {
       avatarCache[username] = profile.avatar ? '/uploads/' + profile.avatar : null
       return avatarCache[username]
     }

@@ -128,7 +128,7 @@ import { computed, ref, reactive, onMounted, onUnmounted, nextTick, inject, watc
 import { useSecretChatStore } from '@/stores/secretChat.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
 import { avatarUrl } from '@/js/common/asset-url.js'
-import { api } from '@/js/common/api-client.js'
+import { getUserProfileByUsername } from '@/api/user/chat/SecretChat.js'
 
 const secretStore = useSecretChatStore()
 const currentUser = ref('')
@@ -147,12 +147,9 @@ const myAvatar = ref('')
 async function loadMyAvatar() {
   if (!currentUser.value) return
   try {
-    const res = await api.get(`/profile/by-username?username=${encodeURIComponent(currentUser.value)}`)
-    if (res.ok) {
-      const profile = await res.json()
-      if (profile.avatar && profile.avatar !== 'default_avatar.png') {
-        myAvatar.value = avatarUrl(profile.avatar)
-      }
+    const profile = await getUserProfileByUsername(currentUser.value)
+    if (profile && profile.avatar && profile.avatar !== 'default_avatar.png') {
+      myAvatar.value = avatarUrl(profile.avatar)
     }
   } catch (e) { /* 拿不到就用首字头像 */ }
 }

@@ -95,7 +95,12 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
-import { api } from '@/js/common/api-client.js'
+import {
+  getSensitiveWordPage,
+  createSensitiveWord,
+  setSensitiveWordEnabled,
+  removeSensitiveWord
+} from '@/api/admin/management/AdminSensitiveWordManagement.js'
 
 const list = ref([])
 const page = ref(0)
@@ -113,31 +118,17 @@ function showToast(msg) {
   setTimeout(() => (toast.value = ''), 2000)
 }
 
-// 失败时优先展示后端返回的业务提示（如“该敏感词已存在”）
-async function readMessage(res, fallback) {
-  try {
-    return (await res.text()) || fallback
-  } catch (e) {
-    return fallback
-  }
-}
-
 async function loadPage(p) {
   loading.value = true
   try {
-    const res = await api.get(`/admin/sensitive-words/page?page=${p}&size=${size}`)
-    if (!res.ok) {
-      showToast(await readMessage(res, '加载失败'))
-      return
-    }
-    const data = await res.json()
+    const data = await getSensitiveWordPage(p, size)
     list.value = (data && data.records) || []
     total.value = (data && data.total) || 0
     totalPages.value = (data && data.totalPages) || 0
     page.value = p
   } catch (e) {
     console.error('加载敏感词列表失败:', e)
-    showToast('加载失败')
+    showToast(e.message || '加载失败')
   } finally {
     loading.value = false
   }
@@ -160,20 +151,16 @@ async function save() {
   }
   saving.value = true
   try {
-    const res = await api.post('/admin/sensitive-words', {
+    await createSensitiveWord({
       word,
       remark: (form.value.remark || '').trim() || null
     })
-    if (res.ok) {
-      showToast('添加成功')
-      showModal.value = false
-      loadPage(0)
-    } else {
-      showToast(await readMessage(res, '添加失败'))
-    }
+    showToast('添加成功')
+    showModal.value = false
+    loadPage(0)
   } catch (e) {
     console.error('添加敏感词失败:', e)
-    showToast('添加失败')
+    showToast(e.message || '添加失败')
   } finally {
     saving.value = false
   }
@@ -183,32 +170,24 @@ async function toggle(item) {
   const next = !item.enabled
   if (!next && !window.confirm(`确认停用敏感词「${item.word}」？停用后将不再参与过滤。`)) return
   try {
-    const res = await api.post(`/admin/sensitive-words/${item.id}/enabled?enabled=${next}`)
-    if (res.ok) {
-      showToast(next ? '已启用' : '已停用')
-      loadPage(page.value)
-    } else {
-      showToast(await readMessage(res, '操作失败'))
-    }
+    await setSensitiveWordEnabled(item.id, next)
+    showToast(next ? '已启用' : '已停用')
+    loadPage(page.value)
   } catch (e) {
     console.error('切换敏感词状态失败:', e)
-    showToast('操作失败')
+    showToast(e.message || '操作失败')
   }
 }
 
 async function remove(item) {
   if (!window.confirm(`确认删除敏感词「${item.word}」？删除后立即停止过滤。`)) return
   try {
-    const res = await api.post(`/admin/sensitive-words/delete/${item.id}`)
-    if (res.ok) {
-      showToast('删除成功')
-      loadPage(page.value)
-    } else {
-      showToast(await readMessage(res, '删除失败'))
-    }
+    await removeSensitiveWord(item.id)
+    showToast('删除成功')
+    loadPage(page.value)
   } catch (e) {
     console.error('删除敏感词失败:', e)
-    showToast('删除失败')
+    showToast(e.message || '删除失败')
   }
 }
 

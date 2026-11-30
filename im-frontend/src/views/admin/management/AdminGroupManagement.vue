@@ -226,7 +226,14 @@
 <script setup>
 import { ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { api } from '@/js/common/api-client.js'
+import {
+  getAdminGroupPage,
+  getAdminGroupDetail,
+  getAdminGroupMessages,
+  removeGroupMessage,
+  clearGroupMessages,
+  disbandAdminGroup
+} from '@/api/admin/management/AdminGroupManagement.js'
 import { getAccessToken } from '@/js/common/token-manager.js'
 
 const router = useRouter()
@@ -302,22 +309,21 @@ async function loadGroups(targetPage = page.value) {
   const currentPage = Math.max(1, Number(targetPage) || 1)
   try {
     tableLoading.value = true
-    const params = new URLSearchParams({ page: String(currentPage), size: String(PAGE_SIZE) })
-    const keyword = searchQuery.value.trim()
-    if (keyword) params.set('keyword', keyword)
-
-    const response = await api.get(`/admin/groups?${params.toString()}`)
-    if (!response.ok) {
-      if (response.status === 401) router.push('/admin-login')
-      throw new Error('获取群聊数据失败')
-    }
-    const data = await response.json()
+    const data = await getAdminGroupPage({
+      page: currentPage,
+      size: PAGE_SIZE,
+      keyword: searchQuery.value.trim()
+    })
     groups.value = data.records || []
     page.value = data.page ?? currentPage
     total.value = data.total ?? 0
     totalPages.value = data.totalPages ?? 0
   } catch (error) {
-    showToast(error.message, true)
+    if (error.status === 401) {
+      router.push('/admin-login')
+      return
+    }
+    showToast(error.message || '获取群聊数据失败', true)
     console.error('加载群聊数据错误:', error)
   } finally {
     tableLoading.value = false
@@ -326,12 +332,10 @@ async function loadGroups(targetPage = page.value) {
 
 async function viewDetail(g) {
   try {
-    const response = await api.get(`/admin/groups/${g.id}`)
-    if (!response.ok) throw new Error('获取群详情失败')
-    detail.value = await response.json() || {}
+    detail.value = await getAdminGroupDetail(g.id) || {}
     showDetail.value = true
   } catch (error) {
-    showToast(error.message, true)
+    showToast(error.message || '获取群详情失败', true)
   }
 }
 
@@ -354,15 +358,13 @@ async function loadMessages(targetPage = msgPage.value) {
   const currentPage = Math.max(1, Number(targetPage) || 1)
   try {
     msgLoading.value = true
-    const response = await api.get(`/admin/groups/${msgGroupId.value}/messages?page=${currentPage}&size=${PAGE_SIZE}`)
-    if (!response.ok) throw new Error('获取消息失败')
-    const data = await response.json()
+    const data = await getAdminGroupMessages(msgGroupId.value, { page: currentPage, size: PAGE_SIZE })
     messages.value = data.records || []
     msgPage.value = data.page ?? currentPage
     msgTotal.value = data.total ?? 0
     msgTotalPages.value = data.totalPages ?? 0
   } catch (error) {
-    showToast(error.message, true)
+    showToast(error.message || '获取消息失败', true)
   } finally {
     msgLoading.value = false
   }
@@ -372,16 +374,12 @@ async function deleteMessage(m) {
   if (deletingMsgId.value) return
   try {
     deletingMsgId.value = m.id
-    const response = await api.post(`/admin/groups/${msgGroupId.value}/messages/delete/${m.id}`)
-    if (!response.ok) {
-      const err = await response.json()
-      throw new Error(err.message || '删除失败')
-    }
+    await removeGroupMessage(msgGroupId.value, m.id)
     showToast('消息已删除')
     if (messages.value.length <= 1 && msgPage.value > 1) loadMessages(msgPage.value - 1)
     else loadMessages(msgPage.value)
   } catch (error) {
-    showToast(error.message, true)
+    showToast(error.message || '删除失败', true)
   } finally {
     deletingMsgId.value = null
   }
@@ -396,17 +394,12 @@ async function confirmClearMessages() {
   try {
     clearing.value = true
     showClearConfirm.value = false
-    const response = await api.post(`/admin/groups/${msgGroupId.value}/messages/clear`)
-    if (!response.ok) {
-      const err = await response.json()
-      throw new Error(err.message || '清空失败')
-    }
-    const data = await response.json()
+    const data = await clearGroupMessages(msgGroupId.value)
     showToast(data?.message || '已清空全部消息')
     msgPage.value = 1
     await loadMessages(1)
   } catch (error) {
-    showToast(error.message, true)
+    showToast(error.message || '清空失败', true)
   } finally {
     clearing.value = false
   }
@@ -426,7 +419,7 @@ function closeDisband() {
 
 /**
  * 强制解散群聊。不保留消息时后端需分批删除，耗时可能很长，
- * 因此给该请求挂 3 小时超时的 AbortController（通过 api.post 的 options.signal 透传给 fetch）。
+ * 因此给该请求挂 3 小时超时的 AbortController（通过 disbandAdminGroup 的 options.signal 透传给 fetch）。
  */
 async function confirmDisband() {
   if (disbanding.value) return
@@ -444,11 +437,7 @@ async function confirmDisband() {
   const abortTimer = setTimeout(() => controller.abort(), timeoutMs)
 
   try {
-    const response = await api.post(`/admin/groups/${gid}/disband?keepMessages=${keepMessages.value}`, {}, { signal: controller.signal })
-    if (!response.ok) {
-      const err = await response.json()
-      throw new Error(err.message || '解散失败')
-    }
+    await disbandAdminGroup(gid, keepMessages.value, { signal: controller.signal })
     showToast('群聊已解散')
     showDisband.value = false
     if (showDetail.value) showDetail.value = false

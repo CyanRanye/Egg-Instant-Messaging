@@ -170,7 +170,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
-import { api } from '@/js/common/api-client.js'
+import { getContactList } from '@/api/user/media/Phone.js'
 import { useScrollPagedList, watchDebounced } from '@/js/common/use-scroll-paged-list.js'
 import {
   useVoiceCall,
@@ -214,9 +214,12 @@ async function fetchContactPage({ page, size }) {
   const kw = contactSearch.value.trim()
   if (kw) body.keyword = kw
 
-  const response = await api.post('/v1/contacts/list', body)
-  if (!response.ok) throw new Error('网络响应不正常')
-  const data = await response.json()
+  let data
+  try {
+    data = await getContactList(body)
+  } catch (e) {
+    throw new Error('网络响应不正常')
+  }
   // 接口可能返回数组，也可能返回分页对象
   const pageData = Array.isArray(data)
     ? { records: data, page, total: data.length, size, totalPages: 1 }

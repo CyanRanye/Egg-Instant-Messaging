@@ -76,7 +76,7 @@
 
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
-import { api } from '@/js/common/api-client.js'
+import { getCaptchaChallenge, verifyCaptcha } from '@/api/components/SlideCaptcha.js'
 import { ensureDeviceId } from '@/js/common/device-id.js'
 
 const props = defineProps({
@@ -270,9 +270,8 @@ async function regenerate() {
   } else {
     loading.value = true
     try {
-      const response = await api.post('/captcha/challenge', { deviceId: resolveDeviceId() })
-      const data = await response.json()
-      if (!response.ok || !data || !data.challengeId) {
+      const data = await getCaptchaChallenge({ deviceId: resolveDeviceId() })
+      if (!data || !data.challengeId) {
         throw new Error((data && data.message) || '验证服务暂不可用')
       }
       challengeId.value = data.challengeId
@@ -442,14 +441,13 @@ async function verify() {
 
   status.value = 'checking'
   try {
-    const response = await api.post('/captcha/verify', {
+    const data = await verifyCaptcha({
       challengeId: challengeId.value,
       offsetX: Math.round(x.value),
       duration,
       deviceId: resolveDeviceId()
     })
-    const data = await response.json()
-    if (!response.ok || !data || !data.token) {
+    if (!data || !data.token) {
       throw new Error((data && data.message) || '验证失败，请重试')
     }
     success(data)
