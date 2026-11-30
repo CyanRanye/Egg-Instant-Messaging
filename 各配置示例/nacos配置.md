@@ -445,12 +445,13 @@ im:
     secret-key:
     # 派生盐，改动等同换密钥，所有已签发凭证立即失效
     key-salt: eim-captcha-pass:cyan
-# WebSocket 扇出参数(世界频道/群聊/直播/临时聊天室共用)
+# WebSocket 扇出参数
 ws:
   # 单条消息上限 + 每连接预分配的缓冲区大小(字节)。
   max-text-buffer-size: 8192
   max-binary-buffer-size: 8192
   world:
+    # 核心引擎:世界频道/群聊/临时聊天室/远程控屏
     # 每个连接的有界发送队列容量,满了丢最旧消息
     outbound-queue-capacity: 64
     # 连续丢弃达到该值后关闭慢客户端
@@ -460,14 +461,20 @@ ws:
     # 连接分片数,把遍历连接入队的开销拆到多个线程
     fanout-shards: 16
   fanout:
-    # 帧合批总开关
-    # 入口合批: 群聊一窗(最多32条)在落库侧直接合帧
-    # 出队合批: 仅世界频道,worker出队时把已在队列里的同频道消息按连接合并,不引入等待
-    # 关掉即全局逐条
+    # 帧合批总开关(三个引擎共用)
     frame-batch-enabled: true
   live:
-    # 直播频道专用的每连接队列容量
+    # 直播专用引擎:队列更浅,允许丢弃迟到帧
     outbound-queue-capacity: 4
+    max-drops-before-close: 200
+    fanout-workers: 48
+    fanout-shards: 8
+  private:
+    # 私聊专用引擎:1:1 投递,延迟敏感
+    outbound-queue-capacity: 64
+    max-drops-before-close: 500
+    fanout-workers: 32
+    fanout-shards: 8
 # 直播弹幕洪峰控制(DanmakuBatcher) —— 飘屏通道,只有开启弹幕的观众订阅
 live:
   danmaku:

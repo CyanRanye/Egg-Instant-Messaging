@@ -2,6 +2,7 @@ package com.im.pivot.handler;
 
 import com.im.pivot.config.SnowflakeIdGenerator;
 import com.im.pivot.entity.User;
+import com.im.pivot.fanout.WorldFanoutEngine;
 import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.mq.MqSendGate;
 import com.im.pivot.repository.PrivateMessageRepository;
@@ -16,6 +17,7 @@ import com.im.pivot.service.SensitiveWordService;
 import com.im.pivot.service.UnreadCountService;
 import com.im.pivot.service.UserNodeRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -59,14 +61,15 @@ class PrivateChatHandlerTest {
     private final PrivateMessageService privateMessageService = mock(PrivateMessageService.class);
     private final UnreadCountService unreadCountService = mock(UnreadCountService.class);
     private final PrivateChatDeliveryPublisher deliveryPublisher = mock(PrivateChatDeliveryPublisher.class);
-    private final com.im.pivot.service.PrivateAckMetrics ackMetrics =
-            mock(com.im.pivot.service.PrivateAckMetrics.class);
+    private WorldFanoutEngine fanoutEngine;
     private PrivateChatHandler handler;
 
     @BeforeEach
     void setUp() {
         // SessionRegistry.get() 依赖静态实例，测试里先初始化
         new SessionRegistry();
+        // 真实扇出引擎：投递已改为异步入队，验证发送需要等待 worker 写出
+        fanoutEngine = new WorldFanoutEngine(64, 500, 4, 4);
         handler = new PrivateChatHandler(
                 mock(PrivateMessageRepository.class),
                 userRepository,
@@ -82,7 +85,12 @@ class PrivateChatHandlerTest {
                 mock(IpRegionService.class),
                 mock(SensitiveWordService.class),
                 mock(NicknameService.class),
-                ackMetrics);
+                fanoutEngine);
+    }
+
+    @AfterEach
+    void tearDown() {
+        fanoutEngine.shutdown();
     }
 
     private WebSocketSession session() {
@@ -116,8 +124,8 @@ class PrivateChatHandlerTest {
 
         handler.deliverBatchToLocal(USER, List.of("{\"type\":\"message\"}"), null);
 
-        verify(page).sendMessage(any(TextMessage.class));
-        verify(popup).sendMessage(any(TextMessage.class));
+        verify(page, timeout(1000)).sendMessage(any(TextMessage.class));
+        verify(popup, timeout(1000)).sendMessage(any(TextMessage.class));
     }
 
     @Test
@@ -131,7 +139,7 @@ class PrivateChatHandlerTest {
         handler.deliverToLocal(USER, "{\"type\":\"message\"}", null);
 
         verify(page, never()).sendMessage(any(TextMessage.class));
-        verify(popup).sendMessage(any(TextMessage.class));
+        verify(popup, timeout(1000)).sendMessage(any(TextMessage.class));
         verify(nodeRegistry, never()).unregister(USER);
 
         handler.afterConnectionClosed(popup, CloseStatus.NORMAL);
@@ -237,7 +245,7 @@ class PrivateChatHandlerTest {
                 List.of("{\"type\":\"message\",\"id\":1}", "{\"type\":\"message\",\"id\":2}", "{\"type\":\"message\",\"id\":3}"), null);
 
         ArgumentCaptor<TextMessage> captor = ArgumentCaptor.forClass(TextMessage.class);
-        verify(s, org.mockito.Mockito.times(1)).sendMessage(captor.capture());
+        verify(s, timeout(1000).times(1)).sendMessage(captor.capture());
         String frame = captor.getValue().getPayload();
         org.junit.jupiter.api.Assertions.assertTrue(frame.contains("\"type\":\"frame_batch\""), frame);
         org.junit.jupiter.api.Assertions.assertTrue(frame.contains("\"count\":3"), frame);
@@ -254,7 +262,7 @@ class PrivateChatHandlerTest {
                 List.of("{\"type\":\"message\",\"id\":1}", "{\"type\":\"message\",\"id\":2}"), null);
 
         ArgumentCaptor<TextMessage> captor = ArgumentCaptor.forClass(TextMessage.class);
-        verify(s, org.mockito.Mockito.times(2)).sendMessage(captor.capture());
+        verify(s, timeout(1000).times(2)).sendMessage(captor.capture());
         org.junit.jupiter.api.Assertions.assertEquals("{\"type\":\"message\",\"id\":1}",
                 captor.getAllValues().get(0).getPayload());
         org.junit.jupiter.api.Assertions.assertEquals("{\"type\":\"message\",\"id\":2}",

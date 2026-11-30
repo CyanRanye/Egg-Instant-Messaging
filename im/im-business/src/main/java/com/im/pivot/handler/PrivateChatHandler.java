@@ -6,7 +6,7 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.im.pivot.config.RocketMQConfig;
 import com.im.pivot.config.SnowflakeIdGenerator;
-import com.im.pivot.fanout.FrameBatchCodec;
+import com.im.pivot.fanout.WorldFanoutEngine;
 import com.im.pivot.monitor.WsChannelMonitor;
 import com.im.pivot.monitor.SessionRegistry;
 import com.im.pivot.entity.PrivateMessage;
@@ -26,12 +26,12 @@ import com.im.pivot.service.PrivateChatDeliveryPublisher;
 import com.im.pivot.service.PrivateMessageService;
 import com.im.pivot.service.SensitiveWordService;
 import com.im.pivot.service.UnreadCountService;
-import com.im.pivot.service.PrivateAckMetrics;
 import com.im.pivot.service.UserNodeRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.rocketmq.client.producer.SendCallback;
 import org.apache.rocketmq.client.producer.SendResult;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
@@ -71,7 +71,11 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
     private final IpRegionService ipRegionService;
     private final SensitiveWordService sensitiveWordService;
     private final NicknameService nicknameService;
-    private final PrivateAckMetrics ackMetrics;
+    @Qualifier("privateFanoutEngine")
+    private final WorldFanoutEngine fanoutEngine;
+
+    /** 每个用户一个私有频道：扇出引擎只投递给该用户在本节点的连接 */
+    private static final String PRIVATE_CHANNEL_PREFIX = "private:";
 
     /**
      * username → userId 本地缓存：建连时解析发送者身份不再每次查库。
@@ -128,6 +132,8 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
                 username, k -> ConcurrentHashMap.newKeySet());
         sessions.add(session);
         userNodeRegistry.register(username);
+        // 订阅该用户的私有频道：后续投递由扇出引擎异步写 socket，不阻塞 Redis 订阅线程
+        fanoutEngine.register(session, channelOf(username));
 
         // 未读计数以 conversation_unread 小表为唯一事实源：建连时 SUM 一次推给客户端
         // （不再走 Redis 计数缓存，避免缓存与事实源脱节出现脏红点）。
@@ -165,7 +171,7 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
                     if (!session.isOpen()) {
                         return;
                     }
-                    sendUnreadCount(session, unreadCount);
+                    pushUnread(username, unreadCount);
                 } catch (Exception e) {
                     log.warn("建连未读计数初始化失败, username={}: {}", username, e.getMessage());
                 }
@@ -182,10 +188,19 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
             session.close(CloseStatus.NOT_ACCEPTABLE.withReason("未认证"));
             return;
         }
-        Map<String, Object> payload = objectMapper.readValue(
-                message.getPayload(),
-                new TypeReference<Map<String, Object>>() {}
-        );
+
+        Map<String, Object> payload;
+        try {
+            payload = objectMapper.readValue(
+                    message.getPayload(),
+                    new TypeReference<Map<String, Object>>() {}
+            );
+        } catch (Exception e) {
+            // 单条坏消息只回错误帧，不断连接：客户端一次格式错误不应让整个会话重连
+            log.warn("私聊消息解析失败, user={}: {}", sender, e.getMessage());
+            sendError(session, null, WsErrorCode.BAD_REQUEST, "消息格式不正确", null);
+            return;
+        }
 
         try {
             if ("message".equals(payload.get("type"))) {
@@ -200,7 +215,10 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
                 handleRecall(session, sender, payload);
             }
         } catch (Exception e) {
-            session.close(CloseStatus.SERVER_ERROR.withReason("处理消息时出错: " + e.getMessage()));
+            // 业务异常同样只回错误帧，保留连接：客户端可重试或继续发送后续消息
+            log.warn("处理私聊消息失败, user={}, type={}: {}", sender, payload.get("type"), e.getMessage());
+            Object clientId = payload.get("tempId") != null ? payload.get("tempId") : payload.get("id");
+            sendError(session, clientId, WsErrorCode.SEND_FAILED, "消息处理失败，请重试", BUSY_RETRY_AFTER_MS);
         }
     }
 
@@ -468,12 +486,43 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
         return contactRelationCache.isContact(user1, user2);
     }
 
-    private void sendUnreadCount(WebSocketSession session, long count) throws IOException {
-        Map<String, Object> unreadMessage = new HashMap<>();
-        unreadMessage.put("type", "unread_count");
-        unreadMessage.put("count", count);
-        synchronized (session) {
-            session.sendMessage(new TextMessage(objectMapper.writeValueAsString(unreadMessage)));
+    /** 该用户在本节点是否有存活连接。 */
+    private boolean hasOpenSession(String username) {
+        if (username == null || username.isBlank()) {
+            return false;
+        }
+        Set<WebSocketSession> sessions = activeSessions.get(username);
+        if (sessions == null || sessions.isEmpty()) {
+            return false;
+        }
+        for (WebSocketSession session : sessions) {
+            if (session.isOpen()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 私有频道名：一个用户一个频道，扇出引擎只投递给该用户在本节点的连接。 */
+    private String channelOf(String username) {
+        return PRIVATE_CHANNEL_PREFIX + username;
+    }
+
+    /**
+     * 追加未读帧。
+     *
+     * <p>与消息帧走同一个频道、由同一线程连续入队，扇出引擎按 FIFO 下发，
+     * 保证客户端先收到消息、再收到未读数。</p>
+     */
+    private void pushUnread(String username, Long unreadCount) {
+        if (username == null || unreadCount == null || unreadCount < 0) {
+            return;
+        }
+        try {
+            fanoutEngine.broadcast(channelOf(username),
+                    objectMapper.writeValueAsString(Map.of("type", "unread_count", "count", unreadCount)));
+        } catch (Exception e) {
+            log.warn("未读帧序列化失败, user={}: {}", username, e.getMessage());
         }
     }
 
@@ -498,6 +547,8 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws Exception {
         SessionRegistry.get().unregister(channel(), session);
+        // 先退订扇出频道，避免关闭后的连接继续收队列里的残留帧
+        fanoutEngine.unregister(session.getId());
         String username = (String) session.getAttributes().get("username");
         if (username != null) {
             Set<WebSocketSession> sessions = activeSessions.get(username);
@@ -514,33 +565,21 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
 
     /**
      * 本节点投递入口：由 PrivateChatNodeSubscriber 从 Redis 节点频道收到事件后调用。
+     *
+     * <p>投递改走 {@link WorldFanoutEngine}：Redis 订阅线程只做非阻塞入队，
+     * 真正的 socket 写由扇出 worker 执行。慢客户端只会撑爆自己的有界队列并被关闭，
+     * 不会阻塞同一订阅线程上其他用户的投递。</p>
      */
     public boolean deliverToLocal(String username, String payloadJson, Long unreadCount) {
-        Set<WebSocketSession> sessions = activeSessions.get(username);
-        if (sessions == null || sessions.isEmpty()) {
+        if (!hasOpenSession(username)) {
             return false;
         }
-        boolean delivered = false;
-        for (WebSocketSession session : new ArrayList<>(sessions)) {
-            if (!session.isOpen()) {
-                sessions.remove(session);
-                continue;
-            }
-            try {
-                synchronized (session) {
-                    session.sendMessage(new TextMessage(payloadJson));
-                    if (unreadCount != null && unreadCount >= 0) {
-                        sendUnreadCount(session, unreadCount);
-                    }
-                }
-                delivered = true;
-            } catch (Exception e) {
-                log.warn("本节点私聊投递失败, username={}: {}", username, e.getMessage());
-                sessions.remove(session);
-                ackMetrics.onSessionEvicted();
-            }
+        String channel = channelOf(username);
+        if (payloadJson != null && !payloadJson.isEmpty()) {
+            fanoutEngine.broadcast(channel, payloadJson);
         }
-        return delivered;
+        pushUnread(username, unreadCount);
+        return true;
     }
 
     /**
@@ -548,77 +587,29 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
      * 返回是否真正推送过（false = 本节点没有该用户的连接）。
      */
     public boolean pushAckToLocal(String username, String frame) {
-        if (username == null || username.isBlank() || frame == null) {
+        if (frame == null || !hasOpenSession(username)) {
             return false;
         }
-        Set<WebSocketSession> sessions = activeSessions.get(username);
-        if (sessions == null || sessions.isEmpty()) {
-            return false;
-        }
-        boolean pushed = false;
-        for (WebSocketSession session : new ArrayList<>(sessions)) {
-            if (!session.isOpen()) {
-                sessions.remove(session);
-                continue;
-            }
-            try {
-                synchronized (session) {
-                    session.sendMessage(new TextMessage(frame));
-                }
-                pushed = true;
-            } catch (Exception e) {
-                log.warn("本地推送落库回执失败: user={}, error={}", username, e.getMessage());
-            }
-        }
-        return pushed;
+        fanoutEngine.broadcast(channelOf(username), frame);
+        return true;
     }
 
     /**
-     * 同一接收方一批消息：一次锁内写完，再发一次未读数。
+     * 同一接收方一批消息：一次性交给扇出引擎，再由引擎按连接的有界队列异步写出。
+     *
+     * <p>合并仍由引擎完成：同频道、声明 {@code batch=1} 的连接会在入口合成一帧
+     * {@code frame_batch}，老客户端仍逐条下发。</p>
      */
     public boolean deliverBatchToLocal(String username, List<String> payloads, Long unreadCount) {
-        if (payloads == null || payloads.isEmpty()) {
+        if (!hasOpenSession(username)) {
             return false;
         }
-        Set<WebSocketSession> sessions = activeSessions.get(username);
-        if (sessions == null || sessions.isEmpty()) {
-            return false;
+        String channel = channelOf(username);
+        if (payloads != null && !payloads.isEmpty()) {
+            fanoutEngine.broadcastBatch(channel, payloads);
         }
-        boolean delivered = false;
-        for (WebSocketSession session : new ArrayList<>(sessions)) {
-            if (!session.isOpen()) {
-                sessions.remove(session);
-                continue;
-            }
-            // 同批合并：连接声明 batch=1 且同一批里有多条消息时合成一帧下发。
-            // 合并只作用于"这一批已经攒到一起的消息"，不引入任何等待窗口。
-            Map<String, Object> attrs = session.getAttributes();
-            boolean frameBatch = attrs != null && (Boolean.TRUE.equals(attrs.get("frameBatch"))
-                    || "true".equals(String.valueOf(attrs.get("frameBatch"))));
-            try {
-                synchronized (session) {
-                    String merged = frameBatch && payloads.size() > 1
-                            ? FrameBatchCodec.build("private", payloads)
-                            : null;
-                    if (merged != null) {
-                        session.sendMessage(new TextMessage(merged));
-                    } else {
-                        for (String payload : payloads) {
-                            session.sendMessage(new TextMessage(payload));
-                        }
-                    }
-                    if (unreadCount != null && unreadCount >= 0) {
-                        sendUnreadCount(session, unreadCount);
-                    }
-                }
-                delivered = true;
-            } catch (Exception e) {
-                log.warn("本节点私聊批量投递失败, username={}: {}", username, e.getMessage());
-                sessions.remove(session);
-                ackMetrics.onSessionEvicted();
-            }
-        }
-        return delivered;
+        pushUnread(username, unreadCount);
+        return true;
     }
 
     @Override

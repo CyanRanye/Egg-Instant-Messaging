@@ -4,7 +4,6 @@ import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import java.util.ArrayList;
@@ -37,7 +36,6 @@ import java.util.concurrent.atomic.AtomicLong;
 
  */
 @Slf4j
-@Component
 public class WorldFanoutEngine {
 
     /** 世界频道默认频道名，供不带频道参数的 register/broadcast 使用 */
@@ -66,10 +64,6 @@ public class WorldFanoutEngine {
     private final int queueCapacity;
     private final int maxDropsBeforeClose;
     private final int batchSize;
-    /**
-     * 直播频道（{@code live:{roomId}}）专用的队列容量。
-     */
-    private volatile int liveQueueCapacity;
 
     @Autowired
     public WorldFanoutEngine(
@@ -77,21 +71,15 @@ public class WorldFanoutEngine {
             @Value("${ws.world.max-drops-before-close:500}") int maxDropsBeforeClose,
             @Value("${ws.world.fanout-workers:128}") int workerCount,
             @Value("${ws.world.fanout-shards:16}") int shardCount) {
-        this(queueCapacity, maxDropsBeforeClose, workerCount, DEFAULT_BATCH_SIZE, shardCount, queueCapacity);
+        this(queueCapacity, maxDropsBeforeClose, workerCount, DEFAULT_BATCH_SIZE, shardCount);
     }
 
     /** 供测试使用，可控制分片数、worker 数和 batchSize */
     WorldFanoutEngine(int queueCapacity, int maxDropsBeforeClose,
                       int workerCount, int batchSize, int shardCount) {
-        this(queueCapacity, maxDropsBeforeClose, workerCount, batchSize, shardCount, queueCapacity);
-    }
-
-    WorldFanoutEngine(int queueCapacity, int maxDropsBeforeClose,
-                      int workerCount, int batchSize, int shardCount, int liveQueueCapacity) {
         this.queueCapacity = Math.max(1, queueCapacity);
         this.maxDropsBeforeClose = Math.max(1, maxDropsBeforeClose);
         this.batchSize = Math.max(1, batchSize);
-        this.liveQueueCapacity = Math.max(1, liveQueueCapacity);
 
         int actualShards = Math.max(1, shardCount);
         this.shards = new Shard[actualShards];
@@ -123,17 +111,8 @@ public class WorldFanoutEngine {
      * </ul>
      */
     @Autowired
-    void configureFrameBatch(@Value("${ws.fanout.frame-batch-enabled}") boolean enabled) {
+    void configureFrameBatch(@Value("${ws.fanout.frame-batch-enabled:true}") boolean enabled) {
         this.frameBatchEnabled = enabled;
-    }
-
-    /**
-     * 直播频道队列容量由配置覆盖：构造完成后再注入，
-     * 避免把「测试用的 batchSize」和「线上新增参数」挤在同一个构造签名里。
-     */
-    @Autowired
-    void configureLiveQueueCapacity(@Value("${ws.live.outbound-queue-capacity}") int capacity) {
-        this.liveQueueCapacity = Math.max(1, capacity);
     }
 
     /** 注册到世界频道 */
@@ -149,7 +128,7 @@ public class WorldFanoutEngine {
                 sinks.remove(sessionId, sink);
                 removeFromChannels(sink);
             }
-            sink = new SessionSink(session, capacityFor(channel), maxDropsBeforeClose);
+            sink = new SessionSink(session, queueCapacity, maxDropsBeforeClose);
             sinks.put(sessionId, sink);
         }
 
@@ -318,11 +297,6 @@ public class WorldFanoutEngine {
         return shards[Math.floorMod(sessionId.hashCode(), shards.length)];
     }
 
-    /** 直播频道用更浅的队列（帧级消息，允许丢弃迟到帧），其余频道沿用默认容量 */
-    private int capacityFor(String channel) {
-        return channel != null && channel.startsWith("live:") ? liveQueueCapacity : queueCapacity;
-    }
-
     /** 一次把一个任务里的多条消息写入某个连接的有界队列，返回实际入队条数 */
     private void deliver(SessionSink sink, List<SessionSink.Slot> slots) {
         if (sink.isClosed() || sink.isCloseRequested()) {
@@ -471,7 +445,8 @@ public class WorldFanoutEngine {
         result.put("sinks", sinks.size());
         result.put("deliveredFrames", deliveredFrames.get());
         result.put("readyQueueDepth", readyQueue.size());
-        result.put("liveQueueCapacity", liveQueueCapacity);
+        // 沿用旧字段名供监控页计算水位：该引擎每个连接的发送队列容量
+        result.put("liveQueueCapacity", queueCapacity);
 
         long shardTasksDropped = 0;
         for (Shard shard : shards) {

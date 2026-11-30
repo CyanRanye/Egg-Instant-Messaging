@@ -300,10 +300,20 @@ ws:
     # 关掉即全局逐条
     frame-batch-enabled: true
   live:
+    # 直播专用扇出引擎:弹幕/聊天突发只影响本引擎,不挤占世界频道与私聊。
     # 直播房间两条频道(live:{roomId}:chat / live:{roomId}:danmaku)共用的每连接队列容量。
     # 两条通道各 20 帧/秒 => 合计 40 帧/秒,8 深约等于 200ms 缓冲;
     # 超出后丢最旧帧(弹幕可丢、聊天有前端 200 条兜底,延迟帧没有保留价值)。
     outbound-queue-capacity: 8
+    max-drops-before-close: 200
+    fanout-workers: 48
+    fanout-shards: 8
+  private:
+    # 私聊专用扇出引擎:1:1 投递,延迟敏感。队列/分片独立于世界与直播。
+    outbound-queue-capacity: 64
+    max-drops-before-close: 500
+    fanout-workers: 32
+    fanout-shards: 8
 # 直播弹幕洪峰控制(DanmakuBatcher) —— 飘屏通道,只有开启弹幕的观众订阅
 live:
   danmaku:

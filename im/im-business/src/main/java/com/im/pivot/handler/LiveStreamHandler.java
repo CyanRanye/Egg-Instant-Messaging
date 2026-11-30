@@ -21,6 +21,7 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
@@ -97,6 +98,7 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
     private final RedisMessageSubscriber redisMessageSubscriber;
     private final StringRedisTemplate stringRedisTemplate;
     private final SfuInternalClient sfuInternalClient;
+    @Qualifier("liveFanoutEngine")
     private final WorldFanoutEngine fanoutEngine;
     private final DanmakuBatcher danmakuBatcher;
     private final ChatBatcher chatBatcher;
