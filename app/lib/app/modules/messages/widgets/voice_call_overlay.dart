@@ -50,7 +50,7 @@ class _VoiceCallOverlayState extends State<VoiceCallOverlay>
             final flash = _call.flash;
             if (flash.isEmpty) return const SizedBox.shrink();
             return Positioned(
-              top: MediaQuery.of(context).padding.top + 8,
+              top: MediaQuery.paddingOf(context).top + 8,
               left: 20,
               right: 20,
               child: IgnorePointer(

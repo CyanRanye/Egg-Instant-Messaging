@@ -150,7 +150,7 @@ class ChatApi {
           ),
         )
         .toList();
-    return (messages: list, hasMore: data['hasMore'] == true);
+    return (messages: list, hasMore: data['hasMore'] == true || list.length >= size);
   }
 
   /// 标记与某联系人的消息全部已读。
@@ -256,7 +256,7 @@ class ChatApi {
           ),
         )
         .toList();
-    return (messages: list, hasMore: data['hasMore'] == true);
+    return (messages: list, hasMore: data['hasMore'] == true || list.length >= size);
   }
 
   // ── 媒体上传 ──

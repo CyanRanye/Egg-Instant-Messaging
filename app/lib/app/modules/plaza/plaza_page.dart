@@ -713,63 +713,84 @@ class _PlazaPageState extends State<PlazaPage> {
       );
     }
 
+    final hasFriendBar = _mode == _PlazaMode.friends;
+    final headerCount = (hasFriendBar ? 1 : 0) + (_error != null ? 1 : 0);
+    final showEmpty = _posts.isEmpty && _error == null && !_loading;
+    final footerCount = _posts.isNotEmpty ? 1 : 0;
+
     return RefreshIndicator(
       onRefresh: () => _loadPosts(reset: true),
-      child: ListView(
+      child: ListView.builder(
         controller: _scroll,
         // 空列表时也要能下拉刷新，否则空态下拉没有任何反馈。
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
-        children: [
-          if (_mode == _PlazaMode.friends) _friendFilterBar(),
-          if (_error != null)
-            PlazaErrorBox(
-              message: _error!,
-              onRetry: () => _loadPosts(reset: true),
-            ),
-          if (_posts.isEmpty && _error == null && !_loading)
-            PlazaEmpty(
-              icon: _keyword.isEmpty
-                  ? Icons.forum_outlined
-                  : Icons.search_off_rounded,
-              title: _emptyTitle,
-              subtitle: _emptySubtitle,
-              actionLabel: '去发第一条',
-              onAction: () => _openCompose(),
-            )
-          else
-            for (final post in _posts)
-              PlazaPostCard(
-                key: ValueKey(post.id),
-                post: post,
-                onOpen: () => _openDetail(post),
-                onToggleExpand: () => setState(() {
-                  post.expanded = !post.expanded;
-                }),
-                onEdit: () => _openCompose(editing: post),
-                onDelete: () => _deletePost(post),
-                onImageTap: (index) => _openLightbox(post.images, index),
-              ),
-          if (_posts.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Center(
-                child: _loading
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Text(
-                        _page >= _totalPages ? '没有更多了' : '上滑加载更多',
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          color: Color(0xFFB4BFD2),
-                        ),
+        // 分页会不断追加帖子，必须懒加载：之前用 ListView(children: [...])
+        // 会把所有卡片（含九宫格图片）一次性真实构建并常驻，越滑越卡。
+        itemCount:
+            headerCount + (showEmpty ? 1 : _posts.length) + footerCount,
+        itemBuilder: (context, index) {
+          var i = index;
+          if (hasFriendBar) {
+            if (i == 0) return _friendFilterBar();
+            i--;
+          }
+          if (_error != null) {
+            if (i == 0) {
+              return PlazaErrorBox(
+                message: _error!,
+                onRetry: () => _loadPosts(reset: true),
+              );
+            }
+            i--;
+          }
+          if (showEmpty) {
+            if (i == 0) {
+              return PlazaEmpty(
+                icon: _keyword.isEmpty
+                    ? Icons.forum_outlined
+                    : Icons.search_off_rounded,
+                title: _emptyTitle,
+                subtitle: _emptySubtitle,
+                actionLabel: '去发第一条',
+                onAction: () => _openCompose(),
+              );
+            }
+            i--;
+          }
+          if (i < _posts.length) {
+            final post = _posts[i];
+            return PlazaPostCard(
+              key: ValueKey(post.id),
+              post: post,
+              onOpen: () => _openDetail(post),
+              onToggleExpand: () => setState(() {
+                post.expanded = !post.expanded;
+              }),
+              onEdit: () => _openCompose(editing: post),
+              onDelete: () => _deletePost(post),
+              onImageTap: (index) => _openLightbox(post.images, index),
+            );
+          }
+          return Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Center(
+              child: _loading
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Text(
+                      _page >= _totalPages ? '没有更多了' : '上滑加载更多',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: Color(0xFFB4BFD2),
                       ),
-              ),
+                    ),
             ),
-        ],
+          );
+        },
       ),
     );
   }

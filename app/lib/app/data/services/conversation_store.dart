@@ -45,6 +45,13 @@ class ConversationStore extends ChangeNotifier {
   String _error = '';
   DateTime? _lastRefresh;
 
+  /// 高频路径（收消息）的写盘合并计时器。
+  ///
+  /// 之前每来一条消息都全量序列化整个会话缓存并落盘，消息密集时
+  /// 主 isolate 上全是 JSON 编码。合并到一帧之外的一次写入即可。
+  Timer? _persistDebounce;
+  static const Duration _persistDelay = Duration(milliseconds: 300);
+
   /// 当前打开着的会话 key（`p:username` / `g:groupId`），由 ChatSession 维护。
   /// 用户正看着的会话不允许被服务端旧未读数刷出红点。
   String? activeKey;
@@ -245,7 +252,7 @@ class ConversationStore extends ChangeNotifier {
     if (avatar.isNotEmpty) item.avatar = avatar;
     if (!mine && !isCurrentConversation) item.unread += 1;
     _items[key] = item;
-    _persistCache();
+    _schedulePersist();
     notifyListeners();
   }
 
@@ -281,7 +288,7 @@ class ConversationStore extends ChangeNotifier {
       ..time = time;
     if (resolvedTitle.isNotEmpty) item.title = resolvedTitle;
     _items[key] = item;
-    _persistCache();
+    _schedulePersist();
     notifyListeners();
   }
 
@@ -299,7 +306,7 @@ class ConversationStore extends ChangeNotifier {
     final item = _items[key];
     if (item == null || item.avatar == avatar) return;
     item.avatar = avatar;
-    _persistCache();
+    _schedulePersist();
     notifyListeners();
   }
 
@@ -326,7 +333,7 @@ class ConversationStore extends ChangeNotifier {
         }());
       }
     }
-    _persistCache();
+    _schedulePersist();
   }
 
   /// 一键已读。
@@ -336,7 +343,7 @@ class ConversationStore extends ChangeNotifier {
     }
     notifyListeners();
     await _api.markAllRead();
-    _persistCache();
+    _schedulePersist();
   }
 
   /// 置顶 / 取消置顶。
@@ -371,7 +378,7 @@ class ConversationStore extends ChangeNotifier {
     _items.remove(key);
     notifyListeners();
     await _writeSet(_hiddenKey, _hidden);
-    await _persistCache();
+    await _flushPersist();
   }
 
   /// 退出群聊后清掉对应会话。
@@ -380,11 +387,13 @@ class ConversationStore extends ChangeNotifier {
     _items.remove(key);
     _hidden.remove(key);
     notifyListeners();
-    await _persistCache();
+    await _flushPersist();
   }
 
   /// 换账号登录时清理全部本地会话状态。
   Future<void> clear() async {
+    _persistDebounce?.cancel();
+    _persistDebounce = null;
     _items.clear();
     _pinned = <String>{};
     _hidden = <String>{};
@@ -471,6 +480,22 @@ class ConversationStore extends ChangeNotifier {
       map[entry.key] = _cacheValue(entry.value);
     }
     await _box.write(_cacheKey, map);
+  }
+
+  /// 合并写盘：短时间内多次变更只落一次。
+  void _schedulePersist() {
+    _persistDebounce?.cancel();
+    _persistDebounce = Timer(_persistDelay, () {
+      _persistDebounce = null;
+      unawaited(_persistCache());
+    });
+  }
+
+  /// 立即落盘（删除会话、退出群等需要马上持久化的场景）。
+  Future<void> _flushPersist() async {
+    _persistDebounce?.cancel();
+    _persistDebounce = null;
+    await _persistCache();
   }
 
   /// 上次成功刷新的时间，供下拉刷新提示用。

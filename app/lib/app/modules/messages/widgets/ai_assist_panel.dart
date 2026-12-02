@@ -57,6 +57,13 @@ class _AiAssistPanelState extends State<AiAssistPanel> {
 
   StreamSubscription<AiAssistEvent>? _sub;
 
+  /// 流式增量的暂存区。
+  ///
+  /// 每 token 一次 setState + 每 token 一次滚动，是最典型的「越生成越卡」。
+  /// 这里把增量先写进缓冲，每帧最多刷新一次 UI。
+  final StringBuffer _incoming = StringBuffer();
+  bool _flushScheduled = false;
+
   @override
   void initState() {
     super.initState();
@@ -108,6 +115,7 @@ class _AiAssistPanelState extends State<AiAssistPanel> {
       _error = '';
       _roleError = '';
       _text = '';
+      _incoming.clear();
       _done = false;
     });
 
@@ -137,20 +145,25 @@ class _AiAssistPanelState extends State<AiAssistPanel> {
     _sub = _api.assistStream(payload).listen(
       (event) {
         if (!mounted) return;
-        setState(() {
-          if (event.error.isNotEmpty) {
+        if (event.error.isNotEmpty) {
+          _flushIncoming();
+          setState(() {
             _error = event.error;
             _done = true;
-          } else if (event.done) {
-            _done = true;
-          } else {
-            _text += event.text;
-          }
-        });
-        _scrollToEnd();
+          });
+          return;
+        }
+        if (event.done) {
+          _flushIncoming();
+          setState(() => _done = true);
+          _scrollToEnd();
+          return;
+        }
+        _queueIncoming(event.text);
       },
       onError: (Object error) {
         if (!mounted) return;
+        _flushIncoming();
         setState(() {
           _error = '请求失败：$error';
           _done = true;
@@ -158,6 +171,7 @@ class _AiAssistPanelState extends State<AiAssistPanel> {
       },
       onDone: () {
         if (!mounted) return;
+        _flushIncoming();
         setState(() {
           if (!_done) {
             _done = true;
@@ -168,6 +182,29 @@ class _AiAssistPanelState extends State<AiAssistPanel> {
       },
       cancelOnError: true,
     );
+  }
+
+  /// 增量入缓冲，每帧最多刷新一次。
+  void _queueIncoming(String text) {
+    if (text.isEmpty) return;
+    _incoming.write(text);
+    if (_flushScheduled) return;
+    _flushScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _flushScheduled = false;
+      if (!mounted) return;
+      _flushIncoming();
+      _scrollToEnd();
+    });
+  }
+
+  /// 把缓冲里的增量合并进已展示文本（无增量时不做无谓重建）。
+  void _flushIncoming() {
+    if (_incoming.isEmpty) return;
+    final delta = _incoming.toString();
+    _incoming.clear();
+    if (!mounted) return;
+    setState(() => _text += delta);
   }
 
   Future<String?> _resolveRole() async {
@@ -196,12 +233,18 @@ class _AiAssistPanelState extends State<AiAssistPanel> {
   void _stop() {
     _sub?.cancel();
     _sub = null;
+    _flushIncoming();
     setState(() => _streaming = false);
   }
 
+  bool _scrollScheduled = false;
+
   void _scrollToEnd() {
+    if (_scrollScheduled) return;
+    _scrollScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_scroll.hasClients) return;
+      _scrollScheduled = false;
+      if (!mounted || !_scroll.hasClients) return;
       _scroll.jumpTo(_scroll.position.maxScrollExtent);
     });
   }

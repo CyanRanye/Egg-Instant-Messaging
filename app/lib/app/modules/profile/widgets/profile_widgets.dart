@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../theme/app_theme.dart';
+import '../../../widgets/disk_cached_image.dart';
 import '../../../widgets/eim_avatar.dart';
 import '../profile_meta.dart';
 
@@ -646,8 +647,8 @@ class ProfileWorksGrid extends StatelessWidget {
               children: [
                 ColoredBox(
                   color: const Color(0xFFF2F4F8),
-                  child: Image.network(
-                    resolveUploadUrl(path),
+                  child: EimNetworkImage(
+                    url: resolveUploadUrl(path),
                     fit: BoxFit.cover,
                     cacheWidth: 360,
                     errorBuilder: (_, _, _) => const Center(
@@ -657,8 +658,6 @@ class ProfileWorksGrid extends StatelessWidget {
                         color: Color(0xFFC2CCDE),
                       ),
                     ),
-                    loadingBuilder: (context, child, progress) =>
-                        progress == null ? child : const SizedBox.shrink(),
                   ),
                 ),
                 if (onDelete != null)

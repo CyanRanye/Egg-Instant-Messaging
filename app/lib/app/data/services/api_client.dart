@@ -278,7 +278,7 @@ class SseException implements Exception {
 
 /// 统一 HTTP 客户端：负责 baseUrl、Authorization 注入、401 自动续期与 `R<T>` 响应解析。
 class ApiClient {
-  ApiClient() {
+  ApiClient._() {
     _dio = Dio(
       BaseOptions(
         connectTimeout: const Duration(seconds: 12),
@@ -370,6 +370,15 @@ class ApiClient {
   }
 
   late final Dio _dio;
+
+  /// 进程级共享实例。
+  ///
+  /// 各 service 都写 `ApiClient()`，如果每次真的 new 一个，就会产生
+  /// 8+ 个 Dio / HttpClient，各自一套连接池，既无法复用 TCP/TLS 会话，
+  /// 并发请求时握手开销也会成倍增加。这里统一成单例，行为完全不变。
+  static final ApiClient _shared = ApiClient._();
+
+  factory ApiClient() => _shared;
 
   /// 会话彻底失效（续期也失败）时的回调，由 App 层注入：
   /// 清本地凭证 + 跳登录页。数据层不直接依赖 GetX 路由。
@@ -643,24 +652,27 @@ class ApiClient {
     if (stream == null) {
       throw const SseException('当前环境不支持流式响应');
     }
-    final buffer = StringBuffer();
+    // 只保留「尚未凑成完整事件」的尾巴。
+    // 原实现每收到一块都对整个缓冲 toString 再把剩余文本写回去，
+    // 长回复会退化成 O(n²) 字符串拷贝；这里只拼接未消费的部分。
+    var pending = '';
     await for (final chunk in stream) {
-      buffer.write(utf8.decode(chunk, allowMalformed: true));
-      var text = buffer.toString();
-      while (true) {
-        final index = text.indexOf('\n\n');
-        if (index < 0) break;
-        final block = text.substring(0, index);
-        text = text.substring(index + 2);
-        buffer
-          ..clear()
-          ..write(text);
+      pending += utf8.decode(chunk, allowMalformed: true);
+      // 兼容 CRLF 分帧（部分网关会改写换行）。
+      if (pending.contains('\r\n')) {
+        pending = pending.replaceAll('\r\n', '\n');
+      }
+      var index = pending.indexOf('\n\n');
+      while (index >= 0) {
+        final block = pending.substring(0, index);
+        pending = pending.substring(index + 2);
         for (final line in const LineSplitter().convert(block)) {
           if (!line.startsWith('data:')) continue;
           final payload = line.substring(5).trim();
           if (payload.isEmpty) continue;
           yield payload;
         }
+        index = pending.indexOf('\n\n');
       }
     }
   }

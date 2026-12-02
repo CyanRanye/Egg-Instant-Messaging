@@ -104,6 +104,10 @@ class _ChatPageState extends State<ChatPage> {
   static const int _pageSize = 20;
   static const int _maxImageWidth = 1440;
 
+  /// 内存里保留的消息窗口上限。聊天页会一直挂在前台收消息，
+  /// 不设上限时长会话的 _messages / _rows 会无限增长，重建成本随之线性上升。
+  static const int _maxMessages = 500;
+
   final ChatApi _api = ChatApi();
   final ChatHub _hub = ChatHub.instance;
   final ConversationStore _store = ConversationStore.instance;
@@ -475,7 +479,7 @@ class _ChatPageState extends State<ChatPage> {
 
     final message = ChatMessage.fromJson(frame, selfUsername: _self);
     setState(() {
-      _messages.add(message);
+      _appendMessage(message);
       if (frame['senderNickname'] != null) {
         _title = _title.isEmpty ? message.displaySender : _title;
       }
@@ -486,7 +490,7 @@ class _ChatPageState extends State<ChatPage> {
     if (_contactId != null && _contactId! > 0) {
       unawaited(_api.markRead(_contactId!));
     }
-    _ensureAvatar(message.sender);
+    unawaited(_ensureAvatar(message.sender));
   }
 
   void _onGroupIncoming(Map<String, dynamic> frame) {
@@ -520,20 +524,22 @@ class _ChatPageState extends State<ChatPage> {
       fallbackGroupId: groupId,
     );
     _clearBotPlaceholder();
-    setState(() => _messages.add(message));
+    setState(() => _appendMessage(message));
     _rebuildRows();
     _scrollToBottom();
-    _ensureAvatar(message.sender);
-    // 页内收到的群消息同样要刷新会话列表（ChatSession 也会做一次，这里兜底
-    // 帧里 groupId 缺失的情况——聊天页自己知道当前群的 id）。
+    unawaited(_ensureAvatar(message.sender));
+    // 会话列表刷新由 ChatSession 的全局群帧监听统一完成；这里只在帧里
+    // 没有 groupId（全局监听无法识别归属）时兜底，避免同一条群消息写两次缓存。
     if (groupId != null) {
       _store.rememberGroupTitle(groupId, _title);
-      _store.applyGroupIncoming(
-        groupId: groupId,
-        groupName: _title,
-        preview: _previewOfMessage(message.content, message.msgType),
-        time: message.sentTime,
-      );
+      if (incomingGroup is! num) {
+        _store.applyGroupIncoming(
+          groupId: groupId,
+          groupName: _title,
+          preview: _previewOfMessage(message.content, message.msgType),
+          time: message.sentTime,
+        );
+      }
     }
   }
 
@@ -650,7 +656,8 @@ class _ChatPageState extends State<ChatPage> {
   bool _typingActive = false;
 
   void _onInputChanged(String text) {
-    setState(() {});
+    // 发送按钮的可用态由 ValueListenableBuilder 局部刷新，这里不再整页
+    // setState —— 否则每敲一个字都会重建整个消息列表（所有可见气泡）。
     _sendTypingSignal(text.trim().isNotEmpty);
   }
 
@@ -733,7 +740,7 @@ class _ChatPageState extends State<ChatPage> {
       sendState: ChatSendState.sending,
     );
 
-    setState(() => _messages.add(optimistic));
+    setState(() => _appendMessage(optimistic));
     _rebuildRows();
     _scrollToBottom();
 
@@ -1171,6 +1178,21 @@ class _ChatPageState extends State<ChatPage> {
 
   // ── 视图辅助 ──
 
+  /// 追加一条消息并维持窗口上限。
+  ///
+  /// 只在「新消息到达 / 自己发送」时裁剪最旧的消息；向上翻历史
+  /// （_loadOlder 从头部插入）不裁剪，否则刚加载的旧消息会被立刻丢掉。
+  void _appendMessage(ChatMessage message) {
+    _messages.add(message);
+    if (_messages.length > _maxMessages) {
+      _messages.removeRange(0, _messages.length - _maxMessages);
+    }
+  }
+
+  /// 依据 [_messages] 重建扁平化行（日期分隔 + 气泡）。
+  ///
+  /// 不再内部 setState：所有调用点都在一次 setState 之后同步调用本方法，
+  /// 之前「调用方 setState + 本方法再 setState」会让每条消息多付一帧构建。
   void _rebuildRows() {
     _rows.clear();
     ChatMessage? previous;
@@ -1187,7 +1209,6 @@ class _ChatPageState extends State<ChatPage> {
       _rows.add(_MessageRow(message, showTime: showTime));
       previous = message;
     }
-    setState(() {});
   }
 
   void _scrollToBottom({bool animated = true}) {
@@ -1215,18 +1236,17 @@ class _ChatPageState extends State<ChatPage> {
     });
   }
 
-  void _ensureAvatar(String username) {
+  Future<void> _ensureAvatar(String username) async {
     if (username.isEmpty || _avatars.containsKey(username)) return;
+    // 先占位，避免同一个人并发进入时重复发请求。
     _avatars[username] = '';
-    unawaited(
-      _contacts
-          .avatarOf(username)
-          .then<void>((path) {
-            if (!mounted || path.isEmpty) return;
-            setState(() => _avatars[username] = path);
-          })
-          .catchError((Object _) {}),
-    );
+    try {
+      final path = await _contacts.avatarOf(username);
+      if (!mounted || path.isEmpty) return;
+      setState(() => _avatars[username] = path);
+    } catch (_) {
+      // 补头像失败不影响消息展示
+    }
   }
 
   /// 历史消息里的发言者头像批量补齐。实时消息是逐条进来的（_ensureAvatar
@@ -1258,8 +1278,16 @@ class _ChatPageState extends State<ChatPage> {
       if (updates.isNotEmpty) {
         setState(() => _avatars.addAll(updates));
       }
-      for (final username in missing) {
-        _ensureAvatar(username);
+      // 非好友逐个补头像，但按批限并发：一页历史可能有几十个发送者，
+      // 无节制地并发会瞬间打出一堆 profile 请求。
+      const batchSize = 4;
+      for (var i = 0; i < missing.length; i += batchSize) {
+        final end = (i + batchSize < missing.length)
+            ? i + batchSize
+            : missing.length;
+        await Future.wait<void>([
+          for (var j = i; j < end; j++) _ensureAvatar(missing[j]),
+        ]);
       }
     }());
   }
@@ -1380,7 +1408,7 @@ class _ChatPageState extends State<ChatPage> {
     final id = 'bot-pending-${DateTime.now().microsecondsSinceEpoch}';
     _botPlaceholderId = id;
     setState(() {
-      _messages.add(
+      _appendMessage(
         ChatMessage(
           id: id,
           sender: 'xiaoyou',
@@ -1434,7 +1462,7 @@ class _ChatPageState extends State<ChatPage> {
         if (_uploading) _uploadBanner(),
         if (_aiOpen)
           SizedBox(
-            height: (MediaQuery.of(context).size.height * 0.46).clamp(
+            height: (MediaQuery.sizeOf(context).height * 0.46).clamp(
               260.0,
               420.0,
             ),
@@ -1869,7 +1897,13 @@ class _ChatPageState extends State<ChatPage> {
               ),
               const SizedBox(width: 6),
               _voiceToggleButton(),
-              if (!_voiceMode) ...[const SizedBox(width: 6), _sendButton()],
+              if (!_voiceMode) ...[
+                const SizedBox(width: 6),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _input,
+                  builder: (context, value, _) => _sendButton(value.text),
+                ),
+              ],
             ],
           ),
         ],
@@ -1989,8 +2023,8 @@ class _ChatPageState extends State<ChatPage> {
     );
   }
 
-  Widget _sendButton() {
-    final enabled = _input.text.trim().isNotEmpty;
+  Widget _sendButton(String text) {
+    final enabled = text.trim().isNotEmpty;
     return GestureDetector(
       onTap: enabled ? _sendText : null,
       child: Container(
@@ -2170,7 +2204,7 @@ class _ChatPageState extends State<ChatPage> {
               ),
               Positioned(
                 right: 12,
-                top: MediaQuery.of(context).padding.top + 8,
+                top: MediaQuery.paddingOf(context).top + 8,
                 child: GestureDetector(
                   onTap: () => setState(() => _lightbox = ''),
                   child: Container(
@@ -2234,7 +2268,7 @@ class _ChatPageState extends State<ChatPage> {
               ),
             Positioned(
               right: 12,
-              top: MediaQuery.of(context).padding.top + 8,
+              top: MediaQuery.paddingOf(context).top + 8,
               child: GestureDetector(
                 onTap: _closeVideo,
                 child: Container(

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../config/api_config.dart';
 import '../theme/app_theme.dart';
+import 'disk_cached_image.dart';
 
 /// 拼出任意上传资源（头像 / 作品 / 群头像）的完整访问地址。
 String resolveUploadUrl(String? path) {
@@ -110,13 +111,22 @@ class EimAvatar extends StatelessWidget {
               ),
             )
           else
-            Image.network(
-              url,
+            EimNetworkImage(
+              url: url,
               width: size,
               height: size,
               fit: BoxFit.cover,
               // 头像都是小图，按 3 倍图解码，避免把原始大图整张读进内存。
               cacheWidth: (size * 3).round(),
+              placeholder: Text(
+                _letter,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: size * 0.42,
+                  fontWeight: FontWeight.w600,
+                  height: 1.1,
+                ),
+              ),
               // 头像加载失败时回落到首字，避免出现破图。
               errorBuilder: (_, _, _) => Text(
                 _letter,
@@ -127,18 +137,6 @@ class EimAvatar extends StatelessWidget {
                   height: 1.1,
                 ),
               ),
-              loadingBuilder: (context, child, progress) {
-                if (progress == null) return child;
-                return Text(
-                  _letter,
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: size * 0.42,
-                    fontWeight: FontWeight.w600,
-                    height: 1.1,
-                  ),
-                );
-              },
             ),
         ],
       ),

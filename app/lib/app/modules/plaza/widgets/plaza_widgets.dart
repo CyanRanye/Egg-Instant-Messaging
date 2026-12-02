@@ -6,6 +6,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../theme/app_theme.dart';
+import '../../../widgets/disk_cached_image.dart';
 import '../../../widgets/eim_avatar.dart';
 
 /// 广场通用小件：卡片、标签、空态、图片网格、语音条、页面内提示条。
@@ -344,12 +345,22 @@ class PlazaImageGrid extends StatelessWidget {
         ),
       );
     }
-    return Image.network(
-      url,
+    return EimNetworkImage(
+      url: url,
       fit: fit,
       width: width,
       // 缩略图解码：不设 cacheWidth 会按原图尺寸解码，九宫格很容易把内存打爆。
       cacheWidth: (width == null ? 320 : width * 2).round(),
+      placeholder: Container(
+        width: width,
+        color: const Color(0xFFF4F6FA),
+        alignment: Alignment.center,
+        child: const SizedBox(
+          width: 16,
+          height: 16,
+          child: CircularProgressIndicator(strokeWidth: 1.8),
+        ),
+      ),
       errorBuilder: (_, _, _) => Container(
         width: width,
         color: const Color(0xFFF2F4F7),
@@ -360,19 +371,6 @@ class PlazaImageGrid extends StatelessWidget {
           color: Color(0xFFB4BFD2),
         ),
       ),
-      loadingBuilder: (context, child, progress) {
-        if (progress == null) return child;
-        return Container(
-          width: width,
-          color: const Color(0xFFF4F6FA),
-          alignment: Alignment.center,
-          child: const SizedBox(
-            width: 16,
-            height: 16,
-            child: CircularProgressIndicator(strokeWidth: 1.8),
-          ),
-        );
-      },
     );
   }
 }

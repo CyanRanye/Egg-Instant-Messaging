@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../data/models/chat_models.dart';
 import '../../../theme/app_theme.dart';
+import '../../../widgets/disk_cached_image.dart';
 import '../../../widgets/eim_avatar.dart';
 
 /// 一条消息气泡。
@@ -297,7 +298,7 @@ class ChatMessageBubble extends StatelessWidget {
     final isBot = message.senderType == kSenderBot;
     return Container(
       constraints: BoxConstraints(
-        maxWidth: MediaQuery.of(context).size.width * 0.68,
+        maxWidth: MediaQuery.sizeOf(context).width * 0.68,
       ),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       decoration: BoxDecoration(
@@ -363,25 +364,24 @@ class _NetworkImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final url = resolveUploadUrl(path);
-    return Image.network(
-      url,
+    return EimNetworkImage(
+      url: url,
       width: 180,
       fit: BoxFit.cover,
-      loadingBuilder: (context, child, progress) {
-        if (progress == null) return child;
-        return Container(
-          width: 180,
-          height: 140,
-          color: const Color(0xFFF1F4F9),
-          alignment: Alignment.center,
-          child: const SizedBox(
-            width: 18,
-            height: 18,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-        );
-      },
-      errorBuilder: (context, error, stack) => Container(
+      // 气泡里只显示 180 宽，按 2 倍图解码；不设会把原图整张读进内存。
+      cacheWidth: 360,
+      placeholder: Container(
+        width: 180,
+        height: 140,
+        color: const Color(0xFFF1F4F9),
+        alignment: Alignment.center,
+        child: const SizedBox(
+          width: 18,
+          height: 18,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      ),
+      errorBuilder: (_, _, _) => Container(
         width: 180,
         height: 110,
         color: const Color(0xFFF1F4F9),
