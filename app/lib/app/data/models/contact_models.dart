@@ -158,12 +158,16 @@ class FriendRequestItem {
     required this.fromUser,
     required this.fromNickname,
     required this.createdAt,
+    this.avatar = '',
   });
 
   final int requestId;
   final String fromUser;
   final String fromNickname;
   final String createdAt;
+
+  /// 发起方头像文件名；后端 `request-list` 新增字段，老版本可能为空。
+  final String avatar;
 
   String get displayName => fromNickname.isNotEmpty ? fromNickname : fromUser;
 
@@ -173,6 +177,7 @@ class FriendRequestItem {
       fromUser: _asString(json['fromUser']),
       fromNickname: _asString(json['fromNickname']),
       createdAt: _asString(json['createdAt']),
+      avatar: _asString(json['fromAvatar']),
     );
   }
 }

@@ -4,7 +4,9 @@ import '../../theme/app_theme.dart';
 import '../location/location_share_page.dart';
 import '../plaza/plaza_page.dart';
 import '../scan/scan_page.dart';
+import '../secret_chat/secret_chat_page.dart';
 import '../world/world_chat_page.dart';
+import 'expand_match_page.dart';
 
 /// 「更多」页：原广场页签的位置，作为 App 功能入口集合。
 ///
@@ -40,6 +42,20 @@ class MorePage extends StatelessWidget {
             context,
             title: '沟通与内容',
             items: [
+              _MoreItem(
+                icon: Icons.person_add_alt_1_rounded,
+                color: const Color(0xFF7A5AF8),
+                label: '扩列',
+                hint: '3 分钟认识新朋友，结束后可加好友',
+                onTap: () => _push(context, const ExpandMatchPage()),
+              ),
+              _MoreItem(
+                icon: Icons.lock_outline_rounded,
+                color: const Color(0xFF5B6A86),
+                label: '密聊',
+                hint: '阅后即焚的会话列表，30 秒自动销毁',
+                onTap: () => _push(context, const SecretChatPage()),
+              ),
               _MoreItem(
                 icon: Icons.public_rounded,
                 color: const Color(0xFF1A73E8),

@@ -55,6 +55,13 @@ export function getGroupBotStatus(groupId) {
     return request.get(`/groups/${groupId}/ai-bot`)
 }
 
+/** 分页获取群成员（含昵称、头像、群主/自己标记） */
+export function getGroupChatMembers(groupId, { page = 1, size = 50, keyword = '' } = {}) {
+    const params = new URLSearchParams({ page: String(page), size: String(size) })
+    if (keyword) params.set('keyword', keyword)
+    return request.get(`/groups/${groupId}/members?${params.toString()}`)
+}
+
 // ── 提交/创建 ──
 
 /** 上传聊天语音文件 */

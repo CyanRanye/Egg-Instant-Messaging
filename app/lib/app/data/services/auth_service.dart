@@ -121,6 +121,22 @@ class AuthService {
   /// 本地退出：清凭证，不调用 userOffline，避免误判在线状态。
   Future<void> localLogout() => SessionService.instance.clear();
 
+  /// 通知服务端登出：清理在线状态、token 与勿扰标记。
+  ///
+  /// 勿扰标记必须由服务端在登出时清掉，否则会残留 30 天，
+  /// 其他用户发起密聊 / 语音时被误判为「对方处于勿扰模式」。
+  /// 网络失败静默：本地退出流程不能因此被阻塞。
+  Future<void> logoutOnServer() async {
+    try {
+      await _api.post<dynamic>(
+        '/api/users/logout',
+        query: {'deviceId': SessionService.instance.deviceId ?? ''},
+      );
+    } catch (_) {
+      // 忽略：服务端在线状态会由心跳过期兜底
+    }
+  }
+
   Future<void> _saveLoginResult(
     Map<String, dynamic> data, {
     required String fallbackUsername,
@@ -155,11 +171,14 @@ class AuthService {
     // 负责投递提醒），失败静默，绝不影响登录主流程。
     if (AppPreferences.instance.remoteLoginAlert) {
       unawaited(
-        _api.post<void>('/api/users/remote-login/snapshot', data: {})
+        _api
+            .post<void>('/api/users/remote-login/snapshot', data: {})
             .then<void>((_) {}),
       );
       unawaited(
-        _api.post<void>('/api/users/remote-login/check', data: {}).then<void>((_) {}),
+        _api
+            .post<void>('/api/users/remote-login/check', data: {})
+            .then<void>((_) {}),
       );
     }
   }

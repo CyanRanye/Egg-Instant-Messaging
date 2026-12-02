@@ -11,6 +11,35 @@ class ContactsService {
 
   final ApiClient _api;
 
+  /// 全局头像文件名缓存（进程级）。
+  ///
+  /// 通讯录、搜索结果、群成员、资料页、会话/聊天页拿到的头像都会写进这里，
+  /// 其它页面再按账户号取头像时可直接命中，不再重复请求 profile。
+  /// 头像文件名本身带 UUID，换头像后返回新值会覆盖旧值。
+  static final Map<String, String> _avatarByUsername = <String, String>{};
+
+  /// 任意页面拿到头像文件名后写入全局缓存。
+  static void rememberAvatar(String username, String avatar) {
+    final name = username.trim();
+    final path = avatar.trim();
+    if (name.isEmpty || path.isEmpty) return;
+    _avatarByUsername[name] = path;
+  }
+
+  /// 同步读取全局头像缓存；没有则返回 null。
+  static String? cachedAvatarOf(String username) {
+    final name = username.trim();
+    if (name.isEmpty) return null;
+    final path = _avatarByUsername[name];
+    return path == null || path.isEmpty ? null : path;
+  }
+
+  static void _rememberUsers(Iterable<ContactUser> users) {
+    for (final user in users) {
+      rememberAvatar(user.username, user.avatar);
+    }
+  }
+
   // ── 好友 ────────────────────────────────────────────────────────────
 
   /// 好友列表（分页，keyword 可为空）。
@@ -30,13 +59,13 @@ class ContactsService {
     if (!result.isOk) {
       return ApiResult.fail(result.message, code: result.code);
     }
-    return ApiResult.success(
-      PagedResult.parse<ContactUser>(
-        result.data,
-        ContactUser.fromJson,
-        fallbackPage: page,
-      ),
+    final paged = PagedResult.parse<ContactUser>(
+      result.data,
+      ContactUser.fromJson,
+      fallbackPage: page,
     );
+    _rememberUsers(paged.items);
+    return ApiResult.success(paged);
   }
 
   /// 收到的好友请求。
@@ -76,6 +105,7 @@ class ContactsService {
               .map((e) => ContactUser.fromJson(Map<String, dynamic>.from(e)))
               .toList()
         : <ContactUser>[];
+    _rememberUsers(items);
     return ApiResult.success(items);
   }
 
@@ -92,13 +122,13 @@ class ContactsService {
     if (!result.isOk) {
       return ApiResult.fail(result.message, code: result.code);
     }
-    return ApiResult.success(
-      PagedResult.parse<ContactUser>(
-        result.data,
-        ContactUser.fromJson,
-        fallbackPage: page,
-      ),
+    final paged = PagedResult.parse<ContactUser>(
+      result.data,
+      ContactUser.fromJson,
+      fallbackPage: page,
     );
+    _rememberUsers(paged.items);
+    return ApiResult.success(paged);
   }
 
   /// 推荐用户（seed 为空时后端随机，传上次返回的 seed 可「换一批」）。
@@ -126,6 +156,7 @@ class ContactsService {
               .map((e) => ContactUser.fromJson(Map<String, dynamic>.from(e)))
               .toList()
         : <ContactUser>[];
+    _rememberUsers(users);
     return ApiResult.success(
       RecommendPage(
         users: users,
@@ -196,9 +227,11 @@ class ContactsService {
     if (!result.isOk || result.data is! Map) {
       return ApiResult.fail(result.message, code: result.code);
     }
-    return ApiResult.success(
-      UserProfile.fromJson(Map<String, dynamic>.from(result.data as Map)),
+    final profile = UserProfile.fromJson(
+      Map<String, dynamic>.from(result.data as Map),
     );
+    rememberAvatar(profile.username, profile.avatar);
+    return ApiResult.success(profile);
   }
 
   /// 判断某个账户号是否已经在我的好友列表里。
@@ -214,9 +247,15 @@ class ContactsService {
   }
 
   /// 单个用户的头像文件名（搜索结果里后端可能不带头像，按需补齐）。
+  ///
+  /// 任何页面拿到的头像都会写入全局缓存，后续其它页面可直接同步命中。
   Future<String> avatarOf(String username) async {
+    final cached = cachedAvatarOf(username);
+    if (cached != null) return cached;
     final result = await profile(username);
-    return result.isOk ? (result.data?.avatar ?? '') : '';
+    final avatar = result.isOk ? (result.data?.avatar ?? '') : '';
+    if (avatar.isNotEmpty) rememberAvatar(username, avatar);
+    return avatar;
   }
 
   /// 好友头像映射（username → 头像文件名），带 5 分钟内存缓存。
@@ -238,9 +277,16 @@ class ContactsService {
       final result = await contactList(page: page, size: 50);
       if (!result.isOk) break;
       for (final user in result.data?.items ?? const <ContactUser>[]) {
-        if (user.username.isNotEmpty) map[user.username] = user.avatar;
+        if (user.username.isNotEmpty) {
+          map[user.username] = user.avatar;
+          rememberAvatar(user.username, user.avatar);
+        }
       }
       if (result.data?.hasMore != true) break;
+    }
+    // 把其它页面已经拿到的头像也并入本次映射，避免只认这一轮接口的数据。
+    for (final entry in _avatarByUsername.entries) {
+      map.putIfAbsent(entry.key, () => entry.value);
     }
     // 一个都没拿到（多半是网络失败）时保留旧缓存，避免把已有头像刷成空。
     if (map.isEmpty) return _avatarMap;
@@ -407,7 +453,9 @@ class ContactsService {
     // 后端返回 {message, group:{...}}，旧代码把外层整个当群对象解析，
     // 结果 id 恒为 0、name 为空 —— 建群后既跳不到群聊也传不了头像。
     final payload = result.data as Map;
-    final groupJson = payload['group'] is Map ? payload['group'] as Map : payload;
+    final groupJson = payload['group'] is Map
+        ? payload['group'] as Map
+        : payload;
     return ApiResult.success(
       GroupSummary.fromJson(Map<String, dynamic>.from(groupJson)),
     );
@@ -433,13 +481,15 @@ class ContactsService {
     if (!result.isOk) {
       return ApiResult.fail(result.message, code: result.code);
     }
-    return ApiResult.success(
-      PagedResult.parse<GroupMemberItem>(
-        result.data,
-        GroupMemberItem.fromJson,
-        fallbackPage: page,
-      ),
+    final paged = PagedResult.parse<GroupMemberItem>(
+      result.data,
+      GroupMemberItem.fromJson,
+      fallbackPage: page,
     );
+    for (final member in paged.items) {
+      rememberAvatar(member.username, member.avatar);
+    }
+    return ApiResult.success(paged);
   }
 
   Future<ApiResult<void>> kickMember(int groupId, String username) async {

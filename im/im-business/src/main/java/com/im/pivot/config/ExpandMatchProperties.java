@@ -6,7 +6,7 @@ import org.springframework.cloud.context.config.annotation.RefreshScope;
 import org.springframework.stereotype.Component;
 
 /**
- * 匿名匹配配置（Nacos / im.anonymous.match）。
+ * 扩列匹配配置（Nacos / im.expand.match）。
  *
  * <p>使用 {@link RefreshScope} 保证 Nacos 配置变更后重新绑定；匹配服务每次执行都会读取当前字段，
  * 因此容量、队列上限、扫描周期可以热更新。</p>
@@ -14,8 +14,8 @@ import org.springframework.stereotype.Component;
 @Data
 @Component
 @RefreshScope
-@ConfigurationProperties("im.anonymous.match")
-public class AnonymousMatchProperties {
+@ConfigurationProperties("im.expand.match")
+public class ExpandMatchProperties {
 
     /** 全局匹配池容量 */
     private int poolCapacity = 3000;
@@ -35,7 +35,7 @@ public class AnonymousMatchProperties {
     /** 匹配关系 TTL（秒），略长于前端 3 分钟聊天时长 */
     private int pairTtlSeconds = 240;
 
-    /** 匿名连接存活标记 TTL（秒） */
+    /** 连接存活标记 TTL（秒） */
     private int aliveTtlSeconds = 90;
 
     /** 超时清理/僵尸队列清理的执行间隔（秒） */

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+
 import '../../config/api_config.dart';
 import 'api_client.dart';
 import 'public_ip_service.dart';
@@ -158,8 +159,7 @@ class ChatHub {
     if (_stopped || _privateConnecting) return;
     if (!SessionService.instance.isLoggedIn) return;
     final existing = _privateSocket;
-    if (existing != null &&
-        existing.readyState == WebSocket.open) {
+    if (existing != null && existing.readyState == WebSocket.open) {
       return;
     }
     _privateConnecting = true;
@@ -208,9 +208,7 @@ class ChatHub {
         if (frame['type'] == 'frame_batch') {
           for (final item in (frame['items'] as List? ?? const [])) {
             if (item is Map) {
-              _privateFrames.add(
-                item.map((k, v) => MapEntry(k.toString(), v)),
-              );
+              _privateFrames.add(item.map((k, v) => MapEntry(k.toString(), v)));
             }
           }
           return;
@@ -380,7 +378,9 @@ class ChatHub {
   void sendGroup(Map<String, dynamic> payload) {
     final socket = _groupSocket;
     if (socket == null || socket.readyState != WebSocket.open) {
-      final groupId = _currentGroupId ?? (_joinedGroups.isEmpty ? null : _joinedGroups.first);
+      final groupId =
+          _currentGroupId ??
+          (_joinedGroups.isEmpty ? null : _joinedGroups.first);
       if (groupId != null) unawaited(_connectGroup(groupId));
       throw const SocketUnavailable('群聊连接已断开，正在重连…');
     }
@@ -392,8 +392,20 @@ class ChatHub {
 
   // ── 横幅 ──
 
+  /// 用户在消息页 / 聊天窗口时不应再弹全局横幅（避免自己正在看的页面被打扰）。
+  bool _bannerSuppressed = false;
+
+  bool get bannerSuppressed => _bannerSuppressed;
+
+  void setBannerSuppressed(bool value) {
+    if (_bannerSuppressed == value) return;
+    _bannerSuppressed = value;
+    if (value) dismissBanner();
+  }
+
   /// 弹一条在线消息横幅，2 秒后自动收起。
   void showBanner(ChatBanner data) {
+    if (_bannerSuppressed) return;
     _bannerTimer?.cancel();
     banner.value = data;
     _bannerTimer = Timer(const Duration(seconds: 2), () {
@@ -417,9 +429,7 @@ class ChatHub {
     }
     stop();
     // 统一走防重入的通知入口：私聊/群聊/语音同时断时只弹一次下线提醒。
-    ApiClient.notifySessionExpired(
-      reason.isEmpty ? '账号在其他设备登录' : reason,
-    );
+    ApiClient.notifySessionExpired(reason.isEmpty ? '账号在其他设备登录' : reason);
   }
 
   /// 连接失败后的自救。
@@ -456,6 +466,9 @@ class ChatHub {
         break;
     }
   }
+
+  /// 供其它 WSS 端点（密聊）复用同一套地址、token、cip、did 参数。
+  Future<String> buildUri(String path) => _buildUri(path);
 
   Future<String> _buildUri(String path) async {
     final base = ApiConfig.baseUrl;
@@ -523,7 +536,9 @@ class ChatHub {
         unawaited(_connectPrivate());
       } else {
         _groupAttempts++;
-        final groupId = _currentGroupId ?? (_joinedGroups.isEmpty ? null : _joinedGroups.first);
+        final groupId =
+            _currentGroupId ??
+            (_joinedGroups.isEmpty ? null : _joinedGroups.first);
         if (groupId != null) unawaited(_connectGroup(groupId));
       }
     });

@@ -32,6 +32,12 @@ public class RedisCacheCleaner {
      */
     private static final String USER_CONN_PREFIX = "user:conn:";
     private static final String USER_KICK_PREFIX = "user:kick:";
+    /**
+     * 勿扰状态（user:dnd:{username}）。
+     * 勿扰是随在线客户端存在的临时状态：重启会清掉全局 token 强制所有人重新登录，
+     * 若残留 DND 标记，其它用户发起密聊 / 语音时会被误判为「对方处于勿扰模式」。
+     */
+    private static final String USER_DND_PREFIX = "user:dnd:";
     // 用户 -> 业务节点路由（TTL 仅 120 秒，属于可自愈数据，随重启一并清理避免瞬时错路）
     private static final String NODE_ROUTE_PRIVATE_PREFIX = "im:private:user-node:";
     private static final String NODE_ROUTE_VOICE_PREFIX = "im:voice:user-node:";
@@ -51,8 +57,8 @@ public class RedisCacheCleaner {
     private static final String EIM_REFRESH_PREFIX = "eim:refresh:";
     // 登录失败计数 Key（重启后清除，重置账号锁定状态）
     private static final String LOGIN_FAIL_PREFIX = "login:fail:";
-    // 匿名匹配：池 / 排队队列 / 匹配关系 / 存活标记 / 状态与锁
-    private static final String ANONYMOUS_MATCH_PREFIX = "im:anonymous:match:";
+    // 扩列：池 / 排队队列 / 匹配关系 / 存活标记 / 状态与锁
+    private static final String EXPAND_MATCH_PREFIX = "im:expand:match:";
     /**
      * 扫码登录票据（im:qr:{ticketId}）。
      * 票据只是一次性的登录意图，重启后既无意义也不该被复用，必须清理。
@@ -120,6 +126,8 @@ public class RedisCacheCleaner {
             cleanConnectionCounters();
             // 清理用户踢下线标记
             cleanUserKickKeys();
+            // 清理勿扰状态：与在线状态 / token 一起复位，避免残留 DND 把密聊与语音误挡住
+            cleanByPrefix(USER_DND_PREFIX, "用户勿扰状态");
             // 清理本节点用户 -> 业务节点路由（只删 value == 本 nodeId 的条目）
             cleanNodeRoutes();
             // 清理密聊会话与消息（下线即结束会话；全局 token 清除等价于全体下线）
@@ -134,8 +142,8 @@ public class RedisCacheCleaner {
             cleanTokenCaches();
             // 清理登录失败计数缓存
             cleanByPrefix(LOGIN_FAIL_PREFIX, "登录失败计数");
-            // 清理匿名匹配全部状态（池 / 队列 / 匹配关系 / 存活标记 / 锁）
-            cleanByPrefix(ANONYMOUS_MATCH_PREFIX, "匿名匹配");
+            // 清理扩列全部状态（池 / 队列 / 匹配关系 / 存活标记 / 锁）
+            cleanByPrefix(EXPAND_MATCH_PREFIX, "扩列");
             // 清理扫码登录票据与交接锁（一次性状态，重启后不可复用）
             cleanByPrefix(QR_TICKET_PREFIX, "扫码登录票据");
             cleanByPrefix(HANDOVER_LOCK_PREFIX, "扫码交接槽位锁");

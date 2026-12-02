@@ -302,7 +302,10 @@ class _MinePageState extends State<MinePage> {
       ),
     );
     if (ok != true) return;
-    // 先断开聊天长连接并清掉本地会话状态，再清凭证：
+    // 先通知服务端登出：此时在线状态还在，服务端才能确认是权威设备并清掉
+    // 勿扰标记；若先关长连接，online 键可能已被 markOffline 删除，登出会被跳过。
+    await AuthService().logoutOnServer();
+    // 再断开聊天长连接并清掉本地会话状态，最后清凭证：
     // 顺序反了会让「退出登录」后连接还用旧 token 继续跑一轮重连。
     await ChatSession.instance.stop();
     await AuthService().localLogout();

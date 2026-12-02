@@ -228,7 +228,7 @@ public class SessionRegistry {
             Map.entry("/wss/chat", "世界频道"),
             Map.entry("/wss/private-chat", "私聊"),
             Map.entry("/wss/group-chat", "群聊"),
-            Map.entry("/wss/anonymous-chat", "匿名匹配"),
+            Map.entry("/wss/expand-chat", "扩列"),
             Map.entry("/wss/lts-chat", "聊天室"),
             Map.entry("/wss/voice-chat", "语音通话"),
             Map.entry("/wss/location-share", "位置共享"),

@@ -108,13 +108,19 @@ public class ContactServiceImpl implements ContactService {
                 .findByToUserAndStatus(safeUser, FriendRequest.Status.PENDING);
 
         /**
-         * 批量取昵称，避免每条请求单独回源
+         * 批量取昵称与头像，避免每条请求单独回源
          */
         List<String> fromUsers = requests.stream().map(FriendRequest::getFromUser).collect(Collectors.toList());
-        Map<String, String> fromNicknameMap = fromUsers.isEmpty()
-                ? Collections.emptyMap()
-                : userRepository.findByUsernameIn(fromUsers).stream()
-                        .collect(Collectors.toMap(User::getUsername, User::getDisplayName, (a, b) -> a));
+        List<User> fromUserEntities = fromUsers.isEmpty()
+                ? Collections.emptyList()
+                : userRepository.findByUsernameIn(fromUsers);
+        Map<String, String> fromNicknameMap = fromUserEntities.stream()
+                .collect(Collectors.toMap(User::getUsername, User::getDisplayName, (a, b) -> a));
+        Map<String, String> fromAvatarMap = fromUserEntities.stream()
+                .collect(Collectors.toMap(
+                        User::getUsername,
+                        user -> user.getAvatar() == null ? "" : user.getAvatar(),
+                        (a, b) -> a));
 
         return requests.stream()
                 .map(r -> {
@@ -122,6 +128,7 @@ public class ContactServiceImpl implements ContactService {
                     map.put("requestId", r.getId());
                     map.put("fromUser", escapeHtml(r.getFromUser()));
                     map.put("fromNickname", escapeHtml(fromNicknameMap.getOrDefault(r.getFromUser(), r.getFromUser())));
+                    map.put("fromAvatar", fromAvatarMap.getOrDefault(r.getFromUser(), ""));
                     map.put("createdAt", r.getCreatedAt());
                     return map;
                 })

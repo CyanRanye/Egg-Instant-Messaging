@@ -34,7 +34,7 @@ public class WebSocketConfig implements WebSocketConfigurer {
     private final GroupChatWebSocketHandler groupChatHandler;
     private final ChatWebSocketHandler chatHandler;
     private final PrivateChatHandler privateChatHandler;
-    private final AnonymousChatHandler anonymousChatHandler;
+    private final ExpandChatHandler expandChatHandler;
     private final TemporaryChatHandler temporaryChatHandler;
     private final VoiceChatHandler voiceChatHandler;
     private final LocationShareHandler locationShareHandler;
@@ -61,8 +61,8 @@ public class WebSocketConfig implements WebSocketConfigurer {
         registry.addHandler(withHeartbeat(groupChatHandler), "/wss/group-chat")
                 .setAllowedOriginPatterns("https://*:5173")
                 .addInterceptors(authHandshakeInterceptor);
-        // 聊天匹配配置：使用单例 Bean，保证跨节点消息处理器已注册、所有连接共享同一份会话表
-        registry.addHandler(withHeartbeat(anonymousChatHandler), "/wss/anonymous-chat")
+        // 扩列配置：使用单例 Bean，保证跨节点消息处理器已注册、所有连接共享同一份会话表
+        registry.addHandler(withHeartbeat(expandChatHandler), "/wss/expand-chat")
                 .setAllowedOriginPatterns("https://*:5173")
                 .addInterceptors(authHandshakeInterceptor);
         // 聊天室配置

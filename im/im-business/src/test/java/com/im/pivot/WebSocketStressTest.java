@@ -66,7 +66,7 @@ public class WebSocketStressTest {
             new EndpointInfo("/wss/chat", "世界大厅"),
             new EndpointInfo("/wss/private-chat", "私聊"),
             new EndpointInfo("/wss/group-chat", "群聊"),
-            new EndpointInfo("/wss/anonymous-chat", "聊天匹配"),
+            new EndpointInfo("/wss/expand-chat", "扩列"),
             new EndpointInfo("/wss/lts-chat", "聊天室"),
             new EndpointInfo("/wss/voice-chat", "语音通话"),
             new EndpointInfo("/wss/live-stream", "直播流"),

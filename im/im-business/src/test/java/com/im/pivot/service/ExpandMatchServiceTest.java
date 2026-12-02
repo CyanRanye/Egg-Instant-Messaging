@@ -1,9 +1,9 @@
 package com.im.pivot.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.im.pivot.config.AnonymousMatchProperties;
+import com.im.pivot.config.ExpandMatchProperties;
 import com.im.pivot.config.NodeIdentity;
-import com.im.pivot.service.impl.MatchServiceImpl;
+import com.im.pivot.service.impl.ExpandMatchServiceImpl;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
@@ -18,13 +18,13 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * 匿名匹配：状态查询与入队结果解析。
+ * 扩列匹配：状态查询、入队结果与匹配资料解析。
  */
-class MatchServiceTest {
+class ExpandMatchServiceTest {
 
-    private MatchService newService(StringRedisTemplate redis) {
-        return new MatchServiceImpl(redis, new ObjectMapper(), mock(NodeIdentity.class),
-                new AnonymousMatchProperties());
+    private ExpandMatchService newService(StringRedisTemplate redis) {
+        return new ExpandMatchServiceImpl(redis, new ObjectMapper(), mock(NodeIdentity.class),
+                new ExpandMatchProperties());
     }
 
     @Test
@@ -33,10 +33,10 @@ class MatchServiceTest {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         when(redis.execute(any(RedisScript.class), anyList(), any(), any())).thenReturn("Q:79");
 
-        MatchService service = newService(redis);
+        ExpandMatchService service = newService(redis);
         try {
-            MatchService.QueueStatus status = service.queueStatus("user-a");
-            assertEquals(MatchService.QueueState.QUEUED, status.state());
+            ExpandMatchService.QueueStatus status = service.queueStatus("user-a");
+            assertEquals(ExpandMatchService.QueueState.QUEUED, status.state());
             assertEquals(79, status.ahead());
         } finally {
             service.shutdown();
@@ -50,11 +50,12 @@ class MatchServiceTest {
         when(redis.execute(any(RedisScript.class), anyList(),
                 any(), any(), any(), any(), any())).thenReturn(-1L);
 
-        MatchService service = newService(redis);
+        ExpandMatchService service = newService(redis);
         try {
-            MatchService.EnqueueResult result = service.enqueueAndStatus("user-a", "北京", null);
+            ExpandMatchService.EnqueueResult result =
+                    service.enqueueAndStatus("user-a", "昵称A", "a.png", "北京", null);
             assertTrue(result.queueFull());
-            assertEquals(MatchService.QueueState.ABSENT, result.status().state());
+            assertEquals(ExpandMatchService.QueueState.ABSENT, result.status().state());
         } finally {
             service.shutdown();
         }
@@ -66,13 +67,16 @@ class MatchServiceTest {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         ValueOperations<String, String> ops = mock(ValueOperations.class);
         when(redis.opsForValue()).thenReturn(ops);
-        when(ops.get("im:anonymous:match:pair:user-a"))
-                .thenReturn("{\"partnerId\":\"user-b\",\"partnerNodeId\":\"node-b\",\"region\":\"广东\"}");
+        when(ops.get("im:expand:match:pair:user-a"))
+                .thenReturn("{\"partnerId\":\"user-b\",\"partnerNodeId\":\"node-b\","
+                        + "\"partnerNickname\":\"昵称B\",\"partnerAvatar\":\"b.png\",\"region\":\"广东\"}");
 
-        MatchService service = newService(redis);
+        ExpandMatchService service = newService(redis);
         try {
-            MatchService.PairEntry pair = service.getPair("user-a");
+            ExpandMatchService.PairEntry pair = service.getPair("user-a");
             assertEquals("user-b", pair.partnerId());
+            assertEquals("昵称B", pair.partnerNickname());
+            assertEquals("b.png", pair.partnerAvatar());
             assertEquals("广东", pair.region());
             assertEquals("user-b", service.getMatchedUser("user-a"));
         } finally {
@@ -86,9 +90,9 @@ class MatchServiceTest {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         ValueOperations<String, String> ops = mock(ValueOperations.class);
         when(redis.opsForValue()).thenReturn(ops);
-        when(ops.get("im:anonymous:match:pair:user-a")).thenReturn(null);
+        when(ops.get("im:expand:match:pair:user-a")).thenReturn(null);
 
-        MatchService service = newService(redis);
+        ExpandMatchService service = newService(redis);
         try {
             assertNull(service.getMatchedUser("user-a"));
         } finally {
@@ -108,11 +112,12 @@ class MatchServiceTest {
         when(redis.execute(any(RedisScript.class), anyList(),
                 any(), any())).thenReturn("Q:0");
 
-        MatchService service = newService(redis);
+        ExpandMatchService service = newService(redis);
         try {
-            MatchService.EnqueueResult result = service.enqueueAndStatus("user-a", "北京", null);
+            ExpandMatchService.EnqueueResult result =
+                    service.enqueueAndStatus("user-a", "昵称A", "a.png", "北京", null);
             assertTrue(!result.queueFull());
-            assertEquals(MatchService.QueueState.QUEUED, result.status().state());
+            assertEquals(ExpandMatchService.QueueState.QUEUED, result.status().state());
             assertEquals(0, result.status().ahead());
         } finally {
             service.shutdown();
@@ -121,22 +126,26 @@ class MatchServiceTest {
 
     @Test
     void scanOutcomeParsesPairsAndEmptyExpiredArray() throws Exception {
-        String json = "{\"pairs\":[{\"aId\":\"a\",\"aRegion\":\"北京\",\"aNodeId\":\"n1\","
-                + "\"bId\":\"b\",\"bRegion\":\"广东\",\"bNodeId\":\"n2\"}],\"expired\":[]}";
+        String json = "{\"pairs\":[{\"aId\":\"a\",\"aNickname\":\"昵称A\",\"aAvatar\":\"a.png\","
+                + "\"aRegion\":\"北京\",\"aNodeId\":\"n1\","
+                + "\"bId\":\"b\",\"bNickname\":\"昵称B\",\"bAvatar\":\"b.png\","
+                + "\"bRegion\":\"广东\",\"bNodeId\":\"n2\"}],\"expired\":[]}";
 
-        MatchService.ScanOutcome outcome = new ObjectMapper().readValue(
-                json, MatchService.ScanOutcome.class);
+        ExpandMatchService.ScanOutcome outcome = new ObjectMapper().readValue(
+                json, ExpandMatchService.ScanOutcome.class);
 
         assertEquals(1, outcome.pairs().size());
         assertTrue(outcome.expired().isEmpty());
         assertEquals("a", outcome.pairs().get(0).aId());
+        assertEquals("昵称B", outcome.pairs().get(0).bNickname());
+        assertEquals("b.png", outcome.pairs().get(0).bAvatar());
         assertEquals("广东", outcome.pairs().get(0).bRegion());
     }
 
     @Test
     void scanOutcomeParsesEmptyPairsArray() throws Exception {
-        MatchService.ScanOutcome outcome = new ObjectMapper().readValue(
-                "{\"pairs\":[],\"expired\":[]}", MatchService.ScanOutcome.class);
+        ExpandMatchService.ScanOutcome outcome = new ObjectMapper().readValue(
+                "{\"pairs\":[],\"expired\":[]}", ExpandMatchService.ScanOutcome.class);
 
         assertTrue(outcome.pairs().isEmpty());
         assertTrue(outcome.expired().isEmpty());
@@ -144,9 +153,9 @@ class MatchServiceTest {
 
     @Test
     void evictOutcomeParsesLuaJson() throws Exception {
-        MatchServiceImpl.EvictOutcome outcome = new ObjectMapper().readValue(
+        ExpandMatchServiceImpl.EvictOutcome outcome = new ObjectMapper().readValue(
                 "{\"expired\":[\"x\"],\"poolRemoved\":2,\"queueRemoved\":1}",
-                MatchServiceImpl.EvictOutcome.class);
+                ExpandMatchServiceImpl.EvictOutcome.class);
 
         assertEquals(1, outcome.expired().size());
         assertEquals("x", outcome.expired().get(0));

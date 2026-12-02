@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../data/services/app_preferences.dart';
 import '../../data/services/dnd_service.dart';
+import '../../data/services/secret_chat_service.dart';
 import '../../theme/app_theme.dart';
 
 /// 设置：叠在当前页之上，不新开一层整页路由（与账号与安全页同模式）。
@@ -45,10 +48,7 @@ class _SettingsSheet extends StatefulWidget {
 
 class _SettingsSheetState extends State<_SettingsSheet> {
   // Android 13+ 读图走 photos，老版本走 storage —— 两者任一授权即算可用。
-  static const _readFiles = [
-    Permission.photos,
-    Permission.storage,
-  ];
+  static const _readFiles = [Permission.photos, Permission.storage];
 
   final List<_PermissionItem> _items = [
     _PermissionItem(
@@ -79,9 +79,18 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       loadStatus: () async => Permission.camera.status,
       request: () => Permission.camera.request(),
     ),
+    _PermissionItem(
+      icon: Icons.notifications_active_outlined,
+      title: '系统通知',
+      hint: '离开 App 后接收新消息提醒（不杀后台时有效）',
+      loadStatus: () async => Permission.notification.status,
+      request: () => Permission.notification.request(),
+    ),
   ];
 
   final Map<int, PermissionStatus> _statuses = {};
+
+  final SecretChatService _secret = SecretChatService.instance;
 
   bool _remoteLoginAlert = true;
   bool _defaultDnd = false;
@@ -91,7 +100,43 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     super.initState();
     _remoteLoginAlert = AppPreferences.instance.remoteLoginAlert;
     _defaultDnd = AppPreferences.instance.defaultDnd;
+    _secret.loadLocal();
+    _secret.addListener(_onSecretChanged);
+    unawaited(_secret.refreshPreferences());
     _refreshAll();
+  }
+
+  @override
+  void dispose() {
+    _secret.removeListener(_onSecretChanged);
+    super.dispose();
+  }
+
+  void _onSecretChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _setReceiveMode(String mode) async {
+    await _secret.setReceiveMode(mode);
+    if (!mounted) return;
+    _showTip(mode == kSecretReceiveNone ? '已关闭密聊接收' : '密聊接收模式已保存');
+  }
+
+  Future<void> _setPopupMode(String mode) async {
+    await _secret.setPopupMode(mode);
+    if (!mounted) return;
+    _showTip(mode == kSecretPopupSilent ? '密聊消息已设为完全静默' : '密聊消息提示已开启');
+  }
+
+  void _showTip(String message) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: const Color(0xFF16324F),
+        content: Text(message),
+        duration: const Duration(seconds: 2),
+      ),
+    );
   }
 
   static Future<PermissionStatus> _loadFilesStatus() async {
@@ -231,6 +276,39 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                     const Padding(
                       padding: EdgeInsets.fromLTRB(4, 14, 4, 8),
                       child: Text(
+                        '密聊',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ),
+                    _secretOptionTile(
+                      icon: Icons.lock_outline,
+                      title: '接收模式',
+                      hint: '控制谁可以给你发起密聊；关闭后不会接入密聊',
+                      values: const [
+                        kSecretReceiveNone,
+                        kSecretReceiveFriends,
+                        kSecretReceiveAll,
+                      ],
+                      labels: const ['不接收', '仅好友', '所有人'],
+                      selected: _secret.receiveMode,
+                      onSelect: _setReceiveMode,
+                    ),
+                    _secretOptionTile(
+                      icon: Icons.notifications_none_outlined,
+                      title: '消息提示',
+                      hint: '完全静默时没有任何提示；在消息页或聊天窗口内不弹窗',
+                      values: const [kSecretPopupOn, kSecretPopupSilent],
+                      labels: const ['接收弹窗', '完全静默'],
+                      selected: _secret.popupMode,
+                      onSelect: _setPopupMode,
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(4, 14, 4, 8),
+                      child: Text(
                         '权限管理',
                         style: TextStyle(
                           fontSize: 12.5,
@@ -302,13 +380,119 @@ class _SettingsSheetState extends State<_SettingsSheet> {
           padding: const EdgeInsets.only(top: 2),
           child: Text(
             hint,
-            style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+            style: const TextStyle(
+              fontSize: 11.5,
+              color: AppTheme.textSecondary,
+            ),
           ),
         ),
         trailing: Switch(
           value: value,
           onChanged: onChanged,
           activeThumbColor: AppTheme.primary,
+        ),
+      ),
+    );
+  }
+
+  /// 密聊设置项：标题 + 说明 + 一组互斥选项。
+  Widget _secretOptionTile({
+    required IconData icon,
+    required String title,
+    required String hint,
+    required List<String> values,
+    required List<String> labels,
+    required String selected,
+    required ValueChanged<String> onSelect,
+  }) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFEDF1F7)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFEFF4FF),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, size: 20, color: AppTheme.primary),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w500,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.only(left: 50),
+            child: Text(
+              hint,
+              style: const TextStyle(
+                fontSize: 11.5,
+                height: 1.5,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Padding(
+            padding: const EdgeInsets.only(left: 50),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var i = 0; i < values.length; i++)
+                  _secretPill(
+                    label: labels[i],
+                    active: values[i] == selected,
+                    onTap: () => onSelect(values[i]),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _secretPill({
+    required String label,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: active ? null : onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        decoration: BoxDecoration(
+          color: active ? AppTheme.primary : const Color(0xFFF4F6FA),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+            color: active ? Colors.white : AppTheme.textSecondary,
+          ),
         ),
       ),
     );
@@ -323,17 +507,17 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     final statusText = granted == null
         ? '检查中...'
         : granted
-            ? '已授权'
-            : permanentlyDenied
-                ? '已被拒绝，去系统设置开启'
-                : '未授权';
+        ? '已授权'
+        : permanentlyDenied
+        ? '已被拒绝，去系统设置开启'
+        : '未授权';
     final statusColor = granted == null
         ? AppTheme.textSecondary
         : granted
-            ? const Color(0xFF2BB656)
-            : permanentlyDenied
-                ? const Color(0xFFE5A13B)
-                : const Color(0xFF98A6BF);
+        ? const Color(0xFF2BB656)
+        : permanentlyDenied
+        ? const Color(0xFFE5A13B)
+        : const Color(0xFF98A6BF);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -366,16 +550,26 @@ class _SettingsSheetState extends State<_SettingsSheet> {
           padding: const EdgeInsets.only(top: 2),
           child: Text(
             item.hint,
-            style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+            style: const TextStyle(
+              fontSize: 11.5,
+              color: AppTheme.textSecondary,
+            ),
           ),
         ),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(statusText, style: TextStyle(fontSize: 12, color: statusColor)),
+            Text(
+              statusText,
+              style: TextStyle(fontSize: 12, color: statusColor),
+            ),
             if (granted != true) ...[
               const SizedBox(width: 4),
-              const Icon(Icons.chevron_right, size: 18, color: Color(0xFFB7C3D6)),
+              const Icon(
+                Icons.chevron_right,
+                size: 18,
+                color: Color(0xFFB7C3D6),
+              ),
             ],
           ],
         ),

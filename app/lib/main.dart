@@ -8,8 +8,10 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:material_ui/material_ui.dart';
+
 import 'app/config/api_config.dart';
 import 'app/data/services/api_client.dart';
+import 'app/data/services/app_lifecycle_service.dart';
 import 'app/data/services/chat_session.dart';
 import 'app/data/services/public_ip_service.dart';
 import 'app/data/services/session_service.dart';
@@ -22,6 +24,8 @@ import 'app/theme/app_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 全局前后台观察者：退到后台时拉起前台服务，保住聊天 WebSocket。
+  AppLifecycleService.instance.attach();
   if (kDebugMode || kProfileMode) {
     HttpOverrides.global = _DevHttpOverrides();
   }

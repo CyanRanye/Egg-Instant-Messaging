@@ -1,7 +1,7 @@
 name: eim_app
 description: "EIM 移动端"
 publish_to: 'none'
-version: 7.26.12+1
+version: 7.26.123+1
 
 environment:
   sdk: ^3.14.0

@@ -77,7 +77,7 @@ class WsVirtualThreadProbeTest {
             "/wss/chat",
             "/wss/private-chat",
             "/wss/group-chat",
-            "/wss/anonymous-chat",
+            "/wss/expand-chat",
             "/wss/lts-chat",
             "/wss/voice-chat",
             "/wss/location-share",

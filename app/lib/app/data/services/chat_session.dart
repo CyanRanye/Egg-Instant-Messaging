@@ -1,10 +1,13 @@
 import 'dart:async';
 
 import '../models/chat_models.dart';
+import 'app_lifecycle_service.dart';
 import 'chat_hub.dart';
 import 'chat_sound.dart';
 import 'contacts_service.dart';
 import 'dnd_service.dart';
+import 'secret_chat_service.dart';
+import 'system_notification_service.dart';
 import 'voice_call_service.dart';
 import 'conversation_store.dart';
 import 'session_service.dart';
@@ -56,6 +59,8 @@ class ChatSession {
     // 群聊免打扰是产品要求：无声音、无横幅、无未读计数。
     _groupSub ??= _hub.groupFrames.listen(_onGroupFrame);
     await _hub.start();
+    // 密聊常驻连接：接收模式为 none 时不建连，登录后按服务端偏好决定。
+    unawaited(SecretChatService.instance.start());
     unawaited(_store.refresh());
     // 登录后把「我的群」全部订阅到同一条群聊 WS：扇出引擎支持单连接多频道，
     // 这样不在任何聊天页时，所有群的新消息也能刷新会话列表预览。
@@ -86,6 +91,7 @@ class ChatSession {
     await _groupSub?.cancel();
     _groupSub = null;
     _hub.stop();
+    SecretChatService.instance.stop();
     unawaited(VoiceCallService.instance.stop());
     await _store.clear();
   }
@@ -218,9 +224,24 @@ class ChatSession {
 
     if (mine) return;
 
+    final dnd = DndService.instance.enabled;
+    // 用户已离开 App（未杀后台）：走系统通知栏，不再弹应用内横幅。
+    // 免打扰会话与全局勿扰都不提醒。
+    if (!AppLifecycleService.instance.inForeground) {
+      if (!muted && !dnd) {
+        unawaited(
+          SystemNotificationService.instance.showMessage(
+            id: peer.hashCode & 0x7fffffff,
+            title: nickname,
+            body: preview.isEmpty ? '[消息]' : preview,
+          ),
+        );
+      }
+      return;
+    }
+
     // 勿扰对标 Web：开勿扰且不在当前会话时，横幅与提示音都屏蔽
     // （Web 的例外是 inPrivateChat，这里等价为 isActive）。
-    final dnd = DndService.instance.enabled;
     if (!dnd) {
       unawaited(ChatSoundService.instance.playForIncoming(muted: muted));
     }
@@ -237,24 +258,29 @@ class ChatSession {
         ),
       );
       if (avatar.isEmpty) {
-        unawaited(_contacts.avatarOf(peer).then<void>((path) {
-          if (path.isEmpty) return;
-          // 列表项同步补齐头像（新会话列表没有头像的问题就在这修）。
-          _store.updateAvatar(key, path);
-          final current = _hub.banner.value;
-          if (current != null &&
-              current.username == peer &&
-              current.avatar.isEmpty) {
-            // 只换头像内容，不重置横幅的自动收起计时。
-            _hub.banner.value = ChatBanner(
-              username: current.username,
-              title: current.title,
-              content: current.content,
-              time: current.time,
-              avatar: path,
-            );
-          }
-        }).catchError((Object _) {}));
+        unawaited(
+          _contacts
+              .avatarOf(peer)
+              .then<void>((path) {
+                if (path.isEmpty) return;
+                // 列表项同步补齐头像（新会话列表没有头像的问题就在这修）。
+                _store.updateAvatar(key, path);
+                final current = _hub.banner.value;
+                if (current != null &&
+                    current.username == peer &&
+                    current.avatar.isEmpty) {
+                  // 只换头像内容，不重置横幅的自动收起计时。
+                  _hub.banner.value = ChatBanner(
+                    username: current.username,
+                    title: current.title,
+                    content: current.content,
+                    time: current.time,
+                    avatar: path,
+                  );
+                }
+              })
+              .catchError((Object _) {}),
+        );
       }
     }
   }

@@ -30,6 +30,7 @@ class MainActivity : FlutterActivity() {
         )
         UpdateDownloader.register(flutterEngine, this)
         AppInfoChannel.register(flutterEngine, this)
+        MessageNotifications.register(flutterEngine, this)
     }
 
     private fun hasLocationPermission(): Boolean {

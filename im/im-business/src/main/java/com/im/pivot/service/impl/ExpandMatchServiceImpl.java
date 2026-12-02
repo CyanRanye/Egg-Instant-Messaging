@@ -4,7 +4,7 @@ import com.im.pivot.service.*;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.im.pivot.config.AnonymousMatchProperties;
+import com.im.pivot.config.ExpandMatchProperties;
 import com.im.pivot.config.NodeIdentity;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -28,16 +28,16 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
- * 匿名匹配服务（全局跨节点）。
+ * 扩列匹配服务（全局跨节点）。
  *
  * <p>所有状态都在 Redis，多个业务节点共用同一份数据：</p>
  * <ul>
- *   <li>{@code im:anonymous:match:pool}：匹配池（Hash），只放当前参与匹配的用户；</li>
- *   <li>{@code im:anonymous:match:queue}：排队队列（ZSet，score 为全局入队序号）；</li>
- *   <li>{@code im:anonymous:match:queue:meta}：排队用户元数据；</li>
- *   <li>{@code im:anonymous:match:pair:* }：匹配关系，TTL 略长于 3 分钟聊天；</li>
- *   <li>{@code im:anonymous:match:alive:* }：连接存活标记，节点每 10 秒续期；</li>
- *   <li>{@code im:anonymous:match:state}：池人数、最近变化时间、最近扫描时间。</li>
+ *   <li>{@code im:expand:match:pool}：匹配池（Hash），只放当前参与匹配的用户；</li>
+ *   <li>{@code im:expand:match:queue}：排队队列（ZSet，score 为全局入队序号）；</li>
+ *   <li>{@code im:expand:match:queue:meta}：排队用户元数据（含昵称、头像）；</li>
+ *   <li>{@code im:expand:match:pair:* }：匹配关系，TTL 略长于 3 分钟聊天；</li>
+ *   <li>{@code im:expand:match:alive:* }：连接存活标记，节点每 10 秒续期；</li>
+ *   <li>{@code im:expand:match:state}：池人数、最近变化时间、最近扫描时间。</li>
  * </ul>
  *
  * <p>准入规则：新用户先进入排队队列，再由队列按 FIFO 补进匹配池，直到容量上限。
@@ -45,17 +45,17 @@ import java.util.function.Consumer;
  */
 @Slf4j
 @Service
-public class MatchServiceImpl implements MatchService {
+public class ExpandMatchServiceImpl implements ExpandMatchService {
 
-    private static final String POOL_KEY = "im:anonymous:match:pool";
-    private static final String QUEUE_KEY = "im:anonymous:match:queue";
-    private static final String QUEUE_META_KEY = "im:anonymous:match:queue:meta";
-    private static final String QUEUE_SEQ_KEY = "im:anonymous:match:queue:seq";
-    private static final String STATE_KEY = "im:anonymous:match:state";
-    private static final String PAIR_KEY_PREFIX = "im:anonymous:match:pair:";
-    private static final String ALIVE_KEY_PREFIX = "im:anonymous:match:alive:";
-    private static final String SCAN_LOCK_KEY = "im:anonymous:match:scan-lock";
-    private static final String EVICT_LOCK_KEY = "im:anonymous:match:evict-lock";
+    private static final String POOL_KEY = "im:expand:match:pool";
+    private static final String QUEUE_KEY = "im:expand:match:queue";
+    private static final String QUEUE_META_KEY = "im:expand:match:queue:meta";
+    private static final String QUEUE_SEQ_KEY = "im:expand:match:queue:seq";
+    private static final String STATE_KEY = "im:expand:match:state";
+    private static final String PAIR_KEY_PREFIX = "im:expand:match:pair:";
+    private static final String ALIVE_KEY_PREFIX = "im:expand:match:alive:";
+    private static final String SCAN_LOCK_KEY = "im:expand:match:scan-lock";
+    private static final String EVICT_LOCK_KEY = "im:expand:match:evict-lock";
 
     private static final String STATE_LAST_POOL_SIZE = "lastPoolSize";
     private static final String STATE_LAST_CHANGE_AT = "lastChangeAt";
@@ -64,7 +64,7 @@ public class MatchServiceImpl implements MatchService {
     /**
      * 入队：队列未满则按全局序号追加，返回 0 基排名；队列满返回 -1。
      * KEYS: queue, queueMeta, queueSeq
-     * ARGV: userId, metaJson, queueCapacity, alivePrefix, aliveTtlMs
+     * ARGV: username, metaJson, queueCapacity, alivePrefix, aliveTtlMs
      */
     private static final DefaultRedisScript<Long> ENQUEUE_SCRIPT = new DefaultRedisScript<>("""
             local existing = redis.call('ZRANK', KEYS[1], ARGV[1])
@@ -86,7 +86,7 @@ public class MatchServiceImpl implements MatchService {
      * 从队首补人进池，直到达到容量；跳过存活标记缺失的幽灵用户。
      * KEYS: pool, queue, queueMeta, state
      * ARGV: capacity, now, alivePrefix
-     * 返回补进池的用户 ID JSON 数组。
+     * 返回补进池的用户账户号 JSON 数组（元数据原样带入池，含昵称与头像）。
      */
     private static final DefaultRedisScript<String> TOP_UP_SCRIPT = new DefaultRedisScript<>("""
             local promoted = {}
@@ -95,19 +95,19 @@ public class MatchServiceImpl implements MatchService {
                     break
                 end
                 local item = redis.call('ZPOPMIN', KEYS[2])
-                local userId = item[1]
-                if not userId then
+                local username = item[1]
+                if not username then
                     break
                 end
-                local meta = redis.call('HGET', KEYS[3], userId)
-                if redis.call('EXISTS', ARGV[3] .. userId) == 0 or not meta then
-                    redis.call('HDEL', KEYS[3], userId)
+                local meta = redis.call('HGET', KEYS[3], username)
+                if redis.call('EXISTS', ARGV[3] .. username) == 0 or not meta then
+                    redis.call('HDEL', KEYS[3], username)
                 else
-                    redis.call('HDEL', KEYS[3], userId)
+                    redis.call('HDEL', KEYS[3], username)
                     local entry = cjson.decode(meta)
                     entry.joinedAt = tonumber(ARGV[2])
-                    redis.call('HSET', KEYS[1], userId, cjson.encode(entry))
-                    table.insert(promoted, userId)
+                    redis.call('HSET', KEYS[1], username, cjson.encode(entry))
+                    table.insert(promoted, username)
                 end
             end
             if #promoted > 0 then
@@ -164,6 +164,8 @@ public class MatchServiceImpl implements MatchService {
                         info[id] = {
                             region = entry.region or '',
                             expectRegion = entry.expectRegion or '',
+                            nickname = entry.nickname or id,
+                            avatar = entry.avatar or 'default_avatar.png',
                             nodeId = entry.nodeId or '',
                             joinedAt = joinedAt
                         }
@@ -238,14 +240,28 @@ public class MatchServiceImpl implements MatchService {
                         redis.call('HDEL', KEYS[1], id)
                         redis.call('HDEL', KEYS[1], other)
                         redis.call('SET', pairPrefix .. id,
-                                cjson.encode({partnerId = other, partnerNodeId = partner.nodeId, region = partner.region}),
+                                cjson.encode({
+                                    partnerId = other,
+                                    partnerNodeId = partner.nodeId,
+                                    partnerNickname = partner.nickname,
+                                    partnerAvatar = partner.avatar,
+                                    region = partner.region
+                                }),
                                 'PX', pairTtl)
                         redis.call('SET', pairPrefix .. other,
-                                cjson.encode({partnerId = id, partnerNodeId = self.nodeId, region = self.region}),
+                                cjson.encode({
+                                    partnerId = id,
+                                    partnerNodeId = self.nodeId,
+                                    partnerNickname = self.nickname,
+                                    partnerAvatar = self.avatar,
+                                    region = self.region
+                                }),
                                 'PX', pairTtl)
                         table.insert(pairsList, {
-                            aId = id, aRegion = self.region, aNodeId = self.nodeId,
-                            bId = other, bRegion = partner.region, bNodeId = partner.nodeId
+                            aId = id, aNickname = self.nickname, aAvatar = self.avatar,
+                            aRegion = self.region, aNodeId = self.nodeId,
+                            bId = other, bNickname = partner.nickname, bAvatar = partner.avatar,
+                            bRegion = partner.region, bNodeId = partner.nodeId
                         })
                         removed = removed + 2
                     end
@@ -341,7 +357,7 @@ public class MatchServiceImpl implements MatchService {
 
     /**
      * 状态查询：M=已匹配，P=池内，Q:rank=排队，A=不在任何状态。
-     * KEYS: queue, pool；ARGV: userId, pairPrefix
+     * KEYS: queue, pool；ARGV: username, pairPrefix
      */
     private static final DefaultRedisScript<String> STATUS_SCRIPT = new DefaultRedisScript<>("""
             local pair = redis.call('GET', ARGV[2] .. ARGV[1])
@@ -359,8 +375,8 @@ public class MatchServiceImpl implements MatchService {
             """, String.class);
 
     /**
-     * 本地匿名连接存活续期。
-     * ARGV: alivePrefix, ttlMs, userId...
+     * 本地连接存活续期。
+     * ARGV: alivePrefix, ttlMs, username...
      */
     private static final DefaultRedisScript<Long> RENEW_SCRIPT = new DefaultRedisScript<>("""
             local prefix = ARGV[1]
@@ -384,17 +400,17 @@ public class MatchServiceImpl implements MatchService {
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
     private final NodeIdentity nodeIdentity;
-    private final AnonymousMatchProperties properties;
+    private final ExpandMatchProperties properties;
 
-    /** 本节点持有的匿名连接；仅用于续期存活标记 */
+    /** 本节点持有的连接；仅用于续期存活标记 */
     private final Set<String> localUsers = ConcurrentHashMap.newKeySet();
     private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(2, r -> {
-        Thread t = new Thread(r, "anonymous-match-scheduler");
+        Thread t = new Thread(r, "expand-match-scheduler");
         t.setDaemon(true);
         return t;
     });
     private final ExecutorService scanExecutor = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "anonymous-match-scan");
+        Thread t = new Thread(r, "expand-match-scan");
         t.setDaemon(true);
         return t;
     });
@@ -405,8 +421,8 @@ public class MatchServiceImpl implements MatchService {
     /**
      * 构造匹配服务
      */
-    public MatchServiceImpl(StringRedisTemplate redisTemplate, ObjectMapper objectMapper,
-                        NodeIdentity nodeIdentity, AnonymousMatchProperties properties) {
+    public ExpandMatchServiceImpl(StringRedisTemplate redisTemplate, ObjectMapper objectMapper,
+                                  NodeIdentity nodeIdentity, ExpandMatchProperties properties) {
         this.redisTemplate = redisTemplate;
         this.objectMapper = objectMapper;
         this.nodeIdentity = nodeIdentity;
@@ -419,7 +435,7 @@ public class MatchServiceImpl implements MatchService {
     public void init() {
         scheduler.scheduleWithFixedDelay(this::renewLocalUsers, 10, 10, TimeUnit.SECONDS);
         scheduler.scheduleWithFixedDelay(this::maintenanceTick, 10, 10, TimeUnit.SECONDS);
-        log.info("[匿名匹配] 匹配服务启动: node={}, poolCapacity={}, queueCapacity={}",
+        log.info("[扩列] 匹配服务启动: node={}, poolCapacity={}, queueCapacity={}",
                 nodeIdentity.getNodeId(),
                 properties.effectivePoolCapacity(), properties.effectiveQueueCapacity());
     }
@@ -432,45 +448,50 @@ public class MatchServiceImpl implements MatchService {
 
     /** 登记本节点连接（用于存活续期）。 */
     @Override
-    public void trackLocal(String userId) {
-        if (userId != null) {
-            localUsers.add(userId);
+    public void trackLocal(String username) {
+        if (username != null) {
+            localUsers.add(username);
         }
     }
 
     /** 注销本节点连接。 */
     @Override
-    public void untrackLocal(String userId) {
-        if (userId != null) {
-            localUsers.remove(userId);
+    public void untrackLocal(String username) {
+        if (username != null) {
+            localUsers.remove(username);
         }
     }
 
     /** 删除存活标记，避免断开后短时间内仍被当成在线。 */
     @Override
-    public void removeAlive(String userId) {
-        if (userId == null || userId.isBlank()) {
+    public void removeAlive(String username) {
+        if (username == null || username.isBlank()) {
             return;
         }
         try {
-            redisTemplate.delete(ALIVE_KEY_PREFIX + userId);
+            redisTemplate.delete(ALIVE_KEY_PREFIX + username);
         } catch (Exception e) {
-            log.warn("[匿名匹配] 删除存活标记失败: userId={}, error={}", userId, e.getMessage());
+            log.warn("[扩列] 删除存活标记失败: username={}, error={}", username, e.getMessage());
         }
     }
 
     /** 新用户准入：入队 → 队列补池 → 返回当前状态。 */
     @Override
-    public EnqueueResult enqueueAndStatus(String userId, String region, String expectRegion) {
-        if (userId == null || userId.isBlank()) {
+    public EnqueueResult enqueueAndStatus(String username, String nickname, String avatar,
+                                          String region, String expectRegion) {
+        if (username == null || username.isBlank()) {
             return new EnqueueResult(false, new QueueStatus(QueueState.ABSENT, 0));
         }
-        String meta = toJson(new QueueMeta(region == null ? "" : region,
-                expectRegion == null ? "" : expectRegion, nodeIdentity.getNodeId()));
+        String meta = toJson(new QueueMeta(username,
+                nickname == null ? username : nickname,
+                avatar == null ? "default_avatar.png" : avatar,
+                region == null ? "" : region,
+                expectRegion == null ? "" : expectRegion,
+                nodeIdentity.getNodeId()));
         try {
             Long rank = redisTemplate.execute(ENQUEUE_SCRIPT,
                     List.of(QUEUE_KEY, QUEUE_META_KEY, QUEUE_SEQ_KEY),
-                    userId,
+                    username,
                     meta,
                     String.valueOf(properties.effectiveQueueCapacity()),
                     ALIVE_KEY_PREFIX,
@@ -483,23 +504,23 @@ public class MatchServiceImpl implements MatchService {
                 // 队列补进匹配池 = 加入匹配池，触发一次惰性扫描
                 triggerScan();
             }
-            return new EnqueueResult(false, queueStatus(userId));
+            return new EnqueueResult(false, queueStatus(username));
         } catch (Exception e) {
-            log.warn("[匿名匹配] 入队失败: userId={}, error={}", userId, e.getMessage());
+            log.warn("[扩列] 入队失败: username={}, error={}", username, e.getMessage());
             return new EnqueueResult(true, new QueueStatus(QueueState.ABSENT, 0));
         }
     }
 
     /** 池内用户退出/断开：移除池或队列；从池移除时补位并触发扫描。 */
     @Override
-    public void leaveAndMaintain(String userId) {
-        if (userId == null || userId.isBlank()) {
+    public void leaveAndMaintain(String username) {
+        if (username == null || username.isBlank()) {
             return;
         }
         try {
             Long poolRemoved = redisTemplate.execute(LEAVE_SCRIPT,
                     List.of(POOL_KEY, QUEUE_KEY, QUEUE_META_KEY, STATE_KEY),
-                    userId,
+                    username,
                     String.valueOf(System.currentTimeMillis()),
                     ALIVE_KEY_PREFIX);
             if (poolRemoved != null && poolRemoved > 0) {
@@ -507,19 +528,19 @@ public class MatchServiceImpl implements MatchService {
                 triggerScan();
             }
         } catch (Exception e) {
-            log.warn("[匿名匹配] 退出匹配失败: userId={}, error={}", userId, e.getMessage());
+            log.warn("[扩列] 退出匹配失败: username={}, error={}", username, e.getMessage());
         }
     }
 
     /** 查询当前状态。排队状态下 ahead 为 0 基排名（前方还有多少人）。 */
     @Override
-    public QueueStatus queueStatus(String userId) {
-        if (userId == null || userId.isBlank()) {
+    public QueueStatus queueStatus(String username) {
+        if (username == null || username.isBlank()) {
             return new QueueStatus(QueueState.ABSENT, 0);
         }
         try {
             String status = redisTemplate.execute(STATUS_SCRIPT,
-                    List.of(QUEUE_KEY, POOL_KEY), userId, PAIR_KEY_PREFIX);
+                    List.of(QUEUE_KEY, POOL_KEY), username, PAIR_KEY_PREFIX);
             if (status == null || status.isBlank()) {
                 return new QueueStatus(QueueState.ABSENT, 0);
             }
@@ -534,47 +555,47 @@ public class MatchServiceImpl implements MatchService {
             }
             return new QueueStatus(QueueState.ABSENT, 0);
         } catch (Exception e) {
-            log.warn("[匿名匹配] 查询状态失败: userId={}, error={}", userId, e.getMessage());
+            log.warn("[扩列] 查询状态失败: username={}, error={}", username, e.getMessage());
             return null;
         }
     }
 
     /** 查询当前匹配关系（跨节点读取 Redis）。 */
     @Override
-    public PairEntry getPair(String userId) {
-        if (userId == null || userId.isBlank()) {
+    public PairEntry getPair(String username) {
+        if (username == null || username.isBlank()) {
             return null;
         }
         try {
-            String json = redisTemplate.opsForValue().get(pairKey(userId));
+            String json = redisTemplate.opsForValue().get(pairKey(username));
             return json == null || json.isBlank() ? null : objectMapper.readValue(json, PairEntry.class);
         } catch (Exception e) {
-            log.warn("[匿名匹配] 查询匹配关系失败: userId={}, error={}", userId, e.getMessage());
+            log.warn("[扩列] 查询匹配关系失败: username={}, error={}", username, e.getMessage());
             return null;
         }
     }
 
-    /** 查询当前匹配对象 ID。 */
+    /** 查询当前匹配对象账户号。 */
     @Override
-    public String getMatchedUser(String userId) {
-        PairEntry pair = getPair(userId);
+    public String getMatchedUser(String username) {
+        PairEntry pair = getPair(username);
         return pair == null ? null : pair.partnerId();
     }
 
     /** 断开匹配并删除双方关系。 */
     @Override
-    public void disconnectUser(String userId) {
-        if (userId == null || userId.isBlank()) {
+    public void disconnectUser(String username) {
+        if (username == null || username.isBlank()) {
             return;
         }
         try {
-            PairEntry pair = getPair(userId);
-            redisTemplate.delete(pairKey(userId));
+            PairEntry pair = getPair(username);
+            redisTemplate.delete(pairKey(username));
             if (pair != null && pair.partnerId() != null) {
                 redisTemplate.delete(pairKey(pair.partnerId()));
             }
         } catch (Exception e) {
-            log.warn("[匿名匹配] 清理匹配关系失败: userId={}, error={}", userId, e.getMessage());
+            log.warn("[扩列] 清理匹配关系失败: username={}, error={}", username, e.getMessage());
         }
     }
 
@@ -594,11 +615,11 @@ public class MatchServiceImpl implements MatchService {
             List<String> promoted = objectMapper.readValue(json, new TypeReference<List<String>>() {
             });
             if (!promoted.isEmpty()) {
-                log.info("[匿名匹配] 队列补入匹配池: count={}", promoted.size());
+                log.info("[扩列] 队列补入匹配池: count={}", promoted.size());
             }
             return promoted;
         } catch (Exception e) {
-            log.warn("[匿名匹配] 队列补池失败: {}", e.getMessage());
+            log.warn("[扩列] 队列补池失败: {}", e.getMessage());
             return Collections.emptyList();
         }
     }
@@ -616,12 +637,12 @@ public class MatchServiceImpl implements MatchService {
                 try {
                     runScanOnce();
                 } catch (Exception e) {
-                    log.warn("[匿名匹配] 扫描任务异常: {}", e.getMessage());
+                    log.warn("[扩列] 扫描任务异常: {}", e.getMessage());
                 }
             });
         } catch (RejectedExecutionException e) {
             scanPending.set(false);
-            log.warn("[匿名匹配] 扫描任务被拒绝: {}", e.getMessage());
+            log.warn("[扩列] 扫描任务被拒绝: {}", e.getMessage());
         }
     }
 
@@ -644,7 +665,7 @@ public class MatchServiceImpl implements MatchService {
                     ALIVE_KEY_PREFIX);
             ScanOutcome outcome = parseScanOutcome(json);
             if (!outcome.pairs().isEmpty()) {
-                log.info("[匿名匹配] 扫描配对完成: pairs={}", outcome.pairs().size());
+                log.info("[扩列] 扫描配对完成: pairs={}", outcome.pairs().size());
             }
             if (!outcome.pairs().isEmpty() || !outcome.expired().isEmpty()) {
                 dispatch(outcome);
@@ -655,7 +676,7 @@ public class MatchServiceImpl implements MatchService {
                 triggerScan();
             }
         } catch (Exception e) {
-            log.warn("[匿名匹配] 扫描失败: {}", e.getMessage());
+            log.warn("[扩列] 扫描失败: {}", e.getMessage());
         }
     }
 
@@ -671,7 +692,7 @@ public class MatchServiceImpl implements MatchService {
             evictIfDue();
             idleScanIfNeeded();
         } catch (Exception e) {
-            log.warn("[匿名匹配] 后台巡检异常: {}", e.getMessage());
+            log.warn("[扩列] 后台巡检异常: {}", e.getMessage());
         }
     }
 
@@ -699,14 +720,14 @@ public class MatchServiceImpl implements MatchService {
                 dispatch(new ScanOutcome(List.of(), outcome.expired()));
             }
             if (outcome.queueRemoved() > 0) {
-                log.info("[匿名匹配] 清理排队幽灵用户: count={}", outcome.queueRemoved());
+                log.info("[扩列] 清理排队幽灵用户: count={}", outcome.queueRemoved());
             }
             if (outcome.poolRemoved() > 0) {
                 promoteToPool();
                 triggerScan();
             }
         } catch (Exception e) {
-            log.warn("[匿名匹配] 超时清理失败: {}", e.getMessage());
+            log.warn("[扩列] 超时清理失败: {}", e.getMessage());
         }
         // 锁不主动释放，按 evict 间隔自然过期，避免其它节点在下一 tick 立即重复清理
     }
@@ -739,12 +760,12 @@ public class MatchServiceImpl implements MatchService {
             });
         } catch (RejectedExecutionException e) {
             releaseLock(SCAN_LOCK_KEY);
-            log.warn("[匿名匹配] 主动扫描任务被拒绝: {}", e.getMessage());
+            log.warn("[扩列] 主动扫描任务被拒绝: {}", e.getMessage());
         }
     }
 
     /**
-     * 本节点匿名连接存活续期。
+     * 本节点连接存活续期。
      */
     private void renewLocalUsers() {
         if (localUsers.isEmpty()) {
@@ -760,7 +781,7 @@ public class MatchServiceImpl implements MatchService {
             }
             redisTemplate.execute(RENEW_SCRIPT, List.of(), args);
         } catch (Exception e) {
-            log.warn("[匿名匹配] 续期存活标记失败: {}", e.getMessage());
+            log.warn("[扩列] 续期存活标记失败: {}", e.getMessage());
         }
     }
 
@@ -785,14 +806,14 @@ public class MatchServiceImpl implements MatchService {
     private void dispatch(ScanOutcome outcome) {
         Consumer<ScanOutcome> consumer = this.scanResultConsumer;
         if (consumer == null) {
-            log.debug("[匿名匹配] 扫描结果暂无消费者: pairs={}, expired={}",
+            log.debug("[扩列] 扫描结果暂无消费者: pairs={}, expired={}",
                     outcome.pairs().size(), outcome.expired().size());
             return;
         }
         try {
             consumer.accept(outcome);
         } catch (Exception e) {
-            log.warn("[匿名匹配] 处理扫描结果失败: {}", e.getMessage());
+            log.warn("[扩列] 处理扫描结果失败: {}", e.getMessage());
         }
     }
 
@@ -807,12 +828,12 @@ public class MatchServiceImpl implements MatchService {
         try {
             return objectMapper.writeValueAsString(value);
         } catch (Exception e) {
-            throw new IllegalStateException("匿名匹配状态序列化失败", e);
+            throw new IllegalStateException("扩列匹配状态序列化失败", e);
         }
     }
 
-    private String pairKey(String userId) {
-        return PAIR_KEY_PREFIX + userId;
+    private String pairKey(String username) {
+        return PAIR_KEY_PREFIX + username;
     }
 
     /**
@@ -824,7 +845,7 @@ public class MatchServiceImpl implements MatchService {
                     key, nodeIdentity.getNodeId(), Duration.ofSeconds(ttlSeconds));
             return Boolean.TRUE.equals(ok);
         } catch (Exception e) {
-            log.warn("[匿名匹配] 获取锁失败: key={}, error={}", key, e.getMessage());
+            log.warn("[扩列] 获取锁失败: key={}, error={}", key, e.getMessage());
             return false;
         }
     }
@@ -836,7 +857,7 @@ public class MatchServiceImpl implements MatchService {
         try {
             redisTemplate.execute(RELEASE_LOCK_SCRIPT, List.of(key), nodeIdentity.getNodeId());
         } catch (Exception e) {
-            log.warn("[匿名匹配] 释放锁失败: key={}, error={}", key, e.getMessage());
+            log.warn("[扩列] 释放锁失败: key={}, error={}", key, e.getMessage());
         }
     }
 
@@ -849,7 +870,8 @@ public class MatchServiceImpl implements MatchService {
     }
 
     /** 入队元数据（Redis 中的 JSON） */
-    private record QueueMeta(String region, String expectRegion, String nodeId) {
+    private record QueueMeta(String username, String nickname, String avatar,
+                             String region, String expectRegion, String nodeId) {
     }
 
     /** 清理结果（Redis 中的 JSON） */

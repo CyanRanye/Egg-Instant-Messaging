@@ -1,6 +1,6 @@
 {
   "name": "EIM-Pivot",
-  "version": "7.26.12.2",
+  "version": "7.26.12.3",
   "main": "main.js",
   "scripts": {
     "start": "electron .",

@@ -1,9 +1,9 @@
 {
   "name": "eim-sfu-server",
-  "version": "7.26.12.2",
+  "version": "7.26.12.3",
   "private": true,
   "type": "module",
-  "description": "EIM 直播 SFU 媒体服务（mediasoup）",
+  "description": "EIM 直播 SFU 媒体服务",
   "scripts": {
     "start": "node server.js"
   },

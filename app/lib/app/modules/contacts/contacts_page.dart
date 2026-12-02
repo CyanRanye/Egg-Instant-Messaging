@@ -28,10 +28,10 @@ class ContactsPage extends StatefulWidget {
   const ContactsPage({super.key});
 
   @override
-  State<ContactsPage> createState() => _ContactsPageState();
+  State<ContactsPage> createState() => ContactsPageState();
 }
 
-class _ContactsPageState extends State<ContactsPage> {
+class ContactsPageState extends State<ContactsPage> {
   final ContactsService _service = ContactsService();
   final TextEditingController _friendSearch = TextEditingController();
   final TextEditingController _groupSearch = TextEditingController();
@@ -76,6 +76,22 @@ class _ContactsPageState extends State<ContactsPage> {
   void initState() {
     super.initState();
     _loadAll();
+  }
+
+  /// 供主壳在「切回通讯录 Tab」或「App 回到前台」时调用。
+  ///
+  /// App 的 IndexedStack 会保活页面，只靠 initState 会导致好友在线状态、
+  /// 昵称头像、好友/群申请长期不更新；这里静默重拉，不打断当前列表。
+  bool _refreshInFlight = false;
+
+  Future<void> refresh() async {
+    if (_loading || _refreshInFlight) return;
+    _refreshInFlight = true;
+    try {
+      await _loadAll(silent: true);
+    } finally {
+      _refreshInFlight = false;
+    }
   }
 
   @override

@@ -5,8 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/models/contact_models.dart';
 import '../../data/services/avatar_store.dart';
 import '../../data/services/contacts_service.dart';
+import '../../data/services/secret_chat_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/eim_avatar.dart';
+import '../secret_chat/secret_chat_page.dart';
 import 'user_profile_page.dart';
 import 'widgets/contacts_common.dart';
 
@@ -119,6 +121,24 @@ class _GroupMembersPageState extends State<GroupMembersPage> {
         _page = next;
       }
     });
+  }
+
+  /// 从群成员列表发起密聊（对齐 Web 群成员面板的锁按钮）。
+  void _secretChat(GroupMemberItem member) {
+    if (member.isSelf) return;
+    if (!SecretChatService.instance.isEnabled) {
+      showContactsToast(context, '你当前未开启密聊接收，请先在设置中开启');
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SecretChatPage(
+          targetUsername: member.username,
+          targetNickname: member.displayName,
+          targetAvatar: member.avatar,
+        ),
+      ),
+    );
   }
 
   Future<void> _kick(GroupMemberItem member) async {
@@ -254,6 +274,7 @@ class _GroupMembersPageState extends State<GroupMembersPage> {
                                 !member.isOwner &&
                                 !member.isSelf,
                             onKick: () => _kick(member),
+                            onSecret: () => _secretChat(member),
                             onTap: () => Navigator.of(context).push(
                               MaterialPageRoute(
                                 builder: (_) => UserProfilePage(
@@ -310,6 +331,7 @@ class _MemberTile extends StatelessWidget {
     required this.member,
     required this.canKick,
     required this.onKick,
+    required this.onSecret,
     required this.onTap,
     required this.showDivider,
   });
@@ -317,6 +339,7 @@ class _MemberTile extends StatelessWidget {
   final GroupMemberItem member;
   final bool canKick;
   final VoidCallback onKick;
+  final VoidCallback onSecret;
   final VoidCallback onTap;
   final bool showDivider;
 
@@ -386,6 +409,14 @@ class _MemberTile extends StatelessWidget {
                   ],
                 ),
               ),
+              if (!member.isSelf)
+                IconButton(
+                  tooltip: '发起密聊',
+                  onPressed: onSecret,
+                  icon: const Icon(Icons.lock_outline, size: 18),
+                  color: const Color(0xFF9AA8BF),
+                  visualDensity: VisualDensity.compact,
+                ),
               if (canKick)
                 ContactsButton(
                   label: '移出',

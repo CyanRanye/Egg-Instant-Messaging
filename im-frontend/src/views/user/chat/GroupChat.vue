@@ -114,6 +114,7 @@
       </div>
 
       <div v-else class="gc-chat-window">
+        <div class="gc-chat-main">
         <header class="gc-chat-header">
           <div class="gc-chat-header-left">
             <div class="gc-group-avatar gc-avatar-sm" :style="groupAvatarStyle(currentGroupInfo || { groupName: currentGroup })">
@@ -126,6 +127,17 @@
                 {{ currentGroupMemberCount || 0 }} 名成员 · {{ socketConnected ? '已连接' : '连接中...' }}
               </div>
             </div>
+          </div>
+          <div class="gc-chat-header-actions">
+            <button
+              class="gc-member-toggle"
+              :class="{ active: memberPanelOpen }"
+              @click="toggleMemberPanel"
+              :title="memberPanelOpen ? '收起群成员' : '查看群成员'"
+            >
+              <i class="fas fa-users"></i>
+              <span>{{ membersTotal || currentGroupMemberCount || 0 }}</span>
+            </button>
           </div>
         </header>
 
@@ -361,6 +373,77 @@
             @change="handleVideoSelect"
           />
         </footer>
+        </div>
+
+        <!-- 群成员 / 群信息面板 -->
+        <aside v-if="memberPanelOpen" class="gc-member-panel">
+          <header class="gc-member-panel-head">
+            <div class="gc-member-panel-title">
+              <i class="fas fa-users"></i>
+              群成员
+              <span>{{ membersTotal || currentGroupMemberCount || 0 }}</span>
+            </div>
+            <button class="gc-member-panel-close" @click="memberPanelOpen = false" title="收起">
+              <i class="fas fa-xmark"></i>
+            </button>
+          </header>
+
+          <div v-if="currentGroupInfo" class="gc-group-info">
+            <div class="gc-group-info-row">
+              <div class="gc-group-info-avatar" :style="groupAvatarStyle(currentGroupInfo)">
+                <template v-if="!currentGroupInfo.avatar">{{ groupAvatarLetter(currentGroup) }}</template>
+              </div>
+              <div class="gc-group-info-text">
+                <div class="gc-group-info-name">{{ currentGroupInfo.groupName }}</div>
+                <div class="gc-group-info-sub">{{ membersTotal || currentGroupMemberCount || 0 }} 名成员</div>
+              </div>
+            </div>
+            <p class="gc-group-info-desc">{{ currentGroupInfo.description || '暂无群介绍' }}</p>
+          </div>
+
+          <div class="gc-member-list" @scroll="onMembersScroll">
+            <div v-if="isLoadingMembers" class="gc-member-hint">
+              <i class="fas fa-spinner fa-spin"></i> 加载成员...
+            </div>
+            <div
+              v-for="member in groupMembers"
+              :key="member.username"
+              class="gc-member-item"
+              @click="openMemberProfile(member)"
+            >
+              <div class="gc-member-item-avatar" :style="memberAvatarStyle(member)">
+                <template v-if="!memberHasAvatar(member)">
+                  {{ getAvatarLetter(member) }}
+                </template>
+              </div>
+              <div class="gc-member-item-body">
+                <div class="gc-member-item-name">
+                  <span class="gc-member-name-text">{{ member.nickname || member.username }}</span>
+                  <span v-if="member.isOwner" class="gc-member-role owner">群主</span>
+                  <span v-else-if="member.isSelf" class="gc-member-role self">我</span>
+                </div>
+                <div class="gc-member-item-account">{{ member.username }}</div>
+              </div>
+              <button
+                v-if="!member.isSelf"
+                class="gc-member-secret"
+                @click.stop="startMemberSecret(member)"
+                title="发起密聊"
+              >
+                <i class="fas fa-lock"></i>
+              </button>
+            </div>
+            <div v-if="membersLoadingMore" class="gc-member-hint">
+              <i class="fas fa-spinner fa-spin"></i> 加载更多...
+            </div>
+            <div v-else-if="!membersHasMore && groupMembers.length" class="gc-member-hint">
+              已显示全部成员
+            </div>
+            <div v-if="!isLoadingMembers && !groupMembers.length" class="gc-member-hint">
+              暂无成员
+            </div>
+          </div>
+        </aside>
       </div>
     </main>
 
@@ -421,6 +504,7 @@ import {
   getCurrentUserProfile,
   getProfileByUsername,
   getGroupBotStatus,
+  getGroupChatMembers,
   uploadChatVoiceFile,
   uploadChatImageFile,
   uploadChatVideoFile
@@ -736,7 +820,10 @@ async function fetchUserAvatar(username) {
   try {
     const profile = await getProfileByUsername(username)
     if (profile) {
-      const url = profile.avatar ? `${API_BASE_URL}/uploads/${profile.avatar}` : null
+      const avatar = profile.avatar
+      const url = avatar && avatar !== 'default_avatar.png' && avatar !== 'default_avatar.jpg'
+        ? `${API_BASE_URL}/uploads/${avatar}`
+        : null
       avatarCache[username] = url
       return url
     }
@@ -745,6 +832,92 @@ async function fetchUserAvatar(username) {
   }
   avatarCache[username] = null
   return null
+}
+
+/* ==================== 群成员面板 ==================== */
+const memberPanelOpen = ref(false)
+let membersLoadedGroupId = null
+
+function memberAvatarUrl(avatar) {
+  if (!avatar) return null
+  if (avatar === 'default_avatar.png' || avatar === 'default_avatar.jpg') return null
+  if (/^https?:\/\//i.test(avatar)) return avatar
+  return `${API_BASE_URL}/uploads/${avatar.replace(/^\/+/, '')}`
+}
+
+function memberHasAvatar(member) {
+  if (!member) return false
+  if (avatarCache[member.username]) return true
+  const avatar = member.avatar || ''
+  return avatar !== '' && avatar !== 'default_avatar.png' && avatar !== 'default_avatar.jpg'
+}
+
+async function fetchMembersPage({ page, size }) {
+  const groupId = currentGroupId.value
+  if (!groupId) return { records: [], page, size, total: 0, totalPages: 0 }
+  const data = await getGroupChatMembers(groupId, { page, size })
+  const pageData = Array.isArray(data)
+    ? { records: data, page, total: data.length, size, totalPages: 1 }
+    : (data || {})
+  return { ...pageData, records: pageData.records || [] }
+}
+
+const {
+  items: groupMembers,
+  loading: isLoadingMembers,
+  loadingMore: membersLoadingMore,
+  hasMore: membersHasMore,
+  total: membersTotal,
+  reload: reloadMembers,
+  loadMore: loadMoreMembers,
+  onScroll: onMembersScroll,
+  reset: resetMembers
+} = useScrollPagedList({
+  fetchPage: fetchMembersPage,
+  keyOf: member => member.username,
+  size: 50,
+  afterLoad: ({ items }) => {
+    items.forEach(member => {
+      if (member.avatar) {
+        avatarCache[member.username] = memberAvatarUrl(member.avatar)
+      } else if (avatarCache[member.username] === undefined) {
+        // 接口没带头像时按账户号补一次；已缓存的不重复请求
+        fetchUserAvatar(member.username)
+      }
+    })
+  },
+  onError: () => showError('加载群成员失败')
+})
+
+function memberAvatarStyle(member) {
+  const url = avatarCache[member.username] || memberAvatarUrl(member.avatar)
+  return url ? { backgroundImage: `url(${url})` } : {}
+}
+
+function toggleMemberPanel() {
+  memberPanelOpen.value = !memberPanelOpen.value
+  if (!memberPanelOpen.value) return
+  if (membersLoadedGroupId !== currentGroupId.value) {
+    membersLoadedGroupId = currentGroupId.value
+    reloadMembers()
+  }
+}
+
+function openMemberProfile(member) {
+  const user = member && member.username
+  if (!user) return
+  navigateTo('profile', { user })
+}
+
+/** 群成员面板里直接发起密聊，省去先进资料页再操作 */
+function startMemberSecret(member) {
+  const user = member && member.username
+  if (!user || member.isSelf) return
+  if (!secretStore.isEnabled()) {
+    showError('你当前未开启密聊接收，请先在系统设置中开启')
+    return
+  }
+  navigateTo('secret-chat', { user })
 }
 
 /**
@@ -1583,6 +1756,10 @@ async function selectGroup(group) {
   // 切换群聊时正在录的音直接丢弃，避免录到一半发到另一个群
   if (isRecording.value) cancelVoiceRecording()
   stopVoicePlayback()
+  // 换群时成员面板收起，避免继续显示上一个群的成员
+  memberPanelOpen.value = false
+  membersLoadedGroupId = null
+  resetMembers()
   currentGroup.value = group.groupName
   currentGroupInfo.value = group
   currentGroupId.value = group.groupId
@@ -2288,10 +2465,299 @@ onUnmounted(() => {
 .gc-chat-window {
   flex: 1;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   min-height: 0;
   background: var(--gc-panel);
   overflow: hidden;
+}
+
+.gc-chat-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ---- 群成员面板 ---- */
+.gc-chat-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.gc-member-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--gc-line);
+  border-radius: 8px;
+  background: var(--gc-panel);
+  color: var(--gc-text-2);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.gc-member-toggle:hover,
+.gc-member-toggle.active {
+  color: var(--gc-accent);
+  border-color: var(--gc-accent);
+  background: var(--gc-accent-soft);
+}
+
+.gc-member-panel {
+  flex: 0 0 280px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--gc-panel);
+  border-left: 1px solid var(--gc-line);
+  overflow: hidden;
+}
+
+.gc-member-panel-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 14px 10px;
+  border-bottom: 1px solid var(--gc-line-soft);
+}
+
+.gc-member-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--gc-text);
+}
+
+.gc-member-panel-title i {
+  color: var(--gc-accent);
+  font-size: 13px;
+}
+
+.gc-member-panel-title span {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--gc-text-3);
+}
+
+.gc-member-panel-close {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--gc-text-3);
+  font-size: 12px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.gc-member-panel-close:hover {
+  background: var(--gc-bg);
+  color: var(--gc-text);
+}
+
+.gc-group-info {
+  flex: 0 0 auto;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--gc-line-soft);
+  background: var(--gc-bg);
+}
+
+.gc-group-info-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.gc-group-info-avatar {
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background-color: var(--gc-accent-soft);
+  background-size: cover;
+  background-position: center;
+  color: var(--gc-accent);
+  font-size: 15px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gc-group-info-text {
+  min-width: 0;
+}
+
+.gc-group-info-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--gc-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gc-group-info-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--gc-text-3);
+}
+
+.gc-group-info-desc {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--gc-text-3);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.gc-member-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 8px 10px;
+  scrollbar-width: thin;
+  scrollbar-color: #dadce0 transparent;
+}
+
+.gc-member-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.gc-member-list::-webkit-scrollbar-thumb {
+  background: #dadce0;
+  border-radius: 4px;
+}
+
+.gc-member-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 0.16s ease;
+}
+
+.gc-member-item:hover {
+  background: #f5f7fa;
+}
+
+.gc-member-item-avatar {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background-color: var(--gc-accent-soft);
+  background-size: cover;
+  background-position: center;
+  color: var(--gc-accent);
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gc-member-item-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.gc-member-item-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--gc-text);
+}
+
+.gc-member-name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gc-member-role {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 600;
+}
+
+.gc-member-role.owner {
+  color: #b26a00;
+  background: #fff4e5;
+}
+
+.gc-member-role.self {
+  color: var(--gc-accent);
+  background: var(--gc-accent-soft);
+}
+
+.gc-member-item-account {
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--gc-text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gc-member-secret {
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--gc-text-3);
+  font-size: 11px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.55;
+  transition: opacity 0.16s ease, color 0.16s ease, background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.gc-member-item:hover .gc-member-secret {
+  opacity: 1;
+}
+
+.gc-member-secret:hover {
+  color: var(--gc-accent);
+  background: var(--gc-accent-soft);
+  border-color: var(--gc-accent-soft);
+}
+
+.gc-member-hint {
+  padding: 14px 0;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--gc-text-3);
 }
 
 /* ---- 会话头部 ---- */
@@ -3172,12 +3638,30 @@ onUnmounted(() => {
     width: 260px;
     min-width: 240px;
   }
+
+  .gc-member-panel {
+    flex-basis: 240px;
+  }
 }
 
 @media (max-width: 760px) {
   .gc-sidebar {
     width: 220px;
     min-width: 200px;
+  }
+
+  .gc-chat-window {
+    position: relative;
+  }
+
+  .gc-member-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(78%, 280px);
+    z-index: 6;
+    box-shadow: -8px 0 24px rgba(15, 23, 42, 0.12);
   }
 
   .gc-message-list {

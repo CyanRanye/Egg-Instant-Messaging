@@ -57,9 +57,9 @@ class RedisMessagePublisherAsyncTest {
     @Test
     void 异步投递不在调用线程里等待Redis() throws Exception {
         long start = System.nanoTime();
-        publisher.publishToUserAsync("anonymous", "u1", "MATCHED");
-        publisher.publishToUserAsync("anonymous", "u2", "MATCHED");
-        publisher.publishToUserAsync("anonymous", "u3", "MATCHED");
+        publisher.publishToUserAsync("expand", "u1", "MATCHED");
+        publisher.publishToUserAsync("expand", "u2", "MATCHED");
+        publisher.publishToUserAsync("expand", "u3", "MATCHED");
         long elapsedMillis = (System.nanoTime() - start) / 1_000_000L;
 
         assertTrue(elapsedMillis < 200,
@@ -73,11 +73,11 @@ class RedisMessagePublisherAsyncTest {
         int capacity = 1024;
         int submitted = capacity + 80;
 
-        publisher.publishToUserAsync("anonymous", "u0", "m0");
+        publisher.publishToUserAsync("expand", "u0", "m0");
         assertTrue(workerStarted.await(2, TimeUnit.SECONDS), "首条任务应占用工作线程");
 
         for (int i = 1; i < submitted; i++) {
-            publisher.publishToUserAsync("anonymous", "u" + i, "m" + i);
+            publisher.publishToUserAsync("expand", "u" + i, "m" + i);
         }
 
         workerRelease.countDown();
@@ -94,6 +94,6 @@ class RedisMessagePublisherAsyncTest {
     void 发布器关闭后异步投递不抛错() {
         workerRelease.countDown();
         publisher.shutdown();
-        publisher.publishToUserAsync("anonymous", "u1", "MATCHED");
+        publisher.publishToUserAsync("expand", "u1", "MATCHED");
     }
 }

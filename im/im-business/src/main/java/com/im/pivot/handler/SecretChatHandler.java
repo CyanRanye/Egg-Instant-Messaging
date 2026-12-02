@@ -139,12 +139,13 @@ public class SecretChatHandler extends TextWebSocketHandler implements WsChannel
             return;
         }
         if (!onlineUserService.isUserOnline(target)) {
-            sendError(session, clientId, "BAD_REQUEST", "对方不在线，无法发起密聊", null);
+            sendError(session, clientId, "PEER_SECRET_OFFLINE", "对方密聊不在线", null);
             return;
         }
         String targetNode = userNodeRegistry.lookup(SecretChatDeliveryPublisher.NAMESPACE, target);
         if (targetNode == null || targetNode.isBlank()) {
-            sendError(session, clientId, "BAD_REQUEST", "对方未开启密聊接收，无法发起", null);
+            // 对方在线但密聊端点没有接入（未开启接收 / 端点已断开）时统一按密聊离线提示
+            sendError(session, clientId, "PEER_SECRET_OFFLINE", "对方密聊不在线", null);
             return;
         }
         if (dndService.isDnd(target)) {
@@ -231,7 +232,7 @@ public class SecretChatHandler extends TextWebSocketHandler implements WsChannel
         // 接收方在线才推；不在线时消息保留 30 秒 TTL 自然过期，不做补发
         String peerNode = userNodeRegistry.lookup(SecretChatDeliveryPublisher.NAMESPACE, peer);
         if (peerNode == null || peerNode.isBlank()) {
-            sendError(session, clientId, "BAD_REQUEST", "对方已断开密聊，消息未送达", null);
+            sendError(session, clientId, "PEER_SECRET_OFFLINE", "对方密聊不在线，消息未送达", null);
         } else if (nodeIdentity.getNodeId().equals(peerNode)) {
             deliverToLocal(peer, frame);
         } else {

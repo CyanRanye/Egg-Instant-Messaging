@@ -23,11 +23,6 @@ const { app } = require('electron')
 
 /**
  * 给桌面客户端打一个可识别的 UA 标记。
- *
- * 服务端做登录设备描述时，UA 里只有 Windows + Chrome 的话，异地登录提醒会
- * 写成「Windows · Chrome」，和普通网页登录完全分不清。Electron 自身虽然会带
- * Electron/<ver>，但不少中间层会把它裁掉，这里显式补一个 EIMPC/<ver>。
- * 后端 summarizeDevice() 优先匹配该标记并展示为「EIM PC 客户端」。
  */
 try {
     const pkg = require('./package.json')

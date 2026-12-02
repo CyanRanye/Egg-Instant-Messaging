@@ -27,7 +27,7 @@ export const START_PAGE_OPTIONS = [
   { key: 'private-chat', label: '好友聊天' },
   { key: 'group-chat', label: '多人群聊' },
   { key: 'plaza', label: '广场' },
-  { key: 'nim', label: '灵魂匹配' },
+  { key: 'kuolie', label: '扩列' },
   { key: 'voice-chat-room', label: '语音聊天室' },
 ]
 

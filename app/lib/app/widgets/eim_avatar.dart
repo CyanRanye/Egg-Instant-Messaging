@@ -116,6 +116,8 @@ class EimAvatar extends StatelessWidget {
               width: size,
               height: size,
               fit: BoxFit.cover,
+              // 头像：进程内首次出现时后台刷新最新图，之后复用全局磁盘缓存。
+              refreshOnFirstUse: true,
               // 头像都是小图，按 3 倍图解码，避免把原始大图整张读进内存。
               cacheWidth: (size * 3).round(),
               placeholder: Text(

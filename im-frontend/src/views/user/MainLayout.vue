@@ -162,7 +162,7 @@ const RemoteControl = defineAsyncComponent(() => import('@/views/user/media/Remo
 const VoiceChatRoom = defineAsyncComponent(() => import('@/views/user/media/VoiceChatRoom.vue'))
 const LocationShare = defineAsyncComponent(() => import('@/views/user/tools/LocationShare.vue'))
 const Plaza = defineAsyncComponent(() => import('@/views/user/chat/Plaza.vue'))
-const SoulMatch = defineAsyncComponent(() => import('@/views/user/chat/SoulMatch.vue'))
+const ExpandMatch = defineAsyncComponent(() => import('@/views/user/chat/ExpandMatch.vue'))
 const Profile = defineAsyncComponent(() => import('@/views/user/mine/Profile.vue'))
 const AIChat = defineAsyncComponent(() => import('@/views/user/tools/AIChat.vue'))
 const ReportCenter = defineAsyncComponent(() => import('@/views/user/mine/ReportCenter.vue'))
@@ -235,7 +235,7 @@ const serviceList = [
   { key: 'secret-chat', group: 'chat', type: 'vue', component: SecretChat, icon: 'fas fa-lock', label: '密聊' },
   { key: 'contacts', group: 'chat', type: 'vue', component: ContactsAndGroups, icon: 'fas fa-address-book', label: '通讯录与群组' },
   { key: 'plaza', group: 'chat', type: 'vue', component: Plaza, icon: 'fas fa-compass', label: '广场' },
-  { key: 'nim', group: 'chat', type: 'vue', component: SoulMatch, icon: 'fas fa-random', label: '灵魂匹配' },
+  { key: 'kuolie', group: 'chat', type: 'vue', component: ExpandMatch, icon: 'fas fa-user-plus', label: '扩列' },
   { key: 'phone', group: 'media', type: 'vue', component: Phone, icon: 'fas fa-phone', label: '语音通话' },
   { key: 'voice-chat-room', group: 'media', type: 'vue', component: VoiceChatRoom, icon: 'fas fa-microphone', label: '语音聊天室' },
   { key: 'live-stream', group: 'media', type: 'vue', component: LiveStream, icon: 'fas fa-broadcast-tower', label: '实时直播', redirect: true },

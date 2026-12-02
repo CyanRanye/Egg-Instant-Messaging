@@ -79,7 +79,7 @@ const START_PAGE_LOADERS = {
   'private-chat': () => import('@/views/user/chat/PrivateChat.vue'),
   'group-chat': () => import('@/views/user/chat/GroupChat.vue'),
   plaza: () => import('@/views/user/chat/Plaza.vue'),
-  nim: () => import('@/views/user/chat/SoulMatch.vue'),
+  kuolie: () => import('@/views/user/chat/ExpandMatch.vue'),
   'voice-chat-room': () => import('@/views/user/media/VoiceChatRoom.vue'),
 }
 

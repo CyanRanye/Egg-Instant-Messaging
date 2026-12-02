@@ -308,6 +308,13 @@ public class UserServiceImpl implements UserService {
         eimTokenService.invalidate(username);
         onlineUserService.userOffline(username);
         /**
+         * 勿扰是随在线客户端存在的临时状态，主动登出必须一起清掉。
+         * 否则 DND 标记会在 Redis 里残留（TTL 30 天），下次登录后
+         * 其他用户发起密聊 / 语音时会被误判为「对方处于勿扰模式」。
+         * 客户端重新登录时会按本地偏好再次上报，不影响用户的勿扰设置。
+         */
+        dndService.set(username, false);
+        /**
          * 主动登出必须同时关闭已建立的 WebSocket：只清在线状态的话，
          * 客户端漏关或心跳仍在，连接会一直挂在服务端，登录页出现「幽灵连接」
          */

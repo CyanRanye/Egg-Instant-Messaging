@@ -17,6 +17,7 @@ import '../../data/services/chat_hub.dart';
 import '../../data/services/chat_session.dart';
 import '../../data/services/contacts_service.dart';
 import '../../data/services/conversation_store.dart';
+import '../../data/services/secret_chat_service.dart';
 import '../../data/services/session_service.dart';
 import '../../data/services/voice_call_service.dart';
 import '../../theme/app_theme.dart';
@@ -24,6 +25,7 @@ import '../../widgets/eim_avatar.dart';
 import '../contacts/group_members_page.dart';
 import '../contacts/group_settings_page.dart';
 import '../contacts/user_profile_page.dart';
+import '../secret_chat/secret_chat_page.dart';
 import 'widgets/ai_assist_panel.dart';
 import 'widgets/chat_message_bubble.dart';
 
@@ -1227,6 +1229,23 @@ class _ChatPageState extends State<ChatPage> {
     });
   }
 
+  /// 从私聊头部发起密聊：未开启接收时先提示去设置里打开。
+  void _startSecretChat() {
+    if (!SecretChatService.instance.isEnabled) {
+      _showToast('你当前未开启密聊接收，请先在 我的 > 设置 > 密聊 中开启');
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SecretChatPage(
+          targetUsername: widget.target.username,
+          targetNickname: _title,
+          targetAvatar: _avatar,
+        ),
+      ),
+    );
+  }
+
   void _showToast(String message) {
     if (message.isEmpty) return;
     _toastTimer?.cancel();
@@ -1595,6 +1614,13 @@ class _ChatPageState extends State<ChatPage> {
               ),
             ),
           ),
+          if (!_isGroup)
+            IconButton(
+              tooltip: '密聊',
+              onPressed: _startSecretChat,
+              icon: const Icon(Icons.lock_outline, size: 19),
+              color: AppTheme.textSecondary,
+            ),
           if (!_isGroup)
             IconButton(
               tooltip: '语音通话',

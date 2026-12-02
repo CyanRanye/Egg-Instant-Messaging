@@ -15,10 +15,20 @@
         android:maxSdkVersion="28" />
     <!-- 下载完成后通过系统安装器安装新版本 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 离开 App 但未杀后台时用本地通知提醒新消息；Android 13+ 需运行时授权 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 后台保活：前台服务维持 WebSocket 连接，不接入任何推送 SDK -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <application
         android:label="EIM即时通讯平台"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <!-- 消息接收保活服务：App 退到后台时启动，回到前台停止 -->
+        <service
+            android:name=".EimKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

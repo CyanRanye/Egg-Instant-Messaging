@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../contacts/contacts_page.dart';
@@ -5,8 +7,11 @@ import '../messages/messages_page.dart';
 import '../mine/mine_page.dart';
 import '../more/more_page.dart';
 import '../../data/services/avatar_store.dart';
+import '../../data/services/chat_hub.dart';
 import '../../data/services/chat_session.dart';
 import '../../data/services/conversation_store.dart';
+import '../../data/services/secret_chat_service.dart';
+import '../../data/services/system_notification_service.dart';
 import '../../theme/app_theme.dart';
 
 /// 应用主壳：首页即消息页，底部四个 tab。
@@ -17,8 +22,11 @@ class MainPage extends StatefulWidget {
   State<MainPage> createState() => MainPageState();
 }
 
-class MainPageState extends State<MainPage> {
+class MainPageState extends State<MainPage> with WidgetsBindingObserver {
   int _index = 0;
+
+  final GlobalKey<ContactsPageState> _contactsKey =
+      GlobalKey<ContactsPageState>();
 
   /// 已访问过的 tab。
   ///
@@ -37,12 +45,17 @@ class MainPageState extends State<MainPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // 默认就在消息页：私聊消息不再弹顶部横幅。
+    ChatHub.instance.setBannerSuppressed(_index == 0);
     // 先用本地缓存渲染头像/昵称，再向服务端要最新资料。
     AvatarStore.instance.load();
     AvatarStore.instance.refresh();
     // 建立聊天长连接（幂等）：私聊一条连接就能收全部会话的消息，
     // 所以放在主壳建一次，而不是每个会话各建一条。
     ChatSession.instance.start();
+    // Android 13+ 通知权限：离开 App 后靠系统通知栏提醒新消息。
+    unawaited(SystemNotificationService.instance.ensurePermission());
     // 让「点横幅 / 通讯录发消息」能找到消息页并切过来。
     ChatNavigator.resolveMessages = () => _messagesKey.currentState;
     ChatNavigator.switchToMessagesTab = () => _select(0);
@@ -61,6 +74,7 @@ class MainPageState extends State<MainPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     ConversationStore.instance.removeListener(_onConversationsChanged);
     if (ChatNavigator.resolveMessages != null) {
       ChatNavigator.resolveMessages = null;
@@ -69,9 +83,26 @@ class MainPageState extends State<MainPage> {
     super.dispose();
   }
 
+  /// App 回到前台：通讯录页如果正在显示，静默拉一次最新数据。
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    // 后台挂起后长连接可能早已断开：回前台立即补一次，不等退避计时器。
+    ChatSession.instance.ensureAlive();
+    SecretChatService.instance.ensureAlive();
+    if (_index == 1) {
+      _contactsKey.currentState?.refresh();
+    }
+  }
+
   /// 供外部调用：切到某个 tab。
   void _select(int index) {
-    if (index == _index) return;
+    if (index == _index) {
+      // 已在该 Tab 时再点一次：通讯录手动刷新一次，方便用户立即看到最新数据。
+      if (index == 1) _contactsKey.currentState?.refresh();
+      return;
+    }
+    final wasVisited = _visited.contains(index);
     // 离开消息 tab 时关闭聊天窗口，避免底部栏在别的 tab 也消失
     if (_index == 0 && _chatting) {
       _messagesKey.currentState?.closeChat();
@@ -80,6 +111,14 @@ class MainPageState extends State<MainPage> {
       _index = index;
       _visited.add(index);
     });
+    // 消息页（含聊天窗口）不显示全局消息横幅；其它 tab 恢复。
+    ChatHub.instance.setBannerSuppressed(index == 0);
+    // 通讯录已构建过：每次切回来都静默刷新，避免只认冷启动那一次数据。
+    if (index == 1 && wasVisited) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _contactsKey.currentState?.refresh();
+      });
+    }
   }
 
   /// 返回上一级：聊天窗口优先关闭会话，否则交给系统返回。
@@ -120,7 +159,7 @@ class MainPageState extends State<MainPage> {
               },
             ),
             _visited.contains(1)
-                ? const ContactsPage()
+                ? ContactsPage(key: _contactsKey)
                 : const SizedBox.shrink(),
             _visited.contains(2) ? const MorePage() : const SizedBox.shrink(),
             _visited.contains(3) ? const MinePage() : const SizedBox.shrink(),

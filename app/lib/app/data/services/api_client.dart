@@ -719,6 +719,50 @@ class ApiClient {
     }
   }
 
+  /// 下载公开静态资源（头像 / 广场图等 `/uploads/**`）。
+  ///
+  /// 这些资源不需要鉴权，也不该走 Token 预续期与 401 重放：
+  /// 冷启动时如果 accessToken 临近过期，走 [_dio] 会让第一张头像先等一次
+  /// refresh 请求，表现为"头像要好几秒才出来"。这里用独立的轻量客户端，
+  /// 只负责二进制下载，避免鉴权链路拖慢图片。
+  Dio? _mediaDio;
+
+  Dio get _mediaClient {
+    final existing = _mediaDio;
+    if (existing != null) return existing;
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 10),
+        receiveTimeout: const Duration(seconds: 20),
+        responseType: ResponseType.bytes,
+        validateStatus: (status) => status != null && status < 500,
+      ),
+    );
+    if (kDebugMode || kProfileMode) {
+      (dio.httpClientAdapter as IOHttpClientAdapter).createHttpClient = () {
+        final client = HttpClient();
+        client.badCertificateCallback = (cert, host, port) => true;
+        return client;
+      };
+    }
+    _mediaDio = dio;
+    return dio;
+  }
+
+  Future<List<int>?> downloadPublicBytes(String url) async {
+    try {
+      final response = await _mediaClient.get<List<int>>(
+        url,
+        options: Options(responseType: ResponseType.bytes),
+      );
+      return response.data;
+    } on DioException {
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<ApiResult<T>> _request<T>(
     String method,
     String path, {

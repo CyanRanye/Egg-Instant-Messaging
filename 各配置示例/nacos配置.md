@@ -377,12 +377,12 @@ im:
     url: ws://127.0.0.1:3350
     token: eim-dev-sfu-token
   # 全局 Redis 启动清理开关（RedisCacheCleaner）：
-  # true = 启动时清理在线状态/Token/匿名匹配等本项目缓存（适合开发环境）
+  # true = 启动时清理在线状态/Token/扩列等本项目缓存（适合开发环境）
   # false = 不做任何启动清理（适合生产环境，避免滚动重启误清活跃数据）
   cache:
     clean-on-startup: true
-  # 匿名匹配
-  anonymous:
+  # 扩列
+  expand:
     match:
       # 全局匹配池容量（所有业务节点共享）
       pool-capacity: 3000
@@ -396,7 +396,7 @@ im:
       scan-max-pairs: 500
       # 匹配关系 TTL（秒），略长于前端 3 分钟聊天
       pair-ttl-seconds: 240
-      # 匿名连接存活标记 TTL 与超时清理周期（秒）
+      # 连接存活标记 TTL 与超时清理周期（秒）
       alive-ttl-seconds: 90
       evict-interval-seconds: 10
       # 主动扫描分布式锁 TTL（秒）

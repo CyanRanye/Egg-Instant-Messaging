@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/models/contact_models.dart';
@@ -21,6 +23,7 @@ class _FriendRequestsPageState extends State<FriendRequestsPage> {
   String? _error;
   List<FriendRequestItem> _requests = const [];
   final Set<int> _busy = <int>{};
+  final Map<String, String> _avatars = <String, String>{};
   bool _changed = false;
 
   @override
@@ -40,10 +43,34 @@ class _FriendRequestsPageState extends State<FriendRequestsPage> {
       _loading = false;
       if (result.isOk) {
         _requests = result.data ?? const [];
+        for (final request in _requests) {
+          final avatar = request.avatar.isNotEmpty
+              ? request.avatar
+              : ContactsService.cachedAvatarOf(request.fromUser);
+          if (avatar != null && avatar.isNotEmpty) {
+            _avatars[request.fromUser] = avatar;
+          }
+        }
       } else {
         _error = result.message;
       }
     });
+    _loadMissingAvatars();
+  }
+
+  /// 后端已批量返回头像；老版本后端或缺头像时按账户号补齐，命中全局缓存不发请求。
+  void _loadMissingAvatars() {
+    for (final request in _requests) {
+      final username = request.fromUser;
+      if (username.isEmpty || _avatars.containsKey(username)) continue;
+      unawaited(_fetchAvatar(username));
+    }
+  }
+
+  Future<void> _fetchAvatar(String username) async {
+    final path = await _service.avatarOf(username);
+    if (!mounted || path.isEmpty) return;
+    setState(() => _avatars[username] = path);
   }
 
   Future<void> _handle(FriendRequestItem item, bool accept) async {
@@ -112,6 +139,7 @@ class _FriendRequestsPageState extends State<FriendRequestsPage> {
                     final item = _requests[index];
                     return _RequestTile(
                       item: item,
+                      avatar: _avatars[item.fromUser] ?? item.avatar,
                       busy: _busy.contains(item.requestId),
                       onAccept: () => _handle(item, true),
                       onReject: () => _handle(item, false),
@@ -127,12 +155,14 @@ class _FriendRequestsPageState extends State<FriendRequestsPage> {
 class _RequestTile extends StatelessWidget {
   const _RequestTile({
     required this.item,
+    required this.avatar,
     required this.busy,
     required this.onAccept,
     required this.onReject,
   });
 
   final FriendRequestItem item;
+  final String avatar;
   final bool busy;
   final VoidCallback onAccept;
   final VoidCallback onReject;
@@ -145,7 +175,7 @@ class _RequestTile extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          EimAvatar(name: item.displayName, size: 42),
+          EimAvatar(name: item.displayName, avatar: avatar, size: 42),
           const SizedBox(width: 12),
           Expanded(
             child: Column(

@@ -49,7 +49,7 @@ public class RedisMessagePublisher {
     private final ExecutorService[] groupPublishers = buildGroupPublishers();
 
     /**
-     * 单个用户跨节点投递的执行器（匿名匹配等场景）。
+     * 单个用户跨节点投递的执行器（扩列等场景）。
      *
      * <p>WS 处理线程里同步 {@code convertAndSend} 会被 Redis RTT 直接拖住；
      * 这里同样用「单线程 + 有界队列」：单线程保证同一目标的消息顺序，
@@ -138,7 +138,7 @@ public class RedisMessagePublisher {
     }
 
     /**
-     * 异步投递消息给指定用户（匿名匹配等 WS 场景）。
+     * 异步投递消息给指定用户（扩列等 WS 场景）。
      *
      * <p>不在调用线程里等 Redis：任务进有界单线程队列后立即返回，
      * 同一目标的多条指令保持提交顺序；队列满时丢最旧任务并只记日志，不抛异常。</p>
