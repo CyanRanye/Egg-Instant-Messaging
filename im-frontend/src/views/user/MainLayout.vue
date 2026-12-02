@@ -146,7 +146,7 @@ import { useVoiceCall } from '@/composables/useVoiceCall.js'
 import { readStartPage } from '@/js/common/settings.js'
 import { returnToLogin } from '@/js/common/desktop-nav.js'
 /**
- * 页面按需加载：19 个重页面（私聊 99KB、通讯录 119KB、群聊 84KB…）全部静态 import
+ * 页面按需加载：全部静态 import
  * 会让它们无条件进入首个 chunk。改成异步组件后，只有切到对应菜单时才拉取各自 chunk。
  * 首个页面由 readStartPage() 决定，在 onMounted 里 navigateTo 触发加载。
  */
@@ -248,7 +248,6 @@ const serviceList = [
   { key: 'report-center', group: 'mine', type: 'vue', component: ReportCenter, icon: 'fas fa-exclamation-triangle', label: '不良行为举报' },
   { key: 'download-manager', group: 'mine', type: 'vue', component: DownloadManager, icon: 'fas fa-download', label: '下载管理', hidden: !window.electronAPI },
   { key: 'electron-settings', group: 'mine', type: 'vue', component: ElectronSettings, icon: 'fas fa-cog', label: '系统设置', hidden: !window.electronAPI },
-  // Web 端设置页：浏览器权限与站点数据清理是 Web 专有能力，桌面端不显示
   { key: 'web-settings', group: 'mine', type: 'vue', component: WebSettings, icon: 'fas fa-cog', label: '系统设置', hidden: !!window.electronAPI }
 ]
 

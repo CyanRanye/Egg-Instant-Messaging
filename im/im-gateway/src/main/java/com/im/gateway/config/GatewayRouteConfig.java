@@ -103,6 +103,17 @@ public class GatewayRouteConfig {
                         .uri("lb://im"))
 
                 // =========================================================
+                // 路由 6：client_package_download_route（客户端安装包公开下载）
+                // 独立路由用于在网关侧按 QPS 限流（Sentinel 资源名与路由 ID 一致）。
+                // 官网游客下载 PC / APP 安装包走此路由。
+                // =========================================================
+                .route("client_package_download_route", r -> r
+                        .order(6)
+                        .path("/api/public/client-packages/download")
+                        .filters(f -> f.stripPrefix(0))
+                        .uri("lb://im"))
+
+                // =========================================================
                 // 路由 7：uploads_route（上传资源访问）
                 // 头像、文件等静态资源，不经过鉴权过滤器
                 // Sentinel 资源名: "uploads_route"

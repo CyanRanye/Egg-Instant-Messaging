@@ -121,6 +121,7 @@ const navItems = [
   { key: 'ip-blacklist', type: 'vue', component: defineAsyncComponent(() => import('@/views/admin/management/AdminIpBlacklist.vue')), icon: 'fas fa-ban', label: 'IP黑名单' },
   { key: 'sensitive-words', type: 'vue', component: defineAsyncComponent(() => import('@/views/admin/management/AdminSensitiveWordManagement.vue')), icon: 'fas fa-filter', label: '敏感词管理' },
   { key: 'oss-files', type: 'vue', component: defineAsyncComponent(() => import('@/views/admin/management/AdminOssFileManagement.vue')), icon: 'fas fa-folder-open', label: 'OSS 文件管理' },
+  { key: 'client-package', type: 'vue', component: defineAsyncComponent(() => import('@/views/admin/management/AdminClientPackageManagement.vue')), icon: 'fas fa-box-open', label: '安装包管理' },
   { key: 'ai-roles', type: 'vue', component: defineAsyncComponent(() => import('@/views/admin/management/AdminAiRoleManagement.vue')), icon: 'fas fa-wand-magic-sparkles', label: 'AI 角色管理' },
   { key: 'ai-models', type: 'vue', component: defineAsyncComponent(() => import('@/views/admin/management/AdminAiModelManagement.vue')), icon: 'fas fa-microchip', label: 'AI 模型管理' },
   { key: 'menu-management', type: 'vue', component: defineAsyncComponent(() => import('@/views/admin/management/AdminMenuManagement.vue')), icon: 'fas fa-sitemap', label: '菜单管理' },

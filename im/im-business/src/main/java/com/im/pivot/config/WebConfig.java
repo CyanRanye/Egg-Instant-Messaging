@@ -56,6 +56,7 @@ public class WebConfig implements WebMvcConfigurer {
                         "/api/profile/avatar",
                         "/api/profile/works/**",
                         "/api/plaza/post/publish",
+                        "/api/client-package/**",
                         "/api/v1/monitor/**",
                         "/api/v1/secret-chat/**");
 

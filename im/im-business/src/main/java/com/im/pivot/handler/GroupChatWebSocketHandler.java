@@ -59,7 +59,14 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
     /** 视频在对象存储中的 key 前缀（对外 /uploads/chat-mp4/…） */
     private static final String VIDEO_PATH_PREFIX = "chat-mp4/";
 
-    // 存储用户当前所在的群聊: key是sessionId，value是群ID
+    /**
+     * 一条连接订阅的全部群聊频道：key 是 sessionId，value 是该连接加入过的群 ID。
+     * 扇出引擎支持一个连接同时注册多个频道，因此一条群聊 WS 就能收到所有已加入群的消息。
+     */
+    private final Map<String, Set<Long>> userJoinedGroups = new ConcurrentHashMap<>();
+    /**
+     * 当前浏览的群：仅用于「消息帧没带 groupId」的老客户端兜底，以及召唤小悠。
+     */
     private final Map<String, Long> userCurrentGroup = new ConcurrentHashMap<>();
     // 存储用户名: key是sessionId，value是用户名
     private final Map<String, String> sessionUserMap = new ConcurrentHashMap<>();
@@ -118,7 +125,8 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
                     handleSummonBot(session, username, payload);
                     break;
                 case "leave":
-                    handleLeaveGroup(session);
+                    // 带 groupId：只退订这一个群，其余订阅保留；不带则退订当前群
+                    handleLeaveGroup(session, toLong(payload.get("groupId")));
                     break;
             }
         } catch (Exception e) {
@@ -140,11 +148,11 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
             return;
         }
 
-        // 离开之前的群聊
-        handleLeaveGroup(session);
-
-        // 加入新群聊：注册到 group:{id} 频道，由扇出引擎异步发送
-        userCurrentGroup.put(session.getId(), groupId);
+        String sessionId = session.getId();
+        // 追加订阅：不再退订之前加入的群。扇出引擎的 sink.channels() 是集合，
+        // 一条连接可以同时收所有已加入群的消息 —— 这样 App 不必每群开一条 WS。
+        userJoinedGroups.computeIfAbsent(sessionId, ignored -> ConcurrentHashMap.newKeySet()).add(groupId);
+        userCurrentGroup.put(sessionId, groupId);
         fanoutEngine.register(session, groupChannel(groupId));
 
         // 发送加入成功消息
@@ -155,14 +163,31 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
     }
 
     private void handleGroupMessage(WebSocketSession session, String username, Map<String, Object> payload) throws IOException {
-        Long currentGroupId = userCurrentGroup.get(session.getId());
-        if (currentGroupId == null) {
+        String sessionId = session.getId();
+        Object clientId = payload.get("clientId");
+        // 优先用消息帧里的 groupId（多群订阅下可发给任意已加入群），
+        // 老客户端没带才退回「当前浏览群」。两者都必须是本连接已订阅的群。
+        Long requestedGroupId = toLong(payload.get("groupId"));
+        Long currentGroupId = userCurrentGroup.get(sessionId);
+        Long targetGroupId = requestedGroupId != null ? requestedGroupId : currentGroupId;
+        if (targetGroupId == null) {
             sendJson(session, Map.of(
                     "type", "error",
                     "message", "You are not in any group"
             ));
             return;
         }
+        Set<Long> joined = userJoinedGroups.get(sessionId);
+        if (joined == null || !joined.contains(targetGroupId)) {
+            sendError(session, clientId, WsErrorCode.BAD_REQUEST, "尚未加入该群聊", null);
+            return;
+        }
+        // 成员身份二次校验：即便订阅集合被污染，也不能往非成员群发消息
+        if (!groupMemberRepository.existsByGroupIdAndUsername(targetGroupId, username)) {
+            sendError(session, clientId, WsErrorCode.BAD_REQUEST, "你不是该群成员", null);
+            return;
+        }
+        currentGroupId = targetGroupId;
 
         String content = (String) payload.get("content");
         // 敏感词过滤（打码后再走持久化/扩散链路）
@@ -170,7 +195,6 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
             content = sensitiveWordService.filter(content);
         }
         String imagePath = (String) payload.get("imagePath");
-        Object clientId = payload.get("clientId");
 
         /**
          * 发送者 ID 只取会话属性（建连时按握手用户名查库写入），
@@ -202,7 +226,10 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
             // 语音只允许走统一上传通道落下的 chat-mp3/ 前缀，
             // 否则客户端可以塞任意 key，让全群成员去 /uploads/** 拉别的东西
             String voicePath = imagePath == null ? "" : imagePath.trim();
-            if (!voicePath.startsWith(VOICE_PATH_PREFIX) || !voicePath.toLowerCase().endsWith(".mp3")) {
+            // Web 端传 .mp3（lamejs 编码），App 端传 .m4a（MediaCodec AAC 编码），两者都合法
+            if (!voicePath.startsWith(VOICE_PATH_PREFIX)
+                    || (!voicePath.toLowerCase().endsWith(".mp3")
+                        && !voicePath.toLowerCase().endsWith(".m4a"))) {
                 sendError(session, clientId, WsErrorCode.BAD_REQUEST, "语音文件路径不合法", null);
                 return;
             }
@@ -308,11 +335,29 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
         sendJson(session, error);
     }
 
-    private void handleLeaveGroup(WebSocketSession session) throws IOException {
+    /**
+     * 退订群频道。带 groupId 时只退订该群，其余订阅保留；
+     * 不带时退订当前浏览群（老客户端行为）。连接关闭统一由 unregisterAll 清理。
+     */
+    private void handleLeaveGroup(WebSocketSession session, Long groupId) throws IOException {
         String sessionId = session.getId();
-        Long groupId = userCurrentGroup.remove(sessionId);
+        Set<Long> joined = userJoinedGroups.get(sessionId);
         if (groupId != null) {
+            if (joined != null) joined.remove(groupId);
             fanoutEngine.unregister(sessionId, groupChannel(groupId));
+            Long current = userCurrentGroup.get(sessionId);
+            if (groupId.equals(current)) {
+                userCurrentGroup.remove(sessionId, current);
+            }
+        } else {
+            Long current = userCurrentGroup.remove(sessionId);
+            if (current != null) {
+                if (joined != null) joined.remove(current);
+                fanoutEngine.unregister(sessionId, groupChannel(current));
+            }
+        }
+        if (joined != null && joined.isEmpty()) {
+            userJoinedGroups.remove(sessionId);
         }
     }
 
@@ -400,9 +445,12 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws Exception {
         SessionRegistry.get().unregister(channel(), session);
-        handleLeaveGroup(session);
-        fanoutEngine.unregisterAll(session.getId());
-        sessionUserMap.remove(session.getId());
+        String sessionId = session.getId();
+        // 连接关闭：退订全部频道并清空订阅状态（一条连接可能同时订阅多个群）
+        userJoinedGroups.remove(sessionId);
+        userCurrentGroup.remove(sessionId);
+        fanoutEngine.unregisterAll(sessionId);
+        sessionUserMap.remove(sessionId);
     }
 
     private void sendJson(WebSocketSession session, Object message) throws IOException {

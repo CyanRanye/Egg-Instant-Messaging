@@ -1,0 +1,42 @@
+name: eim_app
+description: "EIM 移动端"
+publish_to: 'none'
+version: 7.26.12+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  cupertino_icons: ^1.0.8
+  get: ^4.7.3
+  dio: ^5.11.1
+  get_storage: ^2.1.1
+
+  # 登录凭证安全存储
+  flutter_secure_storage: ^9.2.2
+
+  # 群头像上传：从相册/相机选择图片
+  image_picker: ^1.1.2
+  audioplayers: ^6.8.1
+  record: ^7.2.0
+  file_picker: ^11.0.3
+  # 聊天视频：下载到本地后用 File 源播放，绕开系统播放器不信任自签证书的问题
+  video_player: ^2.10.0
+  # 语音通话双媒体面：native(WebRTC P2P) + trtc(腾讯云)
+  flutter_webrtc: ^1.7.0
+  tencent_trtc_cloud: ^3.1.4
+  # 语音通话麦克风运行时权限：WebRTC 原生层在未授权时调 getUserMedia 会直接
+  # SIGABRT 闪退（libjingle CHECK 失败），必须在 Dart 侧先申请权限
+  permission_handler: ^12.0.1
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/app_icon.png

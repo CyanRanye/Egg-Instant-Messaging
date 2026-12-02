@@ -79,6 +79,7 @@ import { useVoiceCall, CallPhase } from '@/composables/useVoiceCall.js'
 const {
   phase,
   peerUser,
+  lastPeerName,
   incomingCaller,
   callStatusText,
   callStatusTone,
@@ -96,9 +97,10 @@ const {
   getAvatarStyle,
 } = useVoiceCall()
 
-const displayUser = computed(() =>
-  phase.value === CallPhase.INCOMING ? incomingCaller.value : peerUser.value
-)
+const displayUser = computed(() => {
+  if (phase.value === CallPhase.INCOMING) return incomingCaller.value
+  return peerUser.value || lastPeerName.value
+})
 
 const isRinging = computed(
   () => phase.value === CallPhase.INCOMING || phase.value === CallPhase.OUTGOING

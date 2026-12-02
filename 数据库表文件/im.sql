@@ -486,6 +486,24 @@ CREATE TABLE `admin_user_menu`  (
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '管理员菜单授权' ROW_FORMAT = Dynamic;
 
 -- ----------------------------
+-- Table structure for client_package
+-- ----------------------------
+DROP TABLE IF EXISTS `client_package`;
+CREATE TABLE `client_package`  (
+  `id`         bigint       NOT NULL AUTO_INCREMENT,
+  `channel`    varchar(8)   CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT 'PC / APP',
+  `version`    varchar(32)  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '版本号',
+  `file_name`  varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '展示文件名',
+  `object_key` varchar(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '对象存储 key：exe/... 或 apk/...',
+  `file_size`  bigint       NOT NULL DEFAULT 0,
+  `notes`      varchar(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci DEFAULT NULL COMMENT '版本说明',
+  `created_at` datetime(0)  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_channel_version`(`channel`, `version`) USING BTREE,
+  INDEX `idx_channel_created`(`channel`, `created_at`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci COMMENT = '客户端安装包' ROW_FORMAT = Dynamic;
+
+-- ----------------------------
 -- 控制台菜单初始化数据
 -- ----------------------------
 INSERT INTO `admin_menu` (`menu_code`, `menu_name`, `perm_code`, `icon`, `sort`, `status`, `super_only`) VALUES
@@ -503,4 +521,5 @@ INSERT INTO `admin_menu` (`menu_code`, `menu_name`, `perm_code`, `icon`, `sort`,
 ('oss-files',         'OSS 文件管理', 'admin:oss',             'fas fa-folder-open',           12, 1, 0),
 ('group-management',  '群聊管理',     'admin:group',           'fas fa-comments',              13, 1, 0),
 ('plaza-management',  '广场管理',     'admin:plaza',           'fas fa-globe',                 14, 1, 0),
-('announcement-management', '公告管理', 'admin:announcement',  'fas fa-bullhorn',              15, 1, 0);
+('announcement-management', '公告管理', 'admin:announcement',  'fas fa-bullhorn',              15, 1, 0),
+('client-package',    '安装包管理',   'admin:client-package',  'fas fa-box-open',              16, 1, 0);

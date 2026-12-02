@@ -149,6 +149,9 @@ function registerSystemIPCHandlers() {
         return state.settingsStore.store
     })
 
+    // 当前桌面端版本（package.json version）
+    ipcMain.handle('get-app-version', () => app.getVersion())
+
     // 更新设置
     ipcMain.handle('set-settings', (event, partial) => {
         const needsRestartKeys = ['hardwareAcceleration', 'maxMemory']

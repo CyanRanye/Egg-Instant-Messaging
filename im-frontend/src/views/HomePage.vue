@@ -38,7 +38,7 @@
                 进入 Web 端体验 <i class="fas fa-arrow-right"></i>
               </router-link>
               <button class="eim-btn eim-btn--ghost" @click="scrollToSection('download')">
-                <i class="fas fa-download"></i> 下载桌面端
+                <i class="fas fa-download"></i> 下载客户端
               </button>
             </div>
           </div>
@@ -60,9 +60,9 @@
         <div class="section-inner">
           <div class="download-panel reveal">
             <div class="download-head">
-              <span class="tag">DESKTOP CLIENT</span>
-              <h2>EIM即时通讯平台桌面端</h2>
-              <p>桌面端与 Web 端消息实时同步，功能更丰富</p>
+              <span class="tag">CLIENT DOWNLOAD</span>
+              <h2>EIM即时通讯平台客户端</h2>
+              <p>桌面端与移动端消息实时同步，选择你的平台下载最新版本</p>
               <div class="download-points">
                 <span><i class="fas fa-shield-alt"></i>端到端加密</span>
                 <span><i class="fas fa-clone"></i> 多窗口独立进程</span>
@@ -86,21 +86,46 @@
               <template v-if="platform === 'windows'">
                 <div class="file-card">
                   <div class="file-main">
-                    <strong>EIM即时通讯平台.exe</strong>
-                    <span>适用于 Windows 桌面端</span>
+                    <strong>{{ pcPackage ? pcPackage.fileName : 'EIM即时通讯平台.exe' }}</strong>
+                    <span v-if="pcPackage">版本 {{ pcPackage.version }} · {{ formatBytes(pcPackage.fileSize) }}</span>
+                    <span v-else>适用于 Windows 桌面端</span>
                   </div>
                   <i class="fab fa-windows file-icon"></i>
                 </div>
-                <a href="/api/download" class="eim-btn eim-btn--primary eim-btn--wide">
+                <a
+                  v-if="pcPackage"
+                  :href="pcPackage.downloadUrl"
+                  class="eim-btn eim-btn--primary eim-btn--wide"
+                >
                   <i class="fas fa-download"></i> 立即下载
                 </a>
+                <div v-else class="soon">
+                  <i class="fas fa-hourglass-half"></i>
+                  <p>暂无可用桌面端安装包</p>
+                </div>
               </template>
 
-              <div v-else class="soon">
-                <i class="fas fa-hourglass-half"></i>
-                <p>{{ platform === 'macos' ? 'macOS' : 'Linux' }} 版本开发中，敬请期待</p>
-                <router-link to="/login" class="text-link">先用 Web 端体验 <i class="fas fa-arrow-right"></i></router-link>
-              </div>
+              <template v-else-if="platform === 'android'">
+                <div class="file-card">
+                  <div class="file-main">
+                    <strong>{{ appPackage ? appPackage.fileName : 'EIM即时通讯平台.apk' }}</strong>
+                    <span v-if="appPackage">版本 {{ appPackage.version }} · {{ formatBytes(appPackage.fileSize) }}</span>
+                    <span v-else>适用于 Android 移动端</span>
+                  </div>
+                  <i class="fab fa-android file-icon"></i>
+                </div>
+                <a
+                  v-if="appPackage"
+                  :href="appPackage.downloadUrl"
+                  class="eim-btn eim-btn--primary eim-btn--wide"
+                >
+                  <i class="fas fa-download"></i> 立即下载
+                </a>
+                <div v-else class="soon">
+                  <i class="fas fa-hourglass-half"></i>
+                  <p>暂无可用 APP 安装包</p>
+                </div>
+              </template>
             </div>
           </div>
         </div>
@@ -285,6 +310,9 @@
             <li><a href="https://rocketmq.apache.org/" target="_blank" class="footer-link">
               <i class="fas fa-rocket" style="color: #FF6B00;"></i> RocketMQ
             </a></li>
+            <li><a href="https://flutter.cn/" target="_blank" class="footer-link">
+              <i class="fas fa-mobile-screen-button" style="color: #027DFD;"></i> Flutter
+            </a></li>
           </ul>
         </div>
 
@@ -305,6 +333,7 @@
 
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { request } from '@/api/request.js'
 import { createHeroScene } from '@/three/heroScene.js'
 import { createLiveScene } from '@/three/liveScene.js'
 import { createVoiceScene } from '@/three/voiceScene.js'
@@ -320,9 +349,38 @@ const remoteStage = ref(null)
 const menuOpen = ref(false)
 const scrolled = ref(false)
 const platform = ref('windows')
+/** 官网公开下载：后端返回最新 PC / APP 安装包元数据 */
+const pcPackage = ref(null)
+const appPackage = ref(null)
+
+function formatBytes(bytes) {
+  const value = Number(bytes) || 0
+  if (value <= 0) return '未知大小'
+  const units = ['B', 'KB', 'MB', 'GB']
+  let size = value
+  let index = 0
+  while (size >= 1024 && index < units.length - 1) {
+    size /= 1024
+    index++
+  }
+  return `${size.toFixed(index === 0 ? 0 : 1)} ${units[index]}`
+}
+
+async function loadLatestPackages() {
+  try {
+    pcPackage.value = await request.get('/public/client-packages/latest?channel=PC')
+  } catch (e) {
+    pcPackage.value = null
+  }
+  try {
+    appPackage.value = await request.get('/public/client-packages/latest?channel=APP')
+  } catch (e) {
+    appPackage.value = null
+  }
+}
 
 const navItems = [
-  { id: 'download', label: '体验/下载' },
+  { id: 'download', label: '客户端下载' },
   { id: 'network', label: '多节点' },
   { id: 'rtc', label: 'RTC直播' },
   { id: 'phone', label: '高清通话' },
@@ -333,8 +391,7 @@ const navItems = [
 
 const platforms = [
   { id: 'windows', label: 'Windows', icon: 'fab fa-windows' },
-  { id: 'macos', label: 'macOS', icon: 'fab fa-apple' },
-  { id: 'linux', label: 'Linux', icon: 'fab fa-linux' },
+  { id: 'android', label: 'Android', icon: 'fab fa-android' },
 ]
 
 const features = [
@@ -542,6 +599,7 @@ onMounted(() => {
 
   window.addEventListener('scroll', onScroll, { passive: true })
   onScroll()
+  loadLatestPackages()
 
   // 等首帧渲染完成再挂载 WebGL，避免阻塞首次绘制
   requestAnimationFrame(() => {

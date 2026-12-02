@@ -17,6 +17,14 @@ jwt:
   secret-key: ${JWT_SECRET}
 
 spring:
+  data:
+    redis:
+      # 容器内通过服务名访问 Redis；本机部署改为 127.0.0.1
+      host: redis
+      port: 6379
+      password:
+      database: 0
+      timeout: 5000ms
   cloud:
     sentinel:
       # 限流/降级规则由 Nacos 动态下发(规则内容见同目录下两个 .json 文件)
@@ -25,7 +33,7 @@ spring:
         # 网关路由维度限流规则 → GatewayRuleManager
         gw-flow:
           nacos:
-            server-addr: 127.0.0.1:8848
+            server-addr: nacos:8848
             namespace: cyanranye
             group-id: DEFAULT_GROUP
             data-id: im-gateway-flow-rules.json
@@ -36,7 +44,7 @@ spring:
         # 熔断降级规则 → DegradeRuleManager
         degrade:
           nacos:
-            server-addr: 127.0.0.1:8848
+            server-addr: nacos:8848
             namespace: cyanranye
             group-id: DEFAULT_GROUP
             data-id: im-gateway-degrade-rules.json

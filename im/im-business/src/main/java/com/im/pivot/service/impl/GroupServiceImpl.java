@@ -505,12 +505,19 @@ public class GroupServiceImpl implements GroupService {
 
         String safeKeyword = normalizeKeyword(keyword);
         /**
-         * 群成员展示名：一次取回全部成员昵称，供关键字匹配与展示共用
+         * 群成员展示名与头像：一次取回全部成员资料，供关键字匹配与列表展示共用。
+         * 之前只取了昵称，前端拿不到 avatar 只能渲染首字母占位。
          */
-        Map<String, String> displayNameMap = rawMembers.isEmpty()
-                ? Collections.emptyMap()
-                : userRepository.findByUsernameIn(rawMembers).stream()
-                        .collect(Collectors.toMap(User::getUsername, User::getDisplayName, (a, b) -> a));
+        List<User> memberUsers = rawMembers.isEmpty()
+                ? Collections.emptyList()
+                : userRepository.findByUsernameIn(rawMembers);
+        Map<String, String> displayNameMap = memberUsers.stream()
+                .collect(Collectors.toMap(User::getUsername, User::getDisplayName, (a, b) -> a));
+        Map<String, String> avatarMap = memberUsers.stream()
+                .collect(Collectors.toMap(
+                        User::getUsername,
+                        u -> u.getAvatar() == null ? "" : u.getAvatar(),
+                        (a, b) -> a));
 
         List<String> filtered;
         if (safeKeyword == null) {
@@ -538,6 +545,7 @@ public class GroupServiceImpl implements GroupService {
                     Map<String, Object> memberInfo = new HashMap<>();
                     memberInfo.put("username", member);
                     memberInfo.put("nickname", displayNameMap.getOrDefault(member, member));
+                    memberInfo.put("avatar", avatarMap.getOrDefault(member, ""));
                     memberInfo.put("isOwner", member.equals(owner));
                     memberInfo.put("isSelf", member.equals(username));
                     return memberInfo;

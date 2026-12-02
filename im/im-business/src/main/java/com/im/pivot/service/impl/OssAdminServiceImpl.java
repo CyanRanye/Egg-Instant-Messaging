@@ -1,6 +1,8 @@
 package com.im.pivot.service.impl;
 
 import com.im.pivot.handler.GlobalExceptionHandler.ServerErrorException;
+import com.im.pivot.entity.ClientPackage;
+import com.im.pivot.repository.ClientPackageRepository;
 import com.im.pivot.service.OssAdminService;
 import com.im.pivot.storage.OssListing;
 import com.im.pivot.storage.ResilientObjectStorageService;
@@ -10,10 +12,12 @@ import com.im.pivot.storage.StoredObject;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.util.List;
 
 /**
  * OSS 管理服务实现。
@@ -30,6 +34,7 @@ public class OssAdminServiceImpl implements OssAdminService {
 
     private final ResilientObjectStorageService storage;
     private final ObjectProvider<S3ObjectStorageService> s3Provider;
+    private final ClientPackageRepository clientPackageRepository;
 
     @Override
     public OssListing list(String prefix, String continuationToken) {
@@ -58,12 +63,22 @@ public class OssAdminServiceImpl implements OssAdminService {
     }
 
     @Override
+    @Transactional
     public int delete(String key) throws IOException {
         requireValidKey(key);
         if (key.endsWith(FOLDER_SUFFIX)) {
-            return s3().deletePrefix(key);
+            int deleted = s3().deletePrefix(key);
+            // OSS 里删除了安装包目录时，同步清理数据库中的版本记录。
+            List<ClientPackage> rows = clientPackageRepository.findByObjectKeyStartingWith(key);
+            if (!rows.isEmpty()) {
+                clientPackageRepository.deleteAll(rows);
+            }
+            return deleted;
         }
         s3().delete(key);
+        // OSS 里删除单个安装包文件时，同步删除对应版本记录。
+        clientPackageRepository.findByObjectKey(key)
+                .ifPresent(clientPackageRepository::delete);
         return 1;
     }
 

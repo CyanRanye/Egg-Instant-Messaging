@@ -20,10 +20,11 @@
   <img src="https://img.shields.io/badge/Vue-3.5-42B883?logo=vuedotjs&logoColor=white" alt="Vue">
   <img src="https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white" alt="Vite">
   <img src="https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white" alt="Electron">
+  <img src="https://img.shields.io/badge/Flutter-3.50.1-02569B?logo=flutter&logoColor=white" alt="Flutter">
 </p>
 
 <p align="center">
-  基于 <b>Spring Cloud Alibaba 微服务 + Vue 3 + Electron</b> 的即时通讯平台：私聊、群聊、密聊、世界大厅、广场社区、语音通话、实时直播与远程控屏，以及经火山方舟接入的 AI 对话与对话助手。附带 Windows 桌面端安装包与 Docker 一键部署。
+  基于 <b>Spring Cloud Alibaba 微服务 + Vue 3 + Electron + Flutter</b> 的即时通讯平台：私聊、群聊、密聊、世界大厅、广场社区、语音通话、实时直播与远程控屏，以及经火山方舟接入的 AI 对话与对话助手。仓库包含 Web 前端、Windows 桌面端与 Android 移动端，并提供安装包管理与 Docker Compose 部署。
 </p>
 
 > 压测方法与实测数据见 [`WS压测报告.md`](压测数据报告/WS压测报告.md) / [`HTTP压测报告.md`](压测数据报告/HTTP压测报告.md)
@@ -57,7 +58,7 @@
 **部署与运维**
 
 - [目录结构](#九目录结构)
-- [Docker 一键部署](#十docker-一键部署)
+- [Docker Compose 部署](#十docker-compose-部署)
 - [配置说明](#十二配置说明)
 - [安全设计](#十三安全设计)
 - [常见问题](#十四常见问题)
@@ -78,6 +79,9 @@
 | 异地登录提醒 | 登录成功后比较本次与上次登录城市，跨市时向账号绑定邮箱发送提醒邮件；每日最多 2 次，未绑定邮箱不发送 |
 | 顶号登录 | 账号已在其他设备在线时展示确认弹窗，确认后使原设备会话下线并建立新会话 |
 | 封禁校验 | 登录前校验账号封禁状态 |
+| 滑动验证 | 登录与注册前完成滑块校验，通过后本设备在有效期内免验证；验证凭证由服务端签发 |
+| 自动登录 | 桌面端与 Web 端在凭据有效时直接恢复会话，失败时在同一窗口回落到密码登录 |
+| 多账号 | 桌面端保存多个账号，选择账号后进入对应会话 |
 
 ### 2. 即时通讯
 
@@ -120,13 +124,24 @@
 | 群聊助手 | 把群聊压缩为「发生了什么 / 需要你回应 / 决定与待办」，不参与发言 |
 | 群聊小悠 | 群主开启后常驻群内，任一成员可召唤；取最近 30 条群消息生成一句回复，按普通群消息落库并扇出 |
 
-### 6. 平台运营
+### 6. 客户端与分发
+
+| 功能 | 说明 |
+| --- | --- |
+| Web 端 | Vue 3 单页应用，覆盖全部业务功能；未登录访客进入官网首页，页面展示平台能力与客户端下载入口 |
+| Windows 桌面端 | Electron 应用，支持多窗口、托盘、开机自启、系统音频采集、屏幕捕获、内容保护与下载管理 |
+| Android 移动端 | Flutter 应用，覆盖私聊、群聊、世界大厅、广场、通讯录、语音通话、位置共享、AI 助手、勿扰与资料维护 |
+| 官网首页 | 按平台展示 PC 与 APP 最新版本号、文件大小与下载地址，数据来自 `client_package` 表 |
+| 安装包管理 | 控制台维护 PC / APP 两个渠道的安装包；文件保存在对象存储 `exe/{版本}/` 与 `apk/{版本}/`，删除版本时同步删除对象 |
+| 版本比对 | 客户端按当前版本与渠道请求 `/api/client-package/update/check`，服务端按数字段比较版本号并返回最新版本信息 |
+
+### 7. 平台运营
 
 | 功能 | 说明 |
 | --- | --- |
 | 用户体系 | 账户注册、个人资料、等级头衔 |
 | 举报 | 举报列表检索与处理：通过时填写处罚说明与封禁到期时间，驳回时填写驳回理由，均记录审批人 |
-| 管理控制台 | 15 个功能页：管理员管理、菜单管理、权限配置、服务监控、数据统计、用户管理、举报处理、IP 黑名单、敏感词管理、AI 角色、AI 模型、OSS 文件管理、群聊管理、广场管理、公告管理 |
+| 管理控制台 | 16 个功能页：管理员管理、菜单管理、权限配置、服务监控、数据统计、用户管理、举报处理、IP 黑名单、敏感词管理、AI 角色、AI 模型、OSS 文件管理、群聊管理、广场管理、公告管理、安装包管理 |
 | 控制台权限 | 侧边栏由当前管理员可见的菜单渲染：超管为全量，普通管理员为授权交集；菜单、管理员、授权三页标记为仅超管可见；登录后默认落在服务监控，无该页权限时落到第一个可见菜单 |
 | 用户管理 | 账号检索、字段排序与分页，新增、编辑、删除用户 |
 | 群聊管理 | 全平台群组分页检索；查看群资料、成员与历史消息；删除单条群消息、清空群消息；解散群时可选择是否保留消息，成员、入群申请与群消息分批清理 |
@@ -229,6 +244,30 @@ Redis 中的登录快照与提醒额度按上表期限过期。服务启动时�
 
 <p align="center">
   <a href="docs/img/世界大厅.png"><img src="docs/img/世界大厅.png" alt="世界大厅" width="760"></a>
+</p>
+
+### APP端消息页
+
+<p align="center">
+  <a href="docs/img/APP端消息页.png"><img src="docs/img/APP端消息页.png" alt="APP端消息页" width="760"></a>
+</p>
+
+### APP端通讯录
+
+<p align="center">
+  <a href="docs/img/APP端通讯录.png"><img src="docs/img/APP端通讯录.png" alt="APP端通讯录" width="760"></a>
+</p>
+
+### APP端更多
+
+<p align="center">
+  <a href="docs/img/APP端更多.png"><img src="docs/img/APP端更多.png" alt="APP端更多" width="760"></a>
+</p>
+
+### APP端我的
+
+<p align="center">
+  <a href="docs/img/APP端我的.png"><img src="docs/img/APP端我的.png" alt="APP端我的" width="760"></a>
 </p>
 
 ### 好友聊天
@@ -374,6 +413,18 @@ Redis 中的登录快照与提醒额度按上表期限过期。服务启动时�
 | 存储 | electron-store |
 | 窗口保护 | setContentProtection |
 
+### 移动端（Flutter）
+
+| 分类 | 技术 |
+| --- | --- |
+| 框架 | Flutter 3.50.1、Dart 3.14 |
+| 状态与路由 | GetX |
+| 网络 | Dio、原生 WebSocket |
+| 存储 | get_storage、flutter_secure_storage |
+| 媒体 | flutter_webrtc、tencent_trtc_cloud、record、audioplayers、video_player |
+| 系统能力 | permission_handler、image_picker、file_picker、百度地图 JS API（AndroidView 容器） |
+| 构建 | Flutter Android（minSdk 24），release 以 APK 分发 |
+
 ---
 
 ## 五、系统架构
@@ -389,6 +440,7 @@ Redis 中的登录快照与提醒额度按上表期限过期。服务启动时�
 flowchart TB
     subgraph Client["客户端层"]
         Web["Web 前端<br/>Vue 3 + Vite + Pinia"]
+        App["Android 移动端<br/>Flutter + Dio + WebSocket"]
         Desk["Electron 桌面端<br/>主进程 + preload + 渲染层"]
     end
 
@@ -415,6 +467,7 @@ flowchart TB
     Ops["运维浏览器<br/>Filer / Admin UI"]
 
     Web -->|"页面 / 静态资源"| NG
+    App -->|"HTTPS / WSS :8443"| NG
     Desk -->|"HTTPS / WSS :8443"| NG
     Web -->|"HTTPS / WSS :8443"| NG
     NG -->|"/wss/** 明文 WS"| BIZ
@@ -440,6 +493,8 @@ flowchart TB
 </details>
 
 > `im-gateway` 与 `im-business` 各自持有同一份 HS512 密钥（`jwt.secret-key`），在本地完成 JWT 验签；`im-auth` 只负责签发 / 刷新令牌与托管密钥，不参与业务请求的校验。
+>
+> Web、Electron 与 Android 移动端共用 Nginx `:8443` 入口与同一组 REST / WebSocket 接口。
 
 ### 消息链路
 
@@ -466,7 +521,7 @@ flowchart TB
 | `/wss/live-stream` | 视频直播信令 |
 | `/wss/remote-control` | 远程控屏信令 |
 
-所有端点统一经 `?token=` 参数认证，握手时由 `AuthHandshakeInterceptor` 用共享 HS512 密钥本地验签，并注入 `username`、`deviceId`、`ip`。WS 流量经 Nginx 以 TCP 透传方式直达业务节点，业务层不信任任何外部注入的身份头。
+所有端点统一经 `?token=` 参数认证，握手时由 `AuthHandshakeInterceptor` 用共享 HS512 密钥本地验签，并注入 `username`、`deviceId`、`ip`。WS 流量经 Nginx 以 TCP 透传方式直达业务节点，业务层不信任任何外部注入的身份头。移动端复用同一组端点与认证方式。
 
 ### WebSocket 连接治理
 
@@ -500,10 +555,10 @@ flowchart TB
 | 模块 | 端口 | 职责 |
 | --- | --- | --- |
 | `im-common` | - | 公共库：统一响应体 `R`、分页结果 `PageResult`、JWT 本地验签 `JwtVerifier`、统一异常、日志滚动策略 |
-| `nginx` | 8443（HTTPS） | 统一入口：TLS 终结、IP 黑名单、WS 并发与握手限流、`/api/**` 每 IP 速率限流（含 `/api/auth/refreshToken` 专项）、前端静态托管（容器编排中由 `im-frontend` 兼任） |
-| `im-gateway` | 8444（内网明文） | HTTP 层 JWT 本地验签、IP 黑名单过滤、Sentinel 限流、真实 IP 透传、剥离伪造的内部密钥头 |
+| `nginx` | 8443（HTTPS） | 统一入口：TLS 终结、IP 黑名单、WS 并发与握手限流、`/api/**` 每 IP 速率限流（含 `/api/auth/refreshToken` 与安装包下载专项）、前端静态托管与官网首页（容器编排中由 `im-frontend` 兼任） |
+| `im-gateway` | 8444（内网明文） | HTTP 层 JWT 本地验签、IP 黑名单过滤、Sentinel 限流、真实 IP 透传、剥离伪造的内部密钥头；公开安装包接口按白名单放行 |
 | `im-auth` | 8081 | 令牌签发与密钥托管：登录 / 注册 / 邮箱验证码、JWT 签发与刷新、内部服务密钥校验 |
-| `im-business` | 8080 | 业务核心：用户 / 好友 / 群组 / 消息 / 密聊 / 广场 / 文件 / AI / 举报反馈 / IP 黑名单 / 控制台 RBAC 的 REST API；10 个 WebSocket 端点；多频道扇出；异步持久化消费者；对象存储与 `/uploads/**` 回源 |
+| `im-business` | 8080 | 业务核心：用户 / 好友 / 群组 / 消息 / 密聊 / 广场 / 文件 / AI / 举报反馈 / IP 黑名单 / 控制台 RBAC / 客户端安装包与版本比对的 REST API；10 个 WebSocket 端点；多频道扇出；异步持久化消费者；对象存储与 `/uploads/**` 回源 |
 | `sfu-server` | 3350 | 流媒体服务（Node.js + mediasoup）：WebRTC SFU 媒体中转、房间管理、simulcast 多层转发与观众选层 |
 
 > 模块间通过 Nacos 服务发现通信。`im-business` 调用 `im-auth` 签发 Token 时携带 `X-Internal-Secret`，网关会剥离外部请求伪造的该请求头。`im-gateway`、`im-business` 与 `im-auth` 共用同一份 HS512 密钥，前两者在本地完成验签。`sfu-server` 只承载直播的媒体流，语音通话走 P2P 直连。
@@ -1017,6 +1072,8 @@ sequenceDiagram
 | 头像 | `<uuid>_<原文件名>`（桶根目录） |
 | 作品 | `work_<uuid>_<原文件名>` |
 | ZIP 文件 | `wj/<uuid>.zip` |
+| PC 安装包 | `exe/{version}/<原文件名>` |
+| APP 安装包 | `apk/{version}/<原文件名>` |
 
 **要点**
 
@@ -1053,7 +1110,7 @@ flowchart LR
 
 - **启动时读取**：`im.rtc.mode` 在服务启动时决定，运行期不切换；开关只影响下一次进房，进行中的会话保持原形态。
 - **服务端行为**：`mode=trtc` 时 `SfuInternalClient` 不建连、不重连，`sfu-server` 可以不启动。
-- **前端实现选择**：媒体实现按场景拆成 `liveHostRtc.js`、`liveViewerRtc.js`、`callRtc.js`、`voiceRoomRtc.js`、`remoteControlRtc.js`，由 `mode` 分支决定加载哪一个；TRTC SDK 体积较大，用动态 `import()` 按需加载。
+- **前端实现选择**：媒体实现按场景拆成 `liveHostRtc.js`、`liveViewerRtc.js`、`callRtc.js`、`voiceRoomRtc.js`、`remoteControlRtc.js`，由 `mode` 分支决定加载哪一个；TRTC SDK 体积较大，用动态 `import()` 按需加载。移动端的语音通话同样按 `mode` 在 `flutter_webrtc` 与 `tencent_trtc_cloud` 之间选择实现。
 - **凭证与房间号**：`userSig` 全部由后端按 `userId` 实时签发，`secret-key` 不出服务端；业务房间号经 Redis 映射为 TRTC 数字房间号，四类场景号段独立（`live` / `call` / `voiceroom` / `remote`）。
 - **计费口径**：TRTC 按用户在房间内的时长计费，与是否开麦、是否推流无关；异常掉线时服务端 90 秒后才清理，这段时间仍计入在房时长。
 
@@ -1105,7 +1162,7 @@ flowchart LR
 
 小悠是角色体系里的第三类用途：前两类只在用户点按钮时产出文本，小悠以成员身份常驻群内，会真的往群里发消息。
 
-- **谁能开、谁能用**：绑定表 `ql_ai_bot` 只表达「这个群是否开启了它」，唯一键 `(group_id, role_code)` 让重复开启天然幂等。开启与移除都校验 `ql.owner`，召唤只校验群成员身份。人数门槛 `min_group_members` 与召唤冷却 `summon_cooldown_seconds` 配置在 `ai_role` 上，与提示词、模型同页维护。
+- **谁能开、谁能用**：绑定表 `ql_ai_bot` 只表达「这个群是否开启了它」，唯一索引 `(group_id, role_code)` 让重复开启天然幂等。开启与移除都校验 `ql.owner`，召唤只校验群成员身份。人数门槛 `min_group_members` 与召唤冷却 `summon_cooldown_seconds` 配置在 `ai_role` 上，与提示词、模型同页维护。
 - **与管理员停用的关系**：是否可用 = 绑定已开启 **且** `ai_role.status=1`。管理员停用角色时把该角色的全量绑定置为未开启（保留行，不删数据）；群主重新开启时再校验一次角色状态，因此停用期间群主无法单方面恢复。已开启的群即使人数跌破门槛也照常可用，人数只在开启那一刻是硬门槛。
 - **召唤链路**：WS 上行帧 `summon_bot`，群 ID 取自会话里的当前群而非客户端上报。服务端先用 Redis `SETNX` 占冷却，回一帧 `bot_state: thinking`，再把生成任务交给独立线程池——模型调用要 3~10 秒，不能占着 IO 线程。生成前会重新校验一次角色与绑定，避免这几秒内被移除还能冒出一条回复。
 - **上下文**：由服务端从 `chatql` 现取最近 30 条，不接受前端传入；前端那份既可伪造，也会让任意成员有机会构造内容去试探模型。小悠自己历史发言单独标注，避免它把上一轮当成别人说的。窗口中没有任何真人发言时不调模型，直接回一句提示。
@@ -1116,11 +1173,11 @@ flowchart LR
 
 ## 八、数据库设计
 
-数据库为 MySQL 8.0，库名 `im`，全量建表脚本见 [`数据库表文件/im.sql`](数据库表文件/im.sql)；已有库补充平台公告表可执行 [`数据库表文件/announcement.sql`](数据库表文件/announcement.sql)。
+数据库为 MySQL 8.0，库名 `im`，全量建表与初始化数据见 [`数据库表文件/im.sql`](数据库表文件/im.sql)。
 
 > 所有表统一使用 InnoDB 引擎与 `utf8mb4_0900_ai_ci` 字符集，不使用物理外键；核心表之间是逻辑外键 + 应用层校验，索引覆盖高频查询路径。
 
-### 8.1 ER 图（全部 23 张表）
+### 8.1 ER 图（全部 24 张表）
 
 ```mermaid
 erDiagram
@@ -1361,6 +1418,17 @@ erDiagram
         int max_tokens "输出上限"
         tinyint status "1-启用 0-停用"
     }
+    %% ================= 客户端分发 =================
+    client_package {
+        bigint id PK
+        varchar channel "PC / APP"
+        varchar version "版本号"
+        varchar file_name "展示文件名"
+        varchar object_key "exe/ 或 apk/ 下的对象 key"
+        bigint file_size
+        varchar notes "版本说明"
+        datetime created_at
+    }
     ai_model ||--o{ ai_role : "model_name(model_key)"
 ```
 
@@ -1368,26 +1436,28 @@ erDiagram
 
 群成员用 `ql_members` 的复合主键 `(group_id, username)` 表达，`ql.members` 里那串逗号分隔的用户名是历史冗余字段，只作展示兜底；`ql_ai_bot` 记录每个群实际开启的 AI 角色，`ai_role` 被管理员停用时会把这些行的 `enabled` 批量置 0，等群主重新开启。`sensitive_words` 与 `ip_blacklist` 不挂逻辑外键，是全局词表与名单表。
 
+`client_package` 以 `(channel, version)` 唯一，记录 PC / APP 两个渠道的安装包元数据，文件本体保存在对象存储的 `exe/` 与 `apk/` 目录下，该表不挂逻辑外键。控制台菜单由 `admin_menu` 初始化，当前共 16 项，`安装包管理` 的 `menu_code` 为 `client-package`。
+
 ---
 
 ## 九、目录结构
 
 ```text
 EIM即时通讯平台/
-├── Docker/                         # Docker 部署(一键启动全部组件)
-│   ├── docker-compose.yml          #   Compose 编排(含 SeaweedFS)
-│   ├── .env.example                #   环境变量模板(密钥 / S3 凭据 / SeaweedFS 控制台密码)
+├── Docker/                         #   Docker 部署
+│   ├── docker-compose.yml          #   Compose 编排
+│   ├── .env.example                #   环境变量模板
 │   └── deploy/
 │       ├── nacos-init.sh           #   Nacos 初始化:建命名空间 cyanranye 并发布配置
-│       ├── nacos-config/           #   容器化服务配置(im / im-auth / im-gateway)
+│       ├── nacos-config/           #   容器化服务配置
 │       ├── ssl/                    #   入口 Nginx 的 TLS 证书(server.crt / server.key)
 │       └── rocketmq/               #   RocketMQ broker.conf 容器化配置
-├── im/                             # Java 后端(Spring Cloud Alibaba 微服务)
+├── im/                             #   Java 后端
 │   ├── im-common/                  #   公共模块(统一响应、JWT 验签、日志滚动)
 │   ├── im-auth/                    #   令牌签发服务(:8081)
 │   ├── im-business/                #   业务核心(:8080, REST + WebSocket + SFU 信令)
 │   │   └── src/main/java/com/im/pivot/
-│   │       ├── controller/         #   REST 控制器(含 AdminMenu / AdminAccount / UploadsProxy / Monitor)
+│   │       ├── controller/         #   REST 控制器
 │   │       ├── security/           #   AdminPrincipal、@CurrentAdmin 与参数解析器
 │   │       ├── interceptor/        #   AdminAuthInterceptor / JwtAuthInterceptor
 │   │       ├── storage/            #   ObjectStorageService / Local / S3 / Resilient
@@ -1395,36 +1465,44 @@ EIM即时通讯平台/
 │   │       ├── mq/                 #   MqSendGate 反压闸门 / 三通道配额 / 消费 lag 背压
 │   │       ├── fanout/             #   WorldFanoutEngine / SessionSink(分片 + 批量投递)
 │   │       ├── monitor/            #   ServerMonitor / SessionRegistry 连接统计
-│   │       ├── service/            #   业务接口 + impl/(文件、消息持久化、控制台 RBAC)
+│   │       ├── service/            #   业务接口 + impl/
 │   │       └── ...
-│   └── im-gateway/                 #   网关(:8444, 内网明文, Spring Cloud Gateway)
-├── im-frontend/                    # Web 前端(Vue 3 + Vite,含 Dockerfile + nginx.conf)
+│   └── im-gateway/                 #   网关
+├── im-frontend/                    #   Web 前端
 │   └── src/
 │       ├── views/                  #   页面
-│       ├── components/             #   公共组件(VoiceCallOverlay 全局来电层、ReplyAssistant AI 助手弹窗、AvatarActionMenu 头像菜单)
-│       ├── composables/            #   组合式逻辑(useVoiceCall、useSfuSession、useAiAssist)
-│       ├── rtc/                    #   自建媒体面(capture / config / contract)
-│       ├── rtc-trtc/               #   TRTC 实现(liveHost / liveViewer / call / voiceRoom / remoteControlRtc)
+│       ├── components/             #   公共组件
+│       ├── composables/            #   组合式逻辑
+│       ├── rtc/                    #   自建媒体面
+│       ├── rtc-trtc/               #   TRTC 实现
 │       ├── stores/                 #   Pinia 状态
 │       ├── router/                 #   路由
 │       ├── js/                     #   Token、IP、录制、远程控制等
 │       └── cdn-js/                 #   STOMP / WebRTC / SweetAlert 等本地化依赖
-├── desktop/                       # Electron 桌面端
-│   ├── main.js                     #   主进程(窗口、托盘、IPC、屏幕/音频捕获)
-│   ├── preload.js                  #   预加载脚本(安全暴露 IPC)
-│   └── input-simulator.js          #   键鼠输入模拟
+├── desktop/                        #   Electron 桌面端
+│   ├── main.js                     #   主进程入口
+│   ├── preload.js                  #   预加载脚本
+│   ├── input-simulator.js          #   键鼠输入模拟
+│   └── lib/                        #   窗口、下载、媒体、远程控制、权限、存储等模块
+├── app/                            #   Android 移动端
+│   └── lib/app/
+│       ├── config/                 #   API 地址、版本信息、局域网探测
+│       ├── data/                   #   模型、HTTP / WebSocket、会话与媒体服务
+│       ├── modules/                #   登录、消息、通讯录、广场、世界大厅、个人中心
+│       ├── routes/                 #   路由表
+│       ├── theme/                  #   主题
+│       └── widgets/                #   头像、地图与通用组件
 ├── sfu-server/                     #   SFU 媒体服务(:3350, Node.js + mediasoup)
-├── docs/                           # 架构与流程 SVG(均附 Mermaid 源码)
+├── docs/                           #   架构与流程 SVG
 ├── 数据库表文件/
-│   ├── im.sql                      #   全量建表与初始化数据
-│   └── announcement.sql            #   平台公告增量脚本(已有库执行)
+│   └── im.sql                      #   全量建表与初始化数据
 ├── 压测数据报告/                    #   压测方法与数据
 └── 各配置示例/                      #   各服务 Nacos / Nginx 配置参考
 ```
 
 ---
 
-## 十、Docker 一键部署
+## 十、Docker Compose 部署
 
 > 一条命令拉起基础设施（MySQL / Redis / Nacos / RocketMQ / SeaweedFS）、后端微服务、SFU 流媒体与 Web 前端，无需手工安装中间件或发布 Nacos 配置。后端 / 前端 / 网关镜像由项目内置 Dockerfile 多阶段构建，SeaweedFS 使用官方镜像。
 >
@@ -1466,7 +1544,7 @@ EIM即时通讯平台/
 | 3350 | SFU 内部信令（WebSocket）+ `/healthz` 健康检查 |
 | 40000-49999/UDP+TCP | SFU 媒体流 |
 
-### 10.3 一键启动
+### 10.3 启动全部组件
 
 ```bash
 # 1. 进入部署目录
@@ -1491,7 +1569,7 @@ docker compose logs -f
 
 | 入口 | 地址 | 说明 |
 | --- | --- | --- |
-| Web 前端 | `http://宿主机IP/` | Vue 3 构建产物 + Nginx |
+| 官网首页 | `http://宿主机IP/` | Vue 3 构建产物 + Nginx，含客户端下载入口 |
 | 统一入口 | `https://宿主机IP:8443` | 前端页面 + REST + WSS 同一入口，自签证书需手动信任 |
 | Nacos 控制台 | `http://宿主机IP:8848/nacos` | 建议仅内网 / 本机使用 |
 | SeaweedFS S3 | `http://宿主机IP:8333` | 桶 `eim-uploads`，凭据见 `.env` |
@@ -1516,7 +1594,8 @@ docker compose logs -f
 
 - **直播 / 语音可用性**：浏览器直连 `SFU_ANNOUNCED_IP` 的 UDP 40000-49999 端口接收媒体流——本机演示填 `127.0.0.1`，局域网填宿主机局域网 IP。
 - **8443 固定暴露**：前端部分 JS 的 WebSocket 与资源地址指向 `主机名:8443`；网关仅在容器内网提供 `8444` 明文服务，不映射到宿主机。
-- **对象存储**：默认 `STORAGE_TYPE=s3`，头像、聊天媒体、广场内容与 ZIP 写入 `eim-uploads` 桶，对外 URL 仍是 `/uploads/**`，由 `im-business` 回源。
+- **对象存储**：默认 `STORAGE_TYPE=s3`，头像、聊天媒体、广场内容、ZIP 与客户端安装包写入 `eim-uploads` 桶，对外 URL 仍是 `/uploads/**`，由 `im-business` 回源。
+- **客户端安装包**：控制台上传的 PC / APP 安装包写入桶内 `exe/{version}/` 与 `apk/{version}/` 目录；官网首页与客户端通过 `/api/public/client-packages/**` 获取版本信息与文件。
 - **SeaweedFS 凭据**：`S3_ACCESS_KEY` / `S3_SECRET_KEY` 同时用于初始化和 `storage.s3`，两处由同一组 `.env` 注入。`weed mini` 的初始凭据在首次启动时写入 `seaweedfs-data`，已有数据卷时通过 Admin UI 或 `weed shell` 管理。
 - **SeaweedFS 控制台**：Filer UI 未鉴权，Admin UI 有密码，两者默认都只映射到 `127.0.0.1`，不要暴露公网。
 - **日志**：文件日志默认关闭；开启 `LogConfig.LOG_FILE_ENABLED` 后写本地 `los/`，Compose 已挂 `im-logs:/app/los`。
@@ -1533,7 +1612,7 @@ docker compose logs -f
 
 ## 十一、快速开始
 
-> 需要一条命令拉起全部组件时使用[第十章 Docker 一键部署](#十docker-一键部署)。本节为手动源码部署。
+> 需要一条命令拉起全部组件时使用[第十章 Docker Compose 部署](#十docker-compose-部署)。本节为手动源码部署。
 
 ### 11.1 环境要求
 
@@ -1542,9 +1621,9 @@ docker compose logs -f
 | JDK | 25 |
 | Maven | 3.9+ |
 | Node.js | 26.13.0 |
+| Flutter | 3.50.1（Dart 3.14+，Android SDK 与构建工具链随 Flutter 安装） |
 | MySQL | 8.0 |
 | Redis | 8.X |
-| Node | 26.13.0 |
 | RocketMQ | 4.x / 5.x（默认 127.0.0.1:9876） |
 | Nacos | 2.x / 3.x（注册 + 配置中心） |
 | SeaweedFS | 4.51（S3 协议；可用官方二进制或 Docker，也可用 `STORAGE_TYPE=local` 跳过） |
@@ -1682,11 +1761,29 @@ npm run dev
 ### 11.5 启动桌面端（Electron）
 
 ```bash
-cd electron
+cd desktop
 npm install
 npm run start          # 开发运行
 npm run dist           # 打包 Windows 安装包(输出到 dist/)
 ```
+
+### 11.6 启动移动端（Flutter）
+
+```bash
+cd app
+flutter pub get
+flutter run            # debug 构建，自动探测局域网网关
+```
+
+- debug 与 profile 构建启动时扫描同一网段的 `8443` 网关并缓存探测结果，探测失败时回落到 Android 模拟器宿主地址 `10.0.2.2`；也可通过 `--dart-define=EIM_DEBUG_API_BASE_URL=https://<主机>:8443/` 指定地址。
+- release 构建使用 `EIM_PROD_API_BASE_URL`，未指定时为占位地址。构建时可传入实际服务地址：
+
+  ```bash
+  flutter build apk --release --dart-define=EIM_PROD_API_BASE_URL=https://im.example.com
+  ```
+
+- debug 与 profile 构建放行自签名证书，release 构建校验证书链。
+- 生成的 APK 通过控制台「安装包管理」上传到 APP 渠道，官网首页与客户端的版本比对接口从 `client_package` 表读取。
 
 ---
 
@@ -1742,6 +1839,7 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 | `ws.max-text-buffer-size` / `ws.max-binary-buffer-size` | WS 单连接缓冲区，同时也是单条消息上限。必填，代码不提供默认值，缺失直接启动失败；模板 8192 / 8192（每连接约 119KB）。超限消息以关闭码 1009 断开 |
 | `auth.service.url` | `im-auth` 地址，默认 `http://localhost:8081` |
 | `cookie.secure` | refreshToken Cookie 的 Secure 属性：`auto`（默认，跟随请求协议 / 反代读 `X-Forwarded-Proto`）、`true`、`false`。前端走 http 时必须为 `auto` 或 `false`，否则 Set-Cookie 被浏览器静默丢弃，表现为「登录成功但刷新后掉登录态」 |
+| Sentinel 安装包下载限流 | 网关路由 `client_package_download_route` 限流 `3` 次/秒，规则见 `Docker/deploy/nacos-config/im-gateway-flow-rules.json` |
 
 ---
 
@@ -1749,7 +1847,7 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 
 1. **传输加密与身份认证**：全站经 Nginx `:8443` 以 TLS 1.2/1.3 终结，页面、REST 与 WSS 共用同一入口，报文机密性与完整性由传输层承担；应用层不再对请求体与响应体重复加密，避免同一份数据被加密两次的 CPU 开销。accessToken 30min、refreshToken 7d，前端在剩余不足 10min 时主动预刷新；密码以 BCrypt 散列存储。
 2. **分层验签与内部密钥**：HTTP 由网关 `AuthGlobalFilter` 本地验签并注入 `X-Username`，WS 握手由业务 `AuthHandshakeInterceptor` 验签，文件与 AI 接口再经业务拦截器自验并核对身份头；任一步失败即 401 或拒绝握手，校验不产生网络调用。网关同时剥离外部请求伪造的 `X-Internal-Secret`。
-3. **上传内容校验**：图片、语音、视频、ZIP 均校验扩展名与文件头是否一致，可执行文件特征（PE / ELF / Mach-O / Java class / 脚本 / OLE 文档）命中即拒，判定在写入对象存储之前完成。
+3. **上传内容校验**：图片、语音、视频、ZIP 均校验扩展名与文件头是否一致，可执行文件特征（PE / ELF / Mach-O / Java class / 脚本 / OLE 文档）命中即拒，判定在写入对象存储之前完成；管理端安装包上传按渠道只接受 `.exe` 与 `.apk`。
 4. **交付侧加固**：`/uploads/**` 统一带 `X-Content-Type-Options: nosniff`，非媒体扩展名强制 `Content-Disposition: attachment`；ZIP 下载固定 `application/octet-stream`，文件名经白名单净化后才进入 `Content-Disposition`。
 5. **敏感词过滤（后端全链路）**：基于 Aho-Corasick 在私聊、群聊、世界大厅、匿名匹配、临时聊天室统一打码，前端被绕过时仍有兜底；公开内容与聊天消息的 IP 属地展示仅到省级，异地登录提醒邮件展示省与市且不含 IP，详见[第二章 IP 属地合规](#二ip-属地合规)。
 6. **控制台权限**：`/api/admin/**` 由 `AdminAuthInterceptor` 统一校验 token 与启用中的管理员身份，菜单由服务端下发，超管不受授权表约束，停用与移除在下一请求生效。权限范围为页面级，接口不按菜单逐项鉴权，部署时建议配合来源 IP 白名单。
@@ -1771,10 +1869,9 @@ npm run dist           # 打包 Windows 安装包(输出到 dist/)
 | 高连接数下 OOM | WS 缓冲区是**按连接预分配**的（与是否收发消息无关):512KB / 1MB 时每连接约占 2.37MB,2,000 连接就是 4.7GB。把 `ws.max-text-buffer-size` / `ws.max-binary-buffer-size` 设为 `8192` / `8192`,每连接约 119KB |
 | 启动报缺少 `ws.max-text-buffer-size` | 该配置项必须在 Nacos 的 `im` 配置里显式填写；`Docker/deploy/nacos-config/im.yml` 与 `各配置示例/nacos配置.md` 提供了模板 |
 | 建连风暴后服务假死（HTTP 也超时) | `java -jar` 启动时，Spring Boot 嵌套 JAR 的类加载锁会与虚拟线程下的类加载交叉死锁，触发点是 JWT 的 `ServiceLoader` 查找。改用解压目录 `-cp "BOOT-INF/classes;BOOT-INF/lib/*"` 启动，或启动后先手动连一条 WS 预热 |
+| 移动端调试无法连接服务 | debug 构建扫描同一网段并连接 `8443`；手机与开发机需处于同一网段且入口可达，也可通过 `--dart-define=EIM_DEBUG_API_BASE_URL` 指定地址 |
 
----
-
-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+------------------------------------------------------------------
 
 <h4 align="center">本项目以 MIT License 发布，可自由使用、修改、分发与商用，只需保留版权声明与许可声明。<h4>
 

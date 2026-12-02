@@ -36,6 +36,7 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
             "/api/captcha/",
             "/api/admin/users/login",
             "/api/download",
+            "/api/public/",
             "/uploads/"
     );
 

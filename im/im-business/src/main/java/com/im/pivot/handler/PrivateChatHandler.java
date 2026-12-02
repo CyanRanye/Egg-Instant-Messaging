@@ -250,7 +250,10 @@ public class PrivateChatHandler extends TextWebSocketHandler implements WsChanne
             // 语音路径只允许走统一上传通道落下的 chat-mp3/ 前缀，
             // 否则客户端可以塞任意 key 让接收方去 /uploads/** 拉别的东西
             String voicePath = tp == null ? "" : tp.trim();
-            if (!voicePath.startsWith(VOICE_PATH_PREFIX) || !voicePath.toLowerCase().endsWith(".mp3")) {
+            // Web 端传 .mp3（lamejs 编码），App 端传 .m4a（MediaCodec AAC 编码），两者都合法
+            if (!voicePath.startsWith(VOICE_PATH_PREFIX)
+                    || (!voicePath.toLowerCase().endsWith(".mp3")
+                        && !voicePath.toLowerCase().endsWith(".m4a"))) {
                 sendError(session, clientIdObj, WsErrorCode.BAD_REQUEST, "语音文件路径不合法", null);
                 return;
             }

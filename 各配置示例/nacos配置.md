@@ -119,6 +119,11 @@ logging:
     "resource": "ai_route",
     "count": 20,
     "intervalSec": 1
+  },
+  {
+    "resource": "client_package_download_route",
+    "count": 3,
+    "intervalSec": 1
   }
 ]
 ```

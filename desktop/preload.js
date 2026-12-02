@@ -135,6 +135,8 @@ const electronAPI = {
     },
     // 获取所有设置
     getSettings: () => ipcRenderer.invoke('get-settings'),
+    // 当前桌面端版本
+    getAppVersion: () => ipcRenderer.invoke('get-app-version'),
     // 更新设置
     setSettings: (partial) => ipcRenderer.invoke('set-settings', partial),
     // 密聊防截屏：只作用于当前窗口

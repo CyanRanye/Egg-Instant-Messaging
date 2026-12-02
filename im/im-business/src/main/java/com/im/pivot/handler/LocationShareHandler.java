@@ -201,6 +201,22 @@ public class LocationShareHandler extends TextWebSocketHandler implements WsChan
 
     private void handleShareRequest(String fromUser, Map<String, Object> payload) {
         String toUser = (String) payload.get("toUser");
+        if (toUser == null || toUser.isBlank()) {
+            sendError(activeSessions.get(fromUser), "共享对象不能为空");
+            return;
+        }
+        if (toUser.equals(fromUser)) {
+            sendError(activeSessions.get(fromUser), "不能与自己共享位置");
+            return;
+        }
+        // 双方都必须停留在位置共享页面（即持有 /wss/location-share 连接）才能发起邀请。
+        // 仅"在线"不够：不在本页时无法确认共享请求，也会让发起方误以为已送达。
+        WebSocketSession targetSession = activeSessions.get(toUser);
+        if (targetSession == null || !targetSession.isOpen()) {
+            sendError(activeSessions.get(fromUser),
+                    nicknameService.of(toUser) + " 当前不在位置共享页面，无法发起共享");
+            return;
+        }
 
         shareRequests.put(toUser, fromUser);
 
@@ -225,6 +241,14 @@ public class LocationShareHandler extends TextWebSocketHandler implements WsChan
         }
 
         shareRequests.remove(respondingUser);
+
+        // 邀请方在等待期间可能已经离开共享页面，此时不能再建立共享会话。
+        WebSocketSession requesterSession = activeSessions.get(fromUser);
+        if (requesterSession == null || !requesterSession.isOpen()) {
+            sendError(activeSessions.get(respondingUser),
+                    nicknameService.of(fromUser) + " 已离开位置共享页面，共享请求已失效");
+            return;
+        }
 
         if (accept) {
             // 双方都接受，建立共享会话
@@ -413,6 +437,7 @@ public class LocationShareHandler extends TextWebSocketHandler implements WsChan
     }
 
     private void sendMessage(WebSocketSession session, Object message) {
+        if (session == null) return;
         try {
             if (session.isOpen()) {
                 session.sendMessage(new TextMessage(objectMapper.writeValueAsString(message)));
@@ -441,7 +466,10 @@ public class LocationShareHandler extends TextWebSocketHandler implements WsChan
     }
 
     private void sendError(WebSocketSession session, String error) {
-        sendMessage(session, createSystemMessage("错误: " + error));
+        Map<String, Object> msg = createSystemMessage("错误: " + error);
+        // 显式标记错误，前端可据此用红色状态提示（Web 端读取 isError）。
+        msg.put("isError", true);
+        sendMessage(session, msg);
     }
 
     private Map<String, Object> createSystemMessage(String content) {

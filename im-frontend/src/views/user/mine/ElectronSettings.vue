@@ -257,6 +257,33 @@
         </div>
       </section>
 
+      <!-- 关于与更新 -->
+      <section class="settings-section">
+        <h3 class="section-title"><i class="fas fa-circle-up"></i> 关于与更新</h3>
+        <div class="setting-item">
+          <div class="setting-info">
+            <span class="setting-label">检查更新</span>
+            <span class="setting-desc">当前版本 {{ appVersion || '读取中…' }}</span>
+          </div>
+          <div class="setting-control">
+            <button class="btn-path-select" :disabled="updateChecking" @click="checkUpdate">
+              <i class="fas fa-rotate" :class="{ 'fa-spin': updateChecking }"></i>
+              {{ updateChecking ? '检查中…' : '检查更新' }}
+            </button>
+          </div>
+        </div>
+        <div v-if="updateDownloading" class="setting-item">
+          <div class="setting-info" style="width: 100%">
+            <span class="setting-label">正在下载 {{ updateInfo?.version }}</span>
+            <span class="setting-desc">保存到：{{ settings.downloadPath }}</span>
+            <div class="update-progress">
+              <div class="update-progress-bar" :style="{ width: updateProgress + '%' }"></div>
+            </div>
+            <span class="setting-desc">{{ Math.round(updateProgress) }}%</span>
+          </div>
+        </div>
+      </section>
+
       <!-- 文件与存储 -->
       <section class="settings-section">
         <h3 class="section-title"><i class="fas fa-folder"></i> 文件与存储</h3>
@@ -407,6 +434,7 @@
 <script setup>
 import { ref, reactive, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { request } from '@/api/request.js'
 import { clearTokens } from '@/js/common/token-manager.js'
 import { resetRemoteLoginSnapshot, logout } from '@/api/user/mine/ElectronSettings.js'
 import { clearCaptchaPass } from '@/js/common/captcha-store.js'
@@ -524,6 +552,128 @@ const toastVisible = ref(false)
 const toastError = ref(false)
 const toastMessage = ref('')
 let toastTimer = null
+
+// ── 检查更新 ──
+const appVersion = ref('')
+const updateChecking = ref(false)
+const updateInfo = ref(null)
+const updateDownloading = ref(false)
+const updateProgress = ref(0)
+let offUpdateProgress = null
+let offUpdateStarted = null
+
+function formatUpdateBytes(bytes) {
+  const value = Number(bytes) || 0
+  if (value <= 0) return '未知大小'
+  const units = ['B', 'KB', 'MB', 'GB']
+  let size = value
+  let index = 0
+  while (size >= 1024 && index < units.length - 1) {
+    size /= 1024
+    index++
+  }
+  return `${size.toFixed(index === 0 ? 0 : 1)} ${units[index]}`
+}
+
+async function loadAppVersion() {
+  try {
+    if (window.electronAPI && window.electronAPI.getAppVersion) {
+      appVersion.value = await window.electronAPI.getAppVersion()
+    }
+  } catch (e) {
+    console.error('读取版本失败:', e)
+  }
+}
+
+async function checkUpdate() {
+  if (updateChecking.value || updateDownloading.value) return
+  updateChecking.value = true
+  try {
+    const version = appVersion.value || '0.0.0'
+    const result = await request.get(
+      `/client-package/update/check?channel=PC&version=${encodeURIComponent(version)}`
+    )
+    if (!result || result.latest) {
+      showToast('当前已是最新版本')
+      return
+    }
+    updateInfo.value = result
+    confirmMessage.value = `发现新版本 ${result.latestVersion}\n\n${result.notes || '建议更新到最新版本。'}\n\n安装包大小：${formatUpdateBytes(result.fileSize)}`
+    confirmActionText.value = '下载更新'
+    confirmCallback = startUpdateDownload
+    showConfirmModal.value = true
+  } catch (e) {
+    showToast(e.message || '检查更新失败', true)
+  } finally {
+    updateChecking.value = false
+  }
+}
+
+async function startUpdateDownload() {
+  showConfirmModal.value = false
+  if (!updateInfo.value) return
+  // 以主进程设置为准，避免页面刚打开时 settings 尚未加载完成造成误判。
+  try {
+    if (window.electronAPI && window.electronAPI.getSettings) {
+      const current = await window.electronAPI.getSettings()
+      if (current) settings.downloadPath = current.downloadPath || ''
+    }
+  } catch (e) {
+    // 读取失败时继续用页面内的值
+  }
+  // 需求：下载前必须确认用户已配置下载路径，否则拒绝下载。
+  if (!settings.downloadPath) {
+    showToast('请先在「文件与存储」配置默认下载路径', true)
+    return
+  }
+  if (!window.electronAPI || !window.electronAPI.downloadFromUrl) {
+    showToast('当前环境不支持下载安装包', true)
+    return
+  }
+
+  updateProgress.value = 0
+  updateDownloading.value = true
+  let updateTaskId = ''
+  offUpdateStarted = window.electronAPI.onDownloadStarted((data) => {
+    if (data && data.filename === updateInfo.value.fileName) {
+      updateTaskId = data.taskId
+    }
+  })
+  offUpdateProgress = window.electronAPI.onDownloadProgress((data) => {
+    if (!data || !data.totalBytes) return
+    if (updateTaskId && data.taskId !== updateTaskId) return
+    updateProgress.value = Math.min(100, (data.receivedBytes / data.totalBytes) * 100)
+  })
+
+  try {
+    const url = new URL(updateInfo.value.downloadUrl, window.location.origin).href
+    const result = await window.electronAPI.downloadFromUrl(url, updateInfo.value.fileName)
+    if (!result || !result.success) {
+      showToast(
+        result && result.requireConfig
+          ? '请先配置默认下载路径'
+          : (result && result.message) || '下载失败',
+        true
+      )
+      return
+    }
+    updateProgress.value = 100
+    showToast(`安装包已下载：${result.savePath}`)
+  } catch (e) {
+    console.error('下载安装包失败:', e)
+    showToast('下载安装包失败', true)
+  } finally {
+    updateDownloading.value = false
+    if (offUpdateProgress) {
+      offUpdateProgress()
+      offUpdateProgress = null
+    }
+    if (offUpdateStarted) {
+      offUpdateStarted()
+      offUpdateStarted = null
+    }
+  }
+}
 
 function showToast(message, isError = false) {
   if (toastTimer) clearTimeout(toastTimer)
@@ -855,6 +1005,7 @@ onMounted(() => {
   loadPermissions()
   loadSystemInfo()
   loadCacheSize()
+  loadAppVersion()
   startMonitor()
   document.addEventListener('visibilitychange', onVisibilityChange)
 })
@@ -863,6 +1014,14 @@ onBeforeUnmount(() => {
   if (monitorTimer) {
     clearInterval(monitorTimer)
     monitorTimer = null
+  }
+  if (offUpdateProgress) {
+    offUpdateProgress()
+    offUpdateProgress = null
+  }
+  if (offUpdateStarted) {
+    offUpdateStarted()
+    offUpdateStarted = null
   }
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
@@ -1427,5 +1586,21 @@ onBeforeUnmount(() => {
 
 .clean-note i {
   margin-top: 3px;
+}
+
+.update-progress {
+  width: 100%;
+  height: 8px;
+  margin: 8px 0 4px;
+  background: #eef2f7;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.update-progress-bar {
+  height: 100%;
+  background: #2f6bff;
+  border-radius: 4px;
+  transition: width 0.2s ease;
 }
 </style>

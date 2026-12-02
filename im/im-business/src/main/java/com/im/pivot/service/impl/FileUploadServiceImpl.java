@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -42,8 +43,12 @@ public class FileUploadServiceImpl implements FileUploadService {
      */
     private static final Pattern EXTENSION_PATTERN =
             Pattern.compile("^\\.(jpg|jpeg|png|gif|webp|bmp)$", Pattern.CASE_INSENSITIVE);
+    /**
+     * 语音收 mp3（Web 端 lamejs）与 m4a（App 端 MediaCodec AAC）。
+     * m4a 是 ISO BMFF 容器，内容校验按 MP4 嗅探放行。
+     */
     private static final Pattern VOICE_EXTENSION_PATTERN =
-            Pattern.compile("^\\.mp3$", Pattern.CASE_INSENSITIVE);
+            Pattern.compile("^\\.(mp3|m4a)$", Pattern.CASE_INSENSITIVE);
     /** 视频只收 mp4（容器为 ISO BMFF），其余封装格式一律拒绝 */
     private static final Pattern VIDEO_EXTENSION_PATTERN =
             Pattern.compile("^\\.mp4$", Pattern.CASE_INSENSITIVE);
@@ -164,7 +169,7 @@ public class FileUploadServiceImpl implements FileUploadService {
                 return ChatUploadResult.fail("文件缺少扩展名");
             }
             if (!VOICE_EXTENSION_PATTERN.matcher(originalFilename.substring(lastDotIndex)).matches()) {
-                return ChatUploadResult.fail("仅支持 mp3 语音文件");
+                return ChatUploadResult.fail("仅支持 mp3 / m4a 语音文件");
             }
 
             /**
@@ -179,17 +184,24 @@ public class FileUploadServiceImpl implements FileUploadService {
             }
 
             /**
-             * 4. 内容校验：挡住把可执行文件/其他格式改名成 .mp3 的上传
+             * 4. 内容校验：挡住把可执行文件/其他格式改名成语音的上传。
+             *    MP3 = Web 端 lamejs 编码；MP4（ISO BMFF）= App 端 AAC/m4a。
+             *    扩展名与真实容器必须一致，杜绝 mp4 内容改名 .mp3 绕过嗅探。
              */
             FileSignatureValidator.FileType actual = FileSignatureValidator.sniff(file);
-            if (actual != FileSignatureValidator.FileType.MP3) {
-                return ChatUploadResult.fail(rejectMessage(actual, "语音", FileSignatureValidator.FileType.MP3));
+            String ext = originalFilename.substring(lastDotIndex).toLowerCase(Locale.ROOT);
+            FileSignatureValidator.FileType expected =
+                    ext.equals(".m4a")
+                            ? FileSignatureValidator.FileType.MP4
+                            : FileSignatureValidator.FileType.MP3;
+            if (actual != expected) {
+                return ChatUploadResult.fail(rejectMessage(actual, "语音", expected));
             }
 
             /**
-             * 5. 落对象存储
+             * 5. 落对象存储：扩展名与真实内容保持一致（m4a 按音频服务，浏览器原生可播）
              */
-            String uniqueFileName = "voice_" + UUID.randomUUID() + ".mp3";
+            String uniqueFileName = "voice_" + UUID.randomUUID() + ext;
             storage.put(CHAT_VOICE_PREFIX + uniqueFileName, file);
 
             return ChatUploadResult.ok(CHAT_VOICE_PREFIX + uniqueFileName);

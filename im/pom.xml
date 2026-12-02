@@ -12,7 +12,7 @@
 
     <groupId>com.im</groupId>
     <artifactId>im-parent</artifactId>
-    <version>6-EIM</version>
+    <version>7-EIM</version>
     <packaging>pom</packaging>
     <name>im-parent</name>
     <description>EIM即时通讯平台 - 父工程</description>

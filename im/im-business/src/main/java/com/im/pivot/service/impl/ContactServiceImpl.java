@@ -329,6 +329,12 @@ public class ContactServiceImpl implements ContactService {
                     Map<String, Object> map = new HashMap<>();
                     map.put("username", escapeHtml(name));
                     map.put("nickname", escapeHtml(u.getDisplayName()));
+                    /**
+                     * 头像：与好友列表保持一致，没设置过头像时回落默认图，
+                     * 否则「添加好友」的搜索结果里所有人都是首字占位。
+                     */
+                    map.put("avatar", escapeHtml(u.getAvatar() == null
+                            ? "default_avatar.png" : u.getAvatar()));
                     map.put("online", onlineStatusMap.getOrDefault(name, false));
                     map.put("isCurrentUser", name.equals(safeUser));
                     /**

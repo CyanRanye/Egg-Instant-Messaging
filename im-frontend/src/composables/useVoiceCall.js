@@ -53,6 +53,9 @@ export const CallPhase = Object.freeze({
 const phase = ref(CallPhase.IDLE)
 const peerUser = ref('')
 const incomingCaller = ref('')
+// 最近一次通话对方的用户名：ENDING 挂起期间 peerUser 可能被清，
+// 覆盖层用它兜底，避免短暂显示「未知用户」
+const lastPeerName = ref('')
 const callStatusText = ref('')
 const callStatusTone = ref('normal') // normal | warn | error
 const callTimerText = ref('00:00')
@@ -94,7 +97,8 @@ let remoteAudioEl = null
 let remoteDescSet = false
 let pendingOffer = null
 let pendingIce = []
-let lastLocalIceAt = 0
+let iceOutbox = []
+let iceFlushTimer = null
 
 // ---- TRTC 媒体面（rtcMode === 'trtc' 时接管；native 时仍走 P2P 逻辑）----
 // 通话状态机、信令、计时、铃声全部保留，只把 RTCPeerConnection 这一层换掉。
@@ -619,14 +623,17 @@ async function createPeerConnection() {
 
   pc.onicecandidate = (event) => {
     if (!event.candidate) return
-    const now = Date.now()
-    if (now - lastLocalIceAt < ICE_THROTTLE) return
-    lastLocalIceAt = now
-    sendSignal({
-      type: 'ice_candidate',
-      target: peerUser.value,
-      candidate: event.candidate.toJSON(),
-    })
+    // 候选只能排队批量发，绝不能丢：ICE 候选经常几十毫秒内连发（host/srflx 多个），
+    // 节流窗口里直接 return 会静默丢候选，对端收集不全 ICE 必然失败。
+    iceOutbox.push(event.candidate.toJSON())
+    if (iceFlushTimer) return
+    iceFlushTimer = window.setTimeout(() => {
+      iceFlushTimer = null
+      const batch = iceOutbox.splice(0, iceOutbox.length)
+      for (const candidate of batch) {
+        sendSignal({ type: 'ice_candidate', target: peerUser.value, candidate })
+      }
+    }, ICE_THROTTLE)
   }
 
   pc.ontrack = (event) => {
@@ -715,7 +722,11 @@ function releasePeer() {
   }
   remoteDescSet = false
   pendingIce = []
-  lastLocalIceAt = 0
+  if (iceFlushTimer) {
+    window.clearTimeout(iceFlushTimer)
+    iceFlushTimer = null
+  }
+  iceOutbox = []
 }
 
 // ============================================================
@@ -860,6 +871,7 @@ export async function makeCall(username) {
 
   currentCallId = generateCallId()
   peerUser.value = username
+  lastPeerName.value = username
   incomingCaller.value = ''
   phase.value = CallPhase.OUTGOING
   setStatus('正在呼叫...')
@@ -869,7 +881,7 @@ export async function makeCall(username) {
   armDeadline(CALL_TIMEOUT, () => {
     if (phase.value !== CallPhase.OUTGOING) return
     sendSignal({ type: 'end_call', target: peerUser.value })
-    finishCall('对方无响应，已自动挂断', END_LINGER)
+    finishCall('对方无响应，已自动挂断', END_LINGER, false)
   })
 
   try {
@@ -941,6 +953,7 @@ async function handleIncomingCall(caller, offer, callId) {
 
   currentCallId = callId || generateCallId()
   peerUser.value = caller
+  lastPeerName.value = caller
   incomingCaller.value = caller
   pendingOffer = offer
   isMicMuted.value = false
@@ -952,7 +965,7 @@ async function handleIncomingCall(caller, offer, callId) {
   armDeadline(CALL_TIMEOUT, () => {
     if (phase.value !== CallPhase.INCOMING) return
     sendSignal({ type: 'call_response', target: peerUser.value, accepted: false, reason: 'timeout' })
-    finishCall('来电已超时', END_LINGER)
+    finishCall('来电已超时', END_LINGER, false)
   })
 }
 
@@ -1008,14 +1021,14 @@ export async function acceptIncomingCall() {
   } catch (error) {
     console.error('[voice] 接听失败', error)
     sendSignal({ type: 'call_response', target: peerUser.value, accepted: false, reason: 'error' })
-    finishCall('接听失败，通话已结束', END_LINGER)
+    finishCall('接听失败，通话已结束', END_LINGER, false)
   }
 }
 
 export function rejectIncomingCall() {
   if (phase.value !== CallPhase.INCOMING) return
   sendSignal({ type: 'call_response', target: peerUser.value, accepted: false })
-  finishCall('')
+  finishCall('', 0, false)
 }
 
 async function handleCallAnswered(from, answer) {
@@ -1119,7 +1132,7 @@ function markActive() {
 export function hangUp() {
   if (phase.value === CallPhase.IDLE || phase.value === CallPhase.ENDING) return
   if (peerUser.value) sendSignal({ type: 'end_call', target: peerUser.value })
-  finishCall('')
+  finishCall('', 0, false)
 }
 
 export function toggleMicrophone() {
@@ -1143,9 +1156,16 @@ export function toggleMicrophone() {
 // ============================================================
 // 收尾（唯一出口，幂等）
 // ============================================================
-function finishCall(reason = '', linger = 0) {
+function finishCall(reason = '', linger = 0, notifyPeer = true) {
   if (phase.value === CallPhase.IDLE) return
   if (phase.value === CallPhase.ENDING && !reason) return
+
+  // 异常结束（建连失败/媒体错误等）必须告知对端并让服务端清通话状态，
+  // 否则 VoiceCallRegistry 里双方永远"在通话中"，之后谁拨谁被秒拒。
+  // hangUp / 拒接 / 超时等已主动发过信令的路径传 notifyPeer=false 防重发。
+  if (notifyPeer && peerUser.value && currentCallId) {
+    sendSignal({ type: 'end_call', target: peerUser.value })
+  }
 
   clearDeadline()
   stopRing()
@@ -1179,6 +1199,7 @@ function resetToIdle() {
   phase.value = CallPhase.IDLE
   peerUser.value = ''
   incomingCaller.value = ''
+  lastPeerName.value = ''
   currentCallId = null
   setStatus('')
   callTimerText.value = '00:00'
@@ -1238,6 +1259,7 @@ export function useVoiceCall() {
     phase,
     peerUser,
     incomingCaller,
+    lastPeerName,
     callStatusText,
     callStatusTone,
     callTimerText,

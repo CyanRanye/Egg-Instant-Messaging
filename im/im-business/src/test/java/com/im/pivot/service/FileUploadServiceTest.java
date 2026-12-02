@@ -95,15 +95,39 @@ class FileUploadServiceTest {
 
         assertTrue(result.success());
         assertTrue(result.path().startsWith("chat-mp3/voice_"));
+        assertTrue(result.path().endsWith(".mp3"));
+    }
+
+    @Test
+    void acceptsM4aVoiceFromApp() throws Exception {
+        // App 端 MediaCodec AAC 录音：ISO BMFF 容器，扩展名 .m4a
+        FileUploadService.ChatUploadResult result = service.uploadChatVoice(
+                new MockMultipartFile("file", "voice.m4a", "audio/mp4", MP4));
+
+        assertTrue(result.success());
+        assertTrue(result.path().startsWith("chat-mp3/voice_"));
+        assertTrue(result.path().endsWith(".m4a"));
+        verify(storage).put(anyString(), any(MultipartFile.class));
     }
 
     @Test
     void rejectsMp4RenamedToMp3() {
+        // 扩展名与真实容器必须一致：mp4 内容改名 .mp3 依旧拒绝
         FileUploadService.ChatUploadResult result = service.uploadChatVoice(
                 new MockMultipartFile("file", "voice.mp3", "audio/mpeg", MP4));
 
         assertFalse(result.success());
         assertTrue(result.error().contains("不符"));
+    }
+
+    @Test
+    void rejectsMp3RenamedToM4a() throws Exception {
+        FileUploadService.ChatUploadResult result = service.uploadChatVoice(
+                new MockMultipartFile("file", "voice.m4a", "audio/mp4", MP3));
+
+        assertFalse(result.success());
+        assertTrue(result.error().contains("不符"));
+        verify(storage, never()).put(anyString(), any(MultipartFile.class));
     }
 
     @Test

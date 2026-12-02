@@ -40,7 +40,12 @@ public class UserProfileServiceImpl implements UserProfileService {
     public Map<String, Object> getProfileByUsername(String username) {
         User user = userRepository.findByUsername(username)
                 .orElseThrow(() -> new NotFoundException("用户不存在"));
-        return baseProfile(user);
+        Map<String, Object> profile = baseProfile(user);
+        // 与 Web 端查看他人资料的数据源 /users/search/{username} 保持一致：
+        // 详细资料卡要展示手机号与邮箱（后者可能为空，前端按空值隐藏）
+        profile.put("phone", user.getPhone());
+        profile.put("email", user.getEmail());
+        return profile;
     }
 
     /** 获取当前用户个人信息（额外带手机号与邮箱）。 */

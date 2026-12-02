@@ -900,8 +900,42 @@ function initWebSocket() {
   socket.onopen = () => {
     reconnectAttempts = 0
     socketConnected.value = true
+    // 后端已支持一条连接订阅多个群：把「我的群」全部分页拉齐后逐条 join，
+    // 这样即使不在某个群窗口里，也能收到它的消息并刷新列表预览。
+    // 当前浏览的群先 join，保证它立刻开始渲染；离开本组件时 socket.close
+    // 会自动退订全部频道，符合「进入才订阅、离开即断开」的约定。
     if (currentGroupId.value) {
-      joinGroup(currentGroupId.value)
+      sendSocketMessage({ type: 'join', groupId: Number(currentGroupId.value) })
+    }
+    subscribeAllGroups(socket)
+  }
+
+  /**
+   * 把当前用户加入的全部群订阅到这条连接上（后端 sink.channels 支持多群）。
+   * 用 token 里取当前用户名不现实，直接走「我的群」分页接口拿 id。
+   */
+  async function subscribeAllGroups(activeSocket) {
+    try {
+      const seen = new Set()
+      for (let page = 1; page <= 20; page++) {
+        const data = await getGroupChatSummaries({ page, size: 50 })
+        const records = Array.isArray(data) ? data : (data?.records || [])
+        let count = 0
+        for (const g of records) {
+          const id = g.groupId || g.id
+          if (id && !seen.has(Number(id))) {
+            seen.add(Number(id))
+            if (activeSocket === socket && socket.readyState === WebSocket.OPEN) {
+              socket.send(JSON.stringify({ type: 'join', groupId: Number(id) }))
+            }
+            count++
+          }
+        }
+        const totalPages = Array.isArray(data) ? 1 : (data?.totalPages || 1)
+        if (count === 0 || page >= totalPages) break
+      }
+    } catch (e) {
+      console.warn('[群聊] 批量订阅群失败:', e)
     }
   }
 

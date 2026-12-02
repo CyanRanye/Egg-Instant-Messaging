@@ -127,6 +127,13 @@ public class LocalObjectStorageService implements ObjectStorageService {
         Files.deleteIfExists(resolve(key));
     }
 
+    /**
+     * 确保某个目录存在（安装包的 exe/、apk/ 目录在启动时创建）。
+     */
+    public void ensureDirectory(String key) throws IOException {
+        Files.createDirectories(resolve(key));
+    }
+
     private Path resolve(String key) {
         if (!StorageKeys.isValidKey(key)) {
             throw new IllegalArgumentException("非法对象 key: " + key);
