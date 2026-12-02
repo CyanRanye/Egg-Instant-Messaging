@@ -125,7 +125,15 @@ class DiskImageCache {
       // 走统一的 Dio（debug 下放行自签证书），与其它媒体下载保持一致。
       final bytes = await ApiClient().downloadBytes(url);
       if (bytes == null || bytes.isEmpty) return null;
-      await file.writeAsBytes(bytes, flush: false);
+      /**
+       * 必须同步落盘。
+       *
+       * `await writeAsBytes(bytes, flush: false)` 返回的 Future 在部分 Android
+       * 设备上会长时间不完成，于是 fileFor() 永远 pending、_file 一直是 null，
+       * 界面就停在占位首字 —— 表现为「所有头像都不显示」，而且不抛任何异常，
+       * 极难定位。头像与缩略图都是百 KB 级，同步写耗时在毫秒量级，值得换确定性。
+       */
+      file.writeAsBytesSync(bytes, flush: true);
       return file;
     } catch (_) {
       return null;

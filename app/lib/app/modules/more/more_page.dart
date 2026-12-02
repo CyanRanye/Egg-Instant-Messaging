@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../theme/app_theme.dart';
 import '../location/location_share_page.dart';
 import '../plaza/plaza_page.dart';
+import '../scan/scan_page.dart';
 import '../world/world_chat_page.dart';
 
 /// 「更多」页：原广场页签的位置，作为 App 功能入口集合。
@@ -21,6 +22,20 @@ class MorePage extends StatelessWidget {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
         children: [
+          _section(
+            context,
+            title: '工具',
+            items: [
+              _MoreItem(
+                icon: Icons.qr_code_scanner_rounded,
+                color: const Color(0xFF2F6BFF),
+                label: '扫一扫',
+                hint: '扫码登录电脑端，本机会退出登录',
+                onTap: () => _push(context, const ScanPage()),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
           _section(
             context,
             title: '沟通与内容',

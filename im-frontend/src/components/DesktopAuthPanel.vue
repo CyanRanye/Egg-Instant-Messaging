@@ -1,5 +1,25 @@
 <template>
   <form class="da" novalidate @submit.prevent="onSubmit">
+    <!-- 扫码登录入口：窗口右上角悬浮，注册/控制台模式下不出现 -->
+    <button
+      v-if="mode === 'login' || mode === 'email'"
+      type="button"
+      class="da-qr-entry"
+      :class="{ on: qrOpen }"
+      title="扫码登录"
+      @click="qrOpen = true"
+    >
+      <i class="fas fa-qrcode"></i>
+    </button>
+
+    <Teleport to="body">
+      <Transition name="da-qr">
+        <div v-if="qrOpen" class="da-qr-backdrop" @click.self="qrOpen = false">
+          <QrLoginPanel modal @close="qrOpen = false" @success="handleQrSuccess" />
+        </div>
+      </Transition>
+    </Teleport>
+
     <!-- 可滚动区：放字段，底部按钮与入口永远钉在卡片底部，不会被裁掉 -->
     <div class="da-body">
       <div ref="scrollRef" class="da-scroll" :class="{ locked: switching }" @scroll="updateScrollState">
@@ -336,6 +356,7 @@ import {
 import { setAccessToken } from '@/js/common/token-manager.js'
 import TermsModal from '@/components/TermsModal.vue'
 import SlideCaptcha from '@/components/SlideCaptcha.vue'
+import QrLoginPanel from '@/components/QrLoginPanel.vue'
 import { getCaptchaPass, setCaptchaPass, clearCaptchaPass, describeCaptchaRemain } from '@/js/common/captcha-store.js'
 import { ensureDeviceId } from '@/js/common/device-id.js'
 
@@ -723,6 +744,33 @@ async function finishLogin(uname) {
   setTimeout(() => router.push('/logging'), 800)
 }
 
+// ── 扫码登录 ──
+const qrOpen = ref(false)
+
+/**
+ * 扫码登录成功。
+ *
+ * 凭证由服务端在「旧设备已下线」之后签发，这里复用密码登录的收尾路径，
+ * 不额外触发任何在线状态写入（服务端已在签发时完成）。
+ */
+async function handleQrSuccess(data) {
+  if (!data || !data.accessToken) {
+    qrOpen.value = false
+    showError('扫码登录未完成，请重试')
+    return
+  }
+  try {
+    setAccessToken(data.accessToken)
+    localStorage.setItem('deviceId', data.deviceId)
+    qrOpen.value = false
+    await finishLogin(data.username || '')
+  } catch (e) {
+    console.error('[桌面扫码登录] 登录后处理失败:', e)
+    qrOpen.value = false
+    showError(e?.message || '登录后处理失败，请重试')
+  }
+}
+
 /** 控制台登录：管理员直接进后台，非管理员退回普通用户身份继续用 */
 async function enterConsoleAfterLogin() {
   showSuccess('登录成功，正在校验管理员权限...')
@@ -1074,6 +1122,8 @@ onUnmounted(() => {
 
 <style scoped>
 .da {
+  /* 扫码入口以此为定位上下文 */
+  position: relative;
   --accent: #2f6bff;
   --accent-strong: #2559e0;
   --accent-soft: #f0f5ff;
@@ -1136,7 +1186,77 @@ onUnmounted(() => {
 }
 
 .da-head {
-  padding: 2px 0 14px;
+  padding: 2px 44px 14px 0;
+}
+
+/* ===== 扫码登录 ===== */
+.da-qr-entry {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 5;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--text-2);
+  font-size: 14px;
+  cursor: pointer;
+  transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease, transform 0.18s ease;
+}
+
+.da-qr-entry:hover,
+.da-qr-entry.on {
+  color: var(--accent);
+  border-color: rgba(47, 107, 255, 0.35);
+  background: var(--accent-soft);
+}
+
+.da-qr-entry:active {
+  transform: scale(0.94);
+}
+
+.da-qr-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.42);
+  backdrop-filter: blur(3px);
+}
+
+.da-qr-enter-active {
+  transition: opacity 0.24s ease;
+}
+
+.da-qr-leave-active {
+  transition: opacity 0.18s ease;
+}
+
+.da-qr-enter-from,
+.da-qr-leave-to {
+  opacity: 0;
+}
+
+.da-qr-enter-active :deep(.qr-overlay) {
+  animation: da-qr-pop 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes da-qr-pop {
+  from {
+    transform: scale(0.94) translateY(10px);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1) translateY(0);
+    opacity: 1;
+  }
 }
 .da-title {
   margin: 0;

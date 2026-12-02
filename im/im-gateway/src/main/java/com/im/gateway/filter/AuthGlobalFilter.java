@@ -32,6 +32,11 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
             "/api/users/check-ban",
             "/api/auth/refreshToken",
             "/api/auth/logout",
+            // 扫码登录：创建/轮询/取消发生在 PC 尚未持有凭证的阶段，
+            // 安全性由「一次性票据 + 独立 pollSecret」保证（二维码里只放 ticketId）
+            "/api/auth/qr/create",
+            "/api/auth/qr/poll",
+            "/api/auth/qr/cancel",
             "/api/auth/email/",
             "/api/captcha/",
             "/api/admin/users/login",

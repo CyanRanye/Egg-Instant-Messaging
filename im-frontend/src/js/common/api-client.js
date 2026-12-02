@@ -56,20 +56,26 @@ async function tryRefreshToken() {
 // 统一请求函数
 // 传输安全由 HTTPS/TLS 承担，应用层不再对报文做加解密，
 // 请求体与响应体均为明文 JSON。
+//
+// skipAuth：匿名接口（扫码登录的 create/poll/cancel 等）用。
+// 这类请求本就不持有凭证，服务端返回 401 也不能代表「用户会话失效」，
+// 否则登录页自己发的请求会把用户“踢”回登录页（表现为页面闪一下、请求重复）。
 export async function apiRequest(url, options = {}, isRetry = false) {
-    const { headers = {}, body, ...rest } = options;
+    const { headers = {}, body, skipAuth = false, ...rest } = options;
 
-    // 自动添加Authorization头
-    const accessToken = getAccessToken();
+    // 自动添加Authorization头（无 token 时不发空头，空 Authorization 会被部分代理/网关直接判 401）
+    const accessToken = skipAuth ? null : getAccessToken();
     let clientPublicIp = getCachedPublicIp();
     if (!clientPublicIp) {
         // 缓存缺失/过期时后台重新获取（不阻塞本次请求，下次请求即带上）
         refreshPublicIp();
     }
     const defaultHeaders = {
-        'Authorization': accessToken ? `Bearer ${accessToken}` : '',
         ...headers
     };
+    if (accessToken) {
+        defaultHeaders['Authorization'] = `Bearer ${accessToken}`;
+    }
     // 内网部署时上报公网出口 IP，供后端查询 IP 属地
     if (clientPublicIp) {
         defaultHeaders['X-Client-Public-IP'] = clientPublicIp;
@@ -91,7 +97,9 @@ export async function apiRequest(url, options = {}, isRetry = false) {
     });
 
     // Token过期处理：401且不是刷新请求本身
-    if (response.status === 401 && !isRetry && url !== '/auth/refreshToken') {
+    // skipAuth 的匿名请求不参与：它们的 401 是服务端拒绝这个动作本身，
+    // 与当前用户会话无关，不能触发刷新与全局登出。
+    if (!skipAuth && response.status === 401 && !isRetry && url !== '/auth/refreshToken') {
         const { token: newAccessToken, cause } = await refreshAccessTokenDetailed();
 
         if (newAccessToken) {

@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:material_ui/material_ui.dart';
-
 import 'app/config/api_config.dart';
 import 'app/data/services/api_client.dart';
 import 'app/data/services/chat_session.dart';

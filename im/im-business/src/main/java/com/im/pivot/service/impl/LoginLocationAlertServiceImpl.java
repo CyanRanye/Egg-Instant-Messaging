@@ -182,6 +182,21 @@ public class LoginLocationAlertServiceImpl implements LoginLocationAlertService 
             os = "Linux";
         }
 
+        /**
+         * 自有客户端必须在浏览器分支之前判定。
+         *
+         * Electron 外壳与 Flutter 应用的 UA 同样带 Chrome/、Safari/ 等片段，
+         * 放在后面就永远命中不了 —— 这正是「用 EIM 电脑客户端登录，登录提醒
+         * 却写成 Windows · Chrome」的原因。桌面端的标记由 desktop/main.js
+         * 通过 app.userAgentFallback 注入（Electron/<ver> EIMPC/<ver>）。
+         */
+        if (userAgent.contains("EIMPC") || userAgent.contains("Electron/")) {
+            return os == null ? "EIM PC 客户端" : "EIM PC 客户端（" + os + "）";
+        }
+        if (userAgent.contains("Dart/")) {
+            return os == null ? "EIM 手机客户端" : "EIM 手机客户端（" + os + "）";
+        }
+
         String browser = null;
         if (userAgent.contains("Edg/")) {
             browser = "Edge";

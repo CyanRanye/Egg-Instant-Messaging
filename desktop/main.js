@@ -21,6 +21,21 @@
 
 const { app } = require('electron')
 
+/**
+ * 给桌面客户端打一个可识别的 UA 标记。
+ *
+ * 服务端做登录设备描述时，UA 里只有 Windows + Chrome 的话，异地登录提醒会
+ * 写成「Windows · Chrome」，和普通网页登录完全分不清。Electron 自身虽然会带
+ * Electron/<ver>，但不少中间层会把它裁掉，这里显式补一个 EIMPC/<ver>。
+ * 后端 summarizeDevice() 优先匹配该标记并展示为「EIM PC 客户端」。
+ */
+try {
+    const pkg = require('./package.json')
+    app.userAgentFallback = `${app.userAgentFallback} EIMPC/${pkg.version}`
+} catch (e) {
+    console.error('设置客户端 UA 标记失败:', e)
+}
+
 // 加载配置模块时会同步应用硬件加速 / 内存设置与 TLS 开关
 require('./lib/config')
 

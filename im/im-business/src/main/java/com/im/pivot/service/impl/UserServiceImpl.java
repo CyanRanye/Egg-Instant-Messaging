@@ -298,11 +298,15 @@ public class UserServiceImpl implements UserService {
         if (!authoritative) {
             return;
         }
-        onlineUserService.userOffline(username);
         /**
-         * 登出后 token 立即失效，无法再续期
+         * 顺序说明（不可调换）：扫码交接以「user:online 为空」作为旧设备已下线的判据。
+         * 若先清在线状态再销毁 token，电脑端可能在两者之间就完成了签发，
+         * 随后这一步的 invalidate 会把刚写入的 token 删掉 ——
+         * 表现为「电脑端提示登录成功，却连不上、刷新也失败」。
+         * 因此必须让「在线为空」严格发生在「token 已销毁」之后。
          */
         eimTokenService.invalidate(username);
+        onlineUserService.userOffline(username);
         /**
          * 主动登出必须同时关闭已建立的 WebSocket：只清在线状态的话，
          * 客户端漏关或心跳仍在，连接会一直挂在服务端，登录页出现「幽灵连接」

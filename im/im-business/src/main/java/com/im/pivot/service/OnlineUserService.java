@@ -36,9 +36,22 @@ public interface OnlineUserService {
      * 不依赖 WebSocket 连接计数去补写（否则登录到建连之间会出现
      * 「已登录但显示离线」的窗口）。</p>
      *
+     * <p>若该账号正处于扫码交接中（存在槽位预留锁），普通登录会被拒绝，
+     * 避免旧设备在交接窗口内自动登录把槽位抢回去。</p>
+     *
      * @return true 表示该账号此前已在线（发生了顶号）
      */
     boolean userOnline(String username, String deviceId);
+
+    /**
+     * 扫码交接完成后写入新设备：跳过槽位预留锁并清除它。
+     *
+     * <p>只有「服务端已确认旧设备下线、正在为该票据签发 token」这一条路径可以调用，
+     * 因为此处的写入天然发生在预留锁的持有者自己身上。</p>
+     *
+     * @return true 表示签发前一刻仍有设备在线（异常兜底，调用方应记录告警）
+     */
+    boolean userOnlineAfterHandover(String username, String deviceId);
 
     /**
      * 建立一条连接：按设备计数 +1，并确保账号处于在线状态。

@@ -63,5 +63,7 @@
 	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>用于与好友实时共享您的位置</string>
+	<key>NSCameraUsageDescription</key>
+	<string>用于扫描电脑端登录二维码，摄像头画面仅在本机解析，不会上传或保存</string>
 </dict>
 </plist>

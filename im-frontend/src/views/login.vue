@@ -16,7 +16,7 @@
 
         <div class="brand-body">
           <Transition name="brand-swap">
-            <div class="brand-body-inner" :key="mode">
+            <div class="brand-body-inner" :key="currentMode">
               <h2 class="brand-headline">{{ brandContent.title }}</h2>
               <p class="brand-desc">{{ brandContent.desc }}</p>
               <ul class="brand-list">

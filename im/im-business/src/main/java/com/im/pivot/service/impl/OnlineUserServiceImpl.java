@@ -41,6 +41,13 @@ public class OnlineUserServiceImpl implements OnlineUserService {
 
     private static final String USER_ONLINE_PREFIX = "user:online:";
     private static final String USER_CONN_PREFIX = "user:conn:";
+    /**
+     * 扫码交接的槽位预留锁：value = ticketId。
+     *
+     * <p>授权之后、PC 兑换之前，该账号的普通登录必须被拒绝，
+     * 否则退出登录的旧设备一旦自动登录，就会把槽位抢回去，PC 永远等不到空位。</p>
+     */
+    private static final String HANDOVER_LOCK_PREFIX = "im:handover:lock:";
 
     /** 在线标记与连接计数的 TTL。连接存活期间持续续期，TTL 仅用于兜底清理 */
     private static final long ONLINE_TTL_SECONDS = 900;
@@ -52,6 +59,43 @@ public class OnlineUserServiceImpl implements OnlineUserService {
     /** 用户登录：写入设备信息，并在设备发生变更时把旧设备踢下线。 */
     @Override
     public boolean userOnline(String username, String deviceId) {
+        assertNoHandover(username);
+        return doUserOnline(username, deviceId);
+    }
+
+    /**
+     * 扫码交接完成：清除预留锁后写入新设备。
+     *
+     * <p>此时该账号的 online 键已被旧设备的登出清空，
+     * {@link #doUserOnline} 会按「首次登录」处理，不会触发顶号。</p>
+     */
+    @Override
+    public boolean userOnlineAfterHandover(String username, String deviceId) {
+        if (username == null || username.isBlank()) {
+            return false;
+        }
+        redisTemplate.delete(HANDOVER_LOCK_PREFIX + username);
+        return doUserOnline(username, deviceId);
+    }
+
+    /**
+     * 交接窗口内拒绝普通登录。
+     *
+     * <p>失败即为「正在切换到电脑端」，前端按此提示用户稍候，
+     * 不能放行——放行就等于把刚腾出来的槽位又占了回去。</p>
+     */
+    private void assertNoHandover(String username) {
+        if (username == null || username.isBlank()) {
+            return;
+        }
+        Boolean locked = redisTemplate.hasKey(HANDOVER_LOCK_PREFIX + username);
+        if (Boolean.TRUE.equals(locked)) {
+            throw new com.im.pivot.handler.GlobalExceptionHandler.BusinessException(
+                    "正在切换到电脑端，请稍候再试");
+        }
+    }
+
+    private boolean doUserOnline(String username, String deviceId) {
         String onlineKey = onlineKey(username);
         Object previous = redisTemplate.opsForValue().get(onlineKey);
         String oldDeviceId = previous == null ? null : previous.toString();

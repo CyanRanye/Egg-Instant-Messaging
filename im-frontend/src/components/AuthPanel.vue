@@ -1,5 +1,25 @@
 <template>
       <section class="form-side" :class="{ compact }">
+        <!-- 扫码登录入口：只在密码/邮箱登录态显示，注册与控制台不干扰 -->
+        <button
+          v-if="mode === 'login' || mode === 'email'"
+          type="button"
+          class="qr-entry"
+          :class="{ on: qrOpen }"
+          title="扫码登录"
+          @click="openQr"
+        >
+          <i class="fas fa-qrcode"></i>
+        </button>
+
+        <Transition name="qr-swap">
+          <QrLoginPanel
+            v-if="qrOpen"
+            @close="qrOpen = false"
+            @success="handleQrSuccess"
+          />
+        </Transition>
+
         <div class="form-inner" :class="swapDirClass">
         <div class="brand-mini" v-if="showBrandMini">
           <div class="brand-mark sm"><img class="brand-logo" :src="brandLogo" alt="EIM"></div>
@@ -409,6 +429,7 @@ import {
 import { setAccessToken } from '@/js/common/token-manager.js'
 import TermsModal from '@/components/TermsModal.vue'
 import SlideCaptcha from '@/components/SlideCaptcha.vue'
+import QrLoginPanel from '@/components/QrLoginPanel.vue'
 import { getCaptchaPass, setCaptchaPass, clearCaptchaPass, describeCaptchaRemain } from '@/js/common/captcha-store.js'
 import { ensureDeviceId } from '@/js/common/device-id.js'
 import brandLogo from '@/img/头像.png'
@@ -885,6 +906,50 @@ async function performLogin(uname, pwd, deviceId, remember, captchaToken) {
   }
 }
 
+// ── 扫码登录 ──
+const qrOpen = ref(false)
+
+// 切换到注册/控制台时收起二维码面板，避免与表单叠在一起
+watch(mode, () => {
+  qrOpen.value = false
+})
+
+function openQr() {
+  qrOpen.value = true
+}
+
+/**
+ * 扫码登录成功。
+ *
+ * <p>凭证由 QrLoginPanel 从服务端轮询获得（服务端确认旧设备下线后才签发），
+ * 这里只负责落盘与跳转，与密码登录走同一条收尾路径。</p>
+ */
+async function handleQrSuccess(data) {
+  if (!data || !data.accessToken) {
+    qrOpen.value = false
+    showError('扫码登录未完成，请重试')
+    return
+  }
+  try {
+    setAccessToken(data.accessToken)
+    localStorage.setItem('deviceId', data.deviceId)
+    const uname = data.username || ''
+    if (uname) {
+      await storeLoginData(uname, rememberMe.value)
+      await afterLogin(uname)
+    }
+    qrOpen.value = false
+    showSuccess('登录成功，正在连接服务器...')
+    setTimeout(() => {
+      router.push('/logging')
+    }, 800)
+  } catch (e) {
+    console.error('[扫码登录] 登录后处理失败:', e)
+    qrOpen.value = false
+    showError(e?.message || '登录后处理失败，请重试')
+  }
+}
+
 // 打开用户协议/隐私政策弹窗
 function openTerms(type) {
   termsType.value = type
@@ -1329,6 +1394,8 @@ onUnmounted(() => {
 
 <style scoped>
 .form-side {
+  /* 扫码登录入口与二维码面板以此为定位上下文 */
+  position: relative;
   /* 与 Web 登录页保持同一套设计变量：组件被单独复用时也不会掉色 */
   --accent: #2f6bff;
   --accent-strong: #2559e0;
@@ -1358,6 +1425,52 @@ onUnmounted(() => {
 .form-side::-webkit-scrollbar {
   width: 0;
   height: 0;
+}
+
+/* ===== 扫码登录 ===== */
+.qr-entry {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 20;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line, #edeff3);
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--text-2, #8a91a0);
+  font-size: 15px;
+  cursor: pointer;
+  transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease, transform 0.18s ease;
+}
+
+.qr-entry:hover,
+.qr-entry.on {
+  color: var(--accent, #2f6bff);
+  border-color: rgba(47, 107, 255, 0.35);
+  background: var(--accent-soft, #f0f5ff);
+}
+
+.qr-entry:active {
+  transform: scale(0.94);
+}
+
+/* 面板从入口位置展开，关闭时收回，避免生硬闪现 */
+.qr-swap-enter-active {
+  transition: opacity 0.3s ease, transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.qr-swap-leave-active {
+  transition: opacity 0.2s ease, transform 0.22s ease;
+}
+
+.qr-swap-enter-from,
+.qr-swap-leave-to {
+  opacity: 0;
+  transform: scale(0.94);
+  transform-origin: top right;
 }
 
 /* 表单内容块：在右侧栏内水平 + 垂直居中

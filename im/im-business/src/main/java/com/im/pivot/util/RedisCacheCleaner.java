@@ -53,6 +53,18 @@ public class RedisCacheCleaner {
     private static final String LOGIN_FAIL_PREFIX = "login:fail:";
     // 匿名匹配：池 / 排队队列 / 匹配关系 / 存活标记 / 状态与锁
     private static final String ANONYMOUS_MATCH_PREFIX = "im:anonymous:match:";
+    /**
+     * 扫码登录票据（im:qr:{ticketId}）。
+     * 票据只是一次性的登录意图，重启后既无意义也不该被复用，必须清理。
+     */
+    private static final String QR_TICKET_PREFIX = "im:qr:";
+    /**
+     * 槽位预留锁（im:handover:lock:{uid}）。
+     * 若不清，重启后该账号在 60s 内无法正常登录（会被误判为「正在切换到其他设备」）。
+     */
+    private static final String HANDOVER_LOCK_PREFIX = "im:handover:lock:";
+    /** 被交接设备的退出原因（im:logout:reason:{uid}），重启后属于过期信息 */
+    private static final String LOGOUT_REASON_PREFIX = "im:logout:reason:";
 
     /**
      * 密聊会话类 Key（必须清理）。
@@ -124,6 +136,10 @@ public class RedisCacheCleaner {
             cleanByPrefix(LOGIN_FAIL_PREFIX, "登录失败计数");
             // 清理匿名匹配全部状态（池 / 队列 / 匹配关系 / 存活标记 / 锁）
             cleanByPrefix(ANONYMOUS_MATCH_PREFIX, "匿名匹配");
+            // 清理扫码登录票据与交接锁（一次性状态，重启后不可复用）
+            cleanByPrefix(QR_TICKET_PREFIX, "扫码登录票据");
+            cleanByPrefix(HANDOVER_LOCK_PREFIX, "扫码交接槽位锁");
+            cleanByPrefix(LOGOUT_REASON_PREFIX, "被交接设备退出原因");
         } catch (Exception e) {
             log.error("清理Redis缓存时发生异常: {}", e.getMessage(), e);
         }

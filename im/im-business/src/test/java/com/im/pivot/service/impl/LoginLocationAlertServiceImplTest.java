@@ -171,6 +171,20 @@ class LoginLocationAlertServiceImplTest {
         assertEquals("未知设备", LoginLocationAlertServiceImpl.summarizeDevice(" "));
     }
 
+    @Test
+    void recognizesOwnClientsBeforeBrowserFragments() {
+        // Electron 外壳的 UA 也含 Chrome/，必须优先识别成自有客户端
+        assertEquals("EIM PC 客户端（Windows）", LoginLocationAlertServiceImpl.summarizeDevice(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                        + "Chrome/126.0.0.0 Electron/31.0.0 EIMPC/7.26.12.2 Safari/537.36"));
+        // 没有 EIMPC 标记时，至少还能靠 Electron/ 认出来
+        assertEquals("EIM PC 客户端（Windows）", LoginLocationAlertServiceImpl.summarizeDevice(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126.0.0.0 Electron/31.0.0 Safari/537.36"));
+        // Flutter 移动端（Dart 的 UA 不含系统名，只到客户端级别）
+        assertEquals("EIM 手机客户端", LoginLocationAlertServiceImpl.summarizeDevice(
+                "Dart/3.9 (dart:io)"));
+    }
+
     private LoginLocationAlertServiceImpl.LastLogin record(IpRegionUtil.IpLocation location) {
         return new LoginLocationAlertServiceImpl.LastLogin(location.country(), location.province(),
                 location.cityKey(), location.displayName(), "2026-11-04 10:00:00");
