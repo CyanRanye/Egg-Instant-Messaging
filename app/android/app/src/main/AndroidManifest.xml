@@ -1,6 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- 广场发帖支持录语音（与 Web 端对齐），录音由 record 插件在首次使用时申请 -->
+    <!-- flutter_webrtc(libwebrtc) 必需：枚举网络接口、收集 host ICE 候选。
+         缺失时手机开热点等双网卡场景下拿不到任何本地候选，native 语音通话必然失败。
+         与 flutter_webrtc README 的 Android 权限要求保持一致。 -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- 广场发帖支持录语音，录音由 record 插件在首次使用时申请 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- 语音通话：WebRTC getUserMedia / TRTC 在未授权时调原生层会直接闪退，
          必须先声明并运行时申请 -->

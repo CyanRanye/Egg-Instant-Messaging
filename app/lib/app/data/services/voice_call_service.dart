@@ -80,6 +80,17 @@ class VoiceCallService extends GetxService {
   static const int endLingerMs = 1400;
   static const int closeSuperseded = 4001;
 
+  /// 临时排障开关：打开发全部 ICE 候选日志（收集/上行/下行/addCandidate/连接状态）。
+  /// 定位完 native 通话问题后改回 false 并移除相关日志。
+  static const bool debugIce = true;
+
+  static void _iceLog(String tag, String message) {
+    if (debugIce) {
+      // ignore: avoid_print
+      print('[ICE][$tag] $message');
+    }
+  }
+
   final ApiClient _api = ApiClient();
   final DndService _dnd = DndService.instance;
   final ContactsService _contacts = ContactsService();
@@ -662,9 +673,10 @@ class VoiceCallService extends GetxService {
 
   void _onAnswered(String from, Map<String, dynamic> data) {
     if (phase != CallPhase.outgoing || from != _peer.value) return;
-    final answer = data['answer'] is Map
-        ? Map<String, dynamic>.from(data['answer'] as Map)
-        : <String, dynamic>{};
+    // 后端 handleCallResponse 把 answer 本体作为 data 转发（createMessage 第三参），
+    // Web 端也是直接 handleCallAnswered(from, message.data)。
+    // 这里不能再取 data['answer']，否则拿到空对象、native 模式误判「接听失败」。
+    final answer = data;
     if (_mode.value == RtcMode.native && (answer['sdp']?.toString() ?? '').isEmpty) {
       _finishCall('接听失败，请重试');
       return;
@@ -898,12 +910,18 @@ class VoiceCallService extends GetxService {
     final pc = _pc;
     if (pc == null) return;
     pc.onIceCandidate = (candidate) {
-      if (candidate.candidate == null || candidate.candidate!.isEmpty) return;
+      final text = candidate.candidate ?? '';
+      if (text.isEmpty) {
+        _iceLog('GATHER', 'end-of-candidates');
+        return;
+      }
+      _iceLog('GATHER', 'mid=${candidate.sdpMid} idx=${candidate.sdpMLineIndex} '
+          'ufrag=${candidate.usernameFragment} cand=$text');
       _sendSignal({
         'type': 'ice_candidate',
         'target': _peer.value,
         'candidate': {
-          'candidate': candidate.candidate ?? '',
+          'candidate': text,
           'sdpMid': candidate.sdpMid ?? '',
           'sdpMLineIndex': candidate.sdpMLineIndex ?? 0,
           'usernameFragment': candidate.usernameFragment ?? '',
@@ -916,6 +934,7 @@ class VoiceCallService extends GetxService {
       }
     };
     pc.onConnectionState = (state) {
+      _iceLog('STATE', 'connection=$state');
       if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
         markActive();
       } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
@@ -928,6 +947,7 @@ class VoiceCallService extends GetxService {
     // 兜底：部分 Android 版本上 onConnectionState 触发不可靠，
     // ICE 连接状态是更底层、必然回调的信号，两者任一 connected 即算接通
     pc.onIceConnectionState = (state) {
+      _iceLog('STATE', 'iceConnection=$state');
       if (state == RTCIceConnectionState.RTCIceConnectionStateConnected ||
           state == RTCIceConnectionState.RTCIceConnectionStateCompleted) {
         markActive();
@@ -937,32 +957,49 @@ class VoiceCallService extends GetxService {
 
   Future<void> _onRemoteIce(Map<String, dynamic> data) async {
     if (_mode.value == RtcMode.trtc) return;
-    final candidate = data['candidate'] is Map
-        ? Map<String, dynamic>.from(data['candidate'] as Map)
-        : <String, dynamic>{};
+    // 后端 handleIceCandidate 把候选本体作为 data 转发（json.get("candidate")），
+    // Web 端直接 handleRemoteIce(from, message.data)。
+    // 这里不能再取 data['candidate']，否则候选全被丢弃、ICE 永远连不上。
+    final candidate = data;
     if (candidate.isEmpty) return;
+    _iceLog('RECV', 'cand=${candidate['candidate']} mid=${candidate['sdpMid']} '
+        'ufrag=${candidate['usernameFragment']}');
     final pc = _pc;
     final remote = pc == null ? null : await pc.getRemoteDescription();
     if (remote == null) {
+      _iceLog('RECV', 'no remote description, queued (pending=${_pendingIce.length + 1})');
       _pendingIce.add(candidate);
       return;
     }
-    await pc!.addCandidate(RTCIceCandidate(
-      candidate['candidate']?.toString() ?? '',
-      candidate['sdpMid']?.toString() ?? '',
-      (candidate['sdpMLineIndex'] as num?)?.toInt() ?? 0,
-    ));
+    try {
+      await pc!.addCandidate(RTCIceCandidate(
+        candidate['candidate']?.toString() ?? '',
+        candidate['sdpMid']?.toString() ?? '',
+        (candidate['sdpMLineIndex'] as num?)?.toInt() ?? 0,
+        usernameFragment: candidate['usernameFragment']?.toString(),
+      ));
+      _iceLog('RECV', 'addCandidate OK');
+    } catch (e) {
+      _iceLog('RECV', 'addCandidate FAILED: $e');
+    }
   }
 
   Future<void> _flushPendingIce() async {
     final pc = _pc;
     if (pc == null) return;
+    _iceLog('FLUSH', 'pending=${_pendingIce.length}');
     for (final candidate in _pendingIce) {
-      await pc.addCandidate(RTCIceCandidate(
-        candidate['candidate']?.toString() ?? '',
-        candidate['sdpMid']?.toString() ?? '',
-        (candidate['sdpMLineIndex'] as num?)?.toInt() ?? 0,
-      ));
+      try {
+        await pc.addCandidate(RTCIceCandidate(
+          candidate['candidate']?.toString() ?? '',
+          candidate['sdpMid']?.toString() ?? '',
+          (candidate['sdpMLineIndex'] as num?)?.toInt() ?? 0,
+          usernameFragment: candidate['usernameFragment']?.toString(),
+        ));
+        _iceLog('FLUSH', 'addCandidate OK');
+      } catch (e) {
+        _iceLog('FLUSH', 'addCandidate FAILED: $e');
+      }
     }
     _pendingIce.clear();
   }
