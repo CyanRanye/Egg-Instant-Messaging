@@ -10,7 +10,8 @@ import java.util.List;
 @Data
 public class UserJoinMessage extends BaseMessage {
     private String username;
-    private List<String> users;
+    private List<MemberInfo> users;
+    private String owner;
 
     public UserJoinMessage() {
         this.type = "USER_JOIN";

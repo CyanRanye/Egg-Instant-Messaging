@@ -1,6 +1,6 @@
 {
   "name": "eim-sfu-server",
-  "version": "7.26.12.3",
+  "version": "7.26.12.4",
   "private": true,
   "type": "module",
   "description": "EIM 直播 SFU 媒体服务",

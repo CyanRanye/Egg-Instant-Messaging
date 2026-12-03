@@ -7,9 +7,15 @@
           <span>返回主页</span>
         </button>
         <h1><i class="fas fa-broadcast-tower"></i>实时直播</h1>
-        <button class="create-btn" @click="createRoom">
-          <i class="fas fa-plus"></i> 创建直播
-        </button>
+        <div class="header-actions">
+          <button class="refresh-btn" @click="loadLiveRooms" :disabled="loading" title="刷新直播列表">
+            <i class="fas fa-sync-alt" :class="{ 'fa-spin': loading }"></i>
+            <span>刷新</span>
+          </button>
+          <button class="create-btn" @click="createRoom">
+            <i class="fas fa-plus"></i> 创建直播
+          </button>
+        </div>
       </div>
 
       <div class="container">
@@ -514,6 +520,39 @@ onUnmounted(() => {
 
 .create-btn:hover {
   background: var(--ls-accent-hover);
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.refresh-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--ls-border, #e2e8f0);
+  background: #fff;
+  color: var(--ls-text-2, #475569);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.18s ease;
+  flex-shrink: 0;
+}
+
+.refresh-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.refresh-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .container {

@@ -9,7 +9,8 @@ import java.util.List;
 @Data
 public class UserLeaveMessage extends BaseMessage {
     private String username;
-    private List<String> users;
+    private List<MemberInfo> users;
+    private String owner;
 
     public UserLeaveMessage() {
         this.type = "USER_LEAVE";

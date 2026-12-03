@@ -1,26 +1,49 @@
 <template>
   <div class="vc-layout">
-    <div class="vc-sidebar" v-show="!currentRoom">
-      <div class="vc-sidebar-top">
-        <div class="vc-sidebar-header">
+    <!-- 未进入房间：全屏房间列表，一行四个 -->
+    <div v-if="!currentRoom" class="vc-lobby">
+      <div class="vc-lobby-header">
+        <div class="vc-lobby-title">
           <h2>语音聊天室</h2>
+          <span class="vc-connection-status">
+            <span class="vc-status-dot" :class="connectionStatusClass"></span>
+            {{ connectionStatusText }}
+          </span>
         </div>
-        <div class="vc-search-box">
-          <i class="fas fa-search vc-search-icon"></i>
-          <input
-            v-model="roomSearchKeyword"
-            type="text"
-            placeholder="搜索房间..."
-            autocomplete="off"
-          />
-        </div>
-        <div class="vc-connection-status">
-          <span class="vc-status-dot" :class="connectionStatusClass"></span>
-          {{ connectionStatusText }}
+        <div class="vc-lobby-actions">
+          <div class="vc-search-box vc-lobby-search">
+            <i class="fas fa-search vc-search-icon"></i>
+            <input
+              v-model="roomSearchKeyword"
+              type="text"
+              placeholder="搜索房间..."
+              autocomplete="off"
+            />
+          </div>
+          <div class="vc-quickjoin">
+            <input
+              v-model="quickJoinId"
+              type="text"
+              class="vc-input-field vc-quickjoin-input"
+              placeholder="输入 15 位房间 ID 快速入房"
+              maxlength="15"
+              autocomplete="off"
+              @keypress="handleQuickJoinKeyPress"
+            />
+            <button class="vc-lobby-btn primary" @click="submitQuickJoin">
+              <i class="fas fa-bolt"></i> 快速入房
+            </button>
+          </div>
+          <button class="vc-lobby-btn" @click="refreshRoomList" :disabled="loading" title="刷新房间列表">
+            <i class="fas fa-sync-alt" :class="{ 'fa-spin': loading }"></i>
+          </button>
+          <button class="vc-lobby-btn primary" @click="openCreateRoomModal">
+            <i class="fas fa-plus"></i> 创建房间
+          </button>
         </div>
       </div>
 
-      <div class="vc-room-list">
+      <div class="vc-lobby-body">
         <div v-if="loading" class="vc-empty-list">
           <i class="fas fa-spinner fa-spin"></i>
           <p>正在加载房间列表...</p>
@@ -29,69 +52,47 @@
           <i class="fas fa-door-closed"></i>
           <p>{{ roomSearchKeyword ? '未找到匹配的房间' : '暂无可用房间，创建一个吧！' }}</p>
         </div>
-        <div
-          v-for="room in filteredRooms"
-          :key="room.name"
-          class="vc-room-item"
-          :class="{ active: currentRoom === room.name }"
-          @click="openJoinModal(room.name)"
-        >
-          <div class="vc-room-avatar">
-            {{ getRoomAvatarLetter(room.name) }}
-          </div>
-          <div class="vc-room-body">
-            <div class="vc-room-row">
+        <div v-else class="vc-room-grid">
+          <div
+            v-for="room in filteredRooms"
+            :key="room.name"
+            class="vc-room-card"
+            @click="openJoinModal(room.name)"
+          >
+            <div class="vc-room-card-head">
               <span class="vc-room-name" v-html="purify.sanitize(room.name)"></span>
+              <i v-if="room.locked" class="fas fa-lock vc-room-lock" title="需要密码"></i>
             </div>
-            <div class="vc-room-meta">
+            <div class="vc-room-card-owner">
+              <i class="fas fa-crown vc-owner-mark"></i>
+              <span>{{ room.ownerNickname || '未知房主' }}</span>
+            </div>
+            <div class="vc-room-card-foot">
               <span><i class="fas fa-users"></i> {{ room.userCount || 0 }}/26</span>
-              <span><i class="fas fa-fire"></i> {{ room.heat || 0 }}</span>
+              <span class="vc-room-enter">进入 <i class="fas fa-chevron-right"></i></span>
             </div>
           </div>
         </div>
-      </div>
-
-      <div class="vc-sidebar-footer">
-        <button class="vc-create-btn" @click="openCreateRoomModal">
-          <i class="fas fa-plus"></i> 创建新房间
-        </button>
       </div>
     </div>
 
-    <div class="vc-chat-area">
-      <div v-if="!currentRoom" class="vc-chat-empty">
-        <div class="vc-empty-icon">
-          <i class="fas fa-microphone"></i>
-        </div>
-        <h3>语音聊天室</h3>
-        <p>选择一个房间加入，开始匿名语音聊天</p>
-        <div class="vc-features">
-          <div class="vc-feature">
-            <i class="fas fa-user-secret"></i>
-            <span>完全匿名</span>
-          </div>
-          <div class="vc-feature">
-            <i class="fas fa-clock"></i>
-            <span>临时会话</span>
-          </div>
-          <div class="vc-feature">
-            <i class="fas fa-microphone"></i>
-            <span>语音交流</span>
-          </div>
-        </div>
-      </div>
-
-      <div v-else class="vc-chat-window">
+    <div class="vc-chat-area" v-else>
+      <div class="vc-chat-window">
         <div class="vc-chat-header">
           <div class="vc-chat-header-left">
-            <div class="vc-room-avatar vc-avatar-sm">
-              {{ getRoomAvatarLetter(currentRoom) }}
-            </div>
             <div class="vc-chat-header-info">
-              <div class="vc-chat-header-name" v-html="purify.sanitize(currentRoom)"></div>
+              <div class="vc-chat-header-name">
+                <span v-html="purify.sanitize(currentRoom)"></span>
+                <span class="vc-room-id" v-if="currentRoomId" @click="copyRoomId" :title="'点击复制房间 ID'">
+                  <i class="fas fa-hashtag"></i>{{ currentRoomId }}
+                </span>
+              </div>
               <div class="vc-chat-header-status">
                 <span class="vc-status-dot" :class="connectionStatusClass"></span>
-                {{ userCount }} 人在线 · {{ connectionStatusText }}
+                {{ userCount }} 人在线
+                <span v-if="roomOwnerNickname" class="vc-header-owner">
+                  <i class="fas fa-crown vc-owner-mark"></i>{{ roomOwnerNickname }}
+                </span>
                 <span v-if="isMicEnabled || isAudioEnabled" class="vc-voice-indicator">
                   <span v-if="isMicEnabled" class="vc-voice-tag mic-on"><i class="fas fa-microphone"></i> 麦克风</span>
                   <span v-if="isAudioEnabled" class="vc-voice-tag audio-on"><i class="fas fa-volume-up"></i> 接收</span>
@@ -121,30 +122,43 @@
               <i class="fas fa-comment-dots"></i>
               <p>这是新房间的开始，发送第一条消息吧！</p>
             </div>
+            <template v-for="(msg, index) in messages" :key="index">
+            <div v-if="msg.isSystem" class="vc-system-msg">
+              <span>{{ msg.content }}</span>
+            </div>
             <div
-              v-for="(msg, index) in messages"
-              :key="index"
+              v-else
               class="vc-message-wrapper"
-              :class="msg.username === currentUsername ? 'sent' : (msg.username !== '系统' ? 'received' : '')"
+              :class="msg.username === currentUsername ? 'sent' : 'received'"
             >
+              <!-- 昵称 + IP 属地合并成气泡上方一行，与群聊保持一致 -->
+              <div class="vc-message-meta">
+                <span
+                  v-if="msg.username !== currentUsername"
+                  class="vc-sender-name"
+                  :title="msg.nickname || msg.username"
+                >{{ msg.nickname || msg.username }}</span>
+                <span v-if="msg.ipRegion" class="vc-message-ip-region">IP属地：{{ msg.ipRegion }}</span>
+              </div>
               <div class="vc-avatar-spacer">
-                <div v-if="msg.username === '系统'" class="vc-system-avatar">
-                  <i class="fas fa-bell"></i>
-                </div>
-                <div v-else-if="msg.username !== currentUsername" class="vc-msg-avatar">
-                  {{ getRoomAvatarLetter(msg.username) }}
+                <div
+                  v-if="msg.avatar"
+                  class="vc-msg-avatar"
+                  :style="{ backgroundImage: `url(/uploads/${msg.avatar})` }"
+                ></div>
+                <div v-else class="vc-msg-avatar vc-default-avatar">
+                  {{ (msg.nickname || msg.username || '?').slice(0, 1) }}
                 </div>
               </div>
-              <div class="vc-message-bubble" :class="{
-                sent: msg.username === currentUsername,
-                received: msg.username !== '系统' && msg.username !== currentUsername,
-                system: msg.username === '系统'
-              }">
-                <div v-if="msg.username !== '系统' && msg.username !== currentUsername" class="vc-message-sender" v-html="purify.sanitize(msg.username)"></div>
+              <div
+                class="vc-message-bubble"
+                :class="msg.username === currentUsername ? 'sent' : 'received'"
+              >
                 <div class="vc-message-text" v-html="purify.sanitize(msg.content)"></div>
                 <div class="vc-message-time">{{ msg.time }}</div>
               </div>
             </div>
+            </template>
           </div>
 
           <div class="vc-typing-indicator">
@@ -180,14 +194,41 @@
             </div>
             <ul class="vc-user-list">
               <li v-if="users.length === 0" class="vc-user-empty">暂无用户</li>
-              <li v-for="user in users" :key="user" class="vc-user-item" v-html="purify.sanitize(user) + (user === currentUsername ? '&nbsp;<span class=\'vc-you-tag\'>(你)</span>' : '')"></li>
+              <li v-for="user in users" :key="user.username" class="vc-user-item" @click="openMemberCard(user)">
+                <span class="vc-user-avatar" :style="getMemberAvatarStyle(user)">
+                  <template v-if="!user.avatar">{{ (user.nickname || '?').slice(0, 1) }}</template>
+                </span>
+                <span class="vc-user-info">
+                  <span class="vc-user-name">
+                    <span v-html="purify.sanitize(user.nickname || user.username)"></span>
+                    <i v-if="user.owner" class="fas fa-crown vc-owner-mark" title="房主"></i>
+                    <span v-if="user.username === currentUsername" class="vc-you-tag">(你)</span>
+                  </span>
+                  <span class="vc-user-ip">{{ user.ipRegion ? 'IP属地：' + user.ipRegion : 'IP属地未知' }}</span>
+                </span>
+                <!-- 房主对他人直接给出管理操作，不用先点开资料卡 -->
+                <span v-if="isOwner && user.username !== currentUsername" class="vc-user-actions" @click.stop>
+                  <button class="vc-user-action-btn" title="转让房主" @click="confirmTransferOwner(user)">
+                    <i class="fas fa-crown"></i>
+                  </button>
+                  <button class="vc-user-action-btn danger" title="移出房间" @click="confirmKickMember(user)">
+                    <i class="fas fa-user-minus"></i>
+                  </button>
+                </span>
+              </li>
             </ul>
 
-            <div class="vc-user-panel-section">
-              <div class="vc-username-change">
-                <input type="text" class="vc-input-field-sm" placeholder="新用户名" v-model="newUsername" />
-                <button class="vc-panel-btn" @click="changeUsername"><i class="fas fa-check"></i></button>
+            <div v-if="isOwner" class="vc-user-panel-section vc-owner-actions">
+              <div class="vc-owner-actions-title"><i class="fas fa-crown"></i> 房主管理</div>
+              <div class="vc-owner-actions-row">
+                <button class="vc-panel-btn" @click="openChangePasswordModal">
+                  <i class="fas fa-key"></i> {{ roomLocked ? '修改密码' : '设置密码' }}
+                </button>
+                <button class="vc-panel-btn danger" @click="dissolveRoom">
+                  <i class="fas fa-trash"></i> 解散房间
+                </button>
               </div>
+              <p class="vc-owner-hint">点击成员查看资料；列表右侧可直接转让房主或移出</p>
             </div>
 
             <div class="vc-user-panel-section">
@@ -195,7 +236,26 @@
                 <span class="vc-voice-status-label">语音状态:</span>
                 <span v-html="purify.sanitize(voiceStatus)"></span>
               </div>
-              <div ref="peerConnectionsRef" class="vc-peer-connections"></div>
+              <!-- 谁在开麦：SFU 模式下按正在推流的账号实时渲染 -->
+              <div class="vc-speakers">
+                <div class="vc-speakers-title">
+                  <i class="fas fa-microphone-alt"></i>
+                  正在发言 ({{ speakingUsers.length }})
+                </div>
+                <div v-if="speakingUsers.length === 0" class="vc-speakers-empty">暂无人在发言</div>
+                <ul v-else class="vc-speakers-list">
+                  <li v-for="name in speakingUsers" :key="name" class="vc-speaker-item">
+                    <span class="vc-speaker-avatar">{{ speakingAvatarLetter(name) }}</span>
+                    <span class="vc-speaker-name">
+                      {{ speakingDisplayName(name) }}
+                      <em v-if="name === currentUsername" class="vc-speaker-self">(你)</em>
+                    </span>
+                    <span class="vc-speaking-wave" aria-hidden="true">
+                      <i></i><i></i><i></i>
+                    </span>
+                  </li>
+                </ul>
+              </div>
             </div>
           </div>
         </transition>
@@ -203,9 +263,9 @@
     </div>
 
     <transition name="vc-toast">
-      <div v-if="errorToast" class="vc-error-toast">
-        <i class="fas fa-exclamation-circle"></i>
-        {{ errorToast }}
+      <div v-if="toast.text" class="vc-toast" :class="toast.type">
+        <i :class="toast.type === 'success' ? 'fas fa-check-circle' : 'fas fa-exclamation-circle'"></i>
+        {{ toast.text }}
       </div>
     </transition>
 
@@ -221,8 +281,8 @@
             <input type="text" class="vc-input-field" placeholder="输入房间名称" v-model="modalRoomName" />
           </div>
           <div class="vc-form-group">
-            <label>你的用户名</label>
-            <input type="text" class="vc-input-field" placeholder="输入匿名用户名" v-model="modalUsername" />
+            <label>房间密码 <span class="vc-optional">（留空则公开）</span></label>
+            <input type="password" class="vc-input-field" placeholder="可选，设置后需密码才能加入" v-model="modalPassword" maxlength="32" />
           </div>
           <div class="vc-error">{{ createRoomError }}</div>
         </div>
@@ -241,9 +301,13 @@
         </div>
         <div class="vc-modal-body">
           <p class="vc-modal-desc">你即将加入房间: <strong v-html="purify.sanitize(joinRoomNameDisplay)"></strong></p>
-          <div class="vc-form-group">
-            <label>你的用户名</label>
-            <input type="text" class="vc-input-field" placeholder="输入匿名用户名" v-model="joinUsername" />
+          <div class="vc-form-group" v-if="joinRoomLocked">
+            <label>房间密码</label>
+            <input type="password" class="vc-input-field" placeholder="请输入房间密码" v-model="joinPassword" maxlength="32" @keypress="handleJoinKeyPress" />
+          </div>
+          <div class="vc-form-group vc-identity-hint">
+            <i class="fas fa-id-card"></i>
+            将以你的实名账号 <strong>{{ currentUsername || '...' }}</strong> 加入
           </div>
           <div class="vc-error">{{ joinError }}</div>
         </div>
@@ -270,6 +334,107 @@
         </div>
       </div>
     </div>
+
+    <div class="vc-modal" :style="{ display: showMemberCard ? 'flex' : 'none' }" @click.self="closeAllModals">
+      <div class="vc-modal-content vc-member-card">
+        <div class="vc-modal-header">
+          <h3><i class="fas fa-user-circle"></i> 成员资料</h3>
+          <button class="vc-modal-close" @click="closeAllModals">&times;</button>
+        </div>
+        <div class="vc-modal-body" v-if="selectedMember">
+          <div class="vc-member-card-head">
+            <span class="vc-user-avatar vc-user-avatar-lg" :style="getMemberAvatarStyle(selectedMember)">
+              <template v-if="!selectedMember.avatar">{{ (selectedMember.nickname || '?').slice(0, 1) }}</template>
+            </span>
+            <div>
+              <div class="vc-member-card-name">
+                <span v-html="purify.sanitize(selectedMember.nickname || selectedMember.username)"></span>
+                <i v-if="selectedMember.owner" class="fas fa-crown vc-owner-mark" title="房主"></i>
+              </div>
+              <div class="vc-member-card-account">@{{ selectedMember.username }}</div>
+            </div>
+          </div>
+          <div class="vc-member-card-rows" v-if="memberProfileLoading">
+            <div class="vc-member-card-loading"><i class="fas fa-spinner fa-spin"></i> 加载详细资料...</div>
+          </div>
+          <div class="vc-member-card-rows" v-else-if="memberProfile">
+            <div class="vc-member-card-row"><span>账号</span><span>{{ memberProfile.username }}</span></div>
+            <div class="vc-member-card-row"><span>昵称</span><span>{{ memberProfile.nickname }}</span></div>
+            <div class="vc-member-card-row"><span>等级</span><span>Lv.{{ memberProfile.level }} {{ memberProfile.titleName || '' }}</span></div>
+            <div class="vc-member-card-row"><span>地区</span><span>{{ memberProfile.region || '未设置' }}</span></div>
+            <div class="vc-member-card-row"><span>IP 属地</span><span>{{ selectedMember.ipRegion || memberProfile.ipRegion || '未知' }}</span></div>
+            <div class="vc-member-card-row"><span>签名</span><span>{{ memberProfile.bio || '未设置' }}</span></div>
+            <div class="vc-member-card-row"><span>加入时间</span><span>{{ formatJoinDate(memberProfile.joinDate) }}</span></div>
+          </div>
+          <div class="vc-member-card-rows" v-else>
+            <div class="vc-member-card-row"><span>账号</span><span>{{ selectedMember.username }}</span></div>
+            <div class="vc-member-card-row"><span>IP 属地</span><span>{{ selectedMember.ipRegion || '未知' }}</span></div>
+            <div class="vc-member-card-loading">详细资料加载失败，仅显示房间内公开信息</div>
+          </div>
+        </div>
+        <div class="vc-modal-footer">
+          <button
+            v-if="isOwner && selectedMember && selectedMember.username !== currentUsername"
+            class="vc-modal-btn transfer"
+            @click="confirmTransferOwner"
+          >转让房主</button>
+          <button
+            v-if="isOwner && selectedMember && selectedMember.username !== currentUsername"
+            class="vc-modal-btn confirm danger"
+            @click="confirmKickMember"
+          >移出房间</button>
+          <button class="vc-modal-btn cancel" @click="closeAllModals">关闭</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="vc-modal" :style="{ display: showQuickJoinPassword ? 'flex' : 'none' }" @click.self="closeAllModals">
+      <div class="vc-modal-content">
+        <div class="vc-modal-header">
+          <h3><i class="fas fa-lock"></i> 房间需要密码</h3>
+          <button class="vc-modal-close" @click="closeAllModals">&times;</button>
+        </div>
+        <div class="vc-modal-body">
+          <p class="vc-modal-desc">该房间已设置密码，请输入后加入</p>
+          <div class="vc-form-group">
+            <label>房间密码</label>
+            <input
+              type="password"
+              class="vc-input-field"
+              placeholder="请输入房间密码"
+              v-model="quickJoinPassword"
+              maxlength="32"
+              @keypress="handleQuickJoinPasswordKeyPress"
+            />
+          </div>
+          <div class="vc-error">{{ quickJoinError }}</div>
+        </div>
+        <div class="vc-modal-footer">
+          <button class="vc-modal-btn cancel" @click="closeAllModals">取消</button>
+          <button class="vc-modal-btn confirm" @click="submitQuickJoinWithPassword">加入</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="vc-modal" :style="{ display: showPasswordModal ? 'flex' : 'none' }" @click.self="closeAllModals">
+      <div class="vc-modal-content">
+        <div class="vc-modal-header">
+          <h3><i class="fas fa-key"></i> {{ roomLocked ? '修改房间密码' : '设置房间密码' }}</h3>
+          <button class="vc-modal-close" @click="closeAllModals">&times;</button>
+        </div>
+        <div class="vc-modal-body">
+          <div class="vc-form-group">
+            <label>新密码 <span class="vc-optional">（留空则取消密码）</span></label>
+            <input type="password" class="vc-input-field" placeholder="输入新密码" v-model="newRoomPassword" maxlength="32" />
+          </div>
+          <div class="vc-error">{{ ownerActionError }}</div>
+        </div>
+        <div class="vc-modal-footer">
+          <button class="vc-modal-btn cancel" @click="closeAllModals">取消</button>
+          <button class="vc-modal-btn confirm" @click="submitChangePassword">保存</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -280,6 +445,7 @@ import { RtcMode, RtcScene } from '@/rtc/contract.js'
 import { loadRtcConfig } from '@/rtc/config.js'
 import { attachHeartbeat } from '../../../utils/wsHeartbeat'
 import { buildWsUrl } from '../../../js/common/ws-url.js'
+import { getCachedPublicIp } from '../../../js/common/ip-client.js'
 
 const purify = window.DOMPurify()
 purify.setConfig({
@@ -302,11 +468,13 @@ const SECURITY_WARNINGS = [
 
 const MAX_RECONNECT_ATTEMPTS = 5
 const RECONNECT_DELAY = 3000
-// 这四类信令只服务于内网 mesh，trtc 模式下必须整段跳过
+// 这四类信令只服务于旧内网 mesh；native 已改走 SFU，trtc 由 SDK 接管，均整段跳过
 const VOICE_SIGNAL_TYPES = new Set(['VOICE_READY', 'VOICE_OFFER', 'VOICE_ANSWER', 'VOICE_ICE_CANDIDATE'])
 let reconnectAttempts = 0
 let socket = null
-let currentUsername = null
+// 必须是 ref：模板里大量 isOwner / 是否自己消息的判断都依赖它，
+// 用普通变量时赋值不会触发重渲染，房主看不到管理按钮、自己消息也不会右对齐
+const currentUsername = ref(null)
 let joinRoomData = null
 let typingTimeout = null
 let isTyping = false
@@ -330,6 +498,12 @@ const trtcVoiceStatus = ref('未连接')
 let trtcRtc = null
 let trtcLoading = null
 
+// ---- native 语音 SFU（mediasoup，复用 sfu-server）----
+let sfuVoice = null
+let sfuLoading = null
+/** 正在推流的账号列表（含自己），驱动「谁在说话」面板 */
+const speakingUsers = ref([])
+
 /** 懒加载 TRTC 语音模块（失败后可重试，不会缓存 rejected 的 promise） */
 function ensureTrtcModule() {
   if (trtcRtc) return Promise.resolve(trtcRtc)
@@ -351,6 +525,23 @@ function ensureTrtcModule() {
       })
   }
   return trtcLoading
+}
+
+/** 懒加载 native SFU 语音模块 */
+function ensureSfuModule() {
+  if (sfuVoice) return Promise.resolve(sfuVoice)
+  if (!sfuLoading) {
+    sfuLoading = import('@/composables/useVoiceRoomSfu.js')
+      .then(({ createVoiceRoomSfu }) => {
+        sfuVoice = createVoiceRoomSfu()
+        return sfuVoice
+      })
+      .catch((e) => {
+        sfuLoading = null
+        throw e
+      })
+  }
+  return sfuLoading
 }
 
 const ICE_CANDIDATE_INTERVAL = 100
@@ -389,33 +580,90 @@ const isMicEnabled = ref(false)
 const connectionStatusClass = ref('connecting')
 const connectionStatusText = ref('连接中...')
 const showUserPanel = ref(false)
-const errorToast = ref('')
+// 统一提示条：success 用于复制成功等正向反馈，error 用于失败
+const toast = ref({ text: '', type: 'error' })
+let toastTimer = null
+
+/** 展示提示条，3 秒后自动消失 */
+function showToast(text, type = 'error') {
+  if (!text) return
+  clearTimeout(toastTimer)
+  toast.value = { text: purify.sanitize(text), type }
+  toastTimer = setTimeout(() => {
+    toast.value = { text: '', type }
+  }, 3000)
+}
 
 // TRTC 侧的重连/异常状态由 SDK 事件推上来，这里同步到面板上的语音状态文案
 watch(trtcVoiceStatus, (v) => {
   if (rtcMode.value === RtcMode.TRTC) voiceStatus.value = v
 })
 
-// 远端用户/说话状态变化时刷新面板（函数声明会提升，此处引用安全）
+// TRTC 模式：把 SDK 的说话状态同步到统一面板；本地开麦时把自己补进去
 watch([trtcRemoteUsers, trtcSpeakingUsers], () => {
-  if (rtcMode.value === RtcMode.TRTC) updatePeerConnectionsDisplay()
+  if (rtcMode.value !== RtcMode.TRTC) return
+  const list = [...(trtcSpeakingUsers.value || [])]
+  if (isMicEnabled.value && currentUsername.value && !list.includes(currentUsername.value)) {
+    list.push(currentUsername.value)
+  }
+  speakingUsers.value = list
 })
 
-// 面板展开时补一次渲染：两种模式下 peerConnectionsRef 都是 v-if 内才存在
-watch(showUserPanel, (open) => {
-  if (!open) return
-  nextTick(() => updatePeerConnectionsDisplay())
+watch(isMicEnabled, (on) => {
+  // TRTC 模式下麦克风开关影响发言列表，SFU 由模块自己回调
+  if (rtcMode.value !== RtcMode.TRTC) return
+  const list = [...(trtcSpeakingUsers.value || [])]
+  if (on && currentUsername.value && !list.includes(currentUsername.value)) {
+    list.push(currentUsername.value)
+  }
+  speakingUsers.value = list
 })
 
 const showCreateRoomModal = ref(false)
 const showJoinModal = ref(false)
 const showLeaveModal = ref(false)
+const showMemberCard = ref(false)
+const showPasswordModal = ref(false)
+const showQuickJoinPassword = ref(false)
+
+// ---- 快速入房 ----
+const quickJoinId = ref('')
+const quickJoinPassword = ref('')
+const quickJoinError = ref('')
+/** 输入 ID 后命中的房间名，密码弹窗确认时直接用它 */
+const quickJoinRoomName = ref('')
+const quickJoinRoomLocked = ref(false)
+
+/** 当前房间的对外 ID 与房主昵称 */
+const currentRoomId = ref('')
+const roomOwnerNickname = ref('')
 
 const modalRoomName = ref('')
-const modalUsername = ref('')
-const joinUsername = ref('')
-const newUsername = ref('')
+const modalPassword = ref('')
+const joinPassword = ref('')
 const joinRoomNameDisplay = ref('')
+const joinRoomLocked = ref(false)
+const roomLocked = ref(false)
+const roomOwner = ref('')
+const newRoomPassword = ref('')
+const ownerActionError = ref('')
+const selectedMember = ref(null)
+const memberProfile = ref(null)
+const memberProfileLoading = ref(false)
+
+const isOwner = computed(() =>
+  !!currentUsername.value && !!roomOwner.value && currentUsername.value === roomOwner.value
+)
+
+/** 成员头像样式：有头像文件走 /uploads/，否则走占位字 */
+function getMemberAvatarStyle(member) {
+  if (!member || !member.avatar) return {}
+  return {
+    backgroundImage: `url(/uploads/${encodeURIComponent(member.avatar)})`,
+    backgroundSize: 'cover',
+    backgroundPosition: 'center'
+  }
+}
 
 const messagesRef = ref(null)
 const peerConnectionsRef = ref(null)
@@ -425,10 +673,6 @@ const filteredRooms = computed(() => {
   const kw = roomSearchKeyword.value.toLowerCase()
   return rooms.value.filter(r => r.name.toLowerCase().includes(kw))
 })
-
-function getRoomAvatarLetter(name) {
-  return name ? name.charAt(0).toUpperCase() : '?'
-}
 
 function isPotentialXSS(input) {
   if (!input || input.trim() === '') return false
@@ -487,7 +731,10 @@ function getAccessToken() {
 
 function initWebSocket() {
   const token = getAccessToken()
-  const wsUrl = buildWsUrl(`wss://${window.location.hostname}:8443/wss/lts-chat`, { token })
+  // cip：住处内网部署时网关只看到 10.x/192.168.x，必须把客户端公网出口 IP 带上去，
+  // 后端才能把 IP 属地解析成省份（群聊同款做法）。不带则成员列表只会显示"局域网"。
+  const publicIp = getCachedPublicIp()
+  const wsUrl = buildWsUrl(`wss://${window.location.hostname}:8443/wss/lts-chat`, { token, cip: publicIp })
 
   connectionStatusClass.value = 'connecting'
   connectionStatusText.value = '连接中...'
@@ -501,6 +748,8 @@ function initWebSocket() {
     loading.value = true
     connectionStatusClass.value = 'connected'
     connectionStatusText.value = '已连接'
+    // 重连成功后清掉上一次的断线提示，否则会一直挂在输入框下方
+    chatError.value = ''
     requestRoomList()
   }
 
@@ -548,29 +797,107 @@ function requestRoomList() {
   }
 }
 
+/** 刷新房间列表：连接断开时先重连，避免按钮点了没反应 */
+function refreshRoomList() {
+  if (loading.value) return
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
+    reconnectAttempts = 0
+    initWebSocket()
+    return
+  }
+  loading.value = true
+  requestRoomList()
+  // 兜底：服务端未响应时 3 秒后解除 loading，避免一直转圈
+  setTimeout(() => { loading.value = false }, 3000)
+}
+
+/** 快速入房：先按 ID 找房间，有密码再弹密码框 */
+function submitQuickJoin() {
+  const id = quickJoinId.value.trim()
+  quickJoinError.value = ''
+  if (!id) {
+    quickJoinError.value = '请输入房间 ID'
+    return
+  }
+  const target = rooms.value.find(r => r.roomId === id)
+  if (!target) {
+    quickJoinError.value = '房间不存在或已结束'
+    showErrorMessage('房间不存在或已结束')
+    return
+  }
+  if (target.locked) {
+    quickJoinRoomName.value = target.name
+    quickJoinRoomLocked.value = true
+    quickJoinPassword.value = ''
+    quickJoinError.value = ''
+    showQuickJoinPassword.value = true
+    return
+  }
+  doQuickJoin(id, '')
+}
+
+function submitQuickJoinWithPassword() {
+  if (!quickJoinRoomName.value) return
+  doQuickJoin(quickJoinId.value.trim(), quickJoinPassword.value)
+}
+
+function doQuickJoin(roomId, password) {
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
+    quickJoinError.value = '连接未就绪，请稍后再试'
+    return
+  }
+  socket.send(JSON.stringify({ type: 'QUICK_JOIN', roomId, password }))
+  showQuickJoinPassword.value = false
+  quickJoinId.value = ''
+}
+
+function handleQuickJoinKeyPress(e) {
+  if (e.key === 'Enter') submitQuickJoin()
+}
+
+function handleQuickJoinPasswordKeyPress(e) {
+  if (e.key === 'Enter') submitQuickJoinWithPassword()
+}
+
+/** 复制房间 ID */
+function copyRoomId() {
+  if (!currentRoomId.value) return
+  const text = currentRoomId.value
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text)
+    } else {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      document.execCommand('copy')
+      ta.remove()
+    }
+    showSuccessMessage('房间 ID 已复制')
+  } catch (e) {
+    showErrorMessage('复制失败，请手动选择')
+  }
+}
+
 function openCreateRoomModal() {
   modalRoomName.value = ''
-  modalUsername.value = ''
+  modalPassword.value = ''
   createRoomError.value = ''
   showCreateRoomModal.value = true
 }
 
 function createRoom() {
   const roomName = modalRoomName.value.trim()
-  const username = modalUsername.value.trim()
 
-  if (isPotentialXSS(roomName) || isPotentialXSS(username)) {
+  if (isPotentialXSS(roomName) || isPotentialXSS(modalPassword.value)) {
     handleXSSAttack(document.getElementById('modalRoomName'))
     return
   }
-
   if (!roomName) {
     createRoomError.value = "请输入房间名称"
-    return
-  }
-
-  if (!username) {
-    createRoomError.value = "请输入用户名"
     return
   }
 
@@ -578,9 +905,8 @@ function createRoom() {
     const message = {
       type: "CREATE_ROOM",
       roomName: purify.sanitize(roomName),
-      username: purify.sanitize(username)
+      password: modalPassword.value
     }
-
     socket.send(JSON.stringify(message))
     createRoomError.value = ""
     closeAllModals()
@@ -590,39 +916,32 @@ function createRoom() {
 }
 
 function openJoinModal(roomName) {
+  const target = rooms.value.find(r => r.name === roomName)
   joinRoomData = { roomName: purify.sanitize(roomName) }
   joinRoomNameDisplay.value = purify.sanitize(roomName)
-  joinUsername.value = ''
+  joinRoomLocked.value = !!(target && target.locked)
+  joinPassword.value = ''
   joinError.value = ''
   showJoinModal.value = true
 }
 
 function confirmJoinRoom() {
-  const username = joinUsername.value.trim()
-
-  if (isPotentialXSS(username)) {
-    handleXSSAttack(document.getElementById('joinUsername'))
-    return
-  }
-
-  if (!username) {
-    joinError.value = "请输入用户名"
-    return
-  }
-
   if (socket && socket.readyState === WebSocket.OPEN) {
     const message = {
       type: "JOIN_ROOM",
       roomName: joinRoomData.roomName,
-      username: purify.sanitize(username)
+      password: joinPassword.value
     }
-
     socket.send(JSON.stringify(message))
     joinError.value = ""
     closeAllModals()
   } else {
     joinError.value = "连接未就绪，请稍后再试"
   }
+}
+
+function handleJoinKeyPress(e) {
+  if (e.key === 'Enter') confirmJoinRoom()
 }
 
 function handleKeyPress(e) {
@@ -674,23 +993,83 @@ function handleTyping() {
   }, 2000)
 }
 
-function changeUsername() {
-  const newName = newUsername.value.trim()
+function sendOwnerAction(action, extra = {}) {
+  if (!socket || socket.readyState !== WebSocket.OPEN) return false
+  socket.send(JSON.stringify({ type: 'OWNER_ACTION', action, ...extra }))
+  return true
+}
 
-  if (isPotentialXSS(newName)) {
+function openChangePasswordModal() {
+  newRoomPassword.value = ''
+  ownerActionError.value = ''
+  showPasswordModal.value = true
+}
+
+function submitChangePassword() {
+  if (isPotentialXSS(newRoomPassword.value)) {
     handleXSSAttack(document.querySelector('.vc-input-field'))
     return
   }
-
-  if (newName && socket && socket.readyState === WebSocket.OPEN) {
-    const message = {
-      type: "CHANGE_USERNAME",
-      newUsername: purify.sanitize(newName)
-    }
-
-    socket.send(JSON.stringify(message))
-    newUsername.value = ""
+  if (sendOwnerAction('change_password', { password: newRoomPassword.value })) {
+    ownerActionError.value = ''
+    showPasswordModal.value = false
+  } else {
+    ownerActionError.value = '连接未就绪，请稍后再试'
   }
+}
+
+function dissolveRoom() {
+  if (!window.confirm('确定解散房间吗？所有成员都会被移出，此操作不可撤销。')) return
+  sendOwnerAction('dissolve')
+}
+
+function openMemberCard(member) {
+  selectedMember.value = member
+  memberProfile.value = null
+  memberProfileLoading.value = true
+  showMemberCard.value = true
+  loadMemberProfile(member.username)
+}
+
+async function loadMemberProfile(username) {
+  try {
+    const { getProfileByUsername } = await import('@/api/user/media/LiveStream.js')
+    const res = await getProfileByUsername(username)
+    const payload = res && res.data !== undefined ? res.data : res
+    memberProfile.value = payload && (payload.code === 0 || payload.success !== false)
+      ? (payload.data || payload)
+      : null
+  } catch (e) {
+    console.warn('[voice] 加载成员资料失败', e)
+    memberProfile.value = null
+  } finally {
+    memberProfileLoading.value = false
+  }
+}
+
+function confirmKickMember(memberArg) {
+  const member = memberArg || selectedMember.value
+  if (!member) return
+  if (!window.confirm(`确定将 ${member.nickname || member.username} 移出房间吗？`)) return
+  if (sendOwnerAction('kick', { targetUsername: member.username })) {
+    showMemberCard.value = false
+  }
+}
+
+/** 转让房主：转让后自己变普通成员，需二次确认防止误触 */
+function confirmTransferOwner(memberArg) {
+  const member = memberArg || selectedMember.value
+  if (!member) return
+  if (!window.confirm(`确定把房主转让给 ${member.nickname || member.username} 吗？转让后你将成为普通成员。`)) return
+  if (sendOwnerAction('transfer', { targetUsername: member.username })) {
+    showMemberCard.value = false
+  }
+}
+
+function formatJoinDate(raw) {
+  if (!raw) return '未知'
+  const d = new Date(raw)
+  return isNaN(d.getTime()) ? String(raw) : d.toLocaleDateString()
 }
 
 function openLeaveModal() {
@@ -698,29 +1077,25 @@ function openLeaveModal() {
 }
 
 function confirmLeaveRoom() {
-  // trtc 模式：先退出 TRTC 房间释放麦克风与连接
   if (rtcMode.value === RtcMode.TRTC) {
     if (trtcRtc) trtcRtc.leave().catch((e) => console.warn('[voice] 退出 TRTC 房间失败', e))
-    isMicEnabled.value = false
-    isAudioEnabled.value = false
+  } else if (sfuVoice && sfuVoice.active) {
+    sfuVoice.leave().catch(() => {})
+    sfuVoice = null
+    sfuLoading = null
   }
 
-  if (isMicEnabled.value) {
+  if (isMicEnabled.value && (!sfuVoice || !sfuVoice.active)) {
     disableMicrophone()
-    isMicEnabled.value = false
   }
+  isMicEnabled.value = false
+  isAudioEnabled.value = false
+  voiceStatus.value = '未连接'
 
   if (socket && socket.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify({ type: "LEAVE_ROOM" }))
-    currentRoom.value = null
-    currentUsername = null
-    messages.value = []
-    showUserPanel.value = false
-    loading.value = true
-    closeAllModals()
-    requestRoomList()
   }
-  closeAllModals()
+  resetRoomState()
 }
 
 function handleMessage(message) {
@@ -731,8 +1106,13 @@ function handleMessage(message) {
     return
   }
 
-  // trtc 模式下语音面由 SDK 负责，mesh 信令直接丢弃（服务端仍可能广播给所有人）
-  if (rtcMode.value === RtcMode.TRTC && VOICE_SIGNAL_TYPES.has(message.type)) {
+  // SFU 响应先给 sfu 模块匹配 requestId，消费掉就不再走业务 switch
+  if (message.type === 'sfu_response' && sfuVoice && sfuVoice.handleMessage(message)) {
+    return
+  }
+
+  // trtc / native(SFU) 都不再处理旧 mesh 信令
+  if (VOICE_SIGNAL_TYPES.has(message.type)) {
     return
   }
 
@@ -753,7 +1133,32 @@ function handleMessage(message) {
       handleUserLeave(message)
       break
     case "USERNAME_CHANGE":
-      handleUsernameChange(message)
+      // 实名化后服务端不再发此消息；保留空分支避免老服务端推送时报错
+      break
+    case "MEMBERS_UPDATE":
+      if (Array.isArray(message.users)) {
+        users.value = message.users
+        userCount.value = message.users.length
+        if (typeof message.owner === 'string') {
+          roomOwner.value = message.owner
+          roomOwnerNickname.value = ownerNicknameFrom(message.users, message.owner)
+        }
+        if (typeof message.locked === 'boolean') roomLocked.value = message.locked
+        if (message.notice) {
+          displayMessage({ username: '系统', content: message.notice, timestamp: Date.now() })
+        }
+      }
+      break
+    case "ROOM_PASSWORD_CHANGED":
+      roomLocked.value = !!message.locked
+      // 这是操作成功反馈，走绿色提示，不能用错误样式
+      showSuccessMessage(message.locked ? '房间密码已更新' : '房间密码已取消')
+      break
+    case "KICKED_FROM_ROOM":
+      handleKickedFromRoom(message)
+      break
+    case "ROOM_DISSOLVED":
+      handleRoomDissolved(message)
       break
     case "SEND_MESSAGE":
       displayMessage(message)
@@ -767,7 +1172,7 @@ function handleMessage(message) {
       }
       break
     case "VOICE_READY":
-      if (message.username !== currentUsername && (isMicEnabled.value || isAudioEnabled.value)) {
+      if (message.username !== currentUsername.value && (isMicEnabled.value || isAudioEnabled.value)) {
         if (message.ready) {
           initiateVoiceConnection(purify.sanitize(message.username))
         } else {
@@ -776,23 +1181,42 @@ function handleMessage(message) {
       }
       break
     case "VOICE_OFFER":
-      if (message.username !== currentUsername && (isMicEnabled.value || isAudioEnabled.value)) {
+      if (message.username !== currentUsername.value && (isMicEnabled.value || isAudioEnabled.value)) {
         handleVoiceOffer(message.offer, purify.sanitize(message.username))
       }
       break
     case "VOICE_ANSWER":
-      if (message.username !== currentUsername && (isMicEnabled.value || isAudioEnabled.value)) {
+      if (message.username !== currentUsername.value && (isMicEnabled.value || isAudioEnabled.value)) {
         handleVoiceAnswer(message.answer, purify.sanitize(message.username))
       }
       break
     case "VOICE_ICE_CANDIDATE":
-      if (message.username !== currentUsername && (isMicEnabled.value || isAudioEnabled.value)) {
+      if (message.username !== currentUsername.value && (isMicEnabled.value || isAudioEnabled.value)) {
         handleNewIceCandidate(message.candidate, purify.sanitize(message.username))
       }
       break
     default:
       console.warn('未知的消息类型:', message.type)
   }
+}
+
+/** 发言者展示名：优先成员昵称，查不到用账号号 */
+function speakingDisplayName(username) {
+  const member = users.value.find(u => u && u.username === username)
+  return (member && member.nickname) || username
+}
+
+/** 发言者头像占位首字 */
+function speakingAvatarLetter(username) {
+  const name = speakingDisplayName(username)
+  return Array.from(name || '?')[0].toUpperCase()
+}
+
+/** 从成员列表里取房主昵称 */
+function ownerNicknameFrom(members, ownerUsername) {
+  if (!Array.isArray(members) || !ownerUsername) return ''
+  const found = members.find(m => m && m.username === ownerUsername)
+  return found && found.nickname ? found.nickname : ownerUsername
 }
 
 function handleJoinSuccess(message) {
@@ -802,9 +1226,13 @@ function handleJoinSuccess(message) {
   }
 
   currentRoom.value = purify.sanitize(message.roomName)
-  currentUsername = purify.sanitize(message.username)
+  currentUsername.value = purify.sanitize(message.username)
   userCount.value = message.users.length
   users.value = message.users
+  roomOwner.value = typeof message.owner === 'string' ? message.owner : message.username
+  roomLocked.value = !!message.locked
+  currentRoomId.value = message.roomId || ''
+  roomOwnerNickname.value = ownerNicknameFrom(message.users, roomOwner.value)
   messages.value = []
   showUserPanel.value = false
 
@@ -827,12 +1255,7 @@ function handleUserJoin(message) {
   users.value = message.users
   userCount.value = message.users.length
 
-  if (message.username !== currentUsername && isMicEnabled.value && rtcMode.value !== RtcMode.TRTC) {
-    socket.send(JSON.stringify({
-      type: "VOICE_READY",
-      ready: isMicEnabled.value
-    }))
-  }
+  // native(SFU) 靠 get_producers 轮询发现新流，不需要 VOICE_READY 通知对端建连
 
   const joinMessage = {
     username: '系统',
@@ -850,10 +1273,9 @@ function handleUserLeave(message) {
 
   users.value = message.users
   userCount.value = message.users.length
-
-  // trtc 模式没有 per-peer 连接，远端离开由 TRTC 的 REMOTE_USER_EXIT 处理
-  if (rtcMode.value !== RtcMode.TRTC) {
-    closePeerConnection(message.username)
+  if (typeof message.owner === 'string') {
+    roomOwner.value = message.owner
+    roomOwnerNickname.value = ownerNicknameFrom(message.users, message.owner)
   }
 
   const leaveMessage = {
@@ -863,31 +1285,69 @@ function handleUserLeave(message) {
   }
   displayMessage(leaveMessage)
 
-  if (message.username === currentUsername) {
+  if (message.username === currentUsername.value) {
     currentRoom.value = null
-    currentUsername = null
+    currentUsername.value = null
   }
 }
 
-function handleUsernameChange(message) {
-  if (!message.oldUsername || !message.newUsername || !Array.isArray(message.users)) {
-    console.error('无效的用户名变更消息:', message)
-    return
+function resetRoomState() {
+  if (rtcMode.value === RtcMode.TRTC) {
+    if (trtcRtc) trtcRtc.leave().catch(() => {})
+  } else if (sfuVoice && sfuVoice.active) {
+    sfuVoice.leave().catch(() => {})
+    sfuVoice = null
+    sfuLoading = null
   }
+  isMicEnabled.value = false
+  isAudioEnabled.value = false
+  voiceStatus.value = '未连接'
+  speakingUsers.value = []
+  currentRoom.value = null
+  currentUsername.value = null
+  currentRoomId.value = ''
+  roomOwner.value = ''
+  roomOwnerNickname.value = ''
+  roomLocked.value = false
+  users.value = []
+  userCount.value = 0
+  messages.value = []
+  showUserPanel.value = false
+  showMemberCard.value = false
+  showPasswordModal.value = false
+  showQuickJoinPassword.value = false
+  selectedMember.value = null
+  memberProfile.value = null
+  closeAllModals()
+  requestRoomList()
+}
 
-  users.value = message.users
-  userCount.value = message.users.length
-
-  if (message.oldUsername === currentUsername) {
-    currentUsername = purify.sanitize(message.newUsername)
+function handleKickedFromRoom(message) {
+  if (message.roomName && message.roomName !== currentRoom.value) return
+  if (isMicEnabled.value) {
+    disableMicrophone()
+    isMicEnabled.value = false
   }
-
-  const changeMessage = {
-    username: '系统',
-    content: `${purify.sanitize(message.oldUsername)} 改名为 ${purify.sanitize(message.newUsername)}`,
-    timestamp: Date.now()
+  isAudioEnabled.value = false
+  if (rtcMode.value === RtcMode.TRTC && trtcRtc) {
+    trtcRtc.setReceive(false).catch(() => {})
   }
-  displayMessage(changeMessage)
+  showErrorMessage(message.reason || '你已被移出房间')
+  resetRoomState()
+}
+
+function handleRoomDissolved(message) {
+  if (message.roomName && message.roomName !== currentRoom.value) return
+  if (isMicEnabled.value) {
+    disableMicrophone()
+    isMicEnabled.value = false
+  }
+  isAudioEnabled.value = false
+  if (rtcMode.value === RtcMode.TRTC && trtcRtc) {
+    trtcRtc.setReceive(false).catch(() => {})
+  }
+  showErrorMessage(message.reason || '房间已被房主解散')
+  resetRoomState()
 }
 
 function handleTypingIndicator(message) {
@@ -896,7 +1356,7 @@ function handleTypingIndicator(message) {
     return
   }
 
-  if (message.isTyping && message.username !== currentUsername) {
+  if (message.isTyping && message.username !== currentUsername.value) {
     typingUser.value = purify.sanitize(message.username)
   } else {
     typingUser.value = ''
@@ -914,8 +1374,12 @@ function displayMessage(message) {
 
   messages.value.push({
     username: message.username,
+    nickname: message.nickname || '',
+    avatar: message.avatar || '',
+    ipRegion: message.ipRegion || '',
     content: message.content,
-    time: timeString
+    time: timeString,
+    isSystem: message.username === '系统'
   })
 
   nextTick(() => {
@@ -925,24 +1389,28 @@ function displayMessage(message) {
   })
 }
 
+/**
+ * 错误提示：只走顶部提示条，不再写入 chatError。
+ * 旧实现把一次性错误塞进输入框下方的常驻区域，导致提示永远挂在下面去不掉。
+ */
 function showErrorMessage(message) {
   if (!message) return
-  const safeMessage = purify.sanitize(message)
-  if (currentRoom.value) {
-    chatError.value = safeMessage
-  } else {
-    createRoomError.value = safeMessage
-  }
-  errorToast.value = safeMessage
-  setTimeout(() => {
-    errorToast.value = ''
-  }, 3000)
+  showToast(message, 'error')
+}
+
+/** 正向反馈（复制成功等）走绿色提示条 */
+function showSuccessMessage(message) {
+  if (!message) return
+  showToast(message, 'success')
 }
 
 function closeAllModals() {
   showCreateRoomModal.value = false
   showJoinModal.value = false
   showLeaveModal.value = false
+  showMemberCard.value = false
+  showPasswordModal.value = false
+  showQuickJoinPassword.value = false
 }
 
 async function initVoiceConnection() {
@@ -955,26 +1423,46 @@ async function initVoiceConnection() {
     config = await loadRtcConfig({ scene: RtcScene.VOICE_ROOM, roomKey: currentRoom.value })
   } catch (e) {
     console.error('[voice] 解析 RTC 模式失败，按 native 处理', e)
-    rtcMode.value = RtcMode.NATIVE
-    voiceStatus.value = '使用内网语音'
-    return
+    config = { mode: RtcMode.NATIVE }
   }
 
   rtcMode.value = config.mode === RtcMode.TRTC ? RtcMode.TRTC : RtcMode.NATIVE
 
-  if (rtcMode.value !== RtcMode.TRTC) {
-    voiceStatus.value = '使用内网语音'
-    return
-  }
-
   try {
-    const rtc = await ensureTrtcModule()
-    await rtc.join({ roomKey: currentRoom.value, preset: config })
-    // TRTC 进房即自动接收音频（autoReceiveAudio），UI 状态必须跟上，否则显示"接收已关闭"却听得见
-    isAudioEnabled.value = true
-    voiceStatus.value = '已加入语音'
+    if (rtcMode.value === RtcMode.TRTC) {
+      const rtc = await ensureTrtcModule()
+      await rtc.join({ roomKey: currentRoom.value, preset: config })
+      // TRTC 进房即自动接收音频，UI 状态必须跟上
+      isAudioEnabled.value = true
+      voiceStatus.value = '已加入语音'
+    } else {
+      // native 模式：走 mediasoup SFU，不再建 per-peer P2P mesh
+      const sfu = await ensureSfuModule()
+      if (!socket || socket.readyState !== WebSocket.OPEN) {
+        throw new Error('信令连接未就绪')
+      }
+      await sfu.join({
+        socket,
+        roomId: currentRoom.value,
+        user: currentUsername.value,
+        hooks: {
+          onStateChange: (state) => {
+            if (state === 'connected') voiceStatus.value = '语音已连接（SFU）'
+          },
+          onError: (err) => {
+            console.error('[voice-sfu] 异常', err)
+            voiceStatus.value = '语音异常: ' + (err?.message || err)
+          },
+          onSpeakersChange: (list) => {
+            speakingUsers.value = list
+          },
+        },
+      })
+      isAudioEnabled.value = true
+      voiceStatus.value = '已加入语音'
+    }
   } catch (e) {
-    console.error('[voice] 加入 TRTC 语音失败', e)
+    console.error('[voice] 加入语音失败', e)
     voiceStatus.value = '语音加入失败：' + (e?.message || '未知错误')
   }
 }
@@ -991,6 +1479,26 @@ function toggleMicrophone() {
       } catch (err) {
         console.error('麦克风切换失败:', err)
         voiceStatus.value = '麦克风操作失败: ' + (err?.message || '未知错误')
+      }
+    })()
+    return
+  }
+
+  // native 模式：SFU 推流，不再发 VOICE_READY / 建 mesh
+  if (sfuVoice && sfuVoice.active) {
+    const next = !isMicEnabled.value
+    ;(async () => {
+      try {
+        if (next) {
+          await sfuVoice.enableMic()
+        } else {
+          await sfuVoice.disableMic()
+        }
+        isMicEnabled.value = next
+        voiceStatus.value = next ? '麦克风已开启（SFU）' : '麦克风已关闭'
+      } catch (err) {
+        console.error('麦克风切换失败:', err)
+        voiceStatus.value = '麦克风操作失败: ' + (err?.message || err)
       }
     })()
     return
@@ -1096,30 +1604,30 @@ function toggleAudio() {
     return
   }
 
+  // native SFU：只静音已挂载的远端 audio 元素，不重新协商
+  if (sfuVoice && sfuVoice.active) {
+    sfuVoice.setReceiveEnabled(isAudioEnabled.value)
+    voiceStatus.value = isAudioEnabled.value ? '已开启接收语音（SFU）' : '已关闭接收语音'
+    return
+  }
+
   if (isAudioEnabled.value) {
     voiceStatus.value = '已开启接收语音'
 
     Object.values(peerConnections).forEach(pc => {
       const audioElem = document.getElementById(`audio-${pc.remoteUserId}`)
-      if (audioElem) {
-        audioElem.muted = false
-      }
+      if (audioElem) audioElem.muted = false
     })
 
     users.value.forEach(user => {
-      if (user === currentUsername) return
-      if (!peerConnections[user]) {
-        initiateVoiceConnection(user)
-      }
+      if (user === currentUsername.value) return
+      if (!peerConnections[user]) initiateVoiceConnection(user)
     })
   } else {
     voiceStatus.value = '已关闭接收语音'
-
     Object.values(peerConnections).forEach(pc => {
       const audioElem = document.getElementById(`audio-${pc.remoteUserId}`)
-      if (audioElem) {
-        audioElem.muted = true
-      }
+      if (audioElem) audioElem.muted = true
     })
   }
 }
@@ -1149,32 +1657,12 @@ function stopHeartbeat() {
   heartbeatTimeout = null
 }
 
+/**
+ * 旧 mesh 面板渲染，已由「正在发言」响应式列表取代。
+ * 保留空实现是因为 mesh 回调里仍有调用点；native 已走 SFU，这里不会再被触发。
+ */
 function updatePeerConnectionsDisplay() {
-  if (!peerConnectionsRef.value) return
-
-  const container = peerConnectionsRef.value
-  container.innerHTML = ''
-
-  // trtc 模式没有 per-peer 连接。这里只展示汇总状态：
-  // TRTC 的 userId 由账号派生（防冒名顶替），直接展示会在"匿名"房间里暴露真实账号名
-  if (rtcMode.value === RtcMode.TRTC) {
-    const line = document.createElement('div')
-    line.style.cssText = 'font-size:0.78rem;color:#5f6368;line-height:1.6;'
-    line.textContent = `语音已连接 · ${trtcRemoteUsers.value.length} 人在房 · ${trtcSpeakingUsers.value.length} 人正在说话`
-    container.appendChild(line)
-    return
-  }
-
-  Object.entries(peerConnections).forEach(([userId, pc]) => {
-    const div = document.createElement('div')
-    div.style.cssText = 'display:flex;align-items:center;gap:6px;margin-bottom:4px;font-size:0.78rem;'
-
-    const status = pc.connectionState === 'connected' ? '已连接' : '连接中'
-    const color = pc.connectionState === 'connected' ? '#34a853' : '#fbbc04'
-    div.innerHTML = `<i class="fas fa-user"></i> ${purify.sanitize(userId)}: <span style="color:${color}">${status}</span>`
-
-    container.appendChild(div)
-  })
+  // no-op
 }
 
 async function createPeerConnection(remoteUserId) {
@@ -1392,6 +1880,8 @@ function handlePageUnload() {
   pageUnloadHandled = true
   if (trtcRtc?.inRoom?.value) {
     trtcRtc.leaveOnUnload()
+  } else if (sfuVoice && sfuVoice.active) {
+    sfuVoice.leave().catch(() => {})
   }
 }
 
@@ -1407,9 +1897,11 @@ onUnmounted(() => {
   window.removeEventListener('pagehide', handlePageUnload)
   stopHeartbeat()
 
-  // trtc 模式：组件卸载必须销毁 TRTC 实例，否则麦克风指示灯会一直亮
+  // 组件卸载必须销毁媒体实例，否则麦克风指示灯会一直亮
   if (rtcMode.value === RtcMode.TRTC) {
     if (trtcRtc) trtcRtc.leave().catch((e) => console.warn('[voice] 卸载时退出 TRTC 失败', e))
+  } else if (sfuVoice && sfuVoice.active) {
+    sfuVoice.leave().catch(() => {})
   } else if (isMicEnabled.value) {
     disableMicrophone()
   }
@@ -1429,20 +1921,21 @@ onUnmounted(() => {
   display: flex;
   height: 100%;
   width: 100%;
-  background: #f0f2f5;
+  background: #f8fafc;
   overflow: hidden;
 }
 
 .vc-sidebar {
-  width: 320px;
+  width: 300px;
   min-width: 280px;
   max-height: 100%;
   background: #fff;
   display: flex;
   flex-direction: column;
-  border-right: 1px solid #e8eaed;
+  border-right: 1px solid #eef2f7;
   position: relative;
   z-index: 2;
+  flex-shrink: 0;
 }
 
 .vc-sidebar-top {
@@ -1680,7 +2173,7 @@ onUnmounted(() => {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: #f0f2f5;
+  background: #fff;
   overflow: hidden;
 }
 
@@ -1691,9 +2184,6 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   background: #fff;
-  margin: 16px;
-  border-radius: 16px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
 }
 
 .vc-empty-icon {
@@ -1763,12 +2253,9 @@ onUnmounted(() => {
   flex: 1;
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
   background: #fff;
-  margin: 16px;
-  margin-left: 0;
-  border-radius: 16px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
   overflow: hidden;
   position: relative;
 }
@@ -1886,9 +2373,9 @@ onUnmounted(() => {
   flex: 1;
   overflow-y: auto;
   padding: 16px 20px;
-  background: linear-gradient(180deg, #f8f9fb 0%, #f0f2f5 100%);
+  background: #f8fafc;
   scrollbar-width: thin;
-  scrollbar-color: #c4c4c4 transparent;
+  scrollbar-color: #cbd5e1 transparent;
 }
 
 .vc-message-list::-webkit-scrollbar {
@@ -1922,9 +2409,12 @@ onUnmounted(() => {
 
 .vc-message-wrapper {
   display: flex;
-  align-items: flex-end;
-  margin-bottom: 12px;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  column-gap: 8px;
+  row-gap: 4px;
+  margin-bottom: 14px;
+  --vc-avatar-w: 32px;
   animation: vcMsgIn 0.2s ease;
 }
 
@@ -1940,18 +2430,74 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
+/* 昵称 + IP 属地同一行，贴住容器边缘（自己的消息贴右边缘），与群聊一致 */
+.vc-message-meta {
+  order: -2;
+  flex: 0 0 100%;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.vc-message-wrapper.sent .vc-message-meta {
+  justify-content: flex-end;
+}
+
+.vc-sender-name {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #64748b;
+  max-width: 62%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+
+.vc-message-ip-region {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: #94a3b8;
+  white-space: nowrap;
+}
+
 .vc-msg-avatar {
-  width: 34px;
-  height: 34px;
+  width: var(--vc-avatar-w, 32px);
+  height: var(--vc-avatar-w, 32px);
   border-radius: 50%;
-  background: linear-gradient(135deg, #1a73e8, #4285f4);
-  color: #fff;
+  background-size: cover;
+  background-position: center;
   display: flex;
   align-items: center;
   justify-content: center;
   font-weight: 600;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   flex-shrink: 0;
+}
+
+.vc-default-avatar {
+  background: linear-gradient(135deg, #42a5f5 0%, #1e88e5 100%);
+  color: #fff;
+}
+
+.vc-system-msg {
+  display: flex;
+  justify-content: center;
+  margin: 8px 0 14px;
+}
+
+.vc-system-msg span {
+  max-width: 85%;
+  padding: 5px 12px;
+  border-radius: 10px;
+  background: #eef2f7;
+  color: #94a3b8;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  text-align: center;
 }
 
 .vc-system-avatar {
@@ -1968,52 +2514,27 @@ onUnmounted(() => {
 }
 
 .vc-message-bubble {
-  max-width: 60%;
-  padding: 10px 14px;
+  max-width: 62%;
+  padding: 9px 13px;
   border-radius: 14px;
   position: relative;
   word-break: break-word;
-  line-height: 1.5;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  line-height: 1.55;
 }
 
 .vc-message-bubble.sent {
-  background: linear-gradient(135deg, #1a73e8, #4285f4);
+  background: #1e88e5;
   color: #fff;
   border-bottom-right-radius: 4px;
-  box-shadow: 0 1px 4px rgba(26, 115, 232, 0.25);
+  box-shadow: 0 1px 2px rgba(30, 136, 229, 0.25);
 }
 
 .vc-message-bubble.received {
   background: #fff;
-  color: #1a1a1a;
+  color: #1e293b;
+  border: 1px solid #e8ecf1;
   border-bottom-left-radius: 4px;
-}
-
-.vc-message-bubble.system {
-  align-self: center;
-  background: #e8f0fe;
-  color: #1a56db;
-  text-align: center;
-  font-size: 0.78rem;
-  padding: 6px 14px;
-  border-radius: 10px;
-  max-width: 80%;
-  margin: 0 auto;
-}
-
-.vc-message-sender {
-  font-size: 0.75rem;
-  font-weight: 600;
-  margin-bottom: 3px;
-}
-
-.vc-message-bubble.received .vc-message-sender {
-  color: #1a73e8;
-}
-
-.vc-message-bubble.sent .vc-message-sender {
-  display: none;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 .vc-message-text {
@@ -2024,21 +2545,16 @@ onUnmounted(() => {
 .vc-message-time {
   font-size: 0.68rem;
   margin-top: 4px;
-  opacity: 0.8;
 }
 
 .vc-message-bubble.sent .vc-message-time {
-  color: rgba(255, 255, 255, 0.85);
+  color: rgba(255, 255, 255, 0.8);
   text-align: right;
 }
 
 .vc-message-bubble.received .vc-message-time {
-  color: #9aa0a6;
+  color: #94a3b8;
   text-align: left;
-}
-
-.vc-message-bubble.system .vc-message-time {
-  display: none;
 }
 
 .vc-typing-indicator {
@@ -2193,6 +2709,312 @@ onUnmounted(() => {
 .vc-you-tag {
   color: #1a73e8;
   font-weight: 600;
+  margin-left: 4px;
+}
+
+.vc-room-lock {
+  margin-left: 6px;
+  color: #f57c00;
+  font-size: 0.8rem;
+}
+
+.vc-user-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.vc-user-avatar {
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #e8f0fe;
+  color: #1a73e8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.vc-user-avatar-lg {
+  flex-basis: 56px;
+  width: 56px;
+  height: 56px;
+  font-size: 1.4rem;
+}
+
+.vc-user-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vc-user-name {
+  font-size: 0.85rem;
+  color: #1a1a1a;
+}
+
+.vc-user-ip {
+  font-size: 0.72rem;
+  color: #9aa0a6;
+  font-family: monospace;
+}
+
+.vc-owner-mark {
+  color: #f9a825;
+  margin-left: 4px;
+}
+
+.vc-user-item {
+  position: relative;
+}
+
+.vc-user-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.vc-user-action-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  color: #64748b;
+  font-size: 0.7rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+}
+
+.vc-user-action-btn:hover {
+  background: #fef3c7;
+  border-color: #fcd34d;
+  color: #b45309;
+}
+
+.vc-user-action-btn.danger:hover {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #dc2626;
+}
+
+/* ==================== 正在发言面板 ==================== */
+.vc-speakers {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #eef2f7;
+}
+
+.vc-speakers-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  color: #64748b;
+  margin-bottom: 8px;
+}
+
+.vc-speakers-title i {
+  color: #16a34a;
+}
+
+.vc-speakers-empty {
+  font-size: 0.74rem;
+  color: #94a3b8;
+  padding: 6px 0;
+}
+
+.vc-speakers-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.vc-speaker-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: #f0fdf4;
+  border: 1px solid #dcfce7;
+}
+
+.vc-speaker-avatar {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #4ade80, #16a34a);
+  color: #fff;
+  font-size: 0.65rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vc-speaker-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.76rem;
+  color: #166534;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vc-speaker-self {
+  font-style: normal;
+  color: #16a34a;
+  opacity: 0.75;
+}
+
+/* 三根跳动的音量条 */
+.vc-speaking-wave {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.vc-speaking-wave i {
+  display: block;
+  width: 2px;
+  border-radius: 1px;
+  background: #16a34a;
+  animation: vcWave 0.9s ease-in-out infinite;
+}
+
+.vc-speaking-wave i:nth-child(1) { height: 5px; animation-delay: 0s; }
+.vc-speaking-wave i:nth-child(2) { height: 10px; animation-delay: 0.2s; }
+.vc-speaking-wave i:nth-child(3) { height: 7px; animation-delay: 0.4s; }
+
+@keyframes vcWave {
+  0%, 100% { transform: scaleY(0.5); }
+  50% { transform: scaleY(1); }
+}
+
+.vc-modal-btn.transfer {
+  background: #f59e0b;
+  color: #fff;
+}
+
+.vc-modal-btn.transfer:hover {
+  background: #d97706;
+}
+
+.vc-owner-actions {
+  border-top: 1px solid #e8eaed;
+  padding-top: 10px;
+}
+
+.vc-owner-actions-title {
+  font-size: 0.8rem;
+  color: #5f6368;
+  margin-bottom: 8px;
+}
+
+.vc-owner-actions-row {
+  display: flex;
+  gap: 8px;
+}
+
+.vc-owner-actions-row .vc-panel-btn {
+  flex: 1;
+  font-size: 0.75rem;
+}
+
+.vc-owner-hint {
+  font-size: 0.7rem;
+  color: #9aa0a6;
+  margin: 8px 0 0;
+}
+
+.vc-optional {
+  color: #9aa0a6;
+  font-weight: 400;
+  font-size: 0.75rem;
+}
+
+.vc-identity-hint {
+  background: #f1f3f4;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 0.78rem;
+  color: #5f6368;
+}
+
+.vc-identity-hint i {
+  margin-right: 6px;
+  color: #1a73e8;
+}
+
+.vc-member-card .vc-modal-body {
+  min-width: 300px;
+}
+
+.vc-member-card-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e8eaed;
+}
+
+.vc-member-card-name {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: #202124;
+}
+
+.vc-member-card-account {
+  font-size: 0.75rem;
+  color: #9aa0a6;
+  margin-top: 2px;
+}
+
+.vc-member-card-rows {
+  padding-top: 8px;
+}
+
+.vc-member-card-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 5px 0;
+  font-size: 0.8rem;
+}
+
+.vc-member-card-row span:first-child {
+  color: #9aa0a6;
+}
+
+.vc-member-card-row span:last-child {
+  color: #202124;
+  text-align: right;
+}
+
+.vc-member-card-loading {
+  font-size: 0.75rem;
+  color: #9aa0a6;
+  padding: 8px 0;
 }
 
 .vc-user-empty {
@@ -2288,22 +3110,30 @@ onUnmounted(() => {
   opacity: 0;
 }
 
-.vc-error-toast {
+.vc-toast {
   position: fixed;
   top: 24px;
   left: 50%;
   transform: translateX(-50%);
-  background: #ea4335;
   color: #fff;
-  padding: 10px 24px;
+  padding: 9px 20px;
   border-radius: 10px;
-  font-size: 0.88rem;
-  box-shadow: 0 4px 16px rgba(234, 67, 53, 0.3);
+  font-size: 0.86rem;
   z-index: 2000;
   display: flex;
   align-items: center;
   gap: 8px;
   white-space: nowrap;
+}
+
+.vc-toast.error {
+  background: #ea4335;
+  box-shadow: 0 4px 16px rgba(234, 67, 53, 0.28);
+}
+
+.vc-toast.success {
+  background: #16a34a;
+  box-shadow: 0 4px 16px rgba(22, 163, 74, 0.28);
 }
 
 .vc-toast-enter-active {
@@ -2493,5 +3323,226 @@ onUnmounted(() => {
     flex-wrap: wrap;
     justify-content: center;
   }
+}
+
+/* ==================== 全屏房间列表（未入房） ==================== */
+.vc-lobby {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: #f8fafc;
+  overflow: hidden;
+}
+
+.vc-lobby-header {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 16px 24px;
+  background: #fff;
+  border-bottom: 1px solid #eef2f7;
+}
+
+.vc-lobby-title {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+
+.vc-lobby-title h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: #1e293b;
+  white-space: nowrap;
+}
+
+.vc-lobby-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.vc-lobby-search {
+  width: 200px;
+}
+
+.vc-quickjoin {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vc-quickjoin-input {
+  width: 230px;
+  font-family: var(--font-mono, monospace);
+  letter-spacing: 0.5px;
+}
+
+.vc-lobby-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  color: #475569;
+  font-size: 0.82rem;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s;
+}
+
+.vc-lobby-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.vc-lobby-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.vc-lobby-btn.primary {
+  background: #1e88e5;
+  border-color: #1e88e5;
+  color: #fff;
+}
+
+.vc-lobby-btn.primary:hover:not(:disabled) {
+  background: #1976d2;
+  border-color: #1976d2;
+}
+
+.vc-lobby-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 24px 32px;
+}
+
+/* 一行四个房间 */
+.vc-room-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 1280px) {
+  .vc-room-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 960px) {
+  .vc-room-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.vc-room-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid #e8ecf1;
+  background: #fff;
+  cursor: pointer;
+  transition: all 0.18s ease;
+  min-width: 0;
+}
+
+.vc-room-card:hover {
+  border-color: #cfe3fb;
+  box-shadow: 0 4px 14px rgba(30, 136, 229, 0.1);
+  transform: translateY(-2px);
+}
+
+.vc-room-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.vc-room-card-head .vc-room-name {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: #1e293b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vc-room-card-owner {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  color: #64748b;
+  min-width: 0;
+}
+
+.vc-room-card-owner span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vc-room-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.74rem;
+  color: #94a3b8;
+  padding-top: 8px;
+  border-top: 1px solid #f1f5f9;
+}
+
+.vc-room-enter {
+  color: #1e88e5;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.vc-room-enter i {
+  font-size: 0.62rem;
+}
+
+/* 房间 ID 徽标（聊天头部） */
+.vc-room-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: #64748b;
+  font-size: 0.7rem;
+  font-family: var(--font-mono, monospace);
+  font-weight: 400;
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+.vc-room-id:hover {
+  background: #e2e8f0;
+  color: #1e88e5;
+}
+
+.vc-header-owner {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 8px;
+  color: #92400e;
 }
 </style>

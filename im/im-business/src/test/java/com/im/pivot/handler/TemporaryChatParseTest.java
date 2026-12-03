@@ -33,14 +33,22 @@ class TemporaryChatParseTest {
     @BeforeEach
     void setUp() {
         fanout = mock(WorldFanoutEngine.class);
+        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        org.springframework.data.redis.core.HashOperations<String, Object, Object> hashOps =
+                mock(org.springframework.data.redis.core.HashOperations.class);
+        when(redisTemplate.opsForHash()).thenReturn(hashOps);
         handler = new TemporaryChatHandler(
                 mock(RedisMessagePublisher.class),
                 mock(RedisMessageSubscriber.class),
                 mock(SensitiveWordService.class),
                 fanout,
-                mock(StringRedisTemplate.class));
+                redisTemplate,
+                mock(com.im.pivot.service.NicknameService.class),
+                mock(com.im.pivot.client.SfuInternalClient.class));
         session = mock(WebSocketSession.class);
         when(session.getId()).thenReturn("s1");
+        // 实名化：身份取 JWT 握手属性
+        when(session.getAttributes()).thenReturn(java.util.Map.of("username", "alice"));
     }
 
     @Test
@@ -59,12 +67,6 @@ class TemporaryChatParseTest {
     void SEND_MESSAGE解析并提示不在房间() throws Exception {
         assertEquals("{\"type\":\"ERROR\",\"message\":\"你不在任何房间中\"}",
                 errorPayload("{\"type\":\"SEND_MESSAGE\",\"content\":\"hi\"}"));
-    }
-
-    @Test
-    void CHANGE_USERNAME解析并提示不在房间() throws Exception {
-        assertEquals("{\"type\":\"ERROR\",\"message\":\"你不在任何房间中\"}",
-                errorPayload("{\"type\":\"CHANGE_USERNAME\",\"newUsername\":\"bob\"}"));
     }
 
     @Test

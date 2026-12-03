@@ -7,6 +7,7 @@ import com.im.pivot.service.RedisMessageSubscriber;
 import com.im.pivot.service.SensitiveWordService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.SetOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.socket.TextMessage;
@@ -40,6 +41,8 @@ class TemporaryChatUserIndexTest {
     private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
     @SuppressWarnings("unchecked")
     private final SetOperations<String, String> setOps = mock(SetOperations.class);
+    @SuppressWarnings("unchecked")
+    private final HashOperations<String, Object, Object> hashOps = mock(HashOperations.class);
 
     private TemporaryChatHandler handler;
 
@@ -47,8 +50,12 @@ class TemporaryChatUserIndexTest {
     void setUp() {
         new SessionRegistry();
         when(redis.opsForSet()).thenReturn(setOps);
+        when(redis.opsForHash()).thenReturn(hashOps);
         when(setOps.members(anyString())).thenReturn(new HashSet<>());
-        handler = new TemporaryChatHandler(publisher, subscriber, sensitiveWordService, fanoutEngine, redis);
+        when(hashOps.entries(anyString())).thenReturn(new HashMap<>());
+        handler = new TemporaryChatHandler(publisher, subscriber, sensitiveWordService, fanoutEngine, redis,
+                mock(com.im.pivot.service.NicknameService.class),
+                mock(com.im.pivot.client.SfuInternalClient.class));
     }
 
     private WebSocketSession session(String id, boolean open) {
@@ -108,26 +115,6 @@ class TemporaryChatUserIndexTest {
 
         assertFalse(index.containsKey("bob"));
         assertEquals(0, sessions.size());
-    }
-
-    /** 改名：旧用户名索引移除，新用户名指向同一连接 */
-    @Test
-    void changeUsernameMovesIndexEntry() throws Exception {
-        WebSocketSession session = session("s1", true);
-        Map<String, WebSocketSession> index = field("userSessions");
-        Map<String, String> rooms = field("sessionToRoomMap");
-        Map<String, String> usernames = field("sessionToUsernameMap");
-        rooms.put("s1", "r1");
-        usernames.put("s1", "bob");
-        index.put("bob", session);
-        when(setOps.isMember(eq("lts:members:r1"), eq("alice"))).thenReturn(Boolean.FALSE);
-
-        handler.handleTextMessage(session, new TextMessage(
-                "{\"type\":\"CHANGE_USERNAME\",\"newUsername\":\"alice\"}"));
-
-        assertFalse(index.containsKey("bob"));
-        assertEquals(session, index.get("alice"));
-        assertEquals("alice", usernames.get("s1"));
     }
 
     /** 断线：索引无残留 */

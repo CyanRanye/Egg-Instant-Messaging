@@ -7,6 +7,7 @@ import com.im.pivot.service.SensitiveWordService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.RedisCallback;
+import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.SetOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
@@ -33,6 +34,7 @@ class TemporaryChatRenewTest {
 
     private StringRedisTemplate redis;
     private SetOperations<String, String> setOps;
+    private HashOperations<String, Object, Object> hashOps;
     private TemporaryChatHandler handler;
 
     @BeforeEach
@@ -40,13 +42,17 @@ class TemporaryChatRenewTest {
     void setUp() {
         redis = mock(StringRedisTemplate.class);
         setOps = mock(SetOperations.class);
+        hashOps = mock(HashOperations.class);
         when(redis.opsForSet()).thenReturn(setOps);
+        when(redis.opsForHash()).thenReturn(hashOps);
         handler = new TemporaryChatHandler(
                 mock(RedisMessagePublisher.class),
                 mock(RedisMessageSubscriber.class),
                 mock(SensitiveWordService.class),
                 mock(WorldFanoutEngine.class),
-                redis);
+                redis,
+                mock(com.im.pivot.service.NicknameService.class),
+                mock(com.im.pivot.client.SfuInternalClient.class));
     }
 
     @Test
@@ -70,6 +76,9 @@ class TemporaryChatRenewTest {
     void 元数据过期时按本节点成员重建() throws Exception {
         maps(handler).put("s1", "room-1");
         usernames(handler).put("s1", "alice");
+        org.springframework.web.socket.WebSocketSession memberSession =
+                mock(org.springframework.web.socket.WebSocketSession.class);
+        sessions(handler).put("s1", memberSession);
         // 房间元数据 EXPIRE=0（已过期），成员集合 EXPIRE=1
         when(redis.executePipelined(any(RedisCallback.class)))
                 .thenReturn(List.of(0L, 1L));
@@ -77,8 +86,9 @@ class TemporaryChatRenewTest {
         handler.renewActiveRooms();
 
         verify(redis, times(1)).executePipelined(any(RedisCallback.class));
-        verify(setOps, times(1)).add(eq("lts:members:room-1"), eq("alice"));
-        verify(redis, times(1)).expire(eq("lts:members:room-1"), eq(1800L), eq(TimeUnit.SECONDS));
+        // 实名化后成员信息写入 memberinfo Hash
+        verify(hashOps, times(1)).put(eq("lts:memberinfo:room-1"), eq("alice"), anyString());
+        verify(redis, times(1)).expire(eq("lts:memberinfo:room-1"), eq(1800L), eq(TimeUnit.SECONDS));
     }
 
     @Test
@@ -91,6 +101,11 @@ class TemporaryChatRenewTest {
         handler.renewActiveRooms();
 
         verify(redis, never()).hasKey(anyString());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, org.springframework.web.socket.WebSocketSession> sessions(TemporaryChatHandler handler) throws Exception {
+        return (Map<String, org.springframework.web.socket.WebSocketSession>) field(handler, "sessions");
     }
 
     @SuppressWarnings("unchecked")
