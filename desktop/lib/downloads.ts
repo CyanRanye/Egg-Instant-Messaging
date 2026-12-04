@@ -1,23 +1,30 @@
 'use strict'
 
-const fs = require('fs')
-const path = require('path')
-const https = require('https')
-const { app, ipcMain, BrowserWindow, dialog, shell } = require('electron')
-const state = require('./state')
-const { showCustomDialog } = require('./dialog')
-const { readStorage, writeStorage } = require('./storage')
-const { requestScreenPermission, requestAudioPermission } = require('./permissions')
+import fs from 'node:fs'
+import path from 'node:path'
+import https from 'node:https'
+import type { IncomingMessage } from 'node:http'
+import { app, BrowserWindow, dialog, shell } from 'electron'
+import { state } from './state'
+import { showCustomDialog } from './dialog'
+import { readStorage, writeStorage } from './storage'
+import { requestScreenPermission, requestAudioPermission } from './permissions'
+import { handle, on, type SendMap } from '../types/ipc'
+import type { DownloadResult, RecordingSaveResult } from '../types/ipc'
 
 // 下载进度节流间隔：每个数据块都发 IPC 会把主进程和渲染进程一起拖慢
 const PROGRESS_INTERVAL_MS = 200
 
-function newTaskId(prefix = 'download') {
+function newTaskId(prefix = 'download'): string {
     return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`
 }
 
 // 窗口可能已关闭：向已销毁的 webContents 发送会抛异常并冒泡成 uncaughtException
-function sendToWindow(window, channel, payload) {
+function sendToWindow<K extends keyof SendMap>(
+    window: BrowserWindow | null | undefined,
+    channel: K,
+    payload: SendMap[K]
+): boolean {
     if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return false
     try {
         window.webContents.send(channel, payload)
@@ -31,13 +38,17 @@ function sendToWindow(window, channel, payload) {
  * 边收边写：写不动时暂停 response，等 drain 再继续
  * 避免大文件整个堆在内存里，也避免忽略背压导致内存无限增长
  */
-function pipeResponseToFile(response, fullPath, onProgress) {
-    return new Promise((resolve, reject) => {
+function pipeResponseToFile(
+    response: IncomingMessage,
+    fullPath: string,
+    onProgress?: (received: number) => void
+): Promise<number> {
+    return new Promise<number>((resolve, reject) => {
         const writeStream = fs.createWriteStream(fullPath)
         let received = 0
         let settled = false
 
-        const fail = (err) => {
+        const fail = (err: Error): void => {
             if (settled) return
             settled = true
             try { response.destroy() } catch (e) { /* ignore */ }
@@ -50,7 +61,7 @@ function pipeResponseToFile(response, fullPath, onProgress) {
         // 连接被中途掐断时 'end' 不会触发，避免 Promise 永远挂着
         response.on('aborted', () => fail(new Error('下载已中断')))
 
-        response.on('data', (chunk) => {
+        response.on('data', (chunk: Buffer) => {
             received += chunk.length
             if (onProgress) onProgress(received)
             if (!writeStream.write(chunk)) {
@@ -69,18 +80,29 @@ function pipeResponseToFile(response, fullPath, onProgress) {
     })
 }
 
+interface StreamUrlToFileOptions {
+    window: BrowserWindow
+    url: string
+    filename: string
+    accessToken?: string
+    downloadPath: string
+    taskId: string
+}
+
 // 通过 Node https 直连下载（支持自签名证书）；accessToken 可选
-async function streamUrlToFile({ window, url, filename, accessToken, downloadPath, taskId }) {
+async function streamUrlToFile({
+    window, url, filename, accessToken, downloadPath, taskId
+}: StreamUrlToFileOptions): Promise<DownloadResult> {
     const fullPath = path.join(downloadPath, filename)
     await fs.promises.mkdir(path.dirname(fullPath), { recursive: true })
 
     sendToWindow(window, 'download-started', { taskId, filename, totalBytes: 0, savePath: fullPath })
 
     const parsedUrl = new URL(url)
-    const headers = {}
+    const headers: Record<string, string> = {}
     if (accessToken) headers['Authorization'] = `Bearer ${accessToken}`
 
-    const response = await new Promise((resolve, reject) => {
+    const response = await new Promise<IncomingMessage>((resolve, reject) => {
         const req = https.request({
             hostname: parsedUrl.hostname,
             port: parsedUrl.port,
@@ -93,7 +115,7 @@ async function streamUrlToFile({ window, url, filename, accessToken, downloadPat
         req.end()
     })
 
-    if (response.statusCode < 200 || response.statusCode >= 300) {
+    if (response.statusCode! < 200 || response.statusCode! >= 300) {
         response.resume()
         sendToWindow(window, 'download-done', {
             taskId, state: 'failed', savePath: fullPath, filename, totalBytes: 0
@@ -101,7 +123,8 @@ async function streamUrlToFile({ window, url, filename, accessToken, downloadPat
         return { success: false, message: `服务器返回 ${response.statusCode}` }
     }
 
-    const totalBytes = parseInt(response.headers['content-length'] || '0')
+    const rawLength = response.headers['content-length']
+    const totalBytes = parseInt(typeof rawLength === 'string' ? rawLength : '0')
     let lastAt = 0
     let lastBytes = 0
 
@@ -130,12 +153,22 @@ async function streamUrlToFile({ window, url, filename, accessToken, downloadPat
 // 渲染进程每 1s 产出一个分片，直接 append 到临时文件；
 // 保存时只做一次 rename，不再把整段视频经 IPC 拷进主进程。
 // ============================================================
-const recordingSessions = new Map()
+interface RecordingSession {
+    id: string
+    tempPath: string
+    stream: fs.WriteStream
+    bytes: number
+    closed: boolean
+    error: Error | null
+    window: BrowserWindow
+}
 
-function createRecordingSession(window) {
+const recordingSessions = new Map<string, RecordingSession>()
+
+function createRecordingSession(window: BrowserWindow): RecordingSession {
     const sessionId = newTaskId('rec')
     const tempPath = path.join(app.getPath('temp'), `eim-recording-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.webm`)
-    const session = {
+    const session: RecordingSession = {
         id: sessionId,
         tempPath,
         stream: fs.createWriteStream(tempPath),
@@ -152,22 +185,22 @@ function createRecordingSession(window) {
     return session
 }
 
-function closeRecordingStream(session) {
+function closeRecordingStream(session: RecordingSession): Promise<void> {
     if (session.closed) return Promise.resolve()
     session.closed = true
-    return new Promise((resolve) => {
+    return new Promise<void>((resolve) => {
         session.stream.end(() => resolve())
     })
 }
 
-function disposeRecordingSession(session) {
+function disposeRecordingSession(session: RecordingSession): void {
     recordingSessions.delete(session.id)
     try { session.stream.destroy() } catch (e) { /* ignore */ }
     fs.promises.unlink(session.tempPath).catch(() => {})
 }
 
-function getDownloadPath(window) {
-    const downloadPath = state.settingsStore.get('downloadPath');
+function getDownloadPath(window: BrowserWindow | null): string | null {
+    const downloadPath = state.settingsStore!.get('downloadPath');
     if (!downloadPath) {
         showCustomDialog(window, {
             type: 'warning',
@@ -181,9 +214,9 @@ function getDownloadPath(window) {
     return downloadPath;
 }
 
-function registerDownloadIPCHandlers() {
+export function registerDownloadIPCHandlers(): void {
     // 选择下载路径
-    ipcMain.handle('select-download-path', async (event) => {
+    handle('select-download-path', async (event) => {
         const window = BrowserWindow.fromWebContents(event.sender)
         if (!window) return { success: false }
 
@@ -200,7 +233,7 @@ function registerDownloadIPCHandlers() {
     })
 
     // 通过 URL 下载（浏览器下载管线）
-    ipcMain.handle('download-file', async (event, { url, filename }) => {
+    handle('download-file', async (event, { url, filename }) => {
         const window = BrowserWindow.fromWebContents(event.sender);
         if (!window) return { success: false, message: '无法找到窗口' };
 
@@ -211,15 +244,20 @@ function registerDownloadIPCHandlers() {
 
         const taskId = `download-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
 
+        // 发起失败时用于摘掉监听：残留的 once 会抢走下一笔下载并写错保存路径
+        let detachWillDownload: (() => void) | null = null;
+
         try {
             const fullPath = path.join(downloadPath, filename);
 
-            // 发起下载
             const session = window.webContents.session;
-            session.downloadURL(url);
 
-            // 设置默认保存路径
-            session.defaultSession.once('will-download', (ev, item) => {
+            /**
+             * 修复记录：原实现写的是 `session.defaultSession.once(...)`，而 defaultSession 是
+             * Session 类的静态成员，实例上取到 undefined，这一行必然抛 TypeError 被 catch 掉，
+             * 表现为「下载接口永远返回失败」。这里改用窗口自己的 session。
+             */
+            const onWillDownload = (_ev: Electron.Event, item: Electron.DownloadItem): void => {
                 item.setSavePath(fullPath);
 
                 // 保存任务引用
@@ -247,7 +285,9 @@ function registerDownloadIPCHandlers() {
                         // 计算下载速度
                         const receivedBytes = item.getReceivedBytes();
                         const totalBytes = item.getTotalBytes();
-                        const speed = item.getReceivedBytesPerSecond();
+                        // 修复记录：getReceivedBytesPerSecond() 在 Electron 45 已改名为
+                        // getCurrentBytesPerSecond()，原调用会抛 TypeError
+                        const speed = item.getCurrentBytesPerSecond();
 
                         window.webContents.send('download-progress', {
                             taskId,
@@ -271,17 +311,23 @@ function registerDownloadIPCHandlers() {
                         totalBytes: item.getTotalBytes()
                     });
                 });
-            });
+            };
+
+            // 先挂监听再发起下载：downloadURL 是异步触发 will-download，反序会漏事件
+            session.once('will-download', onWillDownload);
+            detachWillDownload = () => session.removeListener('will-download', onWillDownload);
+            session.downloadURL(url);
 
             return { success: true, taskId };
         } catch (error) {
+            if (detachWillDownload) detachWillDownload();
             console.error('发起下载失败:', error);
-            return { success: false, message: error.message };
+            return { success: false, message: (error as Error).message };
         }
     });
 
     // 取消下载
-    ipcMain.handle('cancel-download', (event, taskId) => {
+    handle('cancel-download', (event, taskId) => {
         const item = state.downloadTasks.get(taskId);
         if (item) {
             item.cancel();
@@ -292,18 +338,18 @@ function registerDownloadIPCHandlers() {
     });
 
     // 打开文件所在文件夹
-    ipcMain.handle('open-folder', (event, filePath) => {
+    handle('open-folder', (event, filePath) => {
         try {
             shell.showItemInFolder(filePath);
             return { success: true };
         } catch (error) {
             console.error('打开文件夹失败:', error);
-            return { success: false, message: error.message };
+            return { success: false, message: (error as Error).message };
         }
     });
 
     // 通过文件ID下载（携带认证信息，适用于 FileTransfer 组件）
-    ipcMain.handle('download-file-by-id', async (event, { url, filename, accessToken }) => {
+    handle('download-file-by-id', async (event, { url, filename, accessToken }) => {
         const window = BrowserWindow.fromWebContents(event.sender);
         if (!window) return { success: false, message: '无法找到窗口' };
 
@@ -320,12 +366,12 @@ function registerDownloadIPCHandlers() {
             sendToWindow(window, 'download-done', {
                 taskId, state: 'failed', savePath: '', filename, totalBytes: 0
             });
-            return { success: false, message: error.message };
+            return { success: false, message: (error as Error).message };
         }
     });
 
     // 从 URL 下载文件（无需认证）
-    ipcMain.handle('download-file-from-url', async (event, { url, filename }) => {
+    handle('download-file-from-url', async (event, { url, filename }) => {
         const window = BrowserWindow.fromWebContents(event.sender);
         if (!window) return { success: false, message: '无法找到窗口' };
 
@@ -342,12 +388,12 @@ function registerDownloadIPCHandlers() {
             sendToWindow(window, 'download-done', {
                 taskId, state: 'failed', savePath: '', filename, totalBytes: 0
             });
-            return { success: false, message: error.message };
+            return { success: false, message: (error as Error).message };
         }
     });
 
     // 视频录制保存
-    ipcMain.handle('start-recording', async (event, options = {}) => {
+    handle('start-recording', async (event, options = {}) => {
         try {
             const window = BrowserWindow.fromWebContents(event.sender);
             if (!window) throw new Error('无法找到窗口');
@@ -380,16 +426,16 @@ function registerDownloadIPCHandlers() {
 
             return { success: true };
         } catch (error) {
-            throw new Error(`开始录制失败: ${error.message}`);
+            throw new Error(`开始录制失败: ${(error as Error).message}`);
         }
     });
 
-    ipcMain.handle('stop-recording', async (event) => {
+    handle('stop-recording', async (event) => {
         return { success: true };
     });
 
     // 开始一次录制会话：只建临时文件，不要求先配置下载路径
-    ipcMain.handle('recording-start', (event) => {
+    handle('recording-start', (event) => {
         const window = BrowserWindow.fromWebContents(event.sender);
         if (!window) return { success: false, message: '无法找到窗口' };
         const session = createRecordingSession(window);
@@ -397,16 +443,17 @@ function registerDownloadIPCHandlers() {
     });
 
     // 分片落盘：高频且不需要回包，用 on + send
-    ipcMain.on('recording-chunk', (event, payload) => {
-        const { sessionId, chunk } = payload || {};
+    on('recording-chunk', (event, payload) => {
+        if (!payload) return
+        const { sessionId, chunk } = payload;
         const session = recordingSessions.get(sessionId);
         if (!session || session.closed || session.error || !chunk) return;
 
-        let buf
+        let buf: Buffer
         try {
-            buf = chunk instanceof Uint8Array ? chunk : Buffer.from(chunk)
+            buf = Buffer.from(chunk)
         } catch (e) {
-            console.error('录制分片格式异常:', e.message)
+            console.error('录制分片格式异常:', (e as Error).message)
             return
         }
         session.bytes += buf.length;
@@ -414,13 +461,13 @@ function registerDownloadIPCHandlers() {
     });
 
     // 放弃录制：销毁临时文件（重新开始录制、组件卸载、录制出错时调用）
-    ipcMain.on('recording-abort', (event, sessionId) => {
+    on('recording-abort', (event, sessionId) => {
         const session = recordingSessions.get(sessionId);
         if (session) disposeRecordingSession(session);
     });
 
     // 保存录制：关闭写入流后把临时文件移到下载目录
-    ipcMain.handle('recording-save', async (event, sessionId) => {
+    handle('recording-save', async (event, sessionId) => {
         const window = BrowserWindow.fromWebContents(event.sender);
         if (!window) throw new Error('无法找到窗口');
 
@@ -463,9 +510,7 @@ function registerDownloadIPCHandlers() {
             return { success: true, filePath, filename, totalBytes: session.bytes, taskId };
         } catch (error) {
             disposeRecordingSession(session);
-            throw new Error(`保存视频失败: ${error.message}`);
+            throw new Error(`保存视频失败: ${(error as Error).message}`);
         }
     });
 }
-
-module.exports = { registerDownloadIPCHandlers }

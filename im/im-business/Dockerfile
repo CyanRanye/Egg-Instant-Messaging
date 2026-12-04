@@ -2,8 +2,8 @@
 # im-business: EIM 业务服务 · Dockerfile
 #
 # 构建上下文(Context): im/ 目录(父 POM 根),因此路径以 im/ 为基准。
-#   docker build -f im-business/Dockerfile im
-#   docker compose 中: context: ./im , dockerfile: im-business/Dockerfile
+#   docker build -f im-business/Dockerfile im          (在仓库根目录执行)
+#   docker compose 中: context: ../im , dockerfile: im-business/Dockerfile   (compose 文件位于 Docker/)
 #
 # 依赖链: im-common -> im-business(仅业务模块需要;无需 im-auth 代码)
 # ============================================================
@@ -23,8 +23,8 @@ RUN mvn -B dependency:go-offline -pl im-business
 COPY im-business ./im-business/
 RUN mvn -B clean package -DskipTests -pl im-business
 
-# ---- 运行阶段: JDK 23 精简运行态 ----
-FROM eclipse-temurin:23-jre-alpine
+# ---- 运行阶段: JDK 25 精简运行态 ----
+FROM eclipse-temurin:25-jre-alpine
 LABEL maintainer="eim"
 ENV TZ=Asia/Shanghai
 WORKDIR /app

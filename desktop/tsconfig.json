@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    /* 运行环境是 Electron 内置的 Node 24对应 Chrome 156 / V8 15，ES2024 语法与标准库都原生支持，不需要降级辅助代码 */
+    "target": "ES2024",
+    "lib": ["ES2024", "DOM"],
+    "module": "nodenext", //nodenext：TS 里“跟随最新 Node 语义”的模块模式（node16 / node18 / nodenext 三档中的最新档）
+    "moduleResolution": "nodenext",
+    "rootDir": ".",
+    "outDir": "./dist-electron",
+    "strict": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "sourceMap": false,
+    "declaration": false,
+    "types": ["node"]
+  },
+  "include": ["**/*.ts"],
+  "exclude": ["node_modules", "dist", "dist-electron"]
+}

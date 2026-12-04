@@ -1,16 +1,16 @@
 'use strict'
 
-const { ipcMain, BrowserWindow, desktopCapturer } = require('electron')
-const state = require('./state')
-const { CONFIG } = require('./config')
-const { showCustomDialog } = require('./dialog')
-const { readStorage, writeStorage } = require('./storage')
-const { requestScreenPermission } = require('./permissions')
+import { BrowserWindow, desktopCapturer } from 'electron'
+import { state } from './state'
+import { CONFIG } from './config'
+import { readStorage, writeStorage } from './storage'
+import { requestScreenPermission } from './permissions'
+import { handle } from '../types/ipc'
 
 // 屏幕捕捉 / 共享相关 IPC
-function registerMediaIPCHandlers() {
+export function registerMediaIPCHandlers(): void {
     // 全局屏幕捕捉
-    ipcMain.handle('get-sources', async (event, options = {}) => {
+    handle('get-sources', async (event, options = {}) => {
         if (!CONFIG.SCREEN_CAPTURE.ENABLED) {
             throw new Error('屏幕捕捉功能已禁用');
         }
@@ -39,37 +39,17 @@ function registerMediaIPCHandlers() {
             });
             return sources;
         } catch (error) {
-            throw new Error(`无法获取屏幕源: ${error.message}`);
+            throw new Error(`无法获取屏幕源: ${(error as Error).message}`);
         }
     });
 
     // 渲染进程调用 getDisplayMedia 前指定采集源与是否需要系统声
     // 主进程在 setDisplayMediaRequestHandler 中消费该记录，未指定时回退到主屏
-    ipcMain.handle('screen-capture-prepare', (event, options = {}) => {
+    handle('screen-capture-prepare', (event, options = {}) => {
         state.pendingDisplaySources.set(event.sender.id, {
             sourceId: options.sourceId || null,
             audio: options.audio === true
         });
         return { success: true };
     });
-
-    ipcMain.handle('confirm-screen-share', async (event) => {
-        const window = BrowserWindow.fromWebContents(event.sender)
-        if (!window) return false
-
-        try {
-            const response = await showCustomDialog(window, {
-                type: 'question',
-                title: '屏幕共享请求',
-                message: '是否允许此应用捕捉您的屏幕？',
-                detail: '选择"允许"将让应用访问您的屏幕内容。',
-                buttons: ['允许', '拒绝']
-            })
-            return response === 0
-        } catch (err) {
-            return false
-        }
-    })
 }
-
-module.exports = { registerMediaIPCHandlers }

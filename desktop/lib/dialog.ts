@@ -1,23 +1,25 @@
 'use strict'
 
-const path = require('path')
-const { BrowserWindow, ipcMain } = require('electron')
+import { BrowserWindow } from 'electron'
+import { on, sendToWebContents } from '../types/ipc'
+import { dialogHtml, dialogPreloadScript } from '../paths'
+import type { DialogOptions, DialogPayload, DialogRequest, DialogType } from '../types/domain'
 
 // 弹窗窗口单例：每次 new BrowserWindow 都会拉起一个新渲染进程（约 50MB、100ms+），
 // 而权限提示、关闭确认这类弹窗会反复出现，复用同一个窗口即可。
 // 多个请求排队串行展示，避免之前 ipcMain.once 抢事件导致的串台和监听器泄漏。
-let dialogWindow = null
+let dialogWindow: BrowserWindow | null = null
 let dialogReady = false
-let pendingPayload = null
-let activeRequest = null
-let idleTimer = null
-const requestQueue = []
+let pendingPayload: DialogPayload | null = null
+let activeRequest: DialogRequest | null = null
+let idleTimer: ReturnType<typeof setTimeout> | null = null
+const requestQueue: DialogRequest[] = []
 
-function defaultResponse(request) {
+function defaultResponse(request: DialogRequest): number {
     return request.buttons.length > 1 ? 1 : 0
 }
 
-function scheduleIdleDestroy() {
+function scheduleIdleDestroy(): void {
     if (idleTimer) clearTimeout(idleTimer)
     idleTimer = setTimeout(() => {
         idleTimer = null
@@ -29,7 +31,7 @@ function scheduleIdleDestroy() {
     if (idleTimer.unref) idleTimer.unref()
 }
 
-function ensureDialogWindow() {
+function ensureDialogWindow(): BrowserWindow {
     if (dialogWindow && !dialogWindow.isDestroyed()) return dialogWindow
 
     dialogReady = false
@@ -48,11 +50,11 @@ function ensureDialogWindow() {
             nodeIntegration: false,
             contextIsolation: true,
             devTools: false,
-            preload: path.join(__dirname, '..', 'dialog-preload.js')
+            preload: dialogPreloadScript()
         }
     })
 
-    win.loadFile(path.join(__dirname, '..', 'dialog.html'))
+    win.loadFile(dialogHtml())
 
     win.webContents.on('did-finish-load', () => {
         dialogReady = true
@@ -86,7 +88,7 @@ function ensureDialogWindow() {
     return win
 }
 
-function showPayload(payload) {
+function showPayload(payload: DialogPayload): void {
     const win = dialogWindow
     if (!win || win.isDestroyed()) return
 
@@ -103,7 +105,7 @@ function showPayload(payload) {
         win.center()
     }
 
-    win.webContents.send('custom-dialog-data', payload.data)
+    sendToWebContents(win.webContents, 'custom-dialog-data', payload.data)
     // 单例窗口隐藏后再次 show 时容易落到主窗口后面，显式提到最前
     win.setAlwaysOnTop(true)
     win.show()
@@ -111,7 +113,7 @@ function showPayload(payload) {
     win.focus()
 }
 
-function finishActive(responseIndex) {
+function finishActive(responseIndex: number): void {
     const request = activeRequest
     if (!request) return
     activeRequest = null
@@ -127,7 +129,7 @@ function finishActive(responseIndex) {
     processQueue()
 }
 
-function processQueue() {
+function processQueue(): void {
     if (activeRequest || requestQueue.length === 0) return
 
     if (idleTimer) {
@@ -135,7 +137,7 @@ function processQueue() {
         idleTimer = null
     }
 
-    const request = requestQueue.shift()
+    const request = requestQueue.shift()!
     activeRequest = request
 
     try {
@@ -148,7 +150,7 @@ function processQueue() {
         return
     }
 
-    const payload = {
+    const payload: DialogPayload = {
         width: request.width,
         height: request.height,
         parent: request.parent,
@@ -159,7 +161,7 @@ function processQueue() {
 }
 
 // 响应监听只注册一次；sender 校验保证只接受弹窗自己的回包
-ipcMain.on('custom-dialog-response', (event, responseIndex) => {
+on('custom-dialog-response', (event, responseIndex) => {
     if (!dialogWindow || dialogWindow.isDestroyed()) return
     if (event.sender !== dialogWindow.webContents) return
     if (!activeRequest) return
@@ -167,7 +169,10 @@ ipcMain.on('custom-dialog-response', (event, responseIndex) => {
 })
 
 // 自定义弹窗系统
-function showCustomDialog(parentWindow, options = {}) {
+export function showCustomDialog(
+    parentWindow: BrowserWindow | null | undefined,
+    options: DialogOptions = {}
+): Promise<number> {
     const {
         type = 'info',
         title = '',
@@ -182,17 +187,15 @@ function showCustomDialog(parentWindow, options = {}) {
     const dialogWidth = 420;
     const dialogHeight = 130 + detailHeight;
 
-    return new Promise((resolve) => {
+    return new Promise<number>((resolve) => {
         requestQueue.push({
             resolve,
             buttons,
             width: dialogWidth,
             height: dialogHeight,
             parent: parentWindow || null,
-            data: { type, title, message, detail, buttons }
+            data: { type: type as DialogType, title, message, detail, buttons }
         })
         processQueue()
     })
 }
-
-module.exports = { showCustomDialog }

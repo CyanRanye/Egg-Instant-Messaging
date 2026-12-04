@@ -1,18 +1,19 @@
 'use strict'
 
-const { ipcMain, webContents, desktopCapturer, BrowserWindow } = require('electron')
-const state = require('./state')
-const { ALLOWED_PERMISSIONS } = require('./config')
-const { showCustomDialog } = require('./dialog')
-const { readStorage, writeStorage } = require('./storage')
+import { webContents, desktopCapturer, BrowserWindow } from 'electron'
+import { state } from './state'
+import { ALLOWED_PERMISSIONS } from './config'
+import { showCustomDialog } from './dialog'
+import { readStorage, writeStorage } from './storage'
+import { handle } from '../types/ipc'
 
 /**
  * 统一配置会话权限与屏幕采集源
- * @param {Electron.Session} ses 窗口所在会话
- * @param {string} trustedOrigin 允许申请权限的页面来源
+ * @param ses 窗口所在会话
+ * @param trustedOrigin 允许申请权限的页面来源
  */
-function setupSessionPermissions(ses, trustedOrigin) {
-    const isTrustedOrigin = (url) => {
+export function setupSessionPermissions(ses: Electron.Session, trustedOrigin: string): void {
+    const isTrustedOrigin = (url: string | undefined): boolean => {
         if (!url) return false
         try {
             return new URL(url).origin === trustedOrigin
@@ -23,7 +24,8 @@ function setupSessionPermissions(ses, trustedOrigin) {
 
     // 权限请求：仅信任自身页面，且权限在白名单内
     ses.setPermissionRequestHandler((contents, permission, callback, details) => {
-        const url = details?.requestingUrl || contents?.getURL() || ''
+        const detailsUrl = (details as { requestingUrl?: string } | undefined)?.requestingUrl
+        const url = detailsUrl || contents?.getURL() || ''
         callback(isTrustedOrigin(url) && ALLOWED_PERMISSIONS.includes(permission))
     })
 
@@ -34,7 +36,7 @@ function setupSessionPermissions(ses, trustedOrigin) {
 
     // getDisplayMedia 的采集源与系统声由主进程决定（Electron 推荐的屏幕采集路径）
     ses.setDisplayMediaRequestHandler(async (request, callback) => {
-        const contents = webContents.fromFrame(request.frame)
+        const contents = webContents.fromFrame(request.frame!)
         const pending = contents ? state.pendingDisplaySources.get(contents.id) : null
         if (contents) state.pendingDisplaySources.delete(contents.id)
 
@@ -49,7 +51,7 @@ function setupSessionPermissions(ses, trustedOrigin) {
             }
 
             const source = (pending?.sourceId && sources.find(s => s.id === pending.sourceId)) || sources[0]
-            const streams = { video: source }
+            const streams: Electron.Streams = { video: source }
             // 'loopback' 仅在 Windows 生效：由主进程回环捕获系统声
             if (pending?.audio && process.platform === 'win32') {
                 streams.audio = 'loopback'
@@ -63,7 +65,7 @@ function setupSessionPermissions(ses, trustedOrigin) {
 }
 
 // 权限请求
-async function requestPermissions(mainWindow) {
+export async function requestPermissions(mainWindow: BrowserWindow | null): Promise<boolean> {
     const storage = readStorage();
 
     // 检查是否已经授权过
@@ -105,7 +107,7 @@ async function requestPermissions(mainWindow) {
 }
 
 // 音频权限请求函数
-async function requestAudioPermission(window) {
+export async function requestAudioPermission(window: BrowserWindow | null): Promise<boolean> {
     try {
         const response = await showCustomDialog(window, {
             type: 'question',
@@ -121,7 +123,7 @@ async function requestAudioPermission(window) {
 }
 
 // 屏幕捕捉权限请求
-async function requestScreenPermission(window) {
+export async function requestScreenPermission(window: BrowserWindow | null): Promise<boolean> {
     try {
         const response = await showCustomDialog(window, {
             type: 'question',
@@ -137,9 +139,9 @@ async function requestScreenPermission(window) {
 }
 
 // 权限相关 IPC
-function registerPermissionIPCHandlers() {
+export function registerPermissionIPCHandlers(): void {
     // 添加音频权限检查
-    ipcMain.handle('check-audio-permission', async (event) => {
+    handle('check-audio-permission', async (event) => {
         const storage = readStorage();
         if (!storage.audioCaptureGranted) {
             const window = BrowserWindow.fromWebContents(event.sender);
@@ -156,7 +158,7 @@ function registerPermissionIPCHandlers() {
     });
 
     // 获取权限状态
-    ipcMain.handle('get-permission-status', () => {
+    handle('get-permission-status', () => {
         const storage = readStorage()
         return {
             permissionsGranted: storage.permissionsGranted || false,
@@ -167,7 +169,7 @@ function registerPermissionIPCHandlers() {
 
     // 单项权限查询：preload 的 checkPermissions() 会传 'screen' 等类型，返回布尔值
     // 数据源与 get-permission-status 一致，只是按类型收敛为单项结果
-    ipcMain.handle('check-permission', (event, permission) => {
+    handle('check-permission', (event, permission) => {
         const storage = readStorage()
         switch (permission) {
             case 'screen':
@@ -185,7 +187,7 @@ function registerPermissionIPCHandlers() {
     })
 
     // 重置权限
-    ipcMain.handle('reset-permissions', () => {
+    handle('reset-permissions', () => {
         const storage = readStorage()
         delete storage.permissionsGranted
         delete storage.screenCaptureGranted
@@ -195,7 +197,7 @@ function registerPermissionIPCHandlers() {
     })
 
     // 请求屏幕捕捉权限
-    ipcMain.handle('request-screen-permission', async (event) => {
+    handle('request-screen-permission', async (event) => {
         const window = BrowserWindow.fromWebContents(event.sender)
         if (!window) return { success: false, message: '无法找到窗口' }
 
@@ -210,7 +212,7 @@ function registerPermissionIPCHandlers() {
     })
 
     // 请求音频捕捉权限
-    ipcMain.handle('request-audio-permission', async (event) => {
+    handle('request-audio-permission', async (event) => {
         const window = BrowserWindow.fromWebContents(event.sender)
         if (!window) return { success: false, message: '无法找到窗口' }
 
@@ -225,7 +227,7 @@ function registerPermissionIPCHandlers() {
     })
 
     // 请求总权限
-    ipcMain.handle('request-all-permissions', async (event) => {
+    handle('request-all-permissions', async (event) => {
         const window = BrowserWindow.fromWebContents(event.sender)
         if (!window) return { success: false, message: '无法找到窗口' }
 
@@ -253,12 +255,4 @@ function registerPermissionIPCHandlers() {
             return { success: false, message: '权限请求出错' }
         }
     })
-}
-
-module.exports = {
-    setupSessionPermissions,
-    requestPermissions,
-    requestAudioPermission,
-    requestScreenPermission,
-    registerPermissionIPCHandlers
 }

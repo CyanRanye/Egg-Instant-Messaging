@@ -10,11 +10,11 @@
  */
 'use strict';
 
-const { spawn } = require('child_process');
-const path = require('path');
-const os = require('os');
-const fs = require('fs');
-const rcMetrics = require('./lib/rc-metrics'); // RC-METRICS
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import path from 'node:path';
+import os from 'node:os';
+import fs from 'node:fs';
+import type { MouseButton, VkInput } from './types/domain';
 
 const CMD_TIMEOUT = 3000;          // 单条命令超时
 const RELEASE_TIMEOUT = 1500;      // release_all 超时
@@ -22,14 +22,14 @@ const MOVE_FLUSH_INTERVAL = 8;     // 鼠标移动合并窗口（约 125Hz）
 const MAX_SCROLL_STEPS = 20;       // 单次滚轮最多补发的格数，防止大 delta 造成跳跃
 
 /** 扩展键：这些小键盘/方向/编辑键必须带 KEYEVENTF_EXTENDEDKEY，否则部分应用会识别成小键盘数字 */
-const EXTENDED_VKS = new Set([
+const EXTENDED_VKS = new Set<number>([
     0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, // PgUp PgDn Home End ← ↑ → ↓
     0x2C, 0x2D, 0x2E,                               // PrintScreen Insert Delete
     0x5B, 0x5C, 0x5D,                               // LWin RWin Apps
     0x6F, 0x90, 0xA3, 0xA5                          // 小键盘 /、NumLock、右 Ctrl、右 Alt
 ]);
 
-const VK_MAP = {
+const VK_MAP: Record<string, number> = {
     'backspace': 0x08, 'tab': 0x09, 'enter': 0x0D,
     'shift': 0x10, 'control': 0x11, 'alt': 0x12, 'menu': 0x12,
     'pause': 0x13, 'capslock': 0x14,
@@ -59,31 +59,94 @@ const VK_MAP = {
 };
 
 /** 需要 Shift 才能产生的符号 */
-const SHIFT_SYMBOLS = new Set([
+const SHIFT_SYMBOLS = new Set<string>([
     '!', '"', '#', '$', '%', '&', '(', ')', '*', '+', ':', '<', '>', '?',
     '@', '^', '_', '{', '|', '}', '~'
 ]);
 
-class InputSimulator {
+// ============================================================
+// PowerShell 进程协议类型
+// ------------------------------------------------------------
+// 命令是 JSON 行：有 id 的命令会回帧，无 id 的命令（鼠标移动/滚轮）不回帧。
+// 用可辨识联合描述，字段名写错、给 mouse_move 少传坐标都会在编译期报错。
+// ============================================================
+type PsCommandOf<T extends string, P = unknown> = P & { type: T; id?: number };
+
+export type PsCommand =
+    | PsCommandOf<'mouse_move', { x: number; y: number }>
+    | PsCommandOf<'mouse_down', { button?: string }>
+    | PsCommandOf<'mouse_up', { button?: string }>
+    | PsCommandOf<'mouse_click', { button?: string; double?: boolean }>
+    | PsCommandOf<'mouse_scroll', { delta: number }>
+    | PsCommandOf<'mouse_hscroll', { delta: number }>
+    | PsCommandOf<'key_down', { vk: number; extended: boolean }>
+    | PsCommandOf<'key_up', { vk: number; extended: boolean }>
+    | PsCommandOf<'key_tap', { vk: number; extended: boolean }>
+    | PsCommandOf<'type_text', { text: string }>
+    | PsCommandOf<'release_all'>
+    | PsCommandOf<'screen_info'>
+    | PsCommandOf<'get_pos'>;
+
+/** PowerShell 回帧：ready 是无 id 的主动上报，其余按 id 匹配 */
+export interface PsResponse {
+    ready?: boolean;
+    id?: number;
+    ok?: boolean;
+    error?: string;
+    x?: number;
+    y?: number;
+    [key: string]: unknown;
+}
+
+interface PendingEntry {
+    resolve: (value: PsResponse) => void;
+    reject: (reason: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+    gen: number;
+}
+
+export default class InputSimulator {
+    private _ps: ChildProcessWithoutNullStreams | null;
+    /** 进程代次，旧代次的回调/定时器一律失效 */
+    private _gen: number;
+    private _pending: Map<number, PendingEntry>;
+    private _seq: number;
+    private _buffer: string;
+    private _tempScript: string | null;
+    private _initialized: boolean;
+    private _disposed: boolean;
+
+    private _lastMoveX: number;
+    private _lastMoveY: number;
+    /** 传导像素，当控制移动多少传递输入 */
+    private _moveThreshold: number;
+
+    // 鼠标移动合并
+    private _pendingMove: { x: number; y: number } | null;
+    private _moveTimer: ReturnType<typeof setTimeout> | null;
+    private _backpressured: boolean;
+
+    // 滚轮累加（Windows 一格 = 120）
+    private _scrollAccumY: number;
+    private _scrollAccumX: number;
+
+    // 释放兜底用的状态（PowerShell 侧也有一份）
+    private _pressedButtons: Set<string>;
+    private _pressedKeys: Set<number>;
+
     constructor() {
         this._ps = null;
-        this._gen = 0;                 // 进程代次，旧代次的回调/定时器一律失效
+        this._gen = 0;
         this._pending = new Map();
         this._seq = 0;
         this._buffer = '';
-        this._ready = false;
         this._tempScript = null;
         this._initialized = false;
         this._disposed = false;
 
         this._lastMoveX = -1;
         this._lastMoveY = -1;
-        // 传导像素，当控制移动多少传递输入
         this._moveThreshold = 2;
-
-        // RC-METRICS: 鼠标移动序号与进程启动时间
-        this._moveSeq = 0;
-        this._spawnAt = 0;
 
         // 鼠标移动合并
         this._pendingMove = null;
@@ -103,7 +166,7 @@ class InputSimulator {
      * 只写脚本，不启动进程。
      * 首次真正需要输入时才 spawn，避免 App 一启动就常驻一个 powershell.exe。
      */
-    _initPowerShell() {
+    private _initPowerShell(): void {
         if (this._initialized) return;
         this._initialized = true;
 
@@ -343,48 +406,11 @@ function Release-All {
 # Ready handshake: lets Node distinguish "spawned" from "Add-Type finished"
 [Console]::Out.WriteLine('{"ready":true}')
 
-# RC-METRICS-START (临时测量，测试后删除)
-$StatSw = New-Object System.Diagnostics.Stopwatch
-$StatCount = 0
-$StatTicks = [long]0
-$StatMaxTicks = [long]0
-$StatMoves = 0
-$StatClicks = 0
-$StatKeys = 0
-$StatScrolls = 0
-$StatLastSeq = -1
-$StatLastX = -1
-$StatLastY = -1
-
-function Write-Stats {
-    $proc = [System.Diagnostics.Process]::GetCurrentProcess()
-    $avgUs = 0
-    if ($StatCount -gt 0) { $avgUs = [math]::Round(($StatTicks / $StatCount) / 10, 1) }
-    $payload = @{
-        count = $StatCount
-        avgUs = $avgUs
-        maxUs = [math]::Round($StatMaxTicks / 10, 1)
-        moves = $StatMoves
-        clicks = $StatClicks
-        keys = $StatKeys
-        scrolls = $StatScrolls
-        lastSeq = $StatLastSeq
-        lastX = $StatLastX
-        lastY = $StatLastY
-        workingSetMB = [math]::Round($proc.WorkingSet64 / 1MB, 1)
-        cpuMs = [math]::Round($proc.TotalProcessorTime.TotalMilliseconds, 1)
-    }
-    [Console]::Out.WriteLine('{"stats":' + ($payload | ConvertTo-Json -Compress) + '}')
-}
-# RC-METRICS-END
-
-$running = $true
-while ($running) {
+while ($true) {
     $line = [Console]::In.ReadLine()
     if ($null -eq $line) { break }
     if (-not $line) { continue }
 
-    $StatSw.Restart() # RC-METRICS
     $cmd = $null
     try {
         $cmd = $line | ConvertFrom-Json
@@ -393,18 +419,11 @@ while ($running) {
         switch ($cmd.type) {
             "mouse_move" {
                 [WinInput]::MoveCursor([int]$cmd.x, [int]$cmd.y)
-                # RC-METRICS-START
-                $StatMoves = $StatMoves + 1
-                if ($null -ne $cmd.s) { $StatLastSeq = [int]$cmd.s }
-                $StatLastX = [int]$cmd.x
-                $StatLastY = [int]$cmd.y
-                # RC-METRICS-END
             }
             "mouse_down" {
                 $button = if ($cmd.button) { [string]$cmd.button } else { "left" }
                 [WinInput]::MouseDown($button)
                 $PressedButtons[$button] = $true
-                $StatClicks = $StatClicks + 1 # RC-METRICS
             }
             "mouse_up" {
                 $button = if ($cmd.button) { [string]$cmd.button } else { "left" }
@@ -414,20 +433,16 @@ while ($running) {
             "mouse_click" {
                 $button = if ($cmd.button) { [string]$cmd.button } else { "left" }
                 [WinInput]::MouseClick($button, [bool]$cmd.double)
-                $StatClicks = $StatClicks + 1 # RC-METRICS
             }
             "mouse_scroll" {
                 [WinInput]::MouseScroll([int]$cmd.delta)
-                $StatScrolls = $StatScrolls + 1 # RC-METRICS
             }
             "mouse_hscroll" {
                 [WinInput]::MouseHScroll([int]$cmd.delta)
-                $StatScrolls = $StatScrolls + 1 # RC-METRICS
             }
             "key_down" {
                 [WinInput]::KeyDown([byte]$cmd.vk, [bool]$cmd.extended)
                 $PressedKeys[[int]$cmd.vk] = [bool]$cmd.extended
-                $StatKeys = $StatKeys + 1 # RC-METRICS
             }
             "key_up" {
                 [WinInput]::KeyUp([byte]$cmd.vk, [bool]$cmd.extended)
@@ -435,16 +450,12 @@ while ($running) {
             }
             "key_tap" {
                 [WinInput]::KeyTap([byte]$cmd.vk, [bool]$cmd.extended)
-                $StatKeys = $StatKeys + 1 # RC-METRICS
             }
             "type_text" {
                 [WinInput]::TypeText([string]$cmd.text)
             }
             "release_all" {
                 Release-All
-            }
-            "stats" {
-                Write-Stats # RC-METRICS
             }
             "screen_info" {
                 $result.dpiAwareness = [WinInput]::GetDpiAwareness()
@@ -461,21 +472,11 @@ while ($running) {
                 $result.x = $pt.x
                 $result.y = $pt.y
             }
-            "shutdown" {
-                Release-All
-                $running = $false
-            }
             default {
                 $result.ok = $false
                 $result.error = "unknown command: $($cmd.type)"
             }
         }
-        # RC-METRICS-START
-        $StatSw.Stop()
-        $StatCount = $StatCount + 1
-        $StatTicks = $StatTicks + $StatSw.Elapsed.Ticks
-        if ($StatSw.Elapsed.Ticks -gt $StatMaxTicks) { $StatMaxTicks = $StatSw.Elapsed.Ticks }
-        # RC-METRICS-END
         # Commands without id (high-frequency mouse move) get no reply frame
         if ($respond) {
             [Console]::Out.WriteLine(($result | ConvertTo-Json -Compress))
@@ -488,10 +489,6 @@ while ($running) {
     }
 }
 
-# RC-METRICS-START: 进程退出前回传最终统计
-Write-Stats
-# RC-METRICS-END
-
 # Best-effort release before the process exits (stdin closed or app quit)
 Release-All
 `;
@@ -501,19 +498,17 @@ Release-All
             fs.writeFileSync(scriptPath, '\uFEFF' + script, 'utf-8');
             this._tempScript = scriptPath;
         } catch (e) {
-            console.error('[InputSim] 写入脚本失败:', e.message);
+            console.error('[InputSim] 写入脚本失败:', (e as Error).message);
         }
     }
 
     /**
      * 启动持久化 PowerShell 进程
      */
-    _startProcess() {
+    private _startProcess(): void {
         if (this._disposed || !this._tempScript) return;
 
         const gen = ++this._gen;
-        this._ready = false;
-        this._spawnAt = Date.now(); // RC-METRICS
 
         try {
             const ps = spawn('powershell', [
@@ -527,13 +522,13 @@ Release-All
 
             this._ps = ps;
 
-            ps.stdout.on('data', (data) => {
+            ps.stdout.on('data', (data: Buffer) => {
                 if (gen !== this._gen) return;
                 this._buffer += data.toString('utf-8');
                 this._processBuffer();
             });
 
-            ps.stderr.on('data', (data) => {
+            ps.stderr.on('data', (data: Buffer) => {
                 if (gen !== this._gen) return;
                 console.error('[InputSim] PowerShell stderr:', data.toString('utf-8').trim());
             });
@@ -541,20 +536,17 @@ Release-All
             ps.on('error', (err) => {
                 if (gen !== this._gen) return;
                 console.error('[InputSim] 进程错误:', err.message);
-                this._ready = false;
             });
 
             // 关键：stdin 写失败必须监听，否则会以未处理的 'error' 事件冒泡到主进程
             ps.stdin.on('error', (err) => {
                 if (gen !== this._gen) return;
                 console.warn('[InputSim] stdin 错误:', err.message);
-                this._ready = false;
             });
 
             ps.on('close', (code) => {
                 if (gen !== this._gen) return;
                 console.warn('[InputSim] 进程退出, code:', code);
-                this._ready = false;
                 this._ps = null;
                 this._backpressured = false;
                 this._rejectAllPending(new Error('PowerShell 进程已退出'));
@@ -563,8 +555,7 @@ Release-All
             // 新进程：旧的位置缓存/滚轮累加已失效
             this.resetMoveCache();
         } catch (e) {
-            console.error('[InputSim] 启动进程失败:', e.message);
-            this._ready = false;
+            console.error('[InputSim] 启动进程失败:', (e as Error).message);
             this._ps = null;
         }
     }
@@ -572,30 +563,22 @@ Release-All
     /**
      * 处理 stdout 缓冲区，按行解析 JSON 响应
      */
-    _processBuffer() {
-        let idx;
+    private _processBuffer(): void {
+        let idx: number;
         while ((idx = this._buffer.indexOf('\n')) !== -1) {
             const line = this._buffer.substring(0, idx).trim();
             this._buffer = this._buffer.substring(idx + 1);
             if (!line) continue;
 
             try {
-                const resp = JSON.parse(line);
+                const resp = JSON.parse(line) as PsResponse;
                 if (resp.ready === true) {
-                    this._ready = true;
-                    // RC-METRICS: 进程启动 + Add-Type 编译耗时
-                    if (this._spawnAt) rcMetrics.noteReady(Date.now() - this._spawnAt);
-                    continue;
-                }
-                if (resp.stats) {
-                    // RC-METRICS: PowerShell 侧统计
-                    rcMetrics.onPsStats(resp.stats);
                     continue;
                 }
                 const { id, ok, error } = resp;
-                const entry = this._pending.get(id);
+                const entry = this._pending.get(id as number);
                 if (entry) {
-                    this._pending.delete(id);
+                    this._pending.delete(id as number);
                     clearTimeout(entry.timer);
                     if (ok) {
                         // 返回完整响应，get_pos / screen_info 等都能拿到各自的字段
@@ -613,7 +596,7 @@ Release-All
     /**
      * 拒绝所有待处理的 Promise（进程崩溃时调用）
      */
-    _rejectAllPending(err) {
+    private _rejectAllPending(err: Error): void {
         for (const [, entry] of this._pending) {
             clearTimeout(entry.timer);
             entry.reject(err);
@@ -624,7 +607,7 @@ Release-All
     /**
      * 确保进程存活，必要时重启
      */
-    _ensureProcess() {
+    private _ensureProcess(): boolean {
         if (this._disposed) return false;
         const ps = this._ps;
         if (ps && ps.exitCode === null && !ps.killed) return true;
@@ -645,10 +628,9 @@ Release-All
     /**
      * 只重建“自己那一代”进程，避免旧超时定时器杀掉新进程
      */
-    _restartProcess(reason) {
+    private _restartProcess(reason: string): void {
         const ps = this._ps;
         this._ps = null;
-        this._ready = false;
         this._backpressured = false;
         this._gen++;
         if (ps) {
@@ -657,7 +639,7 @@ Release-All
         this._rejectAllPending(new Error(reason || '进程已重启'));
     }
 
-    _writeRaw(payload, cb) {
+    private _writeRaw(payload: string, cb?: (err?: Error | null) => void): boolean {
         const ps = this._ps;
         if (!ps || !ps.stdin || ps.stdin.destroyed) return false;
         try {
@@ -671,8 +653,8 @@ Release-All
      * 发送命令到 PowerShell 进程，返回 Promise
      * 成功/失败都会清理定时器；超时只重建本代进程
      */
-    _send(cmd, timeout = CMD_TIMEOUT) {
-        return new Promise((resolve, reject) => {
+    private _send(cmd: PsCommand, timeout = CMD_TIMEOUT): Promise<PsResponse> {
+        return new Promise<PsResponse>((resolve, reject) => {
             if (!this._ensureProcess()) {
                 reject(new Error('输入服务不可用'));
                 return;
@@ -716,16 +698,11 @@ Release-All
     /**
      * 发送无需等待响应的命令（无 id，PowerShell 不回帧）
      */
-    _sendFireAndForget(cmd) {
+    private _sendFireAndForget(cmd: PsCommand): void {
         if (!this._ensureProcess()) return;
-        if (this._backpressured) {
-            if (cmd.type === 'mouse_move') rcMetrics.noteDrop(); // RC-METRICS
-            return;
-        }
+        if (this._backpressured) return;
         const json = JSON.stringify(cmd) + '\n';
         const ok = this._writeRaw(json);
-        rcMetrics.noteWritten(); // RC-METRICS
-        if (cmd.type === 'mouse_move') rcMetrics.noteMoveSent(cmd.s, cmd.x, cmd.y); // RC-METRICS
         if (!ok && this._ps && this._ps.stdin) {
             this._backpressured = true;
             this._ps.stdin.once('drain', () => {
@@ -735,15 +712,14 @@ Release-All
         }
     }
 
-    _scheduleMoveFlush() {
+    private _scheduleMoveFlush(): void {
         if (this._moveTimer || this._disposed) return;
         this._moveTimer = setTimeout(() => {
             this._moveTimer = null;
             const move = this._pendingMove;
             this._pendingMove = null;
             if (move) {
-                this._sendFireAndForget({ type: 'mouse_move', x: move.x, y: move.y, s: move.s });
-                rcMetrics.noteFlush(); // RC-METRICS
+                this._sendFireAndForget({ type: 'mouse_move', x: move.x, y: move.y });
             }
         }, MOVE_FLUSH_INTERVAL);
     }
@@ -753,7 +729,7 @@ Release-All
      * 按键/点击/滚轮必须调用它，否则“合并成 8ms 后再发”会让 down 先于 move 到达，
      * 点击就落在上一个位置上。
      */
-    _flushPendingMoveSync() {
+    private _flushPendingMoveSync(): void {
         if (this._moveTimer) {
             clearTimeout(this._moveTimer);
             this._moveTimer = null;
@@ -762,45 +738,42 @@ Release-All
         this._pendingMove = null;
         if (move) {
             // 这里必须无视背压标志直接写：保证 move 与随后的 down/up 在同一管道里保序
-            const json = JSON.stringify({ type: 'mouse_move', x: move.x, y: move.y, s: move.s }) + '\n';
+            const json = JSON.stringify({ type: 'mouse_move', x: move.x, y: move.y }) + '\n';
             this._writeRaw(json);
-            rcMetrics.noteWritten(); // RC-METRICS
-            rcMetrics.noteMoveSent(move.s, move.x, move.y); // RC-METRICS
         }
     }
 
     /**
      * 鼠标移动：只保留最新位置，8ms 合并发送一次
      */
-    mouseMove(x, y) {
+    mouseMove(x: number, y: number): void {
         x = Math.round(x);
         y = Math.round(y);
         const dx = x - this._lastMoveX;
         const dy = y - this._lastMoveY;
         if (Math.abs(dx) < this._moveThreshold &&
             Math.abs(dy) < this._moveThreshold) {
-            if (this._lastMoveX >= 0) rcMetrics.noteDedupe(dx, dy); // RC-METRICS
             return;
         }
         this._lastMoveX = x;
         this._lastMoveY = y;
-        this._pendingMove = { x, y, s: this._moveSeq++ }; // RC-METRICS: s 仅用于测量
+        this._pendingMove = { x, y };
         this._scheduleMoveFlush();
     }
 
-    mouseDown(button = 'left') {
+    mouseDown(button: MouseButton = 'left'): void {
         this._flushPendingMoveSync();
         this._pressedButtons.add(button);
         this._send({ type: 'mouse_down', button }).catch(() => {});
     }
 
-    mouseUp(button = 'left') {
+    mouseUp(button: MouseButton = 'left'): void {
         this._flushPendingMoveSync();
         this._pressedButtons.delete(button);
         this._send({ type: 'mouse_up', button }).catch(() => {});
     }
 
-    mouseClick(button = 'left', doubleClick = false) {
+    mouseClick(button: MouseButton = 'left', doubleClick = false): void {
         this._flushPendingMoveSync();
         this._send({ type: 'mouse_click', button, double: !!doubleClick }).catch(() => {});
     }
@@ -810,7 +783,7 @@ Release-All
      * 统一换算成“格”（120/格），不足一格先累加，避免高精度触控板滚动失效
      * Windows 正方向 = 向上，浏览器 deltaY 正方向 = 向下，故取反
      */
-    mouseScroll(deltaY = 0, deltaX = 0, deltaMode = 0) {
+    mouseScroll(deltaY = 0, deltaX = 0, deltaMode = 0): void {
         this._flushPendingMoveSync();
         const perNotch = deltaMode === 1 ? 3 : deltaMode === 2 ? 1 : 100;
         if (Number.isFinite(deltaY)) this._scrollAccumY += deltaY / perNotch;
@@ -833,7 +806,7 @@ Release-All
         }
     }
 
-    keyDown(key) {
+    keyDown(key: VkInput): void {
         const vk = this._toVk(key);
         if (vk == null) return;
         this._flushPendingMoveSync();
@@ -841,14 +814,14 @@ Release-All
         this._send({ type: 'key_down', vk, extended: this._isExtended(vk) }).catch(() => {});
     }
 
-    keyUp(key) {
+    keyUp(key: VkInput): void {
         const vk = this._toVk(key);
         if (vk == null) return;
         this._pressedKeys.delete(vk);
         this._send({ type: 'key_up', vk, extended: this._isExtended(vk) }).catch(() => {});
     }
 
-    keyTap(key) {
+    keyTap(key: VkInput): void {
         const vk = this._toVk(key);
         if (vk == null) return;
         this._flushPendingMoveSync();
@@ -858,7 +831,7 @@ Release-All
     /**
      * 注入文本：走 KEYEVENTF_UNICODE，支持中文等非 ASCII，且不受被控端键盘布局/输入法影响
      */
-    typeString(text) {
+    typeString(text: string): void {
         if (!text) return;
         this._flushPendingMoveSync();
         this._send({ type: 'type_text', text: String(text) }).catch(() => {});
@@ -868,7 +841,7 @@ Release-All
      * 读取辅助进程眼中的物理像素信息（主屏尺寸 + 虚拟桌面原点/尺寸）。
      * 正常情况下前端不需要它，仅用于排查 DPI/多屏偏移。
      */
-    async getScreenInfo() {
+    async getScreenInfo(): Promise<PsResponse | null> {
         try {
             const info = await this._send({ type: 'screen_info' });
             return info || null;
@@ -877,14 +850,14 @@ Release-All
         }
     }
 
-    async getMousePos() {
+    async getMousePos(): Promise<{ x: number; y: number }> {
         try {
             const result = await this._send({ type: 'get_pos' });
             if (result && result.x !== undefined) {
-                return { x: result.x, y: result.y };
+                return { x: result.x, y: result.y as number };
             }
         } catch (e) {
-            console.error('[InputSim] getMousePos 失败:', e.message);
+            console.error('[InputSim] getMousePos 失败:', (e as Error).message);
         }
         return { x: 0, y: 0 };
     }
@@ -894,9 +867,9 @@ Release-All
      * 优先交给 PowerShell 侧的 release_all（它能覆盖“Node 侧没记录到”的残留状态），
      * 失败时用本地记录逐个补发 key_up/mouse_up。
      */
-    async releaseAll() {
+    async releaseAll(): Promise<void> {
         this._pendingMove = null;
-        clearTimeout(this._moveTimer);
+        if (this._moveTimer) clearTimeout(this._moveTimer);
         this._moveTimer = null;
         this._scrollAccumY = 0;
         this._scrollAccumX = 0;
@@ -921,29 +894,19 @@ Release-All
     }
 
     /**
-     * 设置鼠标移动去重阈值（像素），默认 2
-     */
-    /**
-     * 设置鼠标移动去重阈值（像素），默认 1：仅丢弃完全相同的坐标
-     */
-    setMoveThreshold(threshold) {
-        this._moveThreshold = Math.max(0, threshold);
-    }
-
-    /**
      * 重置鼠标位置缓存（切换控制目标/进程重启时调用）
      */
-    resetMoveCache() {
+    resetMoveCache(): void {
         this._lastMoveX = -1;
         this._lastMoveY = -1;
         this._pendingMove = null;
     }
 
-    _isExtended(vk) {
+    private _isExtended(vk: number): boolean {
         return EXTENDED_VKS.has(vk);
     }
 
-    _toVk(key) {
+    private _toVk(key: VkInput): number | null {
         // 前端优先按 e.code 映射后直接传数字 VK（物理键），回退才用 e.key 名称
         if (typeof key === 'number' && Number.isInteger(key) && key > 0 && key <= 0xFF) return key;
         if (typeof key !== 'string') return null;
@@ -954,10 +917,10 @@ Release-All
      * 清理：先让 PowerShell 执行 release_all 再关闭 stdin，
      * 进程读到 EOF 后还会再执行一次兜底释放，确保不留下按住的键
      */
-    cleanup() {
+    cleanup(): void {
         this._disposed = true;
         this._pendingMove = null;
-        clearTimeout(this._moveTimer);
+        if (this._moveTimer) clearTimeout(this._moveTimer);
         this._moveTimer = null;
         this._scrollAccumY = 0;
         this._scrollAccumX = 0;
@@ -965,7 +928,6 @@ Release-All
 
         const ps = this._ps;
         this._ps = null;
-        this._ready = false;
         this._gen++;
 
         if (ps) {
@@ -989,5 +951,3 @@ Release-All
         }
     }
 }
-
-module.exports = InputSimulator;

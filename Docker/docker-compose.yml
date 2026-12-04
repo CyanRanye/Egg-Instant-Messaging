@@ -5,7 +5,7 @@
 #   基础设施   MySQL 8 / Redis 7 / Nacos 2.4 / RocketMQ 5.3 / SeaweedFS(S3)
 #   后端微服务 im-auth :8081 / im-business :8080 / im-gateway :8444(内网明文)
 #   流媒体     sfu-server(mediasoup) WS:3350 + RTC UDP:40000-49999
-#   入口       im-frontend(Vue3 构建产物 + Nginx：TLS 终结、前端托管、/wss 直达业务)
+#   入口       im-vue(Vue3 构建产物 + Nginx：TLS 终结、前端托管、/wss 直达业务)
 #
 # 文件存储:
 #   默认 STORAGE_TYPE=s3，上传文件写入 SeaweedFS 的 eim-uploads 桶；
@@ -263,7 +263,7 @@ services:
     restart: unless-stopped
     networks: [eim-net]
 
-  # 网关：内网明文 8444，不直接对外暴露（TLS 由 im-frontend 的 Nginx 承担）
+  # 网关：内网明文 8444，不直接对外暴露（TLS 由 im-vue 的 Nginx 承担）
   im-gateway:
     build:
       context: ../im
@@ -340,10 +340,10 @@ services:
     networks: [eim-net]
 
   # 统一入口：TLS 终结 + 前端静态托管 + /wss 直达业务 / /api 转发网关
-  im-frontend:
+  im-vue:
     build:
-      context: ../im-frontend
-    container_name: eim-im-frontend
+      context: ../im-vue
+    container_name: eim-im-vue
     ports:
       - "8443:8443"                 # HTTPS / WSS 唯一对外入口
       - "80:80"                     # 仅做 301 跳转到 8443

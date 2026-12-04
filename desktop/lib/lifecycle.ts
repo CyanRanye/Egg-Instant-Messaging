@@ -1,11 +1,11 @@
 'use strict'
 
-const { app } = require('electron')
-const state = require('./state')
-const inputSim = require('./input')
+import { app } from 'electron'
+import { state } from './state'
+import inputSim from './input'
 
 // 清理资源并退出应用
-function cleanupAndExit(exitCode = 0) {
+export function cleanupAndExit(exitCode = 0): void {
     state.isQuitting = true
 
     // 退出前释放远端注入的按键/鼠标（否则进程退出后会留下按下的 Ctrl、左键等）
@@ -20,5 +20,3 @@ function cleanupAndExit(exitCode = 0) {
     // 退出应用
     app.exit(exitCode)
 }
-
-module.exports = { cleanupAndExit }

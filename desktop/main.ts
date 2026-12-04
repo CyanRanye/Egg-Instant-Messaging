@@ -1,51 +1,50 @@
-'use strict'
-
 /**
  * EIM 桌面端主进程入口
  *
- *   config.js          启动配置、常量、路径
- *   state.js           跨模块共享状态
- *   storage.js         本地存储与账号表
- *   dialog.js          自定义弹窗
- *   network.js         本机 IP / 头像下载
- *   permissions.js     会话权限与授权 IPC
- *   lifecycle.js       退出清理
- *   windows.js         窗口、托盘、启动流程
- *   media.js           屏幕捕捉 IPC
- *   downloads.js       下载与录制 IPC
- *   remote-control.js  远程控制（rc-*）IPC
- *   ipc-accounts.js    账号 / 登录 / 控制台 IPC
- *   ipc-system.js      系统 / 窗口 / 设置 IPC
+ *   config.ts          启动配置、常量、路径
+ *   state.ts           跨模块共享状态
+ *   storage.ts         本地存储与账号表
+ *   dialog.ts          自定义弹窗
+ *   network.ts         本机 IP / 头像下载
+ *   permissions.ts     会话权限与授权 IPC
+ *   lifecycle.ts       退出清理
+ *   windows.ts         窗口、托盘、启动流程
+ *   media.ts           屏幕捕捉 IPC
+ *   downloads.ts       下载与录制 IPC
+ *   remote-control.ts  远程控制（rc-*）IPC
+ *   ipc-accounts.ts    账号 / 登录 / 控制台 IPC
+ *   ipc-system.ts      系统 / 窗口 / 设置 IPC
  *
  */
 
-const { app } = require('electron')
+import { app } from 'electron'
 
 /**
  * 给桌面客户端打一个可识别的 UA 标记。
+ * 版本号取 app.getVersion()（读的就是 package.json 的 version），
+ * 编译产物移到 dist-electron 后不必再去算 package.json 的相对路径。
  */
 try {
-    const pkg = require('./package.json')
-    app.userAgentFallback = `${app.userAgentFallback} EIMPC/${pkg.version}`
+    app.userAgentFallback = `${app.userAgentFallback} EIMPC/${app.getVersion()}`
 } catch (e) {
     console.error('设置客户端 UA 标记失败:', e)
 }
 
 // 加载配置模块时会同步应用硬件加速 / 内存设置与 TLS 开关
-require('./lib/config')
+import './lib/config'
 
-const state = require('./lib/state')
-const inputSim = require('./lib/input')
-const { pruneOrphanPartitions } = require('./lib/storage')
-const { cleanupAndExit } = require('./lib/lifecycle')
-const { bootstrapWindows, findPrimaryWindow } = require('./lib/windows')
-const { registerPermissionIPCHandlers } = require('./lib/permissions')
-const { registerMediaIPCHandlers } = require('./lib/media')
-const { registerDownloadIPCHandlers } = require('./lib/downloads')
-const { registerRemoteControlIPCHandlers } = require('./lib/remote-control')
-const { registerAccountIPCHandlers } = require('./lib/ipc-accounts')
-const { registerSystemIPCHandlers } = require('./lib/ipc-system')
-const { applyAppSecurity } = require('./lib/security')
+import { state } from './lib/state'
+import inputSim from './lib/input'
+import { pruneOrphanPartitions } from './lib/storage'
+import { cleanupAndExit } from './lib/lifecycle'
+import { bootstrapWindows, findPrimaryWindow } from './lib/windows'
+import { registerPermissionIPCHandlers } from './lib/permissions'
+import { registerMediaIPCHandlers } from './lib/media'
+import { registerDownloadIPCHandlers } from './lib/downloads'
+import { registerRemoteControlIPCHandlers } from './lib/remote-control'
+import { registerAccountIPCHandlers } from './lib/ipc-accounts'
+import { registerSystemIPCHandlers } from './lib/ipc-system'
+import { applyAppSecurity } from './lib/security'
 
 app.whenReady().then(() => {
     // 生产模式去掉默认应用菜单（含开发者工具 / 重新加载等加速键）

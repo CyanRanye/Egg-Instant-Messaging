@@ -1,8 +1,7 @@
-# ===== 根目录统一忽略规则（叠加各子目录 .gitignore）=====
-
-# --- Node.js 依赖与构建产物（im-frontend / electron / sfu-server）---
+# --- Node.js 依赖与构建产物（im-vue / desktop / sfu-server）---
 node_modules/
 dist/
+dist-electron/
 dist-ssr/
 output/
 *.log
@@ -34,7 +33,7 @@ release/
 *.exe
 *.msi
 
-# --- 环境变量（保留 .env.example 作为模板）---
+# --- 环境变量---
 .env
 !.env.example
 *.local

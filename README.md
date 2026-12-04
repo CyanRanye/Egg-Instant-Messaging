@@ -19,12 +19,13 @@
   <img src="https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white" alt="Docker">
   <img src="https://img.shields.io/badge/Vue-3.5-42B883?logo=vuedotjs&logoColor=white" alt="Vue">
   <img src="https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white" alt="Vite">
+  <img src="https://img.shields.io/badge/TypeScript-7.0-3178C6?logo=typescript&logoColor=white" alt="TypeScript">
   <img src="https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white" alt="Electron">
   <img src="https://img.shields.io/badge/Flutter-3.50.1-02569B?logo=flutter&logoColor=white" alt="Flutter">
 </p>
 
 <p align="center">
-  基于 <b>Spring Cloud Alibaba 微服务 + Vue 3 + Electron + Flutter</b> 的即时通讯平台：私聊、群聊、密聊、世界大厅、广场社区、语音通话、实时直播与远程控屏，以及经火山方舟接入的 AI 对话与对话助手。仓库包含 Web 前端、Windows 桌面端与 Android 移动端，并提供安装包管理与 Docker Compose 部署。
+  基于 <b>Spring Cloud Alibaba 微服务 + Vue 3 + Electron + Flutter</b> 的即时通讯平台：私聊、群聊、密聊、世界大厅、广场社区、语音通话、实时直播与远程控屏，以及经火山方舟接入的 AI 对话与对话助手。仓库包含 Web 前端、Windows 桌面端与 Android 移动端，并提供安装包管理与 Docker Compose 部署
 </p>
 
 > 压测方法与实测数据见 [`WS压测报告.md`](压测数据报告/WS压测报告.md) / [`HTTP压测报告.md`](压测数据报告/HTTP压测报告.md)
@@ -399,6 +400,8 @@ Redis 中的登录快照与提醒额度按上表期限过期。服务启动时�
 
 | 分类 | 技术 |
 | --- | --- |
+| 语言 | TypeScript 7 |
+| 编译 | tsc，`module: nodenext` + `target: ES2024` |
 | 运行环境 | Electron 45 |
 | 打包 | electron-builder（NSIS 安装包、开机自启、托盘、UAC 提权） |
 | 多媒体 | 系统音频回环捕获、屏幕捕捉、fluent-ffmpeg |
@@ -1461,7 +1464,7 @@ EIM即时通讯平台/
 │   │       ├── service/            #   业务接口 + impl/
 │   │       └── ...
 │   └── im-gateway/                 #   网关
-├── im-frontend/                    #   Web 前端
+├── im-vue/                         #   Web 前端
 │   └── src/
 │       ├── views/                  #   页面
 │       ├── components/             #   公共组件
@@ -1472,11 +1475,14 @@ EIM即时通讯平台/
 │       ├── router/                 #   路由
 │       ├── js/                     #   Token、IP、录制、远程控制等
 │       └── cdn-js/                 #   STOMP / WebRTC / SweetAlert 等本地化依赖
-├── desktop/                        #   Electron 桌面端
-│   ├── main.js                     #   主进程入口
-│   ├── preload.js                  #   预加载脚本
-│   ├── input-simulator.js          #   键鼠输入模拟
-│   └── lib/                        #   窗口、下载、媒体、远程控制、权限、存储等模块
+├── desktop/                        #   Electron 桌面端（TypeScript）
+│   ├── main.ts                     #   主进程入口
+│   ├── preload.ts                  #   预加载脚本（sandbox 下仅依赖 electron）
+│   ├── input-simulator.ts          #   键鼠输入模拟（常驻子进程 + 移动合并）
+│   ├── paths.ts                    #   资源路径收口（app.getAppPath）
+│   ├── types/                      #   IPC 渠道契约与领域模型
+│   ├── lib/                        #   窗口、下载、媒体、远程控制、权限、存储等模块
+│   └── dist-electron/              #   tsc 编译产物（打包入口指向此处）
 ├── app/                            #   Android 移动端
 │   └── lib/app/
 │       ├── config/                 #   API 地址、版本信息、局域网探测
@@ -1511,7 +1517,7 @@ EIM即时通讯平台/
 | `Docker/deploy/nacos-config/*.yml` | 容器化服务配置，dataId 为 `im` / `im-auth` / `im-gateway` |
 | `Docker/deploy/rocketmq/broker.conf` | RocketMQ Broker 配置（服务名互访、Topic 自动创建） |
 | `Docker/ssl/` | 对外 TLS 证书（`server.crt` / `server.key`），挂载给入口 Nginx |
-| `im-frontend/nginx.conf` | 入口 Nginx 配置：TLS 终结、SPA 托管、`/wss` 直达业务、`/api` `/uploads` 转发网关；含 WS 并发/握手限流与 `/api/auth/refreshToken` 专项限流 |
+| `im-vue/nginx.conf` | 入口 Nginx 配置：TLS 终结、SPA 托管、`/wss` 直达业务、`/api` `/uploads` 转发网关；含 WS 并发/握手限流与 `/api/auth/refreshToken` 专项限流 |
 
 ### 10.2 前置要求
 
@@ -1744,7 +1750,7 @@ cd <nginx安装目录>
 ### 11.4 启动前端（Web）
 
 ```bash
-cd im-frontend
+cd im-vue
 npm install
 npm run dev
 ```
@@ -1756,9 +1762,13 @@ npm run dev
 ```bash
 cd desktop
 npm install
-npm run start          # 开发运行
-npm run dist           # 打包 Windows 安装包(输出到 dist/)
+npm run dev            # 编译到 dist-electron/ 并启动
+npm run build          # 仅编译
+npm run typecheck      # 类型检查（不产出，strict 零错误）
+npm run dist           # 编译并打包 Windows 安装包（输出到 dist/）
 ```
+
+源码为 TypeScript，`electron-builder` 的入口指向 `dist-electron/main.js`。页面与图标等静态资源（`dialog.html`、`splash.html`、`resources/`）保持在包根目录，统一由 `paths.ts` 通过 `app.getAppPath()` 解析，因此开发态与 asar 内的行为一致。
 
 ### 11.6 启动移动端（Flutter）
 

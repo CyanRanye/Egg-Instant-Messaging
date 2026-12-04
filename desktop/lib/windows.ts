@@ -1,21 +1,25 @@
 'use strict'
 
-const path = require('path')
-const { app, BrowserWindow, Tray, Menu, session, screen, shell, ipcMain } = require('electron')
-const state = require('./state')
-const { CONFIG } = require('./config')
-const {
+import path from 'node:path'
+import { app, BrowserWindow, Menu, Tray, session, screen, shell } from 'electron'
+import type { MenuItemConstructorOptions } from 'electron'
+import { state } from './state'
+import { CLEAR_STORAGES, CONFIG } from './config'
+import {
     initStorage, initSettingsStore, readStorage, readAccounts,
     newAccountId, dedupeAccounts, getDefaultAccountId, touchAccount
-} = require('./storage')
-const { showCustomDialog } = require('./dialog')
-const { setupSessionPermissions, requestPermissions } = require('./permissions')
-const { getLocalIP } = require('./network')
-const { cleanupAndExit } = require('./lifecycle')
-const { IS_DEV, hardenWebContents } = require('./security')
+} from './storage'
+import { showCustomDialog } from './dialog'
+import { setupSessionPermissions, requestPermissions } from './permissions'
+import { getLocalIP } from './network'
+import { cleanupAndExit } from './lifecycle'
+import { IS_DEV, hardenWebContents } from './security'
+import { iconPath, preloadScript, splashHtml } from '../paths'
+import { on } from '../types/ipc'
+import type { WindowMeta } from '../types/domain'
 
 /** 从 IPC 发送方反查所属窗口的窗口标记 */
-function windowMetaOfSender(sender) {
+export function windowMetaOfSender(sender: Electron.WebContents): WindowMeta | null {
     const window = BrowserWindow.fromWebContents(sender)
     return window && window.eimWindow ? window.eimWindow : null
 }
@@ -25,20 +29,20 @@ function windowMetaOfSender(sender) {
 // 之前每个窗口都注册一次 ipcMain.once，任一窗口的心跳都会清掉别的窗口的计时器，
 // 加载失败的窗口还会把监听器永久留下。
 // ------------------------------------------------------------
-const preloadTimers = new Map()      // webContents.id -> timer
-const preloadFailures = new Map()    // webContents.id -> 失败次数
+const preloadTimers = new Map<number, ReturnType<typeof setTimeout>>()      // webContents.id -> timer
+const preloadFailures = new Map<number, number>()    // webContents.id -> 失败次数
 
-function clearPreloadTimer(id) {
+function clearPreloadTimer(id: number): void {
     const timer = preloadTimers.get(id)
     if (timer) clearTimeout(timer)
     preloadTimers.delete(id)
     preloadFailures.delete(id)
 }
 
-function watchPreloadHeartbeat(win) {
+function watchPreloadHeartbeat(win: BrowserWindow): void {
     const id = win.webContents.id
 
-    const arm = () => {
+    const arm = (): void => {
         const timer = setTimeout(() => {
             preloadTimers.delete(id)
             if (win.isDestroyed()) return
@@ -62,12 +66,12 @@ function watchPreloadHeartbeat(win) {
 }
 
 // 心跳只清自己窗口的计时器
-ipcMain.on('PRELOAD_HEARTBEAT', (event) => {
+on('PRELOAD_HEARTBEAT', (event) => {
     clearPreloadTimer(event.sender.id)
 })
 
 // 创建启动过渡窗口
-function createSplashWindow() {
+function createSplashWindow(): BrowserWindow {
     const splashWindow = new BrowserWindow({
         width: 420,
         height: 380,
@@ -85,7 +89,7 @@ function createSplashWindow() {
         }
     })
 
-    splashWindow.loadFile(path.join(__dirname, '..', 'splash.html'))
+    splashWindow.loadFile(splashHtml())
     splashWindow.once('ready-to-show', () => {
         splashWindow.show()
     })
@@ -94,8 +98,16 @@ function createSplashWindow() {
 }
 
 // 销毁启动过渡窗口（多窗口恢复时可能不存在）
-function closeSplashWindow(splash) {
+function closeSplashWindow(splash: BrowserWindow | null): void {
     if (splash && !splash.isDestroyed()) splash.destroy()
+}
+
+interface CreateWindowOptions {
+    type?: 'login' | 'account'
+    accountId?: string
+    route?: string
+    /** 先隐藏，等页面校验通过再显示（「用这个账号进控制台」用） */
+    revealOnDemand?: boolean
 }
 
 // 创建应用窗口
@@ -103,8 +115,8 @@ function closeSplashWindow(splash) {
 //   - login    ：手动登录窗口，新分区，登录后可被保存为正式账号
 //   - account  ：账号窗口，用该账号自己的分区（Cookie 隔离）
 //   - selector ：账号选择页，独立分区，不持有任何账号凭据
-async function createWindow(options = {}) {
-    const type = options.type === 'account' ? 'account' : 'login'
+export async function createWindow(options: CreateWindowOptions = {}): Promise<BrowserWindow | undefined> {
+    const type: 'login' | 'account' = options.type === 'account' ? 'account' : 'login'
     const accountId = options.accountId || newAccountId()
     const route = options.route || (type === 'login' ? '/desktop-login' : '/auto-login')
     // 先隐藏、等页面校验通过再显示（用于「用这个账号进控制台」，非管理员不留空窗）
@@ -159,10 +171,10 @@ async function createWindow(options = {}) {
             // 生产模式彻底禁用开发者工具；开发模式保留，由 F12 控制
             devTools: IS_DEV,
             partition: partition,
-            preload: path.join(__dirname, '..', 'preload.js')
+            preload: preloadScript()
         },
         autoHideMenuBar: true,
-        icon: path.join(__dirname, '..', 'resources/icon.ico')
+        icon: iconPath()
     })
     // 窗口标记挂到实例上，IPC 才能按窗口识别账号
     mainWindow.eimWindow = { type, accountId }
@@ -180,9 +192,11 @@ async function createWindow(options = {}) {
     // 调用远程服务器
     state.windows.add(mainWindow)
     mainWindow.loadURL(`https://${localIP}:5173${route}`, {
+        // strictSSL / allowRunningInsecureContent 不是 loadURL 的官方参数（原实现一直传、
+        // Electron 会忽略），保留以便和原代码逐行对应；证书策略由下面的 setCertificateVerifyProc 负责
         strictSSL: false,// 允许加载不安全的证书
         allowRunningInsecureContent: true // 允许运行不安全的脚本
-    })
+    } as unknown as Electron.LoadURLOptions)
 
     // 证书验证
     mainWindow.webContents.session.setCertificateVerifyProc((request, callback) => {
@@ -244,7 +258,7 @@ async function createWindow(options = {}) {
     })
 
     // 应用置顶设置
-    if (state.settingsStore.get('alwaysOnTop')) {
+    if (state.settingsStore!.get('alwaysOnTop')) {
         mainWindow.setAlwaysOnTop(true)
     }
 
@@ -266,7 +280,7 @@ async function createWindow(options = {}) {
         if (!state.isQuitting) {
             event.preventDefault()
 
-            const closeBehavior = state.settingsStore.get('closeBehavior')
+            const closeBehavior = state.settingsStore!.get('closeBehavior')
 
             if (closeBehavior === 'minimize') {
                 mainWindow.hide()
@@ -306,7 +320,7 @@ async function createWindow(options = {}) {
 }
 
 // 桌面登录窗口全局唯一：已存在则直接复用并聚焦
-function findDesktopLoginWindow() {
+export function findDesktopLoginWindow(): BrowserWindow | null {
     for (const win of Array.from(state.windows)) {
         const meta = win.eimWindow
         if (meta && meta.kind === 'desktop-login' && !win.isDestroyed()) return win
@@ -316,7 +330,7 @@ function findDesktopLoginWindow() {
 
 // 找真正的聊天主窗口：账号窗口、不是控制台、不是登录页
 // 多开（切换/添加账号）之后 windows 里会有好几种窗口，托盘「打开主窗口」不能随便取第一个
-function findPrimaryWindow() {
+export function findPrimaryWindow(): BrowserWindow | null {
     const alive = Array.from(state.windows).filter(w => w && !w.isDestroyed())
     return alive.find(w => w.eimWindow && w.eimWindow.type === 'account' && w.eimWindow.kind !== 'console')
         || alive.find(w => w.eimWindow && w.eimWindow.kind !== 'desktop-login')
@@ -325,7 +339,7 @@ function findPrimaryWindow() {
 }
 
 // 关闭桌面登录窗口（选中账号 / 进入主界面时调用，保证「选完即关」）
-function closeDesktopLoginWindows() {
+export function closeDesktopLoginWindows(): void {
     for (const win of Array.from(state.windows)) {
         const meta = win.eimWindow
         if (meta && meta.kind === 'desktop-login' && !win.isDestroyed()) {
@@ -336,7 +350,7 @@ function closeDesktopLoginWindows() {
 }
 
 // 「进入控制台」校验失败：收掉隐藏窗口，把账号选择页交还给用户并告诉他原因
-function denyConsole(win, reason) {
+export function denyConsole(win: BrowserWindow | null | undefined, reason: string): void {
     const accountId = win && !win.isDestroyed() && win.eimWindow ? win.eimWindow.accountId : ''
     try {
         if (win && !win.isDestroyed() && win.eimWindow && win.eimWindow.consoleGuard) {
@@ -366,9 +380,14 @@ function denyConsole(win, reason) {
     }
 }
 
+interface DesktopLoginWindowOptions {
+    /** 启动时自动登录的目标账号，页面据此做 3 秒倒计时 */
+    autoLoginId?: string
+}
+
 // 创建桌面登录窗口：账号列表 + 四种登录模式，Electron 端唯一的登录入口
 // options.autoLoginId：启动时自动登录的目标账号，页面据此做 3 秒倒计时
-async function createDesktopLoginWindow(options = {}) {
+export async function createDesktopLoginWindow(options: DesktopLoginWindowOptions = {}): Promise<BrowserWindow> {
     // 全局唯一：避免重复点击托盘或「返回列表」时多开一个
     const existing = findDesktopLoginWindow()
     if (existing) {
@@ -415,10 +434,10 @@ async function createDesktopLoginWindow(options = {}) {
             // 与主窗口一致：生产禁用开发者工具，开发模式仅 F12 可开
             devTools: IS_DEV,
             partition: `persist:eim-${pendingAccountId}`,
-            preload: path.join(__dirname, '..', 'preload.js')
+            preload: preloadScript()
         },
         autoHideMenuBar: true,
-        icon: path.join(__dirname, '..', 'resources/icon.ico')
+        icon: iconPath()
     })
     hardenWebContents(selectorWindow.webContents, `https://${localIP}:5173`)
     watchPreloadHeartbeat(selectorWindow)
@@ -433,12 +452,12 @@ async function createDesktopLoginWindow(options = {}) {
     selectorWindow.loadURL(`https://${localIP}:5173/desktop-login`, {
         strictSSL: false,
         allowRunningInsecureContent: true
-    })
+    } as unknown as Electron.LoadURLOptions)
     selectorWindow.webContents.session.setCertificateVerifyProc((request, callback) => callback(0))
 
     // 登录成功后页面会原地跳到主界面（路由离开 /desktop-login），这时把窗口拉大铺满工作区。
     // 用最大化而非 F11 全屏：标题栏、任务栏、窗口控制按钮都保持可用
-    const expandAfterLogin = (url) => {
+    const expandAfterLogin = (url: string): void => {
         if (!url || url.includes('/desktop-login')) return
         try {
             if (!selectorWindow.isDestroyed() && !selectorWindow.isMaximized()) {
@@ -494,7 +513,7 @@ async function createDesktopLoginWindow(options = {}) {
         const stillSaved = readAccounts().accounts.some(a => a && a.id === pendingAccountId)
         if (!stillSaved) {
             session.fromPartition(`persist:eim-${pendingAccountId}`).clearStorageData({
-                storages: ['localstorage', 'cookies', 'indexdb', 'shadercache', 'websql']
+                storages: CLEAR_STORAGES
             }).catch(() => {})
         }
     })
@@ -504,7 +523,7 @@ async function createDesktopLoginWindow(options = {}) {
 
 // 应用启动：设了「启动时自动登录」时，先亮出账号选择页做 3 秒倒计时，
 // 让用户有机会取消这次自动登录；没设置就直接打开账号选择页
-async function bootstrapWindows() {
+export async function bootstrapWindows(): Promise<void> {
     // 启动先把历史遗留的同名账号合并掉，避免列表里出现两条同账号
     dedupeAccounts()
     const defaultId = getDefaultAccountId()
@@ -517,15 +536,16 @@ async function bootstrapWindows() {
 }
 
 // 创建系统托盘
-function createTray() {
-    state.tray = new Tray(path.join(__dirname, '..', 'resources/icon.ico'));
+export function createTray(): void {
+    const tray = new Tray(iconPath())
+    state.tray = tray
     const contextMenu = Menu.buildFromTemplate([
         { label: '打开主窗口', click: () => {
             const win = findPrimaryWindow()
             if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus() }
             else bootstrapWindows()
         } },
-        { label: '切换 / 添加账号', click: () => createDesktopLoginWindow() },
+        { label: '切换 / 添加账号', click: () => { createDesktopLoginWindow() } },
         { type: 'separator' },
         {
             label: '卸载应用',
@@ -545,18 +565,18 @@ function createTray() {
         },
         { type: 'separator' },
         { label: '退出', click: () => cleanupAndExit() }
-    ])
+    ] as MenuItemConstructorOptions[])
 
-    state.tray.setToolTip('EIM即时通讯平台')
-    state.tray.setContextMenu(contextMenu)
-    state.tray.on('double-click', () => {
+    tray.setToolTip('EIM即时通讯平台')
+    tray.setContextMenu(contextMenu)
+    tray.on('double-click', () => {
         const win = findPrimaryWindow()
         if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus() }
         else bootstrapWindows()
     })
 
     // 点击托盘气泡通知时恢复窗口
-    state.tray.on('balloon-click', () => {
+    tray.on('balloon-click', () => {
         const win = findPrimaryWindow()
         if (win) {
             if (!win.isVisible()) win.show()
@@ -564,16 +584,4 @@ function createTray() {
             win.focus()
         }
     })
-}
-
-module.exports = {
-    windowMetaOfSender,
-    createWindow,
-    createDesktopLoginWindow,
-    bootstrapWindows,
-    createTray,
-    findDesktopLoginWindow,
-    findPrimaryWindow,
-    closeDesktopLoginWindows,
-    denyConsole
 }

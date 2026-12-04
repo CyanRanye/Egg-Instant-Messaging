@@ -1,26 +1,28 @@
 'use strict'
 
-const os = require('os')
-const path = require('path')
-const v8 = require('v8')
-const vm = require('vm')
-const { app, ipcMain, BrowserWindow, shell, dialog } = require('electron')
-const state = require('./state')
-const { showCustomDialog } = require('./dialog')
-const { writeStorage } = require('./storage')
-const { createDesktopLoginWindow } = require('./windows')
-const { cleanupAndExit } = require('./lifecycle')
-const { openExternalUrl } = require('./security')
+import os from 'node:os'
+import path from 'node:path'
+import v8 from 'node:v8'
+import vm from 'node:vm'
+import { app, BrowserWindow, shell } from 'electron'
+import { state } from './state'
+import { showCustomDialog } from './dialog'
+import { writeStorage } from './storage'
+import { createDesktopLoginWindow } from './windows'
+import { cleanupAndExit } from './lifecycle'
+import { openExternalUrl } from './security'
+import { handle, on } from '../types/ipc'
+import type { Settings } from '../types/domain'
 
 // 上一次 CPU 采样，用于计算两次请求之间的使用率
-let lastCpuSample = null
+let lastCpuSample: { idle: number; total: number } | null = null
 
-function readCpuTimes() {
+function readCpuTimes(): { idle: number; total: number } {
     const cpus = os.cpus()
     let idle = 0
     let total = 0
     for (const cpu of cpus) {
-        for (const type in cpu.times) total += cpu.times[type]
+        for (const value of Object.values(cpu.times)) total += value
         idle += cpu.times.idle
     }
     return { idle, total }
@@ -28,15 +30,16 @@ function readCpuTimes() {
 
 // app.commandLine 的 js-flags 不会作用于已经启动的主进程 V8，
 // 只能在运行时打开 --expose_gc，再从一个新上下文里取 gc 函数
-let mainGcFn = null
+let mainGcFn: (() => void) | null = null
 
-function getMainGc() {
-    if (typeof global.gc === 'function') return global.gc
+function getMainGc(): (() => void) | null {
+    const globalGc = (global as { gc?: () => void }).gc
+    if (typeof globalGc === 'function') return globalGc
     if (mainGcFn) return mainGcFn
     try {
         v8.setFlagsFromString('--expose_gc')
         const fn = vm.runInNewContext('gc')
-        if (typeof fn === 'function') mainGcFn = fn
+        if (typeof fn === 'function') mainGcFn = fn as () => void
     } catch (e) {
         console.error('启用主进程 GC 失败:', e)
     }
@@ -44,7 +47,7 @@ function getMainGc() {
 }
 
 // 渲染进程：通过调试协议触发完整 GC，不依赖 --expose-gc
-async function collectRendererGarbage(contents) {
+async function collectRendererGarbage(contents: Electron.WebContents): Promise<boolean> {
     const dbg = contents.debugger
     try {
         if (!dbg.isAttached()) dbg.attach('1.3')
@@ -58,9 +61,9 @@ async function collectRendererGarbage(contents) {
 }
 
 // 系统 / 窗口 / 设置类 IPC
-function registerSystemIPCHandlers() {
+export function registerSystemIPCHandlers(): void {
     // 应用卸载
-    ipcMain.handle('uninstall-app', async () => {
+    handle('uninstall-app', async () => {
         const uninstallerPath = path.join(
             path.dirname(app.getPath('exe')),
             'Uninstall EIM即时通讯平台.exe'
@@ -82,7 +85,7 @@ function registerSystemIPCHandlers() {
     })
 
     // 窗口控制
-    ipcMain.on('window-control', (event, action) => {
+    on('window-control', (event, action) => {
         const window = BrowserWindow.fromWebContents(event.sender)
         if (!window) return
 
@@ -96,12 +99,12 @@ function registerSystemIPCHandlers() {
     })
 
     // 打开外部链接：统一交给系统默认浏览器，且只放行 http(s)/mailto
-    ipcMain.on('open-external', (event, url) => {
+    on('open-external', (event, url) => {
         openExternalUrl(url)
     })
 
     // 窗口状态查询 - 用于消息弹窗联动
-    ipcMain.handle('get-window-state', (event) => {
+    handle('get-window-state', (event) => {
         const window = BrowserWindow.fromWebContents(event.sender)
         if (!window) return { minimized: false, visible: false }
         return {
@@ -111,7 +114,7 @@ function registerSystemIPCHandlers() {
     })
 
     // 密聊防截屏：只作用于发起调用的窗口，进入密聊开、离开密聊关
-    ipcMain.handle('set-content-protection', (event, enabled) => {
+    handle('set-content-protection', (event, enabled) => {
         const window = BrowserWindow.fromWebContents(event.sender)
         if (!window) return { success: false }
         try {
@@ -119,12 +122,12 @@ function registerSystemIPCHandlers() {
             return { success: true }
         } catch (e) {
             // Windows/macOS 之外或系统不支持时忽略
-            return { success: false, message: e.message }
+            return { success: false, message: (e as Error).message }
         }
     })
 
     // 任务栏图标闪烁控制 - 用于消息通知
-    ipcMain.handle('flash-frame', (event, flash) => {
+    handle('flash-frame', (event, flash) => {
         const window = BrowserWindow.fromWebContents(event.sender)
         if (!window) return
         // 窗口隐藏到托盘时无任务栏按钮，无法闪烁
@@ -133,11 +136,11 @@ function registerSystemIPCHandlers() {
     })
 
     // 托盘气泡通知 - 窗口隐藏到托盘时使用
-    ipcMain.handle('show-tray-notification', (event, { title, body }) => {
+    handle('show-tray-notification', (event, { title, body }) => {
         if (!state.tray) return
-        if (!state.settingsStore.get('trayNotification')) return
+        if (!state.settingsStore!.get('trayNotification')) return
 
-        const showPreview = state.settingsStore.get('messagePreview')
+        const showPreview = state.settingsStore!.get('messagePreview')
         state.tray.displayBalloon({
             title: title || '新消息',
             content: showPreview ? (body || '您有一条新消息') : '您有一条新消息'
@@ -145,23 +148,24 @@ function registerSystemIPCHandlers() {
     })
 
     // 获取所有设置
-    ipcMain.handle('get-settings', () => {
-        return state.settingsStore.store
+    handle('get-settings', () => {
+        return state.settingsStore!.store
     })
 
     // 当前桌面端版本（package.json version）
-    ipcMain.handle('get-app-version', () => app.getVersion())
+    handle('get-app-version', () => app.getVersion())
 
     // 更新设置
-    ipcMain.handle('set-settings', (event, partial) => {
-        const needsRestartKeys = ['hardwareAcceleration', 'maxMemory']
+    handle('set-settings', (event, partial) => {
+        const needsRestartKeys: Array<keyof Settings> = ['hardwareAcceleration', 'maxMemory']
         let restartNeeded = false
+        const store = state.settingsStore!
 
-        for (const [key, value] of Object.entries(partial)) {
-            const oldValue = state.settingsStore.get(key)
-            state.settingsStore.set(key, value)
+        for (const key of Object.keys(partial) as Array<keyof Settings>) {
+            const oldValue = store.get(key)
+            store.set(key, partial[key] as never)
 
-            if (needsRestartKeys.includes(key) && oldValue !== value) {
+            if (needsRestartKeys.includes(key) && oldValue !== partial[key]) {
                 restartNeeded = true
             }
         }
@@ -180,7 +184,7 @@ function registerSystemIPCHandlers() {
     })
 
     // 清除本地数据
-    ipcMain.handle('clear-local-data', (event) => {
+    handle('clear-local-data', (event) => {
         const window = BrowserWindow.fromWebContents(event.sender)
         if (!window) return { success: false }
 
@@ -196,14 +200,14 @@ function registerSystemIPCHandlers() {
 
         // 清除会话存储
         window.webContents.session.clearStorageData({
-            storages: ['localstorage', 'cookies', 'indexdb', 'shadercache', 'websql']
+            storages: ['localstorage', 'cookies', 'indexdb', 'shadercache', 'websql'] as unknown as Electron.ClearStorageDataOptions['storages']
         })
 
         return { success: true }
     })
 
     // 获取系统资源信息（CPU、内存、各进程占用）
-    ipcMain.handle('get-system-info', () => {
+    handle('get-system-info', () => {
         // 用上一次采样做差分，避免每次请求都 sleep 100ms 阻塞回复
         const sample = readCpuTimes()
         let cpuPercent = 0
@@ -251,19 +255,19 @@ function registerSystemIPCHandlers() {
     })
 
     // 当前窗口所在分区的磁盘缓存大小
-    ipcMain.handle('get-cache-size', async (event) => {
+    handle('get-cache-size', async (event) => {
         const window = BrowserWindow.fromWebContents(event.sender)
         if (!window) return { success: false, message: '无法获取窗口实例' }
         try {
             const bytes = await window.webContents.session.getCacheSize()
             return { success: true, bytes }
         } catch (e) {
-            return { success: false, message: e.message }
+            return { success: false, message: (e as Error).message }
         }
     })
 
     // 清理磁盘缓存：只清缓存类数据，绝不动 cookies / localstorage / indexdb（会掉登录）
-    ipcMain.handle('clean-cache', async (event) => {
+    handle('clean-cache', async (event) => {
         const window = BrowserWindow.fromWebContents(event.sender)
         if (!window) return { success: false, message: '无法获取窗口实例' }
 
@@ -278,7 +282,7 @@ function registerSystemIPCHandlers() {
             return { success: true, message: '磁盘缓存已清理' }
         } catch (e) {
             console.error('清理缓存失败:', e)
-            return { success: false, message: '清理缓存失败: ' + e.message }
+            return { success: false, message: '清理缓存失败: ' + (e as Error).message }
         }
     })
 
@@ -290,7 +294,7 @@ function registerSystemIPCHandlers() {
      *   reload-background 重载隐藏的后台窗口（最有效，但会丢界面状态）
      *   crash-restart     强制结束渲染进程并重启应用
      */
-    ipcMain.handle('clean-memory', async (event, target) => {
+    handle('clean-memory', async (event, target) => {
         const window = BrowserWindow.fromWebContents(event.sender)
         if (!window) return { success: false, message: '无法获取窗口实例' }
 
@@ -346,16 +350,14 @@ function registerSystemIPCHandlers() {
             }
         } catch (e) {
             console.error('清理内存失败:', e)
-            return { success: false, message: '清理内存失败: ' + e.message }
+            return { success: false, message: '清理内存失败: ' + (e as Error).message }
         }
     })
 
     // 渲染进程调用自定义弹窗
-    ipcMain.handle('show-custom-dialog', async (event, options) => {
+    handle('show-custom-dialog', async (event, options) => {
         const window = BrowserWindow.fromWebContents(event.sender);
         const response = await showCustomDialog(window, options);
         return { response };
     });
 }
-
-module.exports = { registerSystemIPCHandlers }

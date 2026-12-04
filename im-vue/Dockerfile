@@ -1,6 +1,6 @@
 # ============================================================
-# im-frontend: EIM Web 前端(Vue3 + Vite 构建产物 + Nginx 托管)
-# 上下文: im-frontend 目录
+# im-vue: EIM Web 前端(Vue3 + Vite 构建产物 + Nginx 托管)
+# 上下文: im-vue 目录
 # ============================================================
 FROM node:22-alpine AS builder
 WORKDIR /app

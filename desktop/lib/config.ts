@@ -1,18 +1,18 @@
 'use strict'
 
-const path = require('path')
-const fs = require('fs')
-const { app } = require('electron')
+import fs from 'node:fs'
+import path from 'node:path'
+import { app } from 'electron'
 
 /**
  * 应用已保存的硬件加速和内存设置
  * 需要同步执行（在窗口创建之前），用存储文件手动读取
  */
-function applyEarlySettings() {
+function applyEarlySettings(): void {
     const settingsPath = path.join(app.getPath('userData'), 'settings.json')
     try {
         const data = fs.readFileSync(settingsPath, 'utf-8')
-        const settings = JSON.parse(data)
+        const settings = JSON.parse(data) as { hardwareAcceleration?: boolean; maxMemory?: string }
         if (settings.hardwareAcceleration === false) {
             app.disableHardwareAcceleration()
         }
@@ -30,40 +30,33 @@ applyEarlySettings()
 app.commandLine.appendSwitch('ssl-version-min', 'tls1.2')
 app.commandLine.appendSwitch('ssl-version-max', 'tls1.3')
 
-const CONFIG = {
-    DEBUG_MODE: false,          // 禁用调试模式
+export const CONFIG = {
     PRELOAD_MAX_ATTEMPTS: 3,    // preload最大重试次数
     SCREEN_CAPTURE: {           // 屏幕捕捉配置
-        ENABLED: true,          // 是否启用屏幕捕捉
-        TYPES: ['screen', 'window'] // 捕捉类型
+        ENABLED: true           // 是否启用屏幕捕捉
     },
     SERVER_CONNECT_TIMEOUT: 30000 // 远程服务器连接超时（毫秒）
 }
 
-const AUDIO_CAPTURE = {
-    ENABLED: true,  // 是否启用系统音频捕获
-    MODE: 'loopback'
-}
-
 // 屏幕/窗口/标签采集统一以 display-capture 权限上报
-const ALLOWED_PERMISSIONS = [
+export const ALLOWED_PERMISSIONS: string[] = [
     'media', 'display-capture', 'geolocation', 'notifications',
     'midiSysex', 'pointerLock', 'fullscreen', 'openExternal'
 ]
 
 // 清理孤立分区时，最近 N 分钟内动过的目录不动（防止误删正在登录中的分区）
-const ORPHAN_SKIP_RECENT_MS = 5 * 60 * 1000
+export const ORPHAN_SKIP_RECENT_MS = 5 * 60 * 1000
 
-const userDataPath = app.getPath('userData')
-const storagePath = path.join(userDataPath, 'storage.json')
-const accountsPath = path.join(userDataPath, 'accounts.json')
+export const userDataPath = app.getPath('userData')
+export const storagePath = path.join(userDataPath, 'storage.json')
+export const accountsPath = path.join(userDataPath, 'accounts.json')
 
-module.exports = {
-    CONFIG,
-    AUDIO_CAPTURE,
-    ALLOWED_PERMISSIONS,
-    ORPHAN_SKIP_RECENT_MS,
-    userDataPath,
-    storagePath,
-    accountsPath
-}
+/**
+ * 清理分区登录态时要清的存储类型
+ *
+ * 'websql' 已从 Electron 45 的类型定义里移除（WebSQL 被移除），但原实现一直带着它、
+ * 运行时被忽略；这里保留原始取值以保持行为不变，只对类型做断言。
+ */
+export const CLEAR_STORAGES = [
+    'localstorage', 'cookies', 'indexdb', 'shadercache', 'websql'
+] as unknown as Electron.ClearStorageDataOptions['storages']

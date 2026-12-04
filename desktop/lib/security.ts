@@ -1,6 +1,6 @@
 'use strict'
 
-const { app, Menu, shell } = require('electron')
+import { app, Menu, shell } from 'electron'
 
 /**
  * 运行模式（纯代码判断，不依赖 env 文件）
@@ -8,7 +8,7 @@ const { app, Menu, shell } = require('electron')
  *   安装包内运行     → 已打包，生产模式
  * 需要强制某一模式时直接改这个常量即可。
  */
-const IS_DEV = !app.isPackaged
+export const IS_DEV = !app.isPackaged
 
 // 允许交给系统默认程序打开的协议
 const EXTERNAL_PROTOCOLS = ['http:', 'https:', 'mailto:']
@@ -17,7 +17,7 @@ const EXTERNAL_PROTOCOLS = ['http:', 'https:', 'mailto:']
  * 生产模式去掉默认应用菜单
  * 默认菜单自带「切换开发者工具 / 重新加载」等加速键，且 Alt 会露出菜单栏
  */
-function applyAppSecurity() {
+export function applyAppSecurity(): void {
     if (!IS_DEV) {
         Menu.setApplicationMenu(null)
     }
@@ -27,9 +27,9 @@ function applyAppSecurity() {
  * 用系统默认程序（浏览器 / 邮件客户端）打开外链
  * 只放行 http(s) 与 mailto，其余协议一律丢弃，避免被页面唤起任意本地程序
  */
-function openExternalUrl(url) {
+export function openExternalUrl(url: string): boolean {
     if (typeof url !== 'string' || !url) return false
-    let parsed
+    let parsed: URL
     try {
         parsed = new URL(url)
     } catch (e) {
@@ -40,7 +40,15 @@ function openExternalUrl(url) {
     return true
 }
 
-function isDevToolsShortcut(input) {
+interface InputLike {
+    key?: string
+    control?: boolean
+    meta?: boolean
+    shift?: boolean
+    alt?: boolean
+}
+
+function isDevToolsShortcut(input: InputLike): boolean {
     const key = String(input.key || '').toLowerCase()
     if (key === 'f12') return true
     // Windows/Linux: Ctrl+Shift+I/J/C；macOS: Cmd+Alt+I
@@ -57,11 +65,11 @@ function isDevToolsShortcut(input) {
  *  - 生产模式：拦截 F12 / Ctrl+Shift+I 等开发者工具快捷键
  *  - 开发模式：仅允许 F12 打开/关闭控制台查看日志
  *
- * @param {Electron.WebContents} contents
- * @param {string} trustedOrigin 应用自身来源，例如 https://127.0.0.1:5173
+ * @param contents 目标渲染进程
+ * @param trustedOrigin 应用自身来源，例如 https://127.0.0.1:5173
  */
-function hardenWebContents(contents, trustedOrigin) {
-    const isTrusted = (url) => {
+export function hardenWebContents(contents: Electron.WebContents, trustedOrigin: string): void {
+    const isTrusted = (url: string | undefined): boolean => {
         if (!url) return false
         try {
             return new URL(url).origin === trustedOrigin
@@ -95,5 +103,3 @@ function hardenWebContents(contents, trustedOrigin) {
         }
     })
 }
-
-module.exports = { IS_DEV, applyAppSecurity, hardenWebContents, openExternalUrl }
