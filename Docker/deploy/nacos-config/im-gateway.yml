@@ -70,3 +70,8 @@ gateway:
 logging:
   charset:
     console: UTF-8
+im:
+  # 日志开关（im-gateway 模块读取本 dataId；改后重启模块生效）
+  log:
+    level: INFO                 # TRACE < DEBUG < INFO < WARN < ERROR < OFF
+    file-enabled: false         # false=仅控制台；true=额外写本地 los/im-gateway/

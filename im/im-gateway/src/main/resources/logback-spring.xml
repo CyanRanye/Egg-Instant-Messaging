@@ -3,8 +3,8 @@
   =====================================================================
   EIM 即时通讯平台 - im-gateway 日志配置（logback-spring.xml）
   =============================================================================
-  ① 日志级别：修改下方 LOG_LEVEL 即可（TRACE < DEBUG < INFO < WARN < ERROR < OFF）
-     已开启 scan，修改保存后约 30 秒自动生效，无需重启。
+  ① 日志级别：由 Nacos 配置 im.log.level 控制（TRACE < DEBUG < INFO < WARN < ERROR < OFF）
+     改 Nacos 后重启模块生效；Spring Boot 的 springProperty 不支持 logback scan，故不开启 scan。
   ② 控制台颜色：改 CONSOLE_PATTERN 中 %clr(内容){颜色} 的颜色值即可自定义。
      可用颜色：faint/red/green/yellow/blue/magenta/cyan/white；
      级别自动着色：%clr(%5p)（INFO 绿 / WARN 黄 / ERROR 红）。
@@ -14,13 +14,14 @@
        16-24 点 → {日期}-3.log
      目录结构：uploads/los/im-gateway/{日期}/{日期}-{窗口}.log
      启动时直接写入当前时刻所属窗口的文件（如 15 点启动 → {日期}-2.log）。
-  ④ 日志文件生成开关：在 im-common 的 com.im.common.log.LogConfig 中修改 LOG_FILE_ENABLED 即可全模块统一控制
+  ④ 日志文件生成开关：Nacos 配置 im.log.file-enabled（默认 false），改后重启模块生效
   =====================================================================
 -->
-<configuration scan="true" scanPeriod="30 seconds" debug="false">
+<configuration debug="false">
 
-    <!-- ① 日志级别：改这里即可调整整个模块的打印级别 -->
-    <property name="LOG_LEVEL" value="INFO"/>
+    <!-- ①② Nacos 注入：日志级别 + 文件日志开关（改 Nacos 后重启生效） -->
+    <springProperty scope="context" name="LOG_LEVEL" source="im.log.level" defaultValue="INFO"/>
+    <springProperty scope="context" name="LOG_FILE_ENABLED" source="im.log.file-enabled" defaultValue="false"/>
 
     <!-- ② 模块名：决定 uploads/ 下的日志目录名 -->
     <property name="MODULE_NAME" value="im-gateway"/>
@@ -47,7 +48,7 @@
     <logger name="com.im" level="${LOG_LEVEL}"/>
 
     <!-- ==================== 文件日志（固定 8 小时窗口滚动） ==================== -->
-    <!-- ④ 统一日志开关：在 im-common 的 com.im.common.log.LogConfig 修改 LOG_FILE_ENABLED 即可全模块生效 -->
+    <!-- ④ 统一日志开关：Nacos 的 im.log.file-enabled → LOG_FILE_ENABLED -->
     <condition class="com.im.common.log.LogFileEnabledCondition"/>
     <if>
         <then>

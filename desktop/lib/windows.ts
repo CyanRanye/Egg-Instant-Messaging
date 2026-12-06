@@ -456,17 +456,36 @@ export async function createDesktopLoginWindow(options: DesktopLoginWindowOption
     selectorWindow.webContents.session.setCertificateVerifyProc((request, callback) => callback(0))
 
     // 登录成功后页面会原地跳到主界面（路由离开 /desktop-login），这时把窗口拉大铺满工作区。
-    // 用最大化而非 F11 全屏：标题栏、任务栏、窗口控制按钮都保持可用
+    // 用最大化而非 F11 全屏：标题栏、任务栏、窗口控制按钮都保持可用。
+    //
+    // 只展开一次：Vue Router 用 history 模式，之后每次前端路由切换都会触发
+    // did-navigate-in-page；如果监听器一直挂着，用户最小化窗口后随便点个页面
+    // 就会被重新 maximize()，表现为「最小化没反应、窗口被强制撑满」。
+    // 这个窗口登录后就作为正式主窗口使用，尺寸/状态交给用户和常规窗口逻辑。
+    let expandedAfterLogin = false
     const expandAfterLogin = (url: string): void => {
-        if (!url || url.includes('/desktop-login')) return
+        if (expandedAfterLogin || !url) return
         try {
-            if (!selectorWindow.isDestroyed() && !selectorWindow.isMaximized()) {
+            const pathname = new URL(url).pathname
+            if (pathname === '/desktop-login') return
+        } catch (e) {
+            // 非完整 URL 时退回到字符串判断
+            if (url.includes('/desktop-login')) return
+        }
+        try {
+            if (!selectorWindow.isDestroyed() && !selectorWindow.isMinimized() && !selectorWindow.isMaximized()) {
                 selectorWindow.maximize()
             }
         } catch (e) { /* 窗口已销毁则忽略 */ }
+        // 无论这次是否真的 maximize（可能已被别处展开），都结束监听
+        expandedAfterLogin = true
+        selectorWindow.webContents.off('did-navigate-in-page', onNavigateInPage)
+        selectorWindow.webContents.off('did-navigate', onNavigate)
     }
-    selectorWindow.webContents.on('did-navigate-in-page', (_e, url) => expandAfterLogin(url))
-    selectorWindow.webContents.on('did-navigate', (_e, url) => expandAfterLogin(url))
+    function onNavigateInPage(_e: Electron.Event, url: string): void { expandAfterLogin(url) }
+    function onNavigate(_e: Electron.Event, url: string): void { expandAfterLogin(url) }
+    selectorWindow.webContents.on('did-navigate-in-page', onNavigateInPage)
+    selectorWindow.webContents.on('did-navigate', onNavigate)
 
     let serverConnected = false
     const connectTimer = setTimeout(() => {

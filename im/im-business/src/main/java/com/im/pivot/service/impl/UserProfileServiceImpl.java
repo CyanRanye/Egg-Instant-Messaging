@@ -103,8 +103,15 @@ public class UserProfileServiceImpl implements UserProfileService {
         if (updates.containsKey("email")) {
             String email = (String) updates.get("email");
             if (email != null && !email.isEmpty() && isValidEmail(email)) {
-                Optional<User> existingUser = userRepository.findByEmail(email);
-                if (existingUser.isPresent() && !existingUser.get().getUsername().equals(username)) {
+                // email 字段在库里是非唯一索引（idx_email），存量数据存在多个账号共用
+                // 同一邮箱的情况；findByEmail 返回 Optional 在命中重复数据时会抛
+                // "Query did not return a unique result: 2 results were returned"。
+                //
+                // 这里只拦「当前账号原本没在用、却被别的账号占用」的情况：
+                // 用户把自己已有的邮箱原样再提交一次（含存量重复数据）应当允许保存，
+                // 否则 Profile 页每次点保存都会 500。
+                boolean usedBySelf = email.equals(user.getEmail());
+                if (!usedBySelf && userRepository.existsByEmailAndUsernameNot(email, username)) {
                     throw new BusinessException("该邮箱已被其他账号绑定");
                 }
                 user.setEmail(email);

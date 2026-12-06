@@ -329,11 +329,6 @@
               <i class="fas fa-lock"></i>
               聊天结束后可查看资料并加好友
             </p>
-
-            <ul class="ex-panel-facts">
-              <li><i class="fas fa-id-badge"></i>真实昵称与头像</li>
-              <li><i class="fas fa-user-clock"></i>3 分钟限时交流</li>
-            </ul>
           </section>
 
           <section class="card ex-history ex-history--compact">

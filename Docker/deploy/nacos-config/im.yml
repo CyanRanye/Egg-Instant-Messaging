@@ -160,8 +160,16 @@ rocketmq:
     enabled: true
     timeout-millis: 10000
 
-# SFU 媒体服务(容器内通过服务名)
 im:
+  # 日志开关（三个服务各自读取自己的 Nacos dataId，需分别配置；改后重启对应模块生效）
+  log:
+    # 项目代码日志级别：TRACE < DEBUG < INFO < WARN < ERROR < OFF
+    level: INFO
+    # 文件日志总开关：false=仅控制台彩色输出；true=额外写本地 los/<模块>/
+    # 生产开文件日志时 Docker 已挂 im-logs:/app/los
+    file-enabled: false
+
+  # SFU 媒体服务(容器内通过服务名)
   # RTC 媒体面模式（服务启动时读取，运行期不切换，缺省 native）
   #   native: 内网生产。直播/语音用自建 WebRTC；远程控屏用 P2P + 下发的 ICE 服务器，
   #           不依赖公网 STUN、不加载任何云 SDK

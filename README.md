@@ -77,11 +77,12 @@
 | --- | --- |
 | 密码登录 | 账户号或邮箱加密码登录，服务端签发 accessToken 与 HttpOnly refreshToken |
 | 邮箱验证码登录 | 六位验证码，5 分钟有效；同一邮箱 60 秒内不重复发送，每日发送次数受限 |
+| 扫码登录 | APP端可扫码授予账号登录态给桌面端或者web端 |
 | 异地登录提醒 | 登录成功后比较本次与上次登录城市，跨市时向账号绑定邮箱发送提醒邮件；每日最多 2 次，未绑定邮箱不发送 |
 | 顶号登录 | 账号已在其他设备在线时展示确认弹窗，确认后使原设备会话下线并建立新会话 |
 | 封禁校验 | 登录前校验账号封禁状态 |
 | 滑动验证 | 登录与注册前完成滑块校验，通过后本设备在有效期内免验证；验证凭证由服务端签发 |
-| 自动登录 | 桌面端与 Web 端在凭据有效时直接恢复会话，失败时在同一窗口回落到密码登录 |
+| 自动登录 | 桌面端在凭据有效时直接恢复会话，失败时在同一窗口回落到密码登录 |
 | 多账号 | 桌面端保存多个账号，选择账号后进入对应会话 |
 
 ### 2. 即时通讯
@@ -228,6 +229,12 @@ Redis 中的登录快照与提醒额度按上表期限过期。服务启动时�
   <a href="docs/img/web端登录页.png"><img src="docs/img/web端登录页.png" alt="登录页" width="760"></a>
 </p>
 
+### 扫码登录
+
+<p align="center">
+  <a href="docs/img/扫码登录.png"><img src="docs/img/扫码登录.png" alt="登录页" width="760"></a>
+</p>
+
 ### 邮件验证码
 
 <p align="center">
@@ -246,30 +253,6 @@ Redis 中的登录快照与提醒额度按上表期限过期。服务启动时�
   <a href="docs/img/世界大厅.png"><img src="docs/img/世界大厅.png" alt="世界大厅" width="760"></a>
 </p>
 
-### APP端消息页
-
-<p align="center">
-  <a href="docs/img/APP端消息页.png"><img src="docs/img/APP端消息页.png" alt="APP端消息页" width="760"></a>
-</p>
-
-### APP端通讯录
-
-<p align="center">
-  <a href="docs/img/APP端通讯录.png"><img src="docs/img/APP端通讯录.png" alt="APP端通讯录" width="760"></a>
-</p>
-
-### APP端更多
-
-<p align="center">
-  <a href="docs/img/APP端更多.png"><img src="docs/img/APP端更多.png" alt="APP端更多" width="760"></a>
-</p>
-
-### APP端我的
-
-<p align="center">
-  <a href="docs/img/APP端我的.png"><img src="docs/img/APP端我的.png" alt="APP端我的" width="760"></a>
-</p>
-
 ### 好友聊天
 
 <p align="center">
@@ -282,16 +265,22 @@ Redis 中的登录快照与提醒额度按上表期限过期。服务启动时�
   <a href="docs/img/群聊.png"><img src="docs/img/群聊.png" alt="多人群聊" width="760"></a>
 </p>
 
-### 通讯录与群组
+### 密聊
 
 <p align="center">
-  <a href="docs/img/通讯录.png"><img src="docs/img/通讯录.png" alt="通讯录与群组" width="760"></a>
+  <a href="docs/img/密聊.png"><img src="docs/img/密聊.png" alt="密聊" width="760"></a>
 </p>
 
 ### 广场
 
 <p align="center">
   <a href="docs/img/广场.png"><img src="docs/img/广场.png" alt="广场" width="760"></a>
+</p>
+
+### 扩列匹配系统
+
+<p align="center">
+  <a href="docs/img/扩列.png"><img src="docs/img/扩列.png" alt="扩列" width="760"></a>
 </p>
 
 ### 语音通话
@@ -303,7 +292,7 @@ Redis 中的登录快照与提醒额度按上表期限过期。服务启动时�
 ### 语音聊天室
 
 <p align="center">
-  <a href="docs/img/匿名聊天室.png"><img src="docs/img/匿名聊天室.png" alt="语音聊天室" width="760"></a>
+  <a href="docs/img/语音室.png"><img src="docs/img/语音室.png" alt="语音聊天室" width="760"></a>
 </p>
 
 ### 实时直播
@@ -364,6 +353,29 @@ Redis 中的登录快照与提醒额度按上表期限过期。服务启动时�
   <a href="docs/img/控制台.png"><img src="docs/img/控制台.png" alt="控制台" width="760"></a>
 </p>
 
+### APP端消息页
+
+<p align="center">
+  <a href="docs/img/APP端消息页.png"><img src="docs/img/APP端消息页.png" alt="APP端消息页" width="760"></a>
+</p>
+
+### APP端通讯录
+
+<p align="center">
+  <a href="docs/img/APP端通讯录.png"><img src="docs/img/APP端通讯录.png" alt="APP端通讯录" width="760"></a>
+</p>
+
+### APP端更多
+
+<p align="center">
+  <a href="docs/img/APP端更多.png"><img src="docs/img/APP端更多.png" alt="APP端更多" width="760"></a>
+</p>
+
+### APP端我的
+
+<p align="center">
+  <a href="docs/img/APP端我的.png"><img src="docs/img/APP端我的.png" alt="APP端我的" width="760"></a>
+</p>
 ---
 
 ## 四、技术栈
@@ -1078,7 +1090,7 @@ sequenceDiagram
 - **可重复读取**：S3 上传使用 `RequestBody.fromContentProvider(() -> file.getInputStream())`，每次 SDK 申请流都重新打开，规避 `mark/reset` 限制；任意 `InputStream` 上传先落临时文件再 `RequestBody.fromFile`。
 - **响应头加固**：`/uploads/**` 统一带 `X-Content-Type-Options: nosniff`；扩展名不属于 `jpg / jpeg / png / gif / webp / bmp / mp3 / mp4` 的响应一律 `Content-Disposition: attachment`。ZIP 下载接口固定 `application/octet-stream`，不回传客户端声明的类型。
 - **私有文件**：ZIP 有独立鉴权下载接口，不经公开的 `/uploads/**` 暴露。
-- **日志不落对象存储**：文件日志由 `LogConfig.LOG_FILE_ENABLED` 控制（默认 `false`），开启后写本地 `los/`，Docker 部署挂 `im-logs:/app/los`。
+- **日志不落对象存储**：文件日志由 Nacos 配置 `im.log.file-enabled` 控制（默认 `false`），开启后写本地 `los/`，Docker 部署挂 `im-logs:/app/los`；改配置后重启模块生效。
 
 ### 7.9 RTC 双模式与开关
 
@@ -1597,7 +1609,7 @@ docker compose logs -f
 - **客户端安装包**：控制台上传的 PC / APP 安装包写入桶内 `exe/{version}/` 与 `apk/{version}/` 目录；官网首页与客户端通过 `/api/public/client-packages/**` 获取版本信息与文件。
 - **SeaweedFS 凭据**：`S3_ACCESS_KEY` / `S3_SECRET_KEY` 同时用于初始化和 `storage.s3`，两处由同一组 `.env` 注入。`weed mini` 的初始凭据在首次启动时写入 `seaweedfs-data`，已有数据卷时通过 Admin UI 或 `weed shell` 管理。
 - **SeaweedFS 控制台**：Filer UI 未鉴权，Admin UI 有密码，两者默认都只映射到 `127.0.0.1`，不要暴露公网。
-- **日志**：文件日志默认关闭；开启 `LogConfig.LOG_FILE_ENABLED` 后写本地 `los/`，Compose 已挂 `im-logs:/app/los`。
+- **日志**：文件日志默认关闭；在 Nacos 对应 dataId 把 `im.log.file-enabled` 设为 `true` 后写本地 `los/`，Compose 已挂 `im-logs:/app/los`；改后重启模块生效。
 - **修改配置**：业务配置托管在 Nacos 命名空间 `cyanranye`，改 `Docker/deploy/nacos-config/*.yml` 后重建 `nacos-init` 容器生效。
 - **RocketMQ 镜像版本**：`docker-compose.yml` 中 broker.conf 的挂载路径带版本号（`rocketmq-5.3.1/conf/`），更换镜像 tag 时需同步修改。
 - **停止 / 清理**：
@@ -1820,7 +1832,7 @@ flutter run            # debug 构建，自动探测局域网网关
 | `storage.s3.region` / `path-style` | 自建 S3 协议存储使用 `us-east-1` + `path-style: true` |
 | `file.upload-dir` | 本地存储与回退目录，默认 `uploads/` |
 | `spring.servlet.multipart.max-file-size` | 单文件上限，默认 `500MB`；业务层另有更小的限制：图片 8MB、语音 4MB、视频 100MB，ZIP 沿用该值 |
-| `logging` / `logback-spring.xml` / `LogConfig.LOG_FILE_ENABLED` | 日志级别与 8 小时窗口滚动；文件日志默认关闭，开启后只写本地 `los/` |
+| `im.log.level` / `im.log.file-enabled`（Nacos） | 日志级别（默认 `INFO`）与文件日志开关（默认 `false`），8 小时窗口滚动；三个模块各读自己的 dataId，改后重启模块生效。文件日志只写本地 `los/` |
 | `ws.world.*` | 扇出参数：`outbound-queue-capacity=64`、`max-drops-before-close=500`、`fanout-workers=128`、`fanout-shards=16` |
 | `ws.live.outbound-queue-capacity` | 直播两条频道共用的每连接出站队列容量，默认 `8` |
 | `live.danmaku.*` | 弹幕通道：`flush-interval-ms=50`、`max-msg-per-sec=300`、`max-per-frame=20`、`max-buffered-per-window=256` |

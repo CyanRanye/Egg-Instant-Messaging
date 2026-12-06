@@ -19,6 +19,13 @@ public interface UserRepository extends JpaRepository<User, Long> {
     Optional<User> findByPhone(String phone);
     Optional<User> findByEmail(String email);
     boolean existsByEmail(String email);
+
+    /**
+     * email 在库里是非唯一索引（idx_email），存量数据允许多个账号共用同一邮箱。
+     * 用 {@code existsByEmailAndUsernameNot} 判断「是否已被别的账号占用」，
+     * 避免 {@code findByEmail} 在命中重复数据时抛 NonUniqueResultException。
+     */
+    boolean existsByEmailAndUsernameNot(String email, String username);
     List<User> findByUsernameIn(List<String> usernames);
 
     /**

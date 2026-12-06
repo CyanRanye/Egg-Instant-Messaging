@@ -73,6 +73,11 @@ gateway:
 logging:
   charset:
     console: UTF-8    # 控制台输出使用UTF-8编码，防止中文乱码
+# 日志开关（改后重启模块生效；Spring Boot 的 springProperty 不支持 logback scan）
+im:
+  log:
+    level: INFO               # TRACE < DEBUG < INFO < WARN < ERROR < OFF
+    file-enabled: false       # false=仅控制台；true=额外写本地 los/im-gateway/
 ```
 # im-gateway 限流规则（DataId: im-gateway-flow-rules.json / 命名空间 cyanranye / group DEFAULT_GROUP / type=json）
 ```json
@@ -191,6 +196,11 @@ jwt:
 logging:
   charset:
     console: UTF-8    # 控制台输出使用UTF-8编码，防止中文乱码
+# 日志开关
+im:
+  log:
+    level: INFO               # TRACE < DEBUG < INFO < WARN < ERROR < OFF
+    file-enabled: false       # false=仅控制台；true=额外写本地 los/im-auth/
 auth:
   internal-secret: xxxxxxxxxxx
 ```
@@ -287,6 +297,11 @@ spring:
 logging:
   charset:
     console: UTF-8    # 控制台输出使用UTF-8编码，防止中文乱码
+# 日志开关
+im:
+  log:
+    level: INFO               # TRACE < DEBUG < INFO < WARN < ERROR < OFF
+    file-enabled: false       # false=仅控制台；true=额外写本地 los/im-business/
 # 文件上传总夹
 file:
   upload-dir: uploads/
