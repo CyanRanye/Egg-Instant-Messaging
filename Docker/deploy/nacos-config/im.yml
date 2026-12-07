@@ -200,8 +200,11 @@ im:
     #     credential: CHANGE_ME
   sfu:
     url: ws://sfu-server:3350
+    # 多实例分片（可选）：配置后按 roomId 哈希固定到某一实例，实例掉线自动摘除并重新分配。
+    # 启用第二实例时按 Docker/docker-compose.yml 的 sfu2 profile 启动，并收窄两个实例的端口段。
+    # urls: ws://sfu-server:3350,ws://sfu-server-2:3351
     # 内部信令通道密钥,直接写值。
-    # 必须与 sfu-server/server.js 里 INTERNAL_TOKEN 常量的值完全相同,
+    # 必须与 sfu-server 的 SFU_INTERNAL_TOKEN（未设置时为内置默认值）完全相同,
     # 否则 sfu-server 会在握手阶段拒绝本服务的连接。
     token: eim-dev-sfu-token
 

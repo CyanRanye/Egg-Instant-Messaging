@@ -35,12 +35,6 @@ release/
 
 # --- 环境变量---
 .env
-!.env.example
-# 本轮例外：im-vue/.env 需随 IP 上报合规开关一起提交。
-# Flutter 端开关为 Dart 代码内硬编码常量，无配置文件。
-# 提交完成后，删除下面这行例外，恢复对 im-vue/.env 的忽略；
-# 若希望保留仓库中的模板同时忽略本地改动，可执行：
-#   git update-index --skip-worktree im-vue/.env
 !im-vue/.env
 *.local
 

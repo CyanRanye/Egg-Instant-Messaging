@@ -460,7 +460,7 @@ flowchart TB
     subgraph Service["微服务层"]
         AUTH["im-auth :8081<br/>JWT 签发 / 刷新 · 密钥托管<br/>邮箱验证码"]
         BIZ["im-business :8080 × N<br/>REST API + 10 个 WS 端点<br/>本地二次验签 · 多频道扇出<br/>私聊异步持久化消费者<br/>ObjectStorageService 路由"]
-        SFU["sfu-server :3350<br/>Node.js + mediasoup<br/>simulcast · 观众选层"]
+        SFU["sfu-server :3350<br/>TypeScript + mediasoup<br/>simulcast · 观众选层"]
     end
 
     subgraph Data["数据 / 基础设施"]
@@ -567,7 +567,7 @@ flowchart TB
 | `im-gateway` | 8444（内网明文） | HTTP 层 JWT 本地验签、IP 黑名单过滤、Sentinel 限流、真实 IP 透传、剥离伪造的内部密钥头；公开安装包接口按白名单放行 |
 | `im-auth` | 8081 | 令牌签发与密钥托管：登录 / 注册 / 邮箱验证码、JWT 签发与刷新、内部服务密钥校验 |
 | `im-business` | 8080 | 业务核心：用户 / 好友 / 群组 / 消息 / 密聊 / 广场 / 文件 / AI / 举报反馈 / IP 黑名单 / 控制台 RBAC / 客户端安装包与版本比对的 REST API；10 个 WebSocket 端点；多频道扇出；异步持久化消费者；对象存储与 `/uploads/**` 回源 |
-| `sfu-server` | 3350 | 流媒体服务（Node.js + mediasoup）：WebRTC SFU 媒体中转、房间管理、simulcast 多层转发与观众选层 |
+| `sfu-server` | 3350 | 流媒体服务（TypeScript + mediasoup）：WebRTC SFU 媒体中转、房间管理、simulcast 多层转发与观众选层 |
 
 > 模块间通过 Nacos 服务发现通信。`im-business` 调用 `im-auth` 签发 Token 时携带 `X-Internal-Secret`，网关会剥离外部请求伪造的该请求头。`im-gateway`、`im-business` 与 `im-auth` 共用同一份 HS512 密钥，前两者在本地完成验签。`sfu-server` 只承载直播的媒体流，语音通话走 P2P 直连。
 
@@ -1503,7 +1503,7 @@ EIM即时通讯平台/
 │       ├── routes/                 #   路由表
 │       ├── theme/                  #   主题
 │       └── widgets/                #   头像、地图与通用组件
-├── sfu-server/                     #   SFU 媒体服务(:3350, Node.js + mediasoup)
+├── sfu-server/                     #   SFU 媒体服务(:3350, TypeScript + mediasoup)
 ├── docs/                           #   架构与流程 SVG
 ├── 数据库表文件/
 │   └── im.sql                      #   全量建表与初始化数据
@@ -1708,10 +1708,11 @@ docker compose logs -f
 ### 11.3 启动后端
 
 ```bash
-# ===== 1. 启动 SFU 流媒体服务 (Node.js + mediasoup) =====
+# ===== 1. 启动 SFU 流媒体服务 (TypeScript + Node.js + mediasoup) =====
 cd sfu-server
 npm install
-npm run start          # 默认监听 :3350
+npm run start          # 自动执行 tsc 编译 src/ -> dist/，再运行 dist/server.js（默认 :3350）
+# 仅编译不启动：npm run build；类型检查：npm run typecheck
 
 # ===== 2. 启动 Java 微服务 =====
 cd ../im

@@ -55,7 +55,7 @@ class TemporaryChatUserIndexTest {
         when(hashOps.entries(anyString())).thenReturn(new HashMap<>());
         handler = new TemporaryChatHandler(publisher, subscriber, sensitiveWordService, fanoutEngine, redis,
                 mock(com.im.pivot.service.NicknameService.class),
-                mock(com.im.pivot.client.SfuInternalClient.class));
+                mock(com.im.pivot.client.SfuCluster.class));
     }
 
     private WebSocketSession session(String id, boolean open) {

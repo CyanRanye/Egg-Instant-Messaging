@@ -1,6 +1,6 @@
 package com.im.pivot.handler;
 
-import com.im.pivot.client.SfuInternalClient;
+import com.im.pivot.client.SfuCluster;
 import com.im.pivot.config.NodeIdentity;
 import com.im.pivot.entity.User;
 import com.im.pivot.fanout.ChatBatcher;
@@ -371,7 +371,7 @@ class LiveStreamRoomListTest {
                 mock(RedisMessagePublisher.class),
                 mock(RedisMessageSubscriber.class),
                 redis,
-                mock(SfuInternalClient.class),
+                mock(SfuCluster.class),
                 mock(WorldFanoutEngine.class),
                 mock(DanmakuBatcher.class),
                 mock(ChatBatcher.class),

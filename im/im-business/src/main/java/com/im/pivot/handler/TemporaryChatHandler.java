@@ -6,7 +6,7 @@ import com.im.pivot.fanout.WorldFanoutEngine;
 import com.im.pivot.model.*;
 import com.im.pivot.monitor.WsChannelMonitor;
 import com.im.pivot.monitor.SessionRegistry;
-import com.im.pivot.client.SfuInternalClient;
+import com.im.pivot.client.SfuCluster;
 import com.im.pivot.service.NicknameService;
 import com.im.pivot.service.RedisMessagePublisher;
 import com.im.pivot.service.RedisMessageSubscriber;
@@ -54,7 +54,7 @@ public class TemporaryChatHandler extends TextWebSocketHandler implements WsChan
     private final WorldFanoutEngine fanoutEngine;
     private final StringRedisTemplate stringRedisTemplate;
     private final NicknameService nicknameService;
-    private final SfuInternalClient sfuInternalClient;
+    private final SfuCluster sfuCluster;
 
     private final Map<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
     private final Map<String, String> sessionToRoomMap = new ConcurrentHashMap<>();
@@ -1015,7 +1015,7 @@ public class TemporaryChatHandler extends TextWebSocketHandler implements WsChan
 
         // 加命名空间前缀：语音房名是用户自定义的，可能与直播房间号（room_xxx）撞名。
         // sfu-server 按 roomId 建独立 Router，一旦撞名会共用同一房间，串流且互相影响销毁。
-        sfuInternalClient.request(SFU_ROOM_PREFIX + roomName, username, session.getId(), sfuType, payload)
+        sfuCluster.request(SFU_ROOM_PREFIX + roomName, username, session.getId(), sfuType, payload)
                 .whenComplete((data, ex) -> {
                     String requestId = msg.path("requestId").asText();
                     if (ex == null) {

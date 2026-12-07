@@ -797,6 +797,10 @@ function handleReconnect() {
     if (connectionState !== 2) {
       reconnectAttempts++
       try {
+        // 媒体面故障触发的重连：旧 socket 可能仍然 OPEN，必须显式关闭，
+        // 否则会留下一条僵尸主播连接，新房建好后出现两个主播同时推流
+        closeSocketQuietly()
+        closeSfuResources()
         initWebSocket()
         if (props.roomId && localStream) {
           const title = streamTitle.value
@@ -981,9 +985,43 @@ function handleSfuEvent(message) {
     case 'consumer_added':
       // 直播场景仅有主播推流，无多路订阅需求，此处仅留钩子
       break
+    case 'sfu_draining':
+      // SFU 主动下线（部署升级）：提前重建推流链路，避免观众端等到媒体超时才恢复
+      handleSfuTransportFailure('draining')
+      break
     default:
       break
   }
+}
+
+/** 关闭当前信令连接并摘掉回调，避免旧连接的 onclose 再排一次重连 */
+function closeSocketQuietly() {
+  if (!socket) return
+  try {
+    socket.onopen = null
+    socket.onclose = null
+    socket.onerror = null
+    socket.onmessage = null
+    socket.close(1000, 'reconnect')
+  } catch (e) { /* 已断开，无需处理 */ }
+  socket = null
+  stopHeartbeat()
+  stopBandwidthMonitoring()
+}
+
+/**
+ * 媒体面失败：SFU 重启/摘除时浏览器到 Spring 的 WebSocket 仍然正常，
+ * 只靠 socket.onclose 会永远卡在推流失败状态，这里补上 transport 失败这个触发源。
+ */
+let sfuTransportFailedAt = 0
+function handleSfuTransportFailure(state) {
+  if (!isStreaming.value) return
+  const now = Date.now()
+  if (now - sfuTransportFailedAt < 10000) return
+  sfuTransportFailedAt = now
+  console.warn(`[sfu] 主播媒体 transport 异常(${state})，触发整体重连`)
+  showError('媒体连接中断，正在重连...')
+  handleReconnect()
 }
 
 async function initSfuPublishing() {
@@ -994,7 +1032,9 @@ async function initSfuPublishing() {
     if (!sfuDevice.canProduce('audio') || !sfuDevice.canProduce('video')) {
       throw new Error('当前浏览器不支持 mediasoup 音视频推流')
     }
-    sfuSendTransport = await createSendTransport(sfu, sfuDevice)
+    sfuSendTransport = await createSendTransport(sfu, sfuDevice, {
+      onFailed: handleSfuTransportFailure,
+    })
 
     // 常规码率上限作为顶层的起点，低层按比例派生；高动态时再由 adaptNativeEncoding 抬高
     const targetBitrate = (manualBitrate ? manualBitrate : preBitrate.value * 1024) || 4000 * 1024

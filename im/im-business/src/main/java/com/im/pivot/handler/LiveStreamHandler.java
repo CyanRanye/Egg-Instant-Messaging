@@ -2,7 +2,7 @@ package com.im.pivot.handler;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.im.pivot.client.SfuInternalClient;
+import com.im.pivot.client.SfuCluster;
 import com.im.pivot.config.NodeIdentity;
 import com.im.pivot.entity.User;
 import com.im.pivot.fanout.ChatBatcher;
@@ -97,7 +97,7 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
     private final RedisMessagePublisher redisMessagePublisher;
     private final RedisMessageSubscriber redisMessageSubscriber;
     private final StringRedisTemplate stringRedisTemplate;
-    private final SfuInternalClient sfuInternalClient;
+    private final SfuCluster sfuCluster;
     @Qualifier("liveFanoutEngine")
     private final WorldFanoutEngine fanoutEngine;
     private final DanmakuBatcher danmakuBatcher;
@@ -384,7 +384,7 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         // 注册 SFU Node 主动事件路由：把 new_producer / stream_ended 等按房间内用户回发到其浏览器 session。
         // sfu-server 的 room.sessions 以 username 为键、值是「该用户信令来源的那条内部连接」，
         // 因此事件天然回到持有该用户的业务节点，本节点直接本地查 session 即可。
-        sfuInternalClient.setEventConsumer((roomId, username, type, data) -> {
+        sfuCluster.setEventConsumer((roomId, username, type, data) -> {
             // 媒体面已经没了（worker 崩溃 / 主播离开 / 房间被回收）：必须同步收敛业务状态。
             // 旧实现只把它当成一条 sfu_event 转给浏览器，liveRooms、Redis 元数据、观众计数
             // 全都停在「直播中」，房间列表还在、点进去是黑屏。
@@ -1077,7 +1077,7 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         // 通知 sfu-server 清理该用户的媒体资源（producer/consumer/transport）。
         // 带上 session id 作为连接实例 id：同一账号在别的标签页看同一场直播时，
         // 只释放当前标签页自己的 transport，不会把另一端的流掐掉。
-        sfuInternalClient.leaveRoom(roomId, username, session.getId());
+        sfuCluster.leaveRoom(roomId, username, session.getId());
 
         Set<WebSocketSession> sessions = roomSessions.get(roomId);
         if (sessions != null) {
@@ -1157,7 +1157,7 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         // 锁外依次清理外部资源：先通知 SFU 销毁媒体链路，再删 Redis 元数据，
         // 最后清观众计数与合批缓冲；单步失败只记日志，不阻断后续清理
         try {
-            sfuInternalClient.closeRoom(roomId);
+            sfuCluster.closeRoom(roomId);
         } catch (Exception e) {
             log.warn("关闭直播房间媒体链路失败: room={}, error={}", roomId, e.getMessage());
         }
@@ -1531,7 +1531,7 @@ public class LiveStreamHandler extends TextWebSocketHandler implements WsChannel
         // payload 与 data 两种承载字段：优先取 payload
         Object payload = msg.getPayload() != null ? msg.getPayload() : msg.getData();
 
-        sfuInternalClient.request(roomId, username, session.getId(), sfuType, payload).whenComplete((data, ex) -> {
+        sfuCluster.request(roomId, username, session.getId(), sfuType, payload).whenComplete((data, ex) -> {
             if (ex == null) {
                 sendSfuResponse(session, msg.getRequestId(), true, data, null);
             } else {

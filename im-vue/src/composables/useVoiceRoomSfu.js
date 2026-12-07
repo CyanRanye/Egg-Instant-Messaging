@@ -35,6 +35,9 @@ export function createVoiceRoomSfu() {
   const consumers = new Map()
   let onStateChange = null
   let onError = null
+  let onTransportFailed = null
+  /** 一次会话只上报一次媒体失败：recv/send 两条 transport 会同时异常 */
+  let transportFailureNotified = false
   /** 当前正在推流的账号集合（含自己），由轮询结果刷新，供「谁在说话」面板使用 */
   let onSpeakersChange = null
   let speakers = new Set()
@@ -122,12 +125,20 @@ export function createVoiceRoomSfu() {
     }
   }
 
+  function notifyTransportFailure(state) {
+    if (transportFailureNotified) return
+    transportFailureNotified = true
+    onTransportFailed?.(state)
+  }
+
   async function join({ socket, roomId, user, hooks = {} }) {
     roomKey = roomId
     username = user
     onStateChange = hooks.onStateChange || null
     onError = hooks.onError || null
     onSpeakersChange = hooks.onSpeakersChange || null
+    onTransportFailed = hooks.onTransportFailed || null
+    transportFailureNotified = false
     epoch++
     const myEpoch = epoch
 
@@ -135,7 +146,7 @@ export function createVoiceRoomSfu() {
     device = await createMediasoupDevice(sfu)
     if (myEpoch !== epoch) return
 
-    recvTransport = await createRecvTransport(sfu, device)
+    recvTransport = await createRecvTransport(sfu, device, { onFailed: notifyTransportFailure })
     onStateChange?.('connected')
 
     stopPolling()
@@ -152,7 +163,7 @@ export function createVoiceRoomSfu() {
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false },
     })
     const track = localStream.getAudioTracks()[0]
-    sendTransport = await createSendTransport(sfu, device)
+    sendTransport = await createSendTransport(sfu, device, { onFailed: notifyTransportFailure })
     producer = await produceTrack(sfu, sendTransport, track, {
       kind: 'audio',
       appData: { username },
@@ -213,6 +224,8 @@ export function createVoiceRoomSfu() {
     roomKey = ''
     onStateChange = null
     onError = null
+    onTransportFailed = null
+    transportFailureNotified = false
     onSpeakersChange = null
     speakers = new Set()
   }

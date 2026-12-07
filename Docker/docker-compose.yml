@@ -299,8 +299,19 @@ services:
       SFU_WS_PORT: "3350"
       # 多 worker
       SFU_WORKERS: ${SFU_WORKERS:-}
-      SFU_RTC_MIN_PORT: "40000"
-      SFU_RTC_MAX_PORT: "49999"
+      # 端口段参数化：启用第二实例（profile sfu2）时，两个实例必须使用互不重叠的区间，
+      # 例如 .env 里设 SFU_RTC_MIN_PORT=40000 / SFU_RTC_MAX_PORT=44999
+      SFU_RTC_MIN_PORT: ${SFU_RTC_MIN_PORT:-40000}
+      SFU_RTC_MAX_PORT: ${SFU_RTC_MAX_PORT:-49999}
+      # 内部通道密钥：留空使用内置开发值（会打启动告警）；生产必须与 Nacos 的 im.sfu.token 一致
+      SFU_INTERNAL_TOKEN: ${SFU_INTERNAL_TOKEN:-}
+      # 限速：持续速率 + 瞬时突发额度（开播瞬间的入房信令走突发额度）
+      SFU_MSG_RATE_PER_SEC: ${SFU_MSG_RATE_PER_SEC:-1000}
+      SFU_MSG_BURST: ${SFU_MSG_BURST:-3000}
+      # 语音房全员开麦时每人的 consumer 上限（MAX_ROOM_USERS=26 → 至少 25）
+      SFU_MAX_CONSUMERS_PER_USER: ${SFU_MAX_CONSUMERS_PER_USER:-32}
+      # 优雅下线通知窗口（秒）：先广播 sfu_draining，再关闭媒体面
+      SFU_DRAIN_SEC: ${SFU_DRAIN_SEC:-3}
       # 容器内必须监听 0.0.0.0：宿主机映射的 UDP 端口是转发到容器网卡地址的，
       # 只监听 127.0.0.1 会导致跨机（甚至某些情况下同机）媒体包进不来
       SFU_LISTEN_IP: ${SFU_LISTEN_IP:-0.0.0.0}
@@ -318,20 +329,58 @@ services:
       # MEDIA 会打印完整 ICE 候选与每次 ICE/DTLS 状态跳变（含内网 IP，且随观众数线性增长）
       SFU_LOG_SIGNALS: ${SFU_LOG_SIGNALS:-0}
       SFU_LOG_MEDIA: ${SFU_LOG_MEDIA:-0}
-      # 内部信令通道密钥不在这里配置：已写死在 sfu-server/server.js 的 INTERNAL_TOKEN 常量里。
-      # 它与 Nacos 的 im.sfu.token 是同一个值，要改就两处一起改，否则握手会被拒绝。
+      # 内部信令通道密钥：默认使用内置开发值（启动会告警），生产请设置 SFU_INTERNAL_TOKEN，
+      # 并与 Nacos 的 im.sfu.token 保持一致；二者不一致会在握手阶段被拒绝。
     ports:
       # 3350 仅供同网络的 im-business 使用，绑定回环避免宿主机对外暴露无鉴权入口
       # （同端口的 /healthz 也走这条映射，容器 healthcheck 从容器内直连）
       - "127.0.0.1:3350:3350"
       # 媒体端口：UDP 为主，TCP 是 UDP 被封/被 NAT 丢弃时的回退通道。
       # 只映射 UDP 时 enableTcp 形同虚设，弱网/企业网环境下观众会一直黑屏
-      - "40000-49999:40000-49999/udp"
-      - "40000-49999:40000-49999/tcp"
+      - "${SFU_RTC_MIN_PORT:-40000}-${SFU_RTC_MAX_PORT:-49999}:${SFU_RTC_MIN_PORT:-40000}-${SFU_RTC_MAX_PORT:-49999}/udp"
+      - "${SFU_RTC_MIN_PORT:-40000}-${SFU_RTC_MAX_PORT:-49999}:${SFU_RTC_MIN_PORT:-40000}-${SFU_RTC_MAX_PORT:-49999}/tcp"
     healthcheck:
       # 用 node 自带的 fetch 探活，避免在镜像里额外装 curl/wget。
       # /healthz 返回 503 表示没有任何存活 worker（媒体面已废），触发重启是正确的
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3350/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+    networks: [eim-net]
+
+  # ---------------- 可选的第二 SFU 实例（多实例分片） ----------------
+  # 启用方式：
+  #   1) .env 里把主实例端口段收窄：SFU_RTC_MIN_PORT=40000、SFU_RTC_MAX_PORT=44999
+  #   2) 启动时带上 profile：docker compose --profile sfu2 up -d
+  #   3) Nacos 的 im.sfu.urls 配成 ws://sfu-server:3350,ws://sfu-server-2:3351
+  # im-business 会按 roomId 哈希固定实例；某实例掉线时该实例上的房间重新分配。
+  sfu-server-2:
+    profiles: ["sfu2"]
+    build:
+      context: ../sfu-server
+    container_name: eim-sfu-server-2
+    environment:
+      SFU_WS_PORT: "3351"
+      SFU_WORKERS: ${SFU_WORKERS:-}
+      SFU_RTC_MIN_PORT: "45000"
+      SFU_RTC_MAX_PORT: "49999"
+      SFU_LISTEN_IP: ${SFU_LISTEN_IP:-0.0.0.0}
+      SFU_ANNOUNCED_IP: ${SFU_ANNOUNCED_IP:-127.0.0.1}
+      SFU_ROOM_IDLE_TTL_SEC: ${SFU_ROOM_IDLE_TTL_SEC:-60}
+      SFU_HEARTBEAT_SEC: ${SFU_HEARTBEAT_SEC:-25}
+      SFU_INTERNAL_TOKEN: ${SFU_INTERNAL_TOKEN:-}
+      SFU_MSG_RATE_PER_SEC: ${SFU_MSG_RATE_PER_SEC:-1000}
+      SFU_MSG_BURST: ${SFU_MSG_BURST:-3000}
+      SFU_MAX_CONSUMERS_PER_USER: ${SFU_MAX_CONSUMERS_PER_USER:-32}
+      SFU_DRAIN_SEC: ${SFU_DRAIN_SEC:-3}
+    ports:
+      - "127.0.0.1:3351:3351"
+      - "45000-49999:45000-49999/udp"
+      - "45000-49999:45000-49999/tcp"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3351/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3

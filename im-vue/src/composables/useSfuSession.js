@@ -13,11 +13,11 @@ import { Device } from 'mediasoup-client'
  * 创建 SFU 信令请求器
  * @param {{ socket: WebSocket, roomId: String }} opts
  */
-export function createSfuRequester({ socket, roomId, requestTimeout = 15000 }) {
+export function createSfuRequester({ socket, roomId, requestTimeout = 15000, retries = 2 }) {
   const pending = new Map()
   let seq = 0
 
-  function request(type, payload) {
+  function sendOnce(type, payload) {
     const requestId = `fe-${Date.now()}-${++seq}`
     return new Promise((resolve, reject) => {
       pending.set(requestId, { resolve, reject })
@@ -35,6 +35,28 @@ export function createSfuRequester({ socket, roomId, requestTimeout = 15000 }) {
         }
       }, requestTimeout)
     })
+  }
+
+  /**
+   * 只对「快速失败且可安全重放」的错误重试：
+   *  - 服务端限速 / 正在下线 / 内部通道未连接：消息没有进入媒体面，重放不会产生副作用
+   *  - 超时不重试：说明链路可能已假死，交给 transport 失败检测走整体重连，
+   *    否则最坏要等 3 × 15s 才对外报错
+   */
+  function isTransient(err) {
+    return /过于频繁|限速|正在下线|通道未连接|内部通道已断开|内部通道请求/.test(String(err?.message || err))
+  }
+
+  async function request(type, payload, opts = {}) {
+    const maxRetries = Number.isInteger(opts.retries) ? opts.retries : retries
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await sendOnce(type, payload)
+      } catch (e) {
+        if (attempt >= maxRetries || !isTransient(e)) throw e
+        await new Promise(r => setTimeout(r, 200 * (attempt + 1) + Math.random() * 100))
+      }
+    }
   }
 
   /**
@@ -70,8 +92,50 @@ async function createTransportParams(sfu, transportId, iceParameters, iceCandida
   return { id: transportId, iceParameters, iceCandidates, dtlsParameters }
 }
 
+/** 短暂抖动（ICE 候选切换）不触发整体重连，持续断开超过该时长才上报 */
+const TRANSPORT_DISCONNECT_GRACE_MS = 5000
+
+/**
+ * 媒体面健康监测：transport 进入 failed 或持续 disconnected 时通知上层。
+ * 信令 WebSocket 与媒体 transport 是两条独立链路——SFU 进程重启时浏览器
+ * 到 Spring 的 WebSocket 不会断，只盯 socket.onclose 会永久停在最后一帧。
+ */
+function watchTransportFailure(transport, onFailed) {
+  if (typeof onFailed !== 'function') return
+  let timer = null
+  let notified = false
+  const notify = (state) => {
+    if (notified) return
+    notified = true
+    if (timer) {
+      clearTimeout(timer)
+      timer = null
+    }
+    onFailed(state)
+  }
+  transport.on('connectionstatechange', (state) => {
+    if (state === 'failed') {
+      notify(state)
+      return
+    }
+    if (state === 'disconnected') {
+      if (!timer) {
+        timer = setTimeout(() => {
+          timer = null
+          notify('disconnected')
+        }, TRANSPORT_DISCONNECT_GRACE_MS)
+      }
+      return
+    }
+    if (timer) {
+      clearTimeout(timer)
+      timer = null
+    }
+  })
+}
+
 /** 创建发送 Transport（主播推流用），绑定 connect/produce 信令回调 */
-export async function createSendTransport(sfu, device) {
+export async function createSendTransport(sfu, device, hooks = {}) {
   const data = await sfu.request('create_webrtc_transport', { role: 'producer' })
   const transport = device.createSendTransport(await createTransportParams(sfu, data.transportId, data.iceParameters, data.iceCandidates, data.dtlsParameters))
 
@@ -95,11 +159,13 @@ export async function createSendTransport(sfu, device) {
     }
   })
 
+  watchTransportFailure(transport, hooks.onFailed)
+
   return transport
 }
 
 /** 创建接收 Transport（观众拉流用），绑定 connect 信令回调 */
-export async function createRecvTransport(sfu, device) {
+export async function createRecvTransport(sfu, device, hooks = {}) {
   const data = await sfu.request('create_webrtc_transport', { role: 'consumer' })
   const transport = device.createRecvTransport(await createTransportParams(sfu, data.transportId, data.iceParameters, data.iceCandidates, data.dtlsParameters))
 
@@ -117,6 +183,8 @@ export async function createRecvTransport(sfu, device) {
       console.warn(`[sfu] 接收 transport 状态: ${state}（若跨机，检查 SFU_ANNOUNCED_IP 是否为可达 IP、UDP 40000-49999 是否放行）`)
     }
   })
+
+  watchTransportFailure(transport, hooks.onFailed)
 
   return transport
 }

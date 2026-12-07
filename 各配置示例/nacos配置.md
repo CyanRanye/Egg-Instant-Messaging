@@ -387,7 +387,7 @@ im:
       voiceroom: 300000000
       remote: 400000000
   # SFU 媒体服务地址（Node.js mediasoup 服务）
-  # 必须与 sfu-server/server.js 里 INTERNAL_TOKEN 常量的值完全相同，否则握手被拒。
+  # 必须与 sfu-server 的 SFU_INTERNAL_TOKEN（未设置时为内置默认值）完全相同，否则握手被拒。
   sfu:
     url: ws://127.0.0.1:3350
     token: eim-dev-sfu-token

@@ -779,6 +779,23 @@ function handleReconnect(source) {
   }, delay)
 }
 
+/**
+ * 媒体面失败触发整体重连。
+ * 与 socket.onclose 不同，SFU 进程重启/SFU 被摘除时浏览器到 Spring 的信令连接仍然正常，
+ * 只靠 onclose 会永远停在最后一帧；这里补上「transport failed / 持续 disconnected」这个触发源。
+ */
+let sfuTransportFailedAt = 0
+function handleSfuTransportFailure(state) {
+  if (streamEnded.value) return
+  const now = Date.now()
+  // 10s 去抖：一次故障会同时影响多个 transport / consumer，避免重复排队重连
+  if (now - sfuTransportFailedAt < 10000) return
+  sfuTransportFailedAt = now
+  console.warn(`[sfu] 媒体 transport 异常(${state})，触发整体重连`)
+  showNotice('媒体连接中断，正在重连...')
+  handleReconnect(`sfu-transport-${state}`)
+}
+
 /** 定频采集网络质量：数据源为 mediasoup Consumer 的入站统计 */
 function startBandwidthMonitoring() {
   if (bandwidthMonitorInterval) clearInterval(bandwidthMonitorInterval)
@@ -1103,6 +1120,10 @@ function handleSfuEvent(message) {
     case 'stream_ended':
       // 由 Spring 广播的 stream_ended 消息统一收尾，此处避免重复处理
       break
+    case 'sfu_draining':
+      // SFU 主动下线（部署升级）：媒体即将关闭，提前进入重连，避免定格在最后一帧
+      handleSfuTransportFailure('draining')
+      break
     default:
       break
   }
@@ -1117,7 +1138,9 @@ async function initSfuViewer() {
   try {
     sfu = createSfuRequester({ socket, roomId: props.roomId })
     sfuDevice = await createMediasoupDevice(sfu)
-    sfuRecvTransport = await createRecvTransport(sfu, sfuDevice)
+    sfuRecvTransport = await createRecvTransport(sfu, sfuDevice, {
+      onFailed: handleSfuTransportFailure,
+    })
     sfuInitialized = true
     console.log(`[sfu] 观众 transport 已创建，等待 ICE/DTLS`)
 

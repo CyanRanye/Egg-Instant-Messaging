@@ -501,6 +501,8 @@ let trtcLoading = null
 // ---- native 语音 SFU（mediasoup，复用 sfu-server）----
 let sfuVoice = null
 let sfuLoading = null
+/** 语音媒体面故障后的重建中标记：避免 recv/send 两条 transport 同时上报时重复重连 */
+let voiceSfuRecovering = false
 /** 正在推流的账号列表（含自己），驱动「谁在说话」面板 */
 const speakingUsers = ref([])
 
@@ -1456,6 +1458,9 @@ async function initVoiceConnection() {
           onSpeakersChange: (list) => {
             speakingUsers.value = list
           },
+          onTransportFailed: (state) => {
+            handleVoiceTransportFailure(state)
+          },
         },
       })
       isAudioEnabled.value = true
@@ -1465,6 +1470,33 @@ async function initVoiceConnection() {
     console.error('[voice] 加入语音失败', e)
     voiceStatus.value = '语音加入失败：' + (e?.message || '未知错误')
   }
+}
+
+/**
+ * 语音媒体面自愈：SFU 重启/摘除时信令连接不断，音频会静默消失，
+ * 这里重建整个语音会话（不重建聊天 WebSocket）。
+ */
+function handleVoiceTransportFailure(state) {
+  if (voiceSfuRecovering || !currentRoom.value) return
+  voiceSfuRecovering = true
+  console.warn(`[voice-sfu] 媒体 transport 异常(${state})，重建语音连接`)
+  voiceStatus.value = '语音重连中...'
+  const sfu = sfuVoice
+  setTimeout(async () => {
+    try {
+      if (sfu) await sfu.leave()
+      isMicEnabled.value = false
+      isAudioEnabled.value = false
+      if (currentRoom.value && socket && socket.readyState === WebSocket.OPEN) {
+        await initVoiceConnection()
+      }
+    } catch (e) {
+      console.error('[voice-sfu] 重连失败', e)
+      voiceStatus.value = '语音重连失败：' + (e?.message || e)
+    } finally {
+      voiceSfuRecovering = false
+    }
+  }, 1500)
 }
 
 function toggleMicrophone() {

@@ -52,7 +52,7 @@ class TemporaryChatRenewTest {
                 mock(WorldFanoutEngine.class),
                 redis,
                 mock(com.im.pivot.service.NicknameService.class),
-                mock(com.im.pivot.client.SfuInternalClient.class));
+                mock(com.im.pivot.client.SfuCluster.class));
     }
 
     @Test

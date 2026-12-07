@@ -47,7 +47,7 @@ export const RtcTrackKind = Object.freeze({
  * 清晰度档位
  * 两套实现的能力不同，UI 必须按实际能力渲染，不能写死：
  *   - native：auto + 三档（1080/720/480），mediasoup simulcast 空间层
- *   - trtc  ：auto + 两档（大流/小流），第三档需 CDN 旁路通道补齐
+ *   - trtc  ：auto + 两档（大流/小流）
  */
 export const RtcQuality = Object.freeze({
   AUTO: 'auto',

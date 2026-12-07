@@ -3,12 +3,7 @@ package com.im.pivot.client;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.pivot.config.RtcProperties;
-import jakarta.annotation.PostConstruct;
-import jakarta.annotation.PreDestroy;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.client.standard.StandardWebSocketClient;
@@ -32,8 +27,6 @@ import java.util.concurrent.atomic.AtomicLong;
  * sfu-server 可以不启动，也不会在启动日志里看到反复重连的告警。
  */
 @Slf4j
-@Component
-@RequiredArgsConstructor
 public class SfuInternalClient extends AbstractWebSocketHandler {
 
     private static final long RECONNECT_BASE_MS = 1000;
@@ -54,15 +47,13 @@ public class SfuInternalClient extends AbstractWebSocketHandler {
     private final AtomicLong seq = new AtomicLong();
     private final ConcurrentHashMap<String, CompletableFuture<JsonNode>> pending = new ConcurrentHashMap<>();
 
-    @Value("${im.sfu.url:ws://127.0.0.1:3350}")
-    private String sfuUrl;
+    private String sfuUrl = "ws://127.0.0.1:3350";
 
     /**
-     * 内部信令通道共享密钥，需与 sfu-server/server.js 的 INTERNAL_TOKEN 常量一致（值写在 Nacos 的 im.sfu.token）。
+     * 内部信令通道共享密钥，需与 sfu-server 的 SFU_INTERNAL_TOKEN 一致（值写在 Nacos 的 im.sfu.token）。
      * sfu-server 在握手阶段校验该密钥，缺失或错误会直接拒绝升级连接。
      */
-    @Value("${im.sfu.token:}")
-    private String sfuToken;
+    private String sfuToken = "";
 
     /** Node 主动事件回调：(roomId, username, type, data) */
     private volatile SfuEventConsumer eventConsumer;
@@ -70,22 +61,42 @@ public class SfuInternalClient extends AbstractWebSocketHandler {
     private volatile WebSocketSession session;
     private volatile boolean running = true;
 
-    @PostConstruct
+    /** 单实例直连（兼容旧用法与单测；生产由 {@link SfuCluster} 按 URL 逐个创建） */
+    public SfuInternalClient(RtcProperties rtcProperties) {
+        this(rtcProperties, null, null);
+    }
+
+    public SfuInternalClient(RtcProperties rtcProperties, String sfuUrl, String sfuToken) {
+        this.rtcProperties = rtcProperties;
+        if (sfuUrl != null && !sfuUrl.isBlank()) this.sfuUrl = sfuUrl;
+        if (sfuToken != null) this.sfuToken = sfuToken;
+    }
+
+    /** 当前通道是否可用；多实例路由据此摘除故障实例 */
+    public boolean isConnected() {
+        WebSocketSession current = session;
+        return current != null && current.isOpen();
+    }
+
+    public String getUrl() {
+        return sfuUrl;
+    }
+
+    /** 由 {@link SfuCluster} 在启动时调用（本类不再由 Spring 直接管理） */
     public void start() {
         if (rtcProperties.isTrtc()) {
             log.info("当前 RTC 模式为 trtc，跳过 SFU 内部通道：不建连、不重连");
             return;
         }
-        Thread thread = new Thread(this::connectLoop, "sfu-internal-client");
+        Thread thread = new Thread(this::connectLoop, "sfu-internal-client-" + sfuUrl);
         thread.setDaemon(true);
         thread.start();
 
-        Thread heartbeat = new Thread(this::heartbeatLoop, "sfu-internal-heartbeat");
+        Thread heartbeat = new Thread(this::heartbeatLoop, "sfu-internal-heartbeat-" + sfuUrl);
         heartbeat.setDaemon(true);
         heartbeat.start();
     }
 
-    @PreDestroy
     public void stop() {
         running = false;
         WebSocketSession current = session;

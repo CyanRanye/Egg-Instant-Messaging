@@ -44,7 +44,7 @@ class TemporaryChatParseTest {
                 fanout,
                 redisTemplate,
                 mock(com.im.pivot.service.NicknameService.class),
-                mock(com.im.pivot.client.SfuInternalClient.class));
+                mock(com.im.pivot.client.SfuCluster.class));
         session = mock(WebSocketSession.class);
         when(session.getId()).thenReturn("s1");
         // 实名化：身份取 JWT 握手属性
