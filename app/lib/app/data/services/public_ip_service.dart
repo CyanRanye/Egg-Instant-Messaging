@@ -5,22 +5,34 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:get_storage/get_storage.dart';
 
-/// 客户端公网出口 IP。
+/// 客户端公网出口 IP（仅开发模式启用）
 ///
-/// **为什么需要它**：后端是内网部署，网关看到的客户端地址是 `10.x` / `192.168.x`
-/// 这类内网 IP，而 IP 属地要靠 ip2region 查公网库 —— 内网 IP 查不出任何地理信息。
-/// 所以 Web 端会先问一次免费的公网 IP 服务，把出口 IP 放在 `X-Client-Public-IP`
-/// 请求头上报，后端 [IpUtils] 优先取这个值再查属地。
+/// 合规约束：生产模式下前端绝不请求任何第三方公网 IP 服务商，也不读取/上报
+/// 客户端出口 IP。IP 属地由服务端从原生连接 IP（网关 RemoteAddress /
+/// X-Forwarded-For）解析，原始 IP 不出服务器。
 ///
-/// 不实现这一层，广场帖子的「IP 属地」永远只会是「未知属地」。这不是可选装饰，
-/// 是 IP 属地功能能出数据的前提。
-///
-/// 与 Web 端 `js/common/ip-client.js` 保持一致：24 小时缓存、多个服务依次尝试、
-/// 并发去重、绝不阻塞当前请求（拿不到就先不带，下次请求再带）。
+/// 开关在下方 [PublicIpService._reportEnabled] 常量，默认 true（局域网调试模式）。
+/// 【重要】打生产包前必须改成 false，否则会向第三方泄露用户出口 IP，违反个保法。
+/// 详见 app/README.md。
 class PublicIpService {
   PublicIpService._();
 
   static final PublicIpService instance = PublicIpService._();
+
+  /// IP 上报开关（硬编码，默认 true = 局域网调试模式，允许上报）。
+  ///
+  /// true（局域网调试模式）：前端向第三方公网 IP 服务查询出口 IP 并上报，
+  ///   后端才能从公网 IP 解析出属地。仅限内网/局域网调试使用。
+  ///
+  /// false（生产模式）：禁止请求第三方、禁止上报出口 IP，属地由服务端从原生
+  ///   连接 IP 解析。《个人信息保护法》合规要求，生产构建必须为此值。
+  ///
+  /// 【开发者注意】本项目默认值为 true 方便局域网调试。打正式包发布给真实用户前，
+  ///   必须把本行改为 false！详见 app/README.md。
+  static const bool _reportEnabled = true;
+
+  /// 是否启用第三方 IP 上报（供外部判断，便于测试与诊断）。
+  static bool get reportEnabled => _reportEnabled;
 
   static const String _cacheKey = 'eim_client_public_ip';
   static const Duration _ttl = Duration(hours: 24);
@@ -41,8 +53,12 @@ class PublicIpService {
   Future<String?>? _inFlight;
   bool _loaded = false;
 
+  /// 测试用强制开关：让 [debugSetCached] 注入的值在 production 构建下也可读出。
+  bool _testForceEnabled = false;
+
   /// 同步读缓存（可能为 null）。拦截器里每发一个请求都会调它，必须零延迟。
   String? get cached {
+    if (!_reportEnabled && !_testForceEnabled) return null;
     if (!_loaded) {
       _loaded = true;
       _restore();
@@ -67,7 +83,9 @@ class PublicIpService {
   }
 
   /// 主动刷新（缓存缺失/过期时调用）。并发调用共享同一个请求。
+  /// 生产模式恒返回 null，不发起任何网络请求。
   Future<String?> refresh() {
+    if (!_reportEnabled && !_testForceEnabled) return Future.value(null);
     final existing = _inFlight;
     if (existing != null) return existing;
     final task = _fetch().whenComplete(() => _inFlight = null);
@@ -76,12 +94,15 @@ class PublicIpService {
   }
 
   /// 启动时预热：有缓存就直接返回，没有则后台拉一次（不 await，不拖启动）。
+  /// 生产模式为空操作。
   void warmUp() {
+    if (!_reportEnabled && !_testForceEnabled) return;
     if (cached != null) return;
     unawaited(refresh());
   }
 
   Future<String?> _fetch() async {
+    if (!_reportEnabled && !_testForceEnabled) return null;
     for (final url in _services) {
       HttpClient? client;
       try {
@@ -148,9 +169,10 @@ class PublicIpService {
     return true;
   }
 
-  /// 覆盖缓存（测试用）。
+  /// 覆盖缓存（测试用）会自动打开测试强制开关，使 production 构建下也可验证缓存逻辑。
   @visibleForTesting
   void debugSetCached(String? ip) {
+    _testForceEnabled = true;
     _loaded = true;
     _cached = ip;
     _cachedAt = ip == null ? null : DateTime.now();
