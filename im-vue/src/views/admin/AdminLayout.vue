@@ -102,16 +102,9 @@ import { getAccessToken, ensureAccessToken, clearTokens } from '@/js/common/toke
 
 const router = useRouter()
 
-/**
- * 管理页按需加载：与 MainLayout 保持一致。
- * 此前 12 个页面全部静态 import，会被打进同一个 AdminLayout chunk；
- * 其中 AdminDashboard 还静态引入 chart.js（约 374 kB），导致进入后台
- * 无论看哪个页面都要全量下载。改为异步组件后，每个页面独立成 chunk，
- * 点开时才拉取，chart.js 也随之只在打开「数据统计」时加载。
- * 模板里的 <component :is> 与 switchPage / visibleNavItems 逻辑均无需改动。
- */
 const navItems = [
   { key: 'server-monitor', type: 'vue', component: defineAsyncComponent(() => import('@/views/admin/management/AdminServerMonitor.vue')), icon: 'fas fa-heartbeat', label: '服务监控' },
+  { key: 'server-log', type: 'vue', component: defineAsyncComponent(() => import('@/views/admin/management/AdminServerLog.vue')), icon: 'fas fa-file-lines', label: '日志查询' },
   { key: 'dashboard', type: 'vue', component: defineAsyncComponent(() => import('@/views/admin/management/AdminDashboard.vue')), icon: 'fas fa-chart-line', label: '数据统计' },
   { key: 'employee-management', type: 'vue', component: defineAsyncComponent(() => import('@/views/admin/management/AdminUserManagement.vue')), icon: 'fas fa-users', label: '用户管理' },
   { key: 'admin-jb', type: 'vue', component: defineAsyncComponent(() => import('@/views/admin/management/AdminReportManagement.vue')), icon: 'fas fa-exclamation-triangle', label: '举报处理' },

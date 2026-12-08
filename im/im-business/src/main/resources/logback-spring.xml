@@ -23,11 +23,17 @@
     <springProperty scope="context" name="LOG_LEVEL" source="im.log.level" defaultValue="INFO"/>
     <springProperty scope="context" name="LOG_FILE_ENABLED" source="im.log.file-enabled" defaultValue="false"/>
 
-    <!-- ② 模块名：决定 los/ 下的日志目录名 -->
+    <!-- 日志根目录：Nacos 的 im.log.root 可覆写，默认 los（= 工作目录下的 los/）
+         本地同时跑三个模块时，把三者都指向同一个绝对路径（如 D:/EIM/logs），
+         控制台「日志查询」页才能在 im-business 里读到全部模块的日志；
+         Docker 下三个容器共用 im-logs 卷，保持默认 los 即可。 -->
+    <springProperty scope="context" name="LOG_ROOT" source="im.log.root" defaultValue="los"/>
+
+    <!-- ② 模块名：决定日志根目录下的模块子目录名 -->
     <property name="MODULE_NAME" value="im-business"/>
 
-    <!-- 日志根目录：los/im-business（los = logs，与 uploads 同级，与上传文件区分） -->
-    <property name="LOG_HOME" value="los/${MODULE_NAME}"/>
+    <!-- 模块日志目录：{LOG_ROOT}/im-business（默认 los/im-business，与 uploads 同级） -->
+    <property name="LOG_HOME" value="${LOG_ROOT}/${MODULE_NAME}"/>
 
     <!-- 彩色日志依赖的渲染类（Spring Boot 自带） -->
     <conversionRule conversionWord="clr" class="org.springframework.boot.logging.logback.ColorConverter"/>

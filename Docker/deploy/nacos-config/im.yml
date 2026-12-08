@@ -168,6 +168,10 @@ im:
     # 文件日志总开关：false=仅控制台彩色输出；true=额外写本地 los/<模块>/
     # 生产开文件日志时 Docker 已挂 im-logs:/app/los
     file-enabled: false
+    # 日志根目录（默认 los = 容器内 /app/los）。三个模块共用同一个 im-logs 卷，
+    # 目录下并列 im-business/ im-auth/ im-gateway/，控制台「日志查询」页据此读取。
+    # 本地 IDEA 同时跑三个模块时，把三份配置的 root 都改成同一个绝对路径（如 D:/EIM/logs）
+    root: los
 
   # SFU 媒体服务(容器内通过服务名)
   # RTC 媒体面模式（服务启动时读取，运行期不切换，缺省 native）

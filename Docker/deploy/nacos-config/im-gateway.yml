@@ -75,3 +75,4 @@ im:
   log:
     level: INFO                 # TRACE < DEBUG < INFO < WARN < ERROR < OFF
     file-enabled: false         # false=仅控制台；true=额外写本地 los/im-gateway/
+    root: los                   # 日志根目录（默认 los = /app/los，与另两个模块共用 im-logs 卷）

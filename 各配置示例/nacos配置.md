@@ -78,6 +78,10 @@ im:
   log:
     level: INFO               # TRACE < DEBUG < INFO < WARN < ERROR < OFF
     file-enabled: false       # false=仅控制台；true=额外写本地 los/im-gateway/
+    root: los                 # 日志根目录，默认 los（各模块工作目录下）
+    # 控制台「日志查询」页只在本进程里读文件：本地同时跑三个模块时，
+    # 把三份配置的 root 都填同一个绝对路径（如 D:/EIM/logs），否则只能看到本模块的日志；
+    # Docker 部署三容器共享 im-logs 卷，保持默认 los 即可
 ```
 # im-gateway 限流规则（DataId: im-gateway-flow-rules.json / 命名空间 cyanranye / group DEFAULT_GROUP / type=json）
 ```json
@@ -201,6 +205,10 @@ im:
   log:
     level: INFO               # TRACE < DEBUG < INFO < WARN < ERROR < OFF
     file-enabled: false       # false=仅控制台；true=额外写本地 los/im-auth/
+    root: los                 # 日志根目录，默认 los（各模块工作目录下）
+    # 控制台「日志查询」页只在本进程里读文件：本地同时跑三个模块时，
+    # 把三份配置的 root 都填同一个绝对路径（如 D:/EIM/logs），否则只能看到本模块的日志；
+    # Docker 部署三容器共享 im-logs 卷，保持默认 los 即可
 auth:
   internal-secret: xxxxxxxxxxx
 ```
@@ -302,6 +310,10 @@ im:
   log:
     level: INFO               # TRACE < DEBUG < INFO < WARN < ERROR < OFF
     file-enabled: false       # false=仅控制台；true=额外写本地 los/im-business/
+    root: los                 # 日志根目录，默认 los（各模块工作目录下）
+    # 控制台「日志查询」页只在本进程里读文件：本地同时跑三个模块时，
+    # 把三份配置的 root 都填同一个绝对路径（如 D:/EIM/logs），否则只能看到本模块的日志；
+    # Docker 部署三容器共享 im-logs 卷，保持默认 los 即可
 # 文件上传总夹
 file:
   upload-dir: uploads/

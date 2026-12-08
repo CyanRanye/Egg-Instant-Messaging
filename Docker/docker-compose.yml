@@ -211,6 +211,10 @@ services:
     depends_on:
       nacos-init:
         condition: service_completed_successfully
+    volumes:
+      # 与 im-business / im-gateway 共用同一 im-logs 卷（各自写 <模块>/ 子目录），
+      # 控制台「日志查询」页在 im-business 里即可读到三个模块的窗口日志
+      - im-logs:/app/los
     restart: unless-stopped
     networks: [eim-net]
 
@@ -279,6 +283,9 @@ services:
       KEYSTORE_ALIAS: ${KEYSTORE_ALIAS:-mydomain}
     expose:
       - "8444"
+    volumes:
+      # 与另两个后端共用 im-logs 卷，日志落在 /app/los/im-gateway/
+      - im-logs:/app/los
     depends_on:
       nacos-init:
         condition: service_completed_successfully

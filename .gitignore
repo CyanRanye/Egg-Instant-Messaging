@@ -29,6 +29,9 @@ out/
 
 # --- 运行时数据 / 用户上传---
 **/uploads/
+# 本地三模块统一日志根目录（Nacos im.log.root，相对工作目录）
+los/
+logs/
 release/
 *.exe
 *.msi

@@ -1090,7 +1090,8 @@ sequenceDiagram
 - **可重复读取**：S3 上传使用 `RequestBody.fromContentProvider(() -> file.getInputStream())`，每次 SDK 申请流都重新打开，规避 `mark/reset` 限制；任意 `InputStream` 上传先落临时文件再 `RequestBody.fromFile`。
 - **响应头加固**：`/uploads/**` 统一带 `X-Content-Type-Options: nosniff`；扩展名不属于 `jpg / jpeg / png / gif / webp / bmp / mp3 / mp4` 的响应一律 `Content-Disposition: attachment`。ZIP 下载接口固定 `application/octet-stream`，不回传客户端声明的类型。
 - **私有文件**：ZIP 有独立鉴权下载接口，不经公开的 `/uploads/**` 暴露。
-- **日志不落对象存储**：文件日志由 Nacos 配置 `im.log.file-enabled` 控制（默认 `false`），开启后写本地 `los/`，Docker 部署挂 `im-logs:/app/los`；改配置后重启模块生效。
+- **日志不落对象存储**：文件日志由 Nacos 配置 `im.log.file-enabled` 控制（默认 `false`），开启后写本地 `los/`，Docker 部署三个后端共用 `im-logs:/app/los`；改配置后重启模块生效。
+- **控制台可查日志**：「日志查询」页（权限码 `admin:log`）按模块 / 日期 / 1·2·3 窗口读取 `los/{模块}/{日期}/{日期}-{窗口}.log`，只读、按块从文件尾读取，支持追尾与向上翻页；开关状态实时读 Nacos。
 
 ### 7.9 RTC 双模式与开关
 
@@ -1609,7 +1610,7 @@ docker compose logs -f
 - **客户端安装包**：控制台上传的 PC / APP 安装包写入桶内 `exe/{version}/` 与 `apk/{version}/` 目录；官网首页与客户端通过 `/api/public/client-packages/**` 获取版本信息与文件。
 - **SeaweedFS 凭据**：`S3_ACCESS_KEY` / `S3_SECRET_KEY` 同时用于初始化和 `storage.s3`，两处由同一组 `.env` 注入。`weed mini` 的初始凭据在首次启动时写入 `seaweedfs-data`，已有数据卷时通过 Admin UI 或 `weed shell` 管理。
 - **SeaweedFS 控制台**：Filer UI 未鉴权，Admin UI 有密码，两者默认都只映射到 `127.0.0.1`，不要暴露公网。
-- **日志**：文件日志默认关闭；在 Nacos 对应 dataId 把 `im.log.file-enabled` 设为 `true` 后写本地 `los/`，Compose 已挂 `im-logs:/app/los`；改后重启模块生效。
+- **日志**：文件日志默认关闭；在 Nacos 对应 dataId 把 `im.log.file-enabled` 设为 `true` 后写本地 `los/`，Compose 已给 `im-auth` / `im-business` / `im-gateway` 三个服务共挂 `im-logs:/app/los`（卷内按模块分目录），控制台「日志查询」页因此在 `im-business` 里能读全三个模块；改后重启模块生效。
 - **修改配置**：业务配置托管在 Nacos 命名空间 `cyanranye`，改 `Docker/deploy/nacos-config/*.yml` 后重建 `nacos-init` 容器生效。
 - **RocketMQ 镜像版本**：`docker-compose.yml` 中 broker.conf 的挂载路径带版本号（`rocketmq-5.3.1/conf/`），更换镜像 tag 时需同步修改。
 - **停止 / 清理**：
@@ -1833,7 +1834,7 @@ flutter run            # debug 构建，自动探测局域网网关
 | `storage.s3.region` / `path-style` | 自建 S3 协议存储使用 `us-east-1` + `path-style: true` |
 | `file.upload-dir` | 本地存储与回退目录，默认 `uploads/` |
 | `spring.servlet.multipart.max-file-size` | 单文件上限，默认 `500MB`；业务层另有更小的限制：图片 8MB、语音 4MB、视频 100MB，ZIP 沿用该值 |
-| `im.log.level` / `im.log.file-enabled`（Nacos） | 日志级别（默认 `INFO`）与文件日志开关（默认 `false`），8 小时窗口滚动；三个模块各读自己的 dataId，改后重启模块生效。文件日志只写本地 `los/` |
+| `im.log.level` / `im.log.file-enabled` / `im.log.root`（Nacos） | 日志级别（默认 `INFO`）、文件日志开关（默认 `false`）与日志根目录（默认 `los`），8 小时窗口滚动；三个模块各读自己的 dataId，改后重启模块生效。文件日志只写本地 `los/`（`im.log.root` 可改到统一目录） |
 | `ws.world.*` | 扇出参数：`outbound-queue-capacity=64`、`max-drops-before-close=500`、`fanout-workers=128`、`fanout-shards=16` |
 | `ws.live.outbound-queue-capacity` | 直播两条频道共用的每连接出站队列容量，默认 `8` |
 | `live.danmaku.*` | 弹幕通道：`flush-interval-ms=50`、`max-msg-per-sec=300`、`max-per-frame=20`、`max-buffered-per-window=256` |
