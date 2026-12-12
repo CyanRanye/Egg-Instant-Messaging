@@ -31,12 +31,38 @@
  */
 import mediasoup from 'mediasoup';
 import { WebSocketServer } from 'ws';
-import { timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { WebSocket as WsSocket } from 'ws';
+// 纯逻辑（环境解析 / 监听地址 / 端口切分 / 信封鉴权 / 配额 / 令牌桶）集中在 lib 内，可被单测直接覆盖
+import {
+  positiveInt,
+  safeEqual,
+  isAdminEnvelope,
+  detectLanIpv4,
+  buildListenIps,
+  isLoopbackOnly,
+  buildStartupWarnings,
+  resolveWorkerCount,
+  computePortLayout,
+  portRangeFor,
+  pickWorkerEntry,
+  sessionKey,
+  ownedCount,
+  liveCount,
+  assertQuota,
+  pruneClosed,
+  ownEntity,
+  shouldReleaseTransport,
+  isAbandonedTransport,
+  clampSpatialLayer,
+  clampTemporalLayer,
+  takeRateToken,
+} from './lib/core.js';
+import { deriveHealthStatus, hasPortCapacity, renderMetrics } from './lib/metrics.js';
+import type { ListenIp, PortLayout } from './lib/core.js';
 
 /**
  * ws 连接上的运行期附加字段（心跳 / 令牌桶 / 告警节流）。
@@ -112,11 +138,6 @@ interface WorkerEntry {
   respawnGaveUp: boolean;
 }
 
-interface ListenIp {
-  ip: string;
-  announcedIp?: string;
-}
-
 type SignalHandler = (
   room: Room,
   // 浏览器 payload 是动态 JSON：入口处按各信令自行校验，类型停在这一层
@@ -140,11 +161,6 @@ const RTC_MAX_PORT = Number(process.env.SFU_RTC_MAX_PORT || 49999);
 const DEBUG_STATS = process.env.SFU_DEBUG_STATS === '1';
 /** 管理类信令：只能以 admin 信封进入，且不与用户信令共用处理分支 */
 const ADMIN_TYPES = new Set(['close_room', 'ping']);
-
-function positiveInt(raw: unknown, fallback: number): number {
-  const n = Number(raw);
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
-}
 
 /**
  * 房间与内部通道的生命周期参数。
@@ -214,69 +230,21 @@ const LIMITS = {
   consumersPerUser: positiveInt(process.env.SFU_MAX_CONSUMERS_PER_USER, 32),
 };
 
-/**
- * 管理信封判定：Spring 侧的 user 信封固定带 sessionId，浏览器 payload 只落进 payload 字段，
- * 无法伪造顶层 channel/sessionId。因此「channel=admin 且无 sessionId」即代表服务端内部调用。
- * ping 不需要 roomId，其余管理指令必须指定目标房间。
- */
-function isAdminEnvelope(msg: any): boolean {
-  if (msg.channel !== 'admin' || msg.sessionId != null) return false;
-  if (!ADMIN_TYPES.has(msg.type)) return false;
-  if (msg.type === 'ping') return true;
-  return msg.roomId != null && msg.roomId !== '';
-}
+const { ip: LAN_IP, all: ALL_IPV4 } = detectLanIpv4(os.networkInterfaces());
 
-/**
- * 选择一个可用的局域网 IPv4。
- * 跳过 Docker/虚拟网卡，避免把 172.17.x（容器内地址）或 WSL/VMware 地址当成对外 IP。
- */
-function detectLanIpv4(): { ip: string; all: string[] } {
-  const virtualName = /(loopback|docker|veth|br-|virbr|vmnet|vbox|vEthernet|hyper-?v|wsl|tailscale|zerotier|utun|tun|tap|ppp)/i;
-  const preferred = [];
-  const all = [];
-  const interfaces = os.networkInterfaces();
-  for (const [name, addrs] of Object.entries(interfaces)) {
-    for (const addr of addrs || []) {
-      if (addr.family !== 'IPv4' || addr.internal) continue;
-      all.push(`${addr.address}(${name})`);
-      if (!virtualName.test(name)) preferred.push(addr.address);
-    }
-  }
-  return { ip: preferred[0] || '', all };
-}
-
-const { ip: LAN_IP, all: ALL_IPV4 } = detectLanIpv4();
-
-/**
- * mediasoup 的 listenIps：
- *  - 显式配置 SFU_LISTEN_IP 时以配置为准
- */
-function buildListenIps(): ListenIp[] {
-  if (ENV_LISTEN_IP) {
-    if (ENV_LISTEN_IP === '0.0.0.0' && !ENV_ANNOUNCED_IP) {
-      console.warn('[sfu] SFU_LISTEN_IP=0.0.0.0 但未设置 SFU_ANNOUNCED_IP，拿不到可用候选，回退 127.0.0.1');
-      return [{ ip: '127.0.0.1' }];
-    }
-    const item: ListenIp = { ip: ENV_LISTEN_IP };
-    if (ENV_ANNOUNCED_IP) item.announcedIp = ENV_ANNOUNCED_IP;
-    return [item];
-  }
-  if (ENV_ANNOUNCED_IP) {
-    return [{ ip: LAN_IP || '127.0.0.1', announcedIp: ENV_ANNOUNCED_IP }];
-  }
-  const items = [{ ip: '127.0.0.1' }];
-  if (LAN_IP) items.push({ ip: LAN_IP });
-  return items;
-}
-
-const LISTEN_IPS = buildListenIps();
+const listenIpSelection = buildListenIps({
+  listenIp: ENV_LISTEN_IP,
+  announcedIp: ENV_ANNOUNCED_IP,
+  lanIp: LAN_IP,
+});
+if (listenIpSelection.notice) console.warn(listenIpSelection.notice);
+const LISTEN_IPS: ListenIp[] = listenIpSelection.listenIps;
 /**
  * 「候选地址全是回环」= 只有同一台机器上的浏览器能连上媒体。
  * 单机开发是正常状态，跨机部署一定是配置错误（SFU_ANNOUNCED_IP 未设或仍是 127.0.0.1），
  * 表现为观众端 ICE 一直 gathering、画面全黑且没有任何错误提示，因此必须在启动时就喊出来。
  */
-const LOOPBACK_ONLY = LISTEN_IPS.every((item) => item.ip === '127.0.0.1' || item.ip === '::1')
-  && LISTEN_IPS.every((item) => !item.announcedIp || item.announcedIp === '127.0.0.1' || item.announcedIp === '::1');
+const LOOPBACK_ONLY = isLoopbackOnly(LISTEN_IPS);
 /**
  * 内部信令通道共享密钥
  * 本服务的管理类信令（close_room）不做业务鉴权，只要连上通道即可关闭任意房间
@@ -297,15 +265,13 @@ const LOCAL_IPV4_SET = new Set(ALL_IPV4.map((item) => String(item).split('(')[0]
  * 启动自检：不阻断启动（单机开发本来就允许回环），但把「生产必错」的配置问题
  * 同时在启动日志和 /healthz 的 warnings 里暴露出来，避免只能靠黑屏现象反推配置。
  */
-const STARTUP_WARNINGS: string[] = [];
-if (LOOPBACK_ONLY) STARTUP_WARNINGS.push('media_loopback_only');
-if (!IN_CONTAINER && ENV_ANNOUNCED_IP && ENV_ANNOUNCED_IP !== '0.0.0.0' && !LOCAL_IPV4_SET.has(ENV_ANNOUNCED_IP)) {
-  STARTUP_WARNINGS.push('announced_ip_not_local');
-}
-if (IN_CONTAINER && ENV_ANNOUNCED_IP === '127.0.0.1') {
-  STARTUP_WARNINGS.push('announced_ip_loopback_in_container');
-}
-if (USING_DEFAULT_TOKEN) STARTUP_WARNINGS.push('default_internal_token');
+const STARTUP_WARNINGS: string[] = buildStartupWarnings({
+  loopbackOnly: LOOPBACK_ONLY,
+  inContainer: IN_CONTAINER,
+  announcedIp: ENV_ANNOUNCED_IP,
+  announcedIpIsLocal: LOCAL_IPV4_SET.has(ENV_ANNOUNCED_IP),
+  usingDefaultToken: USING_DEFAULT_TOKEN,
+});
 
 /** 轻量运行计数：/metrics 直接输出，不引入 prom-client 之类的额外依赖 */
 const STATS = {
@@ -317,52 +283,29 @@ const STATS = {
   rejectedDraining: 0,
 };
 
-/** 常量时间比较，避免通过响应耗时侧信道逐字节猜测密钥 */
-function safeEqual(a: unknown, b: unknown): boolean {
-  const bufA = Buffer.from(String(a ?? ''));
-  const bufB = Buffer.from(String(b ?? ''));
-  if (bufA.length !== bufB.length) return false;
-  return timingSafeEqual(bufA, bufB);
-}
+/** 常量时间比较见 lib/core.ts 的 safeEqual（这里保留引用，避免调用点改动） */
 
-const WORKER_COUNT = resolveWorkerCount();
-const WORKER_PORT_TOTAL = RTC_MAX_PORT - RTC_MIN_PORT + 1;
-const EFFECTIVE_WORKER_COUNT = Math.min(WORKER_COUNT, WORKER_PORT_TOTAL);
-const WORKER_PORT_CHUNK = Math.floor(WORKER_PORT_TOTAL / EFFECTIVE_WORKER_COUNT);
+const WORKER_COUNT = resolveWorkerCount(process.env.SFU_WORKERS, os.cpus().length);
 /**
- * 单 worker 的 transport 容量：一个 WebRtcTransport 同时占用 1 个 UDP + 1 个 TCP 端口，
- * 所以容量上限取端口段的一半。超过后 pickWorker 会跳过该 worker，宁可拒绝新建房间，
+ * 端口段切分与单 worker 的 transport 容量：
+ * 一个 WebRtcTransport 同时占用 1 个 UDP + 1 个 TCP 端口，所以容量上限取端口段的一半。
+ * 超过后 pickWorker 会跳过该 worker，宁可拒绝新建房间，
  * 也不要让新 transport 分配到已经被占满的端口段（表现为 ICE 一直 gathering、画面全黑）。
  */
-const TRANSPORTS_PER_WORKER = Math.max(1, Math.floor(WORKER_PORT_CHUNK / 2));
+const PORT_LAYOUT: PortLayout = computePortLayout(RTC_MIN_PORT, RTC_MAX_PORT, WORKER_COUNT);
+const EFFECTIVE_WORKER_COUNT = PORT_LAYOUT.workerCount;
+const WORKER_PORT_CHUNK = PORT_LAYOUT.portChunk;
+const TRANSPORTS_PER_WORKER = PORT_LAYOUT.transportsPerWorker;
 let shuttingDown = false;
 /** 已收到下线信号：新房间/新信令一律拒绝，存量房间等待前端重连后关闭 */
 let draining = false;
-
-/** 默认按 CPU 留一个核给 Node/系统，最多 4 个 worker；可用 SFU_WORKERS 覆盖 */
-function resolveWorkerCount() {
-  const fromEnv = Number(process.env.SFU_WORKERS || 0);
-  if (Number.isFinite(fromEnv) && fromEnv > 0) {
-    return Math.min(Math.floor(fromEnv), Math.max(os.cpus().length, 1));
-  }
-  return Math.min(Math.max(os.cpus().length - 1, 1), 4);
-}
-
-/** 每个 worker 独占一段 RTC 端口，避免多个 worker 抢同一端口 */
-function portRangeFor(id: number): { min: number; max: number } {
-  const min = RTC_MIN_PORT + id * WORKER_PORT_CHUNK;
-  const max = id === EFFECTIVE_WORKER_COUNT - 1
-    ? RTC_MAX_PORT
-    : RTC_MIN_PORT + (id + 1) * WORKER_PORT_CHUNK - 1;
-  return { min, max };
-}
 
 const workers: WorkerEntry[] = [];
 const rooms = new Map<string, Room>();
 const pendingRooms = new Map<string, Promise<Room>>();
 
 async function createWorkerEntry(id: number): Promise<WorkerEntry> {
-  const { min, max } = portRangeFor(id);
+  const { min, max } = portRangeFor(id, PORT_LAYOUT, RTC_MIN_PORT, RTC_MAX_PORT);
   const w = await mediasoup.createWorker({
     rtcMinPort: min,
     rtcMaxPort: max,
@@ -450,35 +393,13 @@ let lastPickFailure: string | null = null;
 
 /**
  * 房间分配到「端口占用最少」的 alive worker（同等负载按 id 稳定排序）。
- * 旧实现按房间数分配：1 人房与 1000 人房权重相同，容易把大房间全堆到一个 worker 上。
- * 达到 {@link TRANSPORTS_PER_WORKER} 的 worker 不再接新房间，避免端口段被占满后
- * 新 transport 分配到不可用端口（ICE gathering 永远不完成）。
+ * 选路规则见 lib/core.ts 的 pickWorkerEntry（含端口饱和跳过与失败原因），
+ * 这里只把失败原因记到 lastPickFailure 供 healthz 暴露。
  */
 function pickWorker(): WorkerEntry | null {
-  let best = null;
-  let saturated = 0;
-  for (const w of workers) {
-    if (!w.alive) continue;
-    if (w.transports >= TRANSPORTS_PER_WORKER) {
-      saturated += 1;
-      continue;
-    }
-    if (!best
-      || w.transports < best.transports
-      || (w.transports === best.transports && w.rooms < best.rooms)
-      || (w.transports === best.transports && w.rooms === best.rooms && w.id < best.id)) {
-      best = w;
-    }
-  }
-  if (best) {
-    lastPickFailure = null;
-  } else {
-    const alive = workers.filter((w) => w.alive).length;
-    lastPickFailure = alive === 0
-      ? 'no_alive_worker'
-      : `port_capacity_exhausted(${saturated}/${alive})`;
-  }
-  return best;
+  const picked = pickWorkerEntry(workers, TRANSPORTS_PER_WORKER);
+  lastPickFailure = picked.failure;
+  return picked.entry;
 }
 
 for (let i = 0; i < EFFECTIVE_WORKER_COUNT; i++) {
@@ -558,10 +479,8 @@ async function getOrCreateRoom(roomId: string): Promise<Room> {
  * 旧实现是 username -> socket，同名多标签页会互相覆盖，导致
  * 「一个标签页退出 → releaseUserResources 按 username 清掉另一个标签页的 transport」。
  * 现在按连接实例区分，username 只用于资源归属鉴权（同一个人多端权限相同）。
+ * 具体 key 规则见 lib/core.ts 的 sessionKey。
  */
-function sessionKey(username: string, clientId: string | null): string {
-  return clientId ? `${username}#${clientId}` : username;
-}
 
 /** 通知 Node 主动事件给指定房间内某 username 的所有连接（事件经内部通道由 Spring 路由回浏览器） */
 function pushToUser(roomId: string, username: string, type: string, data: unknown): void {
@@ -599,8 +518,7 @@ function touchRoom(room: Room): void {
 function releaseUserResources(room: Room, username: string, clientId: string | null): void {
   for (const [id, transport] of [...room.transports]) {
     const owner = (transport.appData || {}) as unknown as Partial<TransportAppData>;
-    if (owner.username !== username) continue;
-    if (clientId && owner.clientId && owner.clientId !== clientId) continue;
+    if (!shouldReleaseTransport(owner, username, clientId)) continue;
     try {
       transport.close();
     } catch (e: any) {
@@ -713,56 +631,26 @@ function reply(socket: WsSocket | null | undefined, message: OutboundMessage): v
 
 /** mediasoup 侧已关闭但事件回调未清理的残留对象会让配额虚高，计数前先剔除 */
 function pruneRoom(room: Room): void {
-  for (const [id, item] of room.transports) if (item.closed) room.transports.delete(id);
-  for (const [id, item] of room.producers) if (item.closed) room.producers.delete(id);
-  for (const [id, item] of room.consumers) if (item.closed) room.consumers.delete(id);
-}
-
-function ownedCount<T extends { closed: boolean; appData?: any }>(map: Map<string, T>, username: string): number {
-  let n = 0;
-  for (const item of map.values()) {
-    if (!item.closed && item.appData?.username === username) n += 1;
-  }
-  return n;
-}
-
-function liveCount<T extends { closed: boolean }>(map: Map<string, T>): number {
-  let n = 0;
-  for (const item of map.values()) if (!item.closed) n += 1;
-  return n;
-}
-
-function assertQuota(used: number, limit: number, label: string): void {
-  if (used >= limit) throw new Error(`${label}达到上限 ${limit}`);
+  pruneClosed(room.transports);
+  pruneClosed(room.producers);
+  pruneClosed(room.consumers);
 }
 
 /**
  * 资源归属校验：所有带 id 的信令都必须证明该对象属于当前 username。
  * username 由 Spring 从已认证的 WebSocketSession 映射取得，客户端无法伪造。
+ * 判定规则见 lib/core.ts 的 ownEntity。
  */
 function ownTransport(room: Room, transportId: string, username: string): MediaTransport {
-  const transport = room.transports.get(transportId);
-  if (!transport || transport.closed) throw new Error('transport 不存在或已关闭');
-  if (transport.appData?.username !== username) throw new Error('无权操作该 transport');
-  return transport;
+  return ownEntity(room.transports, transportId, username, 'transport');
 }
 
 function ownProducer(room: Room, producerId: string, username: string): MediaProducer {
-  const producer = room.producers.get(producerId);
-  if (!producer || producer.closed) throw new Error('producer 不存在或已关闭');
-  if (producer.appData?.username == null || producer.appData.username !== username) {
-    throw new Error('无权操作该 producer');
-  }
-  return producer;
+  return ownEntity(room.producers, producerId, username, 'producer');
 }
 
 function ownConsumer(room: Room, consumerId: string, username: string): MediaConsumer {
-  const consumer = room.consumers.get(consumerId);
-  if (!consumer || consumer.closed) throw new Error('consumer 不存在或已关闭');
-  if (consumer.appData?.username == null || consumer.appData.username !== username) {
-    throw new Error('无权操作该 consumer');
-  }
-  return consumer;
+  return ownEntity(room.consumers, consumerId, username, 'consumer');
 }
 
 async function handleGetRouterRtpCapabilities(room: Room, _payload: any): Promise<{ rtpCapabilities: unknown }> {
@@ -779,8 +667,7 @@ async function handleCreateWebRtcTransport(room: Room, payload: any, username: s
   const now = Date.now();
   for (const [id, old] of [...room.transports]) {
     const oldAppData = (old.appData || {}) as unknown as Partial<TransportAppData>;
-    if (oldAppData.username !== username || oldAppData.connected) continue;
-    if (now - (oldAppData.createdAt || now) < ABANDONED_TRANSPORT_TTL_MS) continue;
+    if (!isAbandonedTransport(oldAppData, username, now, ABANDONED_TRANSPORT_TTL_MS)) continue;
     try {
       old.close();
     } catch (e: any) {
@@ -1075,8 +962,8 @@ async function handleSetPreferredLayers(room: Room, payload: any, username: stri
   }
   // 层号越界不报错、直接 clamp 到有效区间：前端挡位表与服务端层数可能因为
   // 「主播中途改了 simulcast 配置」而短暂不一致，此时让请求降级生效比整条切换失败更好
-  const wanted = Math.min(spatialLayer, layerCount - 1);
-  const temporal = typeof temporalLayer === 'number' ? Math.min(temporalLayer, 2) : undefined;
+  const wanted = clampSpatialLayer(spatialLayer, layerCount);
+  const temporal = clampTemporalLayer(temporalLayer);
 
   await consumer.setPreferredLayers({
     spatialLayer: wanted,
@@ -1206,11 +1093,16 @@ function healthSnapshot() {
   const gaveUp = workers.some((w) => w.respawnGaveUp);
   // 端口容量在快照时实时计算，而不是读上一次 pickWorker 的结果：
   // 否则一次瞬时失败会让 status 一直停在 degraded，直到下一次建房间才恢复
-  const noCapacity = aliveWorkers.length > 0
-    && aliveWorkers.every((w) => w.transports >= TRANSPORTS_PER_WORKER);
-  const degraded = draining || shuttingDown || gaveUp || aliveWorkers.length === 0 || noCapacity;
+  const noCapacity = !hasPortCapacity(workers, TRANSPORTS_PER_WORKER);
+  const status = deriveHealthStatus({
+    aliveWorkers: aliveWorkers.length,
+    gaveUp,
+    draining,
+    shuttingDown,
+    noCapacity,
+  });
   return {
-    status: aliveWorkers.length === 0 ? 'down' : (degraded ? 'degraded' : 'ok'),
+    status,
     uptimeSec: Math.round(process.uptime()),
     draining,
     workers: workers.map((w) => ({
@@ -1241,9 +1133,8 @@ function healthSnapshot() {
 }
 
 /**
- * Prometheus 文本格式指标。
- * 只输出计数与容量，不含房间名、用户名、token 等敏感信息；
- * 目的是让「限速丢信令 / worker 降级 / 房间数」可以被告警，而不是只能盯日志。
+ * Prometheus 文本格式指标：采集运行期数据后交给 lib/metrics.ts 渲染，
+ * 只输出计数与容量，不含房间名、用户名、token 等敏感信息。
  */
 function metricsText() {
   const aliveWorkers = workers.filter((w) => w.alive);
@@ -1254,57 +1145,23 @@ function metricsText() {
     totals.consumers += liveCount(room.consumers);
     totals.sessions += room.sessions.size;
   }
-  const lines = [
-    '# HELP sfu_up 进程是否可服务（1=是）',
-    '# TYPE sfu_up gauge',
-    `sfu_up ${aliveWorkers.length > 0 ? 1 : 0}`,
-    '# HELP sfu_draining 是否处于下线流程',
-    '# TYPE sfu_draining gauge',
-    `sfu_draining ${draining ? 1 : 0}`,
-    '# HELP sfu_workers_total worker 总数',
-    '# TYPE sfu_workers_total gauge',
-    `sfu_workers_total ${workers.length}`,
-    '# HELP sfu_workers_alive 存活 worker 数',
-    '# TYPE sfu_workers_alive gauge',
-    `sfu_workers_alive ${aliveWorkers.length}`,
-    '# HELP sfu_rooms 当前房间数',
-    '# TYPE sfu_rooms gauge',
-    `sfu_rooms ${rooms.size}`,
-    '# HELP sfu_sessions 当前内部会话数',
-    '# TYPE sfu_sessions gauge',
-    `sfu_sessions ${totals.sessions}`,
-    '# HELP sfu_transports 当前 transport 数（约等于占用的端口对数）',
-    '# TYPE sfu_transports gauge',
-    `sfu_transports ${totals.transports}`,
-    '# HELP sfu_producers 当前 producer 数',
-    '# TYPE sfu_producers gauge',
-    `sfu_producers ${totals.producers}`,
-    '# HELP sfu_consumers 当前 consumer 数',
-    '# TYPE sfu_consumers gauge',
-    `sfu_consumers ${totals.consumers}`,
-    '# HELP sfu_signaling_total 收到的信令总数',
-    '# TYPE sfu_signaling_total counter',
-    `sfu_signaling_total ${STATS.signalingTotal}`,
-    '# HELP sfu_signaling_errors 处理失败的信令数',
-    '# TYPE sfu_signaling_errors counter',
-    `sfu_signaling_errors ${STATS.signalingErrors}`,
-    '# HELP sfu_rate_limited 被限速丢弃的消息数',
-    '# TYPE sfu_rate_limited counter',
-    `sfu_rate_limited ${STATS.rateLimited}`,
-    '# HELP sfu_malformed 非法 JSON 消息数',
-    '# TYPE sfu_malformed counter',
-    `sfu_malformed ${STATS.malformed}`,
-    '# HELP sfu_denied_admin 被拒绝的伪造管理指令数',
-    '# TYPE sfu_denied_admin counter',
-    `sfu_denied_admin ${STATS.deniedAdmin}`,
-    '# HELP sfu_rejected_draining 下线期间被拒绝的请求数',
-    '# TYPE sfu_rejected_draining counter',
-    `sfu_rejected_draining ${STATS.rejectedDraining}`,
-    '# HELP sfu_uptime_seconds 进程运行秒数',
-    '# TYPE sfu_uptime_seconds gauge',
-    `sfu_uptime_seconds ${Math.round(process.uptime())}`,
-  ];
-  return `${lines.join('\n')}\n`;
+  return renderMetrics({
+    draining,
+    workersTotal: workers.length,
+    workersAlive: aliveWorkers.length,
+    rooms: rooms.size,
+    sessions: totals.sessions,
+    transports: totals.transports,
+    producers: totals.producers,
+    consumers: totals.consumers,
+    signalingTotal: STATS.signalingTotal,
+    signalingErrors: STATS.signalingErrors,
+    rateLimited: STATS.rateLimited,
+    malformed: STATS.malformed,
+    deniedAdmin: STATS.deniedAdmin,
+    rejectedDraining: STATS.rejectedDraining,
+    uptimeSec: Math.round(process.uptime()),
+  });
 }
 
 const httpServer = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -1375,12 +1232,7 @@ function allowMessage(socket: WsSocket): boolean {
     socket.rateBucket = { tokens: MSG_BURST, last: now };
     socket.rateWarnedAt = 0;
   }
-  const bucket = socket.rateBucket;
-  const elapsedSec = Math.max(0, (now - bucket.last) / 1000);
-  bucket.last = now;
-  bucket.tokens = Math.min(MSG_BURST, bucket.tokens + elapsedSec * MSG_RATE_PER_SEC);
-  if (bucket.tokens >= 1) {
-    bucket.tokens -= 1;
+  if (takeRateToken(socket.rateBucket, { ratePerSec: MSG_RATE_PER_SEC, burst: MSG_BURST, now })) {
     return true;
   }
   STATS.rateLimited += 1;
@@ -1444,7 +1296,7 @@ wss.on('connection', (socket) => {
     // 用户信令由 Spring 重新构造信封（只含固定字段），浏览器 payload 无法注入顶层字段，
     // 因此任何经用户透传路径到达的 close_room（如 sfu_close_room）都会在这里被拒绝。
     if (ADMIN_TYPES.has(msg.type) || msg.channel === 'admin') {
-      if (!isAdminEnvelope(msg)) {
+      if (!isAdminEnvelope(msg, ADMIN_TYPES)) {
         STATS.deniedAdmin += 1;
         console.warn(`[sfu] 拒绝伪造的管理指令 type=${msg.type} channel=${msg.channel ?? '-'} sessionId=${msg.sessionId ?? '-'}`);
         reply(socket, { requestId: msg.requestId, ok: false, error: '管理指令仅允许服务端内部调用' });

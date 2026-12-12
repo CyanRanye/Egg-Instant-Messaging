@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    /* 主进程代码与测试一起编译到 dist-test/，测试用 ../lib/*.js 引用被测模块 */
+    "rootDir": ".",
+    "outDir": "./dist-test"
+  },
+  "include": ["**/*.ts"],
+  "exclude": ["node_modules", "dist", "dist-electron", "dist-test"]
+}

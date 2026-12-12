@@ -6,6 +6,9 @@
     "build": "tsc -p tsconfig.json",
     "watch": "tsc -p tsconfig.json --watch",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "pretest": "node -e \"require('node:fs').rmSync('dist-test',{recursive:true,force:true})\"",
+    "test": "tsc -p tsconfig.test.json && node --require ./test/setup.cjs --test dist-test/test",
+    "posttest": "node -e \"require('node:fs').rmSync('dist-test',{recursive:true,force:true})\"",
     "start": "npm run build && electron .",
     "dev": "npm run build && electron .",
     "dist": "npm run build && electron-builder --win",
@@ -28,7 +31,10 @@
       "!**/*.log",
       "!**/*.ts",
       "!tsconfig.json",
-      "!dist/**"
+      "!tsconfig.test.json",
+      "!dist/**",
+      "!dist-test/**",
+      "!test/**"
     ],
     "asar": true,
     "win": {

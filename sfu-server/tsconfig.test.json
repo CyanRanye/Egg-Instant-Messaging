@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    /* 测试与源码一起编译到 dist-test/，目录结构保持不变，测试里用 ../src/lib/*.js 直接引用 */
+    "rootDir": ".",
+    "outDir": "./dist-test"
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts"],
+  "exclude": ["node_modules", "dist", "dist-test"]
+}

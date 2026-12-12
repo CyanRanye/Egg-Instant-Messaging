@@ -1,4 +1,7 @@
 node_modules
 dist
+dist-test
 .idea
 *.log
+test
+tsconfig.test.json
