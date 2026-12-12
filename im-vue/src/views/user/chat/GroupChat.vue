@@ -971,6 +971,27 @@ function showError(msg) {
 }
 
 /**
+ * 找实时消息按 (timestamp, id) 应该插入的位置；返回列表长度表示追加到末尾。
+ * 日期分隔符与系统提示不参与比较，新消息排在它们前面即可。
+ */
+function findInsertIndexByTime(list, msgObj) {
+  for (let i = list.length - 1; i >= 0; i--) {
+    const item = list[i]
+    if (item.type === 'divider' || item.type === 'system') continue
+    if (compareMessageOrder(item, msgObj) <= 0) return i + 1
+  }
+  return 0
+}
+
+/** 时间相同用消息 ID 兜底：服务端自增 ID 与落库顺序一致，比随机比较稳定 */
+function compareMessageOrder(a, b) {
+  const timeA = a.timestamp || 0
+  const timeB = b.timestamp || 0
+  if (timeA !== timeB) return timeA - timeB
+  return (Number(a.id) || 0) - (Number(b.id) || 0)
+}
+
+/**
  * 上屏一条群消息。
  * 第 7 个参数是选项对象：{ prepend, msgType, voiceDuration, senderNickname, senderType }
  */
@@ -1041,10 +1062,17 @@ function addMessageToView(sender, content, time, messageId, imagePath, ipRegion,
     }
     messages.value.unshift(msgObj)
   } else {
-    if (shouldInsertDateDivider(messages.value, time)) {
-      messages.value.push({ id: 'divider-' + Date.now() + Math.random(), type: 'divider', text: getDateDividerText(msgDate) })
+    // 实时帧可能后发先至（并发消费 + 下发帧没有 seq），直接 push 会永久固定在到达顺序上。
+    // 正常情况（到达即有序）仍然追加；只有确实晚到时才按 (timestamp, id) 插回正确位置。
+    const insertAt = findInsertIndexByTime(messages.value, msgObj)
+    if (insertAt >= messages.value.length) {
+      if (shouldInsertDateDivider(messages.value, time)) {
+        messages.value.push({ id: 'divider-' + Date.now() + Math.random(), type: 'divider', text: getDateDividerText(msgDate) })
+      }
+      messages.value.push(msgObj)
+    } else {
+      messages.value.splice(insertAt, 0, msgObj)
     }
-    messages.value.push(msgObj)
   }
 
   // 小悠没有用户档案，头像走固定的机器人样式，不必浪费一次头像查询
@@ -1842,7 +1870,7 @@ async function loadOlderMessages() {
   const scrollTopBefore = container ? container.scrollTop : 0
 
   try {
-    const beforeTime = toLocalDateTimeString(new Date(oldestMessageTime))
+    const beforeTime = toLocalDateTimeString(new Date(oldestMessageTime), true)
     const data = await getOlderGroupMessages(currentGroupId.value, {
       beforeTime,
       lastDisplayedId: lastDisplayedMessageId,
@@ -1896,7 +1924,7 @@ async function loadNewerMessages() {
   isLoading.value = true
 
   try {
-    const afterTime = toLocalDateTimeString(new Date(newestMessageTime))
+    const afterTime = toLocalDateTimeString(new Date(newestMessageTime), true)
     const data = await getNewerGroupMessages(currentGroupId.value, { afterTime })
     const msgs = data.content || []
 

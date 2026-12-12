@@ -29,6 +29,8 @@ import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 import java.io.IOException;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -273,6 +275,9 @@ public class GroupChatWebSocketHandler extends TextWebSocketHandler implements W
         Map<String, Object> mqMsg = new HashMap<>();
         mqMsg.put("groupId", currentGroupId);
         mqMsg.put("senderId", senderId);
+        // 发送时间在发送端产生：消费端落库若用 now()，MQ 积压 5 分钟就把整屏时间推后 5 分钟，
+        // 并发消费下历史顺序也会跟着乱。毫秒精度对齐 chatql.sent_time 的 datetime(3)
+        mqMsg.put("sentTime", LocalDateTime.now().truncatedTo(ChronoUnit.MILLIS).toString());
         mqMsg.put("sender", username);
         // 展示用昵称，随消息一起进 MQ，扩散时无需再查库；账户号仍是消息归属依据
         mqMsg.put("senderNickname", resolveNickname(session, username));

@@ -898,8 +898,9 @@ function addMessageToView(sender, content, time, messageId, tp, ipRegion, opts =
     // 发送态：只在失败时可重试时用到；正常发送不在气泡上展示任何状态（已无回执）
     sendState: isCurrentUser ? 'sent' : null,
     failReason: '',
-    // 重试要复用原始 payload，保证 id（tempId）不变，
-    // 服务端 (sender_id, client_id) 唯一索引会把重复投递判为幂等
+    // 重试要复用原始 payload，保证 id（tempId）不变，发送方界面才不会多出一个气泡。
+    // 注意：服务端没有 (sender_id, client_id) 唯一键，也不会按 clientId 去重，
+    // 上一次其实已送达时，重试会在库里多落一行，接收方会看到重复的一条
     rawPayload: isCurrentUser ? rawPayload : null
   }
 
@@ -1238,9 +1239,9 @@ function applyMessageAck(ack) {
 }
 
 /**
- * 重试发送：复用原始 payload（id/tempId 不变），
- * 服务端 (sender_id, client_id) 唯一索引保证不会产生重复消息，
- * 所以这里可以安全地"原样再发一次"。
+ * 重试发送：复用原始 payload（id/tempId 不变），发送方界面仍是同一条消息。
+ * 服务端不按 client_id 去重，所以若上一次其实已入库，这次会在库里和接收方多出一条——
+ * 用「可能重复一次」换「重试一定能发出去」。
  */
 function retryMessage(msg) {
   if (!msg || !msg.rawPayload) return

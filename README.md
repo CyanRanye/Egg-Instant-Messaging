@@ -671,13 +671,13 @@ sequenceDiagram
     P->>N: 发布待投递消息到节点频道
     N->>B: 推送给该用户所有在线 session
     N-->>S: 回推 message_ack_batch(证明已落库)
-    Note over P,B: 落库后投递,pending recall 跳过,重复消息由 client_id 幂等
+    Note over P,B: 落库后投递,pending recall 跳过,重复只由 Redis 标记挡 MQ 重投
 ```
 
 </details>
 
 - **ACK 下沉到落库之后**：WS 线程只做好友校验、ID 生成与 MQ 发送，不直接回 ACK；消费端批量落库成功后按发送者聚合回推 `message_ack_batch`。代价是 ack 延迟从毫秒级变成批量落库延迟。
-- **幂等落库**：`private_messages.id` 为 Snowflake，`client_id` + `(sender_id, client_id)` 唯一索引配合 `INSERT IGNORE`，重试与重发不会产生重复行。
+- **幂等落库（只覆盖 MQ 重投）**：`private_messages` 按 `sent_time` 分区，MySQL 要求唯一键必须包含分区列
 - **批量写入**：consumer 默认 500 条一批，配合 `rewriteBatchedStatements=true`。`pullBatchSize` 与 `consumeMessageBatchMaxSize` 需同时设置，只设后者会被前者（默认 32）卡住；broker 侧 `maxTransferCountOnMessageInDisk` 默认 8，追积压时批大小会掉到 8，需一并放开。
 - **未读计数**：落库后按会话聚合成一次 UPSERT 写 `conversation_unread`（主键 `(receiver_id, sender_id)`），再同步 Redis；打开会话时把该行清零，不按批回写消息主表。
 - **节点路由**：`im:private:user-node:{username}` 存 `nodeId`，TTL 120s 心跳续期；私聊按接收方所在节点投递到 `im:private:node:{nodeId}`，不全节点广播。
@@ -718,6 +718,8 @@ sequenceDiagram
 
 </details>
 
+- **发送时间取发送端**：`sent_time` 由 WS 发送线程写入 MQ 载荷
+- **顺序口径**：历史按 `ORDER BY sent_time, id` 排序，实时帧前端按 `(sentTime, id)` 插位，后发先至也能插回正确位置。
 - **削峰解耦**：发送线程只发 MQ 就返回，由 `GROUP_CHAT` 消费者幂等落库，削平写入峰值。
 - **批量落库**：一次消费最多 500 条，整批放进一个事务提交，提交次数与消息条数无关；幂等查重按 `clientId` 集合一次批量查询。
 - **两阶段投递**：先落库并做幂等检查，事务提交之后才扩散，避免回滚了却已经广播出去。同组所有节点各收到一份，本地推给在线成员。
@@ -1152,7 +1154,7 @@ flowchart LR
 - **拒绝语义按通道区分**：WS 线程直接回 `{type:error, code:SERVER_BUSY, retryAfterMs:500, clientId}`，前端标记失败气泡并支持重试；群扇出在消费线程先等 500ms 吸收瞬时突发，仍满才抛异常触发 MQ 重投。
 - **许可归还**：在 broker 回调（成功或失败）后归还，回调自身抛异常也保证归还；`SendTicket` 用 CAS 防重复归还。
 - **lag 背压**：`MqConsumeLagMonitor` 定期采消费组 lag 并分三档——`NORMAL` 放行、`SOFT` 令牌桶限速、`HARD` 全量拒收且带迟滞。采集失败 fail-open，退化为只有在途闸门。
-- **重试安全**：客户端复用原 `clientId` 重发，`(sender_id, client_id)` 唯一索引保证不重复。
+- **重试安全（有限）**：客户端复用原 `clientId` 重发时服务端不会拦截——去重只覆盖 MQ 重投，同一 `clientId` 重发会产生重复行。
 - **可观测与降级**：`GET /api/admin/monitor/mq` 输出各通道指标；`im.mq.backpressure.enabled=false` 退化为直通，指标照常采集。
 
 ### 7.11 AI 能力链路
@@ -1282,7 +1284,7 @@ erDiagram
         text content
         varchar tp "消息类型"
         datetime sent_time
-        varchar client_id "幂等键"
+        varchar client_id "客户端消息ID"
     }
     conversation_unread {
         bigint receiver_id PK "接收者"
@@ -1304,7 +1306,7 @@ erDiagram
         text content
         varchar image_path
         varchar msg_client_id "幂等键"
-        datetime sent_time
+        datetime sent_time "datetime(3),发送端时间"
     }
     sq {
         bigint id PK

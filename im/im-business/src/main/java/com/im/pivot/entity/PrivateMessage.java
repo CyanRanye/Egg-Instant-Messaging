@@ -8,18 +8,15 @@ import java.time.LocalDateTime;
 
 /**
  * 私聊消息实体类
+ *
+ * 注意：private_messages 按 sent_time 做 RANGE 分区，MySQL 要求唯一键必须包含分区列，
+ * 所以这张表上不存在也无法创建 (sender_id, client_id) 唯一键；消费端只靠 Redis 标记
+ * 剔除 MQ 重投，客户端重发同一 client_id 仍会落重复行。库表以 im.sql 为准
+ * （ddl-auto: none，这里的注解不会建任何索引）。
  */
 @Data
 @Entity
-@Table(name = "private_messages",
-        uniqueConstraints = @UniqueConstraint(
-                name = "uk_private_sender_client",
-                columnNames = {"sender_id", "client_id"}),
-        indexes = {
-        @Index(name = "idx_sender_receiver_id", columnList = "sender_id,receiver_id"),
-        @Index(name = "idx_receiver_sender_id", columnList = "receiver_id,sender_id"),
-        @Index(name = "idx_private_msg_sent_time", columnList = "sent_time")
-})
+@Table(name = "private_messages")
 public class PrivateMessage {
     /** 文本消息 */
     public static final int TYPE_TEXT = 1;
@@ -60,7 +57,7 @@ public class PrivateMessage {
     @Column(name = "sent_time", nullable = false)
     private LocalDateTime sentTime = LocalDateTime.now();
 
-    /** 客户端消息ID，用于幂等去重 */
+    /** 客户端消息ID，前端重试时复用；服务端不据此去重 */
     @Column(name = "client_id", length = 64)
     private String clientId;
 

@@ -12,7 +12,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -103,6 +105,44 @@ class GroupChatPersistenceConsumerTest {
         verify(mqSendGate, times(1)).sendAsync(any(), anyString(), any(), any());
     }
 
+    @Test
+    void sentTimeComesFromPayloadNotFromConsumeTime() throws Exception {
+        stubTransaction();
+        when(messageRepository.findByClientIdIn(any()))
+                .thenReturn(List.of())
+                .thenReturn(List.of(saved(101L, 7L, "c-sent")));
+        when(jdbcTemplate.batchUpdate(anyString(), anyList())).thenReturn(new int[]{1});
+
+        // 消费端拿到的是发送端时间，即使这条消息在 MQ 里积压过也不能变成消费时刻
+        consumer.handleBatch(List.of(messageExtWithSentTime("c-sent", 7L, 11L, "2026-12-13T09:15:30.123")));
+
+        verify(jdbcTemplate, times(1)).batchUpdate(anyString(),
+                org.mockito.ArgumentMatchers.argThat((List<Object[]> args) ->
+                        "2026-12-13 09:15:30.123".equals(args.get(0)[7])));
+    }
+
+    @Test
+    void missingSentTimeFallsBackToNowSoMessageIsNotLost() throws Exception {
+        stubTransaction();
+        when(messageRepository.findByClientIdIn(any()))
+                .thenReturn(List.of())
+                .thenReturn(List.of(saved(101L, 7L, "c-old")));
+        when(jdbcTemplate.batchUpdate(anyString(), anyList())).thenReturn(new int[]{1});
+
+        // 积压中的旧消息没有 sentTime 字段：回退当前时间，仍然要落库
+        consumer.handleBatch(List.of(messageExt("c-old", 7L, 11L)));
+
+        verify(jdbcTemplate, times(1)).batchUpdate(anyString(),
+                org.mockito.ArgumentMatchers.argThat((List<Object[]> args) -> {
+                    String bound = (String) args.get(0)[7];
+                    if (bound == null) {
+                        return false;
+                    }
+                    LocalDateTime parsed = LocalDateTime.parse(bound, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS"));
+                    return Math.abs(Duration.between(parsed, LocalDateTime.now()).getSeconds()) < 60;
+                }));
+    }
+
     // ==================== 辅助 ====================
 
     @SuppressWarnings("unchecked")
@@ -115,6 +155,11 @@ class GroupChatPersistenceConsumerTest {
     }
 
     private static MessageExt messageExt(String clientId, Long groupId, Long senderId) throws Exception {
+        return messageExtWithSentTime(clientId, groupId, senderId, null);
+    }
+
+    private static MessageExt messageExtWithSentTime(String clientId, Long groupId, Long senderId,
+                                                     String sentTime) throws Exception {
         Map<String, Object> body = new java.util.LinkedHashMap<>();
         body.put("groupId", groupId);
         body.put("senderId", senderId);
@@ -123,6 +168,9 @@ class GroupChatPersistenceConsumerTest {
         body.put("senderNickname", "bench");
         body.put("content", "hello");
         body.put("msgType", ChatGroupMessage.TYPE_TEXT);
+        if (sentTime != null) {
+            body.put("sentTime", sentTime);
+        }
 
         MessageExt message = new MessageExt();
         message.setBody(new ObjectMapper().writeValueAsString(body).getBytes(StandardCharsets.UTF_8));

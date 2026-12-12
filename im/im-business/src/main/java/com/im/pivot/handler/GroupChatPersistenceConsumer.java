@@ -78,7 +78,7 @@ public class GroupChatPersistenceConsumer {
 
     /** 以字符串绑定 DATETIME：JDBC URL 的 serverTimezone=UTC 会让 Timestamp 被换算，导致时间偏移 */
     private static final DateTimeFormatter DB_TIME_FORMATTER =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
 
     /**
      * 一条 GROUP_FANOUT 消息最多承载的扩散条目数。
@@ -386,7 +386,9 @@ public class GroupChatPersistenceConsumer {
         entity.setMsgType(msgType);
         entity.setVoiceDuration(voiceDuration);
         entity.setClientId(clientId);
-        entity.setSentTime(LocalDateTime.now());
+        // 用发送端时间落库：消费时刻会让积压后的消息时间整体漂移，并发消费时历史顺序也会错。
+        // 载荷没带（积压中的旧消息）或格式坏掉时才回退到 now()，保证这类消息仍能落库。
+        entity.setSentTime(parseSentTime(msgMap.get("sentTime")));
 
         return new Pending(entity, sender, senderNickname, content, imagePath, clientId, ipRegion, msgType, voiceDuration);
     }
@@ -410,6 +412,23 @@ public class GroupChatPersistenceConsumer {
 
     private static String dedupKey(Long groupId, String clientId) {
         return groupId + "|" + clientId;
+    }
+
+    /**
+     * 解析发送端时间（ISO-8601，毫秒精度，如 {@code 2026-12-13T10:00:00.123}）。
+     *
+     * <p>积压中的旧消息没有这个字段、或格式被写坏时回退到当前时间：宁可时间不准，也不能丢消息。</p>
+     */
+    private static LocalDateTime parseSentTime(Object raw) {
+        if (raw == null) {
+            return LocalDateTime.now();
+        }
+        try {
+            return LocalDateTime.parse(String.valueOf(raw));
+        } catch (Exception e) {
+            log.warn("群聊消息 sentTime 解析失败，回退到当前时间: {}", raw);
+            return LocalDateTime.now();
+        }
     }
 
     // ==================== 扩散 ====================

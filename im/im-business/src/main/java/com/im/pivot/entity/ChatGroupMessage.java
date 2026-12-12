@@ -49,6 +49,7 @@ public class ChatGroupMessage {
     @Column(name = "msg_client_id", length = 64)
     private String clientId;
 
+    /** 发送时间：由发送端产生（毫秒精度，落库为 datetime(3)），消费端不再用消费时刻 */
     @Column(name = "sent_time", nullable = false)
     private LocalDateTime sentTime = LocalDateTime.now();
 

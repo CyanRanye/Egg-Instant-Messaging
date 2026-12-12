@@ -28,14 +28,21 @@ function formatTime(timeString) {
   return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
 }
 
-function toLocalDateTimeString(date) {
+/**
+ * 转成后端 @DateTimeFormat(iso = DATE_TIME) 能解析的本地时间串。
+ * withMillis=true 用于毫秒精度的表
+ * 游标截到秒会把同一秒内更早的消息整段跳过，翻历史直接漏消息。
+ */
+function toLocalDateTimeString(date, withMillis = false) {
   const year = date.getFullYear()
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
   const hours = String(date.getHours()).padStart(2, '0')
   const minutes = String(date.getMinutes()).padStart(2, '0')
   const seconds = String(date.getSeconds()).padStart(2, '0')
-  return `${year}-${month}-${day}T${hours}:${minutes}:${seconds}`
+  const base = `${year}-${month}-${day}T${hours}:${minutes}:${seconds}`
+  if (!withMillis) return base
+  return `${base}.${String(date.getMilliseconds()).padStart(3, '0')}`
 }
 
 function getDateDividerText(date) {
