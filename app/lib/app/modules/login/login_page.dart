@@ -46,6 +46,7 @@ class LoginController extends GetxController {
   final agreed = false.obs;
   final rememberMe = false.obs;
   final captchaVerified = false.obs;
+  final Rx<CaptchaResult?> captcha = Rx<CaptchaResult?>(null);
   final countdown = 0.obs;
 
   /// 时间段问候语（与 Web 端 getGreeting() 一致）
@@ -90,7 +91,6 @@ class LoginController extends GetxController {
       rememberMe.value = true;
     }
     agreed.value = SessionService.instance.agreedToTerms;
-    captchaVerified.value = CaptchaService.instance.localPass != null;
     _setGreeting();
   }
 
@@ -141,6 +141,9 @@ class LoginController extends GetxController {
     mode.value = value;
     message.value = '';
     emailCode.value = '';
+    // 验证码是一次性的，切换登录方式后必须重新获取
+    captcha.value = null;
+    captchaVerified.value = false;
     codeCtrl.clear();
   }
 
@@ -262,10 +265,11 @@ class LoginController extends GetxController {
       confirmOk;
 
   Future<void> openCaptcha() async {
-    final verified = await Get.to<bool>(() => const CaptchaPage());
-    if (verified == true) {
-      captchaVerified.value = CaptchaService.instance.localPass != null;
-      if (captchaVerified.value) _ok('安全验证通过');
+    final result = await Get.to<CaptchaResult>(() => const CaptchaPage());
+    if (result != null && result.isValid) {
+      captcha.value = result;
+      captchaVerified.value = true;
+      _ok('安全验证通过');
     }
   }
 
@@ -481,15 +485,19 @@ class LoginController extends GetxController {
       var result = await _auth.login(
         username: account.value,
         password: password.value,
+        captcha: captcha.value,
         remember: rememberMe.value,
       );
       if (result.code == 428) {
+        // 答案已被服务端消费：丢弃旧结果，换一张后重试一次
+        captcha.value = null;
         captchaVerified.value = false;
         await openCaptcha();
         if (!captchaVerified.value) return;
         result = await _auth.login(
           username: account.value,
           password: password.value,
+          captcha: captcha.value,
           remember: rememberMe.value,
         );
       }
@@ -528,11 +536,24 @@ class LoginController extends GetxController {
   Future<void> _doEmailLogin() async {
     loading.value = true;
     try {
-      final result = await _auth.emailLogin(
+      var result = await _auth.emailLogin(
         username: account.value,
         code: emailCode.value,
+        captcha: captcha.value,
         remember: rememberMe.value,
       );
+      if (result.code == 428) {
+        captcha.value = null;
+        captchaVerified.value = false;
+        await openCaptcha();
+        if (!captchaVerified.value) return;
+        result = await _auth.emailLogin(
+          username: account.value,
+          code: emailCode.value,
+          captcha: captcha.value,
+          remember: rememberMe.value,
+        );
+      }
       if (!result.isOk) {
         _fail(result.message.isEmpty ? '登录失败' : result.message);
         return;
@@ -1248,7 +1269,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                verified ? '安全验证已通过（本设备免验证）' : '点击完成滑动验证',
+                verified ? '图形验证码已填写' : '点击填写图形验证码',
                 style: TextStyle(
                   fontSize: 12.5,
                   color: verified ? _L.success : _L.accent,

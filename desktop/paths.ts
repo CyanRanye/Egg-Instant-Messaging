@@ -1,10 +1,5 @@
 /**
  * 资源路径收口
- *
- * 原实现里 8 处 `path.join(__dirname, '..', ...)` 依赖「lib/ 只有一层」这个隐含约定，
- * 编译产物改到 dist-electron/ 之后 `..` 会指向 dist-electron 而非应用根目录，
- * preload / dialog.html / splash.html / 图标会全部失效（表现为白窗口，不报编译错误）。
- *
  * 所以所有非 TS 资源统一从 app.getAppPath()（开发时=desktop/，打包后=app.asar 根）解析，
  * 只有编译产物（preload）才用 __dirname 定位。
  */

@@ -437,7 +437,6 @@ import { useRouter } from 'vue-router'
 import { request } from '@/api/request.js'
 import { clearTokens } from '@/js/common/token-manager.js'
 import { resetRemoteLoginSnapshot, logout } from '@/api/user/mine/ElectronSettings.js'
-import { clearCaptchaPass } from '@/js/common/captcha-store.js'
 import { returnToLogin } from '@/js/common/desktop-nav.js'
 import {
   START_PAGE_OPTIONS,
@@ -766,9 +765,8 @@ async function performLogout() {
   }
   await clearTokens()
   // 退出仅断开会话；账号仍保留在账号列表中，下次可一键登录
-  // 用户显式清除全部本地数据：设备身份与免验证凭证一起作废，下次需重新滑动
+  // 用户显式清除全部本地数据：设备身份作废，下次登录需重新填写验证码
   localStorage.removeItem('deviceId')
-  clearCaptchaPass()
   // 桌面端退回桌面登录页；Web 端回登录页
   await returnToLogin(router)
 }

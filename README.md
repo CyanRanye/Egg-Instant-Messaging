@@ -81,7 +81,7 @@
 | 异地登录提醒 | 登录成功后比较本次与上次登录城市，跨市时向账号绑定邮箱发送提醒邮件；每日最多 2 次，未绑定邮箱不发送 |
 | 顶号登录 | 账号已在其他设备在线时展示确认弹窗，确认后使原设备会话下线并建立新会话 |
 | 封禁校验 | 登录前校验账号封禁状态 |
-| 滑动验证 | 登录与注册前完成滑块校验，通过后本设备在有效期内免验证；验证凭证由服务端签发 |
+| 登录图形验证码 | Web/桌面/App 登录前输入服务端生成的图片验证码；答案一次性校验 |
 | 自动登录 | 桌面端在凭据有效时直接恢复会话，失败时在同一窗口回落到密码登录 |
 | 多账号 | 桌面端保存多个账号，选择账号后进入对应会话 |
 
@@ -1852,7 +1852,7 @@ flutter run            # debug 构建，自动探测局域网网关
 | `im.rtc.sig-expire-seconds` | `userSig` 有效期，默认 7200s |
 | `im.rtc.room-id-base.*` | 各场景数字房间号基址（`live` / `call` / `voiceroom` / `remote`），四者不可重叠 |
 | `im.sfu.url` / `im.sfu.token` | 自建 SFU 内部通道地址与共享密钥；`mode=trtc` 时不建立连接 |
-| `im.captcha.*` | 滑动验证：`enabled`（关掉即不强制校验）、`challenge-ttl-seconds=120`、`pass-ttl-days=7`、`tolerance-px=6`、`min-duration-ms=90`、`max-challenges-per-minute=20`。`secret-key` 留空则从 `jwt.secret-key` 派生；`key-salt` 是派生盐，改动等于换密钥（所有已签发凭证立即失效） |
+| `im.captcha.*` | 登录图形验证码：`enabled`（关掉即不强制校验）、`image-ttl-seconds=120`（答案有效期）、`code-length=4`、`max-images-per-minute=20`（单 IP 出图限流）。接口 `GET /api/captcha/image` 返回 `captchaId + base64 图片`，登录请求带 `captchaId + captchaCode` 一次性校验 |
 | `ws.max-text-buffer-size` / `ws.max-binary-buffer-size` | WS 单连接缓冲区，同时也是单条消息上限。必填，代码不提供默认值，缺失直接启动失败；模板 8192 / 8192（每连接约 119KB）。超限消息以关闭码 1009 断开 |
 | `auth.service.url` | `im-auth` 地址，默认 `http://localhost:8081` |
 | `cookie.secure` | refreshToken Cookie 的 Secure 属性：`auto`（默认，跟随请求协议 / 反代读 `X-Forwarded-Proto`）、`true`、`false`。前端走 http 时必须为 `auto` 或 `false`，否则 Set-Cookie 被浏览器静默丢弃，表现为「登录成功但刷新后掉登录态」 |

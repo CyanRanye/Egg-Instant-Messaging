@@ -202,7 +202,7 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * 人机验证未通过（返回 428，提示前端先完成滑动验证）
+     * 人机验证未通过（返回 428，提示前端刷新图形验证码）
      */
     public static class CaptchaRequiredException extends RuntimeException {
         public CaptchaRequiredException(String message) {

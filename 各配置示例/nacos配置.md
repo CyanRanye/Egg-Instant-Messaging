@@ -459,24 +459,16 @@ im:
         hard-threshold: 200000
         # SOFT 档每通道每秒准入上限；<=0 表示 SOFT 只做在途限制、不额外限速
         soft-admit-per-second: 3500
-  # 滑动验证（服务端判卷的拼图滑块）：前端只采集拖动位移，缺口坐标签发与校验都在服务端
+  # 登录图形验证码（yb-master 风格）：后端出图+答案，登录时 captchaId+captchaCode 一次性校验
   captcha:
-    # 总开关：false 时登录不再强制要求凭证（应急降级）
+    # 总开关：false 时登录不再强制校验（应急降级）
     enabled: true
-    # 挑战有效期（秒）：缺口坐标只在此时间内有效，且校验一次立即作废
-    challenge-ttl-seconds: 120
-    # 免验证凭证有效期（天）：同一设备每次登录成功自动续期
-    pass-ttl-days: 7
-    # 允许的像素偏差
-    tolerance-px: 6
-    # 合理的最短拖动耗时（毫秒），低于该值视为脚本瞬移
-    min-duration-ms: 90
-    # 单 IP 每分钟最多签发多少个挑战，<=0 表示不限流
-    max-challenges-per-minute: 20
-    # 凭证签名密钥：留空则从 jwt.secret-key 派生（与用户 Token 密钥分离）
-    secret-key:
-    # 派生盐，改动等同换密钥，所有已签发凭证立即失效
-    key-salt: eim-captcha-pass:cyan
+    # 答案有效期（秒）：超时后验证码不可再用
+    image-ttl-seconds: 120
+    # 验证码字符数
+    code-length: 4
+    # 单 IP 每分钟最多出图多少张，<=0 表示不限流
+    max-images-per-minute: 20
 # WebSocket 扇出参数
 ws:
   # 单条消息上限 + 每连接预分配的缓冲区大小(字节)。

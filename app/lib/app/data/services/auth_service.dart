@@ -8,39 +8,34 @@ import 'session_service.dart';
 
 /// 认证服务：注册、密码登录、邮箱登录、静默刷新。
 class AuthService {
-  AuthService({ApiClient? client, CaptchaService? captchaService})
-    : _api = client ?? ApiClient(),
-      _captcha = captchaService ?? CaptchaService.instance;
+  AuthService({ApiClient? client}) : _api = client ?? ApiClient();
 
   final ApiClient _api;
-  final CaptchaService _captcha;
 
   /// 密码登录。
   ///
-  /// captchaToken 为空时自动使用本地有效的滑块凭证（7 天有效期）。
-  /// 后端返回 428 表示需要滑块验证，调用方应跳到滑块页后重试。
+  /// 图形验证码答案由登录接口一次性校验；后端返回 428 表示验证码错误/过期，
+  /// 调用方应清掉旧结果、重新打开验证码页后重试。
   Future<ApiResult<Map<String, dynamic>>> login({
     required String username,
     required String password,
-    String? captchaToken,
+    CaptchaResult? captcha,
     bool remember = true,
   }) async {
-    final token = captchaToken ?? _captcha.localPass?.token ?? '';
     final result = await _api.post<Map<String, dynamic>>(
       '/api/users/login',
       data: {
         'username': username.trim(),
         'password': password,
         'deviceId': SessionService.instance.deviceId,
-        'captchaToken': token,
+        'captchaId': captcha?.captchaId ?? '',
+        'captchaCode': captcha?.code.trim() ?? '',
       },
     );
     if (result.code == 428) {
-      await _captcha.clear();
       return result;
     }
     if (result.isOk && result.data != null) {
-      await _captcha.saveFromLoginResult(result.data!);
       await _saveLoginResult(
         result.data!,
         fallbackUsername: username,
@@ -93,11 +88,17 @@ class AuthService {
   Future<ApiResult<Map<String, dynamic>>> emailLogin({
     required String username,
     required String code,
+    CaptchaResult? captcha,
     bool remember = true,
   }) async {
     final result = await _api.post<Map<String, dynamic>>(
       '/api/auth/email/login',
-      data: {'username': username.trim(), 'code': code.trim()},
+      data: {
+        'username': username.trim(),
+        'code': code.trim(),
+        'captchaId': captcha?.captchaId ?? '',
+        'captchaCode': captcha?.code.trim() ?? '',
+      },
     );
     if (result.isOk && result.data != null) {
       await _saveLoginResult(

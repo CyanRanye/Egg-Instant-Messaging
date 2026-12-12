@@ -85,6 +85,12 @@
                 </div>
               </div>
 
+              <ImageCaptcha
+                ref="captchaRef"
+                v-model="captcha"
+                :alert="captchaAlert"
+              />
+
               <div class="da-row">
                 <label class="da-check" title="勾选后本机下次启动直接用该账号登录">
                   <input v-model="rememberMe" type="checkbox">
@@ -101,13 +107,6 @@
                   <a class="da-link" @click.prevent="openTerms('privacy')">《隐私政策》</a>
                 </span>
               </label>
-
-              <SlideCaptcha
-                v-model="captchaPassed"
-                :alert="captchaAlert"
-                :verified-label="captchaVerifiedLabel"
-                @verified="onCaptchaVerified"
-              />
             </template>
 
             <!-- ===== 邮箱验证码登录 ===== -->
@@ -149,6 +148,12 @@
                 </div>
               </div>
 
+              <ImageCaptcha
+                ref="captchaRef"
+                v-model="captcha"
+                :alert="captchaAlert"
+              />
+
               <label class="da-check da-save-line" title="勾选后本机下次启动直接用该账号登录">
                 <input v-model="rememberMe" type="checkbox">
                 <span>下次自动登录</span>
@@ -163,13 +168,6 @@
                   <a class="da-link" @click.prevent="openTerms('privacy')">《隐私政策》</a>
                 </span>
               </label>
-
-              <SlideCaptcha
-                v-model="captchaPassed"
-                :alert="captchaAlert"
-                :verified-label="captchaVerifiedLabel"
-                @verified="onCaptchaVerified"
-              />
             </template>
 
             <!-- ===== 注册 ===== -->
@@ -343,7 +341,6 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   getAdminProfile,
-  getCaptchaStatus,
   checkAccountBan,
   verifyCredentials,
   checkAccountLogin,
@@ -355,9 +352,8 @@ import {
 } from '@/api/components/DesktopAuthPanel.js'
 import { setAccessToken } from '@/js/common/token-manager.js'
 import TermsModal from '@/components/TermsModal.vue'
-import SlideCaptcha from '@/components/SlideCaptcha.vue'
+import ImageCaptcha from '@/components/ImageCaptcha.vue'
 import QrLoginPanel from '@/components/QrLoginPanel.vue'
-import { getCaptchaPass, setCaptchaPass, clearCaptchaPass, describeCaptchaRemain } from '@/js/common/captcha-store.js'
 import { ensureDeviceId } from '@/js/common/device-id.js'
 
 /**
@@ -406,8 +402,9 @@ const scrollRef = ref(null)
 const canScroll = ref(false)
 const atBottom = ref(false)
 
-const captchaPassed = ref(false)
-const captchaPassInfo = ref(null)
+// 图形验证码：{ captchaId, captchaCode }，由 ImageCaptcha 通过 v-model 写入
+const captcha = ref({ captchaId: '', captchaCode: '' })
+const captchaRef = ref(null)
 const captchaAlert = ref(false)
 let captchaAlertTimer = null
 let countdownTimer = null
@@ -454,65 +451,24 @@ const submitDisabled = computed(() => {
   return false
 })
 
-/* ---------------- 验证码凭证（设备级） ---------------- */
-
-const captchaVerifiedLabel = computed(() => {
-  const remain = captchaPassInfo.value
-    ? describeCaptchaRemain(captchaPassInfo.value.remainSeconds)
-    : ''
-  return remain ? `本设备已验证 · ${remain}` : '安全验证已通过'
-})
-
-function refreshCaptchaPass() {
-  captchaPassInfo.value = getCaptchaPass()
-  captchaPassed.value = !!captchaPassInfo.value
-}
-
-async function verifyCaptchaPassRemote() {
-  const pass = captchaPassInfo.value
-  if (!pass) return
-  try {
-    const data = await getCaptchaStatus({ token: pass.token, deviceId: ensureDeviceId() })
-    if (!data || !data.valid) {
-      dropCaptchaPass()
-      return
-    }
-    if (Number.isFinite(data.expiresAt)) {
-      setCaptchaPass({ token: pass.token, expiresAt: data.expiresAt })
-      refreshCaptchaPass()
-    }
-  } catch (e) {
-    // 网络异常时按本地剩余时间走，最终由服务端裁决
-  }
-}
+/* ---------------- 图形验证码 ---------------- */
 
 function ensureCaptcha() {
-  const pass = getCaptchaPass()
-  if (pass) {
-    captchaPassInfo.value = pass
-    captchaPassed.value = true
-    return pass.token
+  if (captcha.value.captchaId && captcha.value.captchaCode.trim()) {
+    return true
   }
-  captchaPassInfo.value = null
-  captchaPassed.value = false
-  showError('请先完成滑动验证')
+  showError('请输入验证码')
   captchaAlert.value = false
   nextTick(() => { captchaAlert.value = true })
   clearTimeout(captchaAlertTimer)
   captchaAlertTimer = setTimeout(() => { captchaAlert.value = false }, 600)
-  return ''
+  return false
 }
 
-function onCaptchaVerified(payload) {
-  if (payload && payload.token && Number.isFinite(payload.expiresAt)) {
-    setCaptchaPass({ token: payload.token, expiresAt: payload.expiresAt })
-  }
-  refreshCaptchaPass()
-}
-
-function dropCaptchaPass() {
-  clearCaptchaPass()
-  refreshCaptchaPass()
+/** 验证码错误/过期（428）：清空并重新出图 */
+function resetCaptcha() {
+  captchaRef.value?.clear()
+  captchaRef.value?.refresh()
 }
 
 /* ---------------- 消息 ---------------- */
@@ -640,6 +596,8 @@ function switchTo(target) {
 
   mode.value = target
   verifyCode.value = ''
+  // 图片验证码随表单重新加载，旧答案必须一起作废
+  captcha.value = { captchaId: '', captchaCode: '' }
   loginTarget.value = 'user'
   clearMessage()
   nextTick(() => {
@@ -680,7 +638,7 @@ function openTerms(type) {
 
 /* ---------------- 登录 ---------------- */
 
-async function performLogin(uname, pwd, deviceId, remember, captchaToken) {
+async function performLogin(uname, pwd, deviceId, remember, captchaPayload) {
   try {
     storeLoginData(uname, remember)
 
@@ -689,21 +647,13 @@ async function performLogin(uname, pwd, deviceId, remember, captchaToken) {
       password: pwd,
       deviceId,
       remember,
-      captchaToken
+      captchaId: captchaPayload.captchaId,
+      captchaCode: captchaPayload.captchaCode
     })
 
     if (data && data.accessToken) {
       setAccessToken(data.accessToken)
       localStorage.setItem('deviceId', data.deviceId)
-
-      if (data.captchaToken && Number.isFinite(data.captchaExpiresAt)) {
-        setCaptchaPass({
-          token: data.captchaToken,
-          expiresAt: data.captchaExpiresAt,
-          deviceId: data.deviceId
-        })
-        refreshCaptchaPass()
-      }
 
       await finishLogin(uname)
     } else {
@@ -712,9 +662,9 @@ async function performLogin(uname, pwd, deviceId, remember, captchaToken) {
     }
   } catch (error) {
     if (error.status === 428) {
-      // 428：服务端要求先完成人机验证（凭证过期/被吊销/设备不匹配）
-      dropCaptchaPass()
-      showError(error.message || '请先完成滑动验证')
+      // 428：验证码错误/过期，答案已被服务端消费，必须换一张重试
+      resetCaptcha()
+      showError(error.message || '验证码错误，请重新输入')
     } else {
       showError(error.message || '网络错误，请稍后重试')
     }
@@ -810,8 +760,7 @@ async function enterConsoleAfterLogin() {
 
 async function handleLogin() {
   clearMessage()
-  const captchaToken = ensureCaptcha()
-  if (!captchaToken) return
+  if (!ensureCaptcha()) return
 
   if (!agreeTerms.value) {
     showError('请先阅读并同意《用户协议》和《隐私政策》')
@@ -863,7 +812,7 @@ async function handleLogin() {
       return
     }
 
-    await performLogin(username.value, password.value, currentDeviceId, rememberMe.value, captchaToken)
+    await performLogin(username.value, password.value, currentDeviceId, rememberMe.value, { ...captcha.value })
   } catch (error) {
     showError(error.message || '网络错误')
     isLoading.value = false
@@ -878,8 +827,7 @@ function cancelForceLogin() {
 
 async function confirmForceLogin() {
   showForceLoginModal.value = false
-  const captchaToken = ensureCaptcha()
-  if (!captchaToken) return
+  if (!ensureCaptcha()) return
   isLoading.value = true
 
   try {
@@ -888,7 +836,7 @@ async function confirmForceLogin() {
       deviceId: currentDeviceId
     })
 
-    await performLogin(username.value, password.value, currentDeviceId, rememberMe.value, captchaToken)
+    await performLogin(username.value, password.value, currentDeviceId, rememberMe.value, { ...captcha.value })
   } catch (error) {
     showError(error.message || '强制登录失败')
     isLoading.value = false
@@ -977,7 +925,12 @@ async function handleEmailLogin() {
 
   isLoading.value = true
   try {
-    const data = await loginByEmail({ username: uname, code })
+    const data = await loginByEmail({
+      username: uname,
+      code,
+      captchaId: captcha.value.captchaId,
+      captchaCode: captcha.value.captchaCode
+    })
 
     if (data && data.accessToken) {
       setAccessToken(data.accessToken)
@@ -989,6 +942,7 @@ async function handleEmailLogin() {
       isLoading.value = false
     }
   } catch (error) {
+    if (error.status === 428) resetCaptcha()
     showError(error.message || '网络错误，请稍后重试')
     isLoading.value = false
     console.error('[桌面登录] 邮箱登录错误:', error)
@@ -1082,9 +1036,6 @@ function onConsoleSubmit() {
 /* ---------------- 生命周期 ---------------- */
 
 onMounted(() => {
-  refreshCaptchaPass()
-  verifyCaptchaPassRemote()
-
   // 只回填账号，不替用户勾「下次自动登录」（勾选是有代价的：本机启动直接进账号）
   const remembered = localStorage.getItem('rememberedUsername')
   if (remembered) username.value = remembered

@@ -84,7 +84,7 @@ export function writeStorage(data: StorageData): void {
 // ------------------------------------------------------------
 // accounts.json 只存展示信息（账号 / 昵称 / 头像 base64），不存任何凭据。
 // 每个账号用独立 partition：persist:eim-<accountId>，登录 Cookie、
-// deviceId、免验证凭证都留在各自分区里，窗口之间数据完全隔离。
+// deviceId 留在各自分区里，窗口之间数据完全隔离。
 // ============================================================
 
 export function readAccounts(): AccountsFile {

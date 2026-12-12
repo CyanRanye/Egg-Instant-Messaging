@@ -8,7 +8,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.im.common.result.R;
 import com.im.pivot.client.AuthClient;
 import com.im.pivot.dto.BanCheckRequest;
-import com.im.pivot.dto.CaptchaVerifyResponse;
 import com.im.pivot.dto.LoginRequest;
 import com.im.pivot.entity.AdminAccount;
 import com.im.pivot.entity.User;
@@ -686,10 +685,10 @@ public class UserServiceImpl implements UserService {
         }
 
         /**
-         * 人机验证前置：没有有效凭证直接拒绝（428），且不进入密码校验。
+         * 人机验证前置：验证码缺失/错误/过期直接拒绝（428），且不进入密码校验。
          * 放在密码校验之前，登录接口才不能被当作「密码是否正确」的探针。
          */
-        captchaService.requirePass(loginRequest.getCaptchaToken(), deviceId);
+        captchaService.validate(loginRequest.getCaptchaId(), loginRequest.getCaptchaCode());
 
         Map<String, String> tokens = loginUser(
                 loginRequest.getUsername(),
@@ -714,16 +713,6 @@ public class UserServiceImpl implements UserService {
         responseBody.put("message", "登录成功");
         responseBody.put("accessToken", tokens.get("accessToken"));
         responseBody.put("deviceId", deviceId);
-
-        /**
-         * 登录成功即续期免验证凭证：活跃设备不会被 7 天有效期打断，
-         * 长期不用的设备到期后自然需要重新验证。续期失败不影响登录。
-         */
-        CaptchaVerifyResponse renewedCaptcha = captchaService.renewPass(loginRequest.getCaptchaToken(), deviceId);
-        if (renewedCaptcha != null) {
-            responseBody.put("captchaToken", renewedCaptcha.getToken());
-            responseBody.put("captchaExpiresAt", renewedCaptcha.getExpiresAt());
-        }
         return responseBody;
     }
 

@@ -14,6 +14,8 @@ public class LoginRequest {
     private String deviceId;
     /** 是否记住账号名，仅前端使用，服务端忽略 */
     private Boolean remember;
-    /** 滑动验证通过后由服务端签发的免验证凭证（设备级，带有效期，可被服务端吊销） */
-    private String captchaToken;
+    /** 图形验证码标识，来自 /api/captcha/image */
+    private String captchaId;
+    /** 用户输入的图形验证码，登录时一次性校验 */
+    private String captchaCode;
 }

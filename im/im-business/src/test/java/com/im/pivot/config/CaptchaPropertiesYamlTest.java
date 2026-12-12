@@ -66,16 +66,12 @@ class CaptchaPropertiesYamlTest {
                 }
             }
         }
-        Set<String> expected = Set.of("enabled", "challenge-ttl-seconds", "pass-ttl-days", "tolerance-px",
-                "min-duration-ms", "max-challenges-per-minute", "secret-key", "key-salt");
+        Set<String> expected = Set.of("enabled", "image-ttl-seconds", "code-length", "max-images-per-minute");
         assertEquals(expected, yamlKeys, "Nacos 模板中的 im.captcha 键集合与配置类不一致");
 
         assertTrue(props.isEnabled());
-        assertEquals(120, props.getChallengeTtlSeconds());
-        assertEquals(7, props.getPassTtlDays());
-        assertEquals(6, props.getTolerancePx());
-        assertEquals(90, props.getMinDurationMs());
-        assertEquals(20, props.getMaxChallengesPerMinute());
-        assertEquals("eim-captcha-pass:cyan", props.getKeySalt());
+        assertEquals(120, props.getImageTtlSeconds());
+        assertEquals(4, props.getCodeLength());
+        assertEquals(20, props.getMaxImagesPerMinute());
     }
 }

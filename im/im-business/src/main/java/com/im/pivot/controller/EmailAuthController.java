@@ -1,6 +1,7 @@
 package com.im.pivot.controller;
 
 import com.im.common.result.R;
+import com.im.pivot.service.CaptchaService;
 import com.im.pivot.service.EmailAuthService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -20,6 +21,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class EmailAuthController {
     private final EmailAuthService emailAuthService;
+    private final CaptchaService captchaService;
 
     /**
      * 发送邮箱验证码
@@ -36,6 +38,8 @@ public class EmailAuthController {
     public R<Map<String, Object>> loginWithCode(@RequestBody Map<String, String> request,
                                                 HttpServletRequest httpRequest,
                                                 HttpServletResponse servletResponse) {
+        // 邮箱验证码用 code 字段，图形验证码单独用 captchaCode，避免与邮件验证码混淆
+        captchaService.validate(request.get("captchaId"), request.get("captchaCode"));
         return R.ok(emailAuthService.loginWithCode(request, httpRequest, servletResponse));
     }
 }

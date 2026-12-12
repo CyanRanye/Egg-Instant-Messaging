@@ -2,6 +2,7 @@ package com.im.pivot.controller;
 
 import com.im.common.result.PageResult;
 import com.im.common.result.R;
+import com.im.pivot.dto.AdminLoginRequest;
 import com.im.pivot.entity.User;
 import com.im.pivot.security.AdminPrincipal;
 import com.im.pivot.security.CurrentAdmin;
@@ -25,10 +26,10 @@ public class AdminUserController {
      * 超级管理员登录（唯一不需要管理员身份的接口，已在拦截器中排除）
      */
     @PostMapping("/login")
-    public R<Map<String, Object>> adminLogin(@RequestBody User user,
+    public R<Map<String, Object>> adminLogin(@RequestBody AdminLoginRequest loginRequest,
                                              HttpServletRequest request,
                                              HttpServletResponse response) {
-        return R.ok(adminUserService.login(user, request, response));
+        return R.ok(adminUserService.login(loginRequest, request, response));
     }
 
     /**

@@ -3,11 +3,6 @@ import { request } from '@/api/request.js'
 
 // ── 查询 ──
 
-/** 查询本设备滑动验证凭证是否仍被服务端认可 */
-export function getCaptchaStatus(payload) {
-    return request.post('/captcha/status', payload)
-}
-
 // ── 提交 ──
 
 /** 检查账号是否被封禁 */

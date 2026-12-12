@@ -443,8 +443,7 @@ async function terminateSession() {
   await clearTokens({ server: false })
   /**
    * deviceId 刻意保留：它是「这台设备」的身份，不是会话凭证。
-   * 清掉会让下次进入登录页重新生成随机 ID，滑动验证的免验证凭证
-   * （按 deviceId 绑定）随之作废，表现为「每次登录都要重新滑动」。
+   * 顶号判定与账号窗口分区都依赖它，登出时不能清掉。
    */
   await returnToLogin(router)
 }
@@ -487,8 +486,7 @@ async function handleLogoutConfirm() {
     await clearTokens()
     // 退出仅断开会话；账号仍保留在账号列表中，下次可一键登录
     /**
-     * 只清会话，不清设备标识：deviceId 参与滑动验证凭证的绑定，
-     * 登出即销毁会让「本设备已验证」失效，下次登录又被要求滑动。
+     * 只清会话，不清设备标识：顶号判定与账号窗口分区依赖稳定的 deviceId。
      */
     // 桌面端退回桌面登录页（账号仍在列表）；Web 端回登录页
     await returnToLogin(router)

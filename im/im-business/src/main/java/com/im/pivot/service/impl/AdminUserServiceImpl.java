@@ -7,6 +7,7 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import com.im.common.result.PageResult;
 import com.im.common.result.R;
 import com.im.pivot.client.AuthClient;
+import com.im.pivot.dto.AdminLoginRequest;
 import com.im.pivot.entity.AdminAccount;
 import com.im.pivot.entity.User;
 import com.im.pivot.handler.GlobalExceptionHandler.BusinessException;
@@ -24,6 +25,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -68,6 +70,10 @@ public class AdminUserServiceImpl implements AdminUserService {
     private final NicknameService nicknameService;
     private final TokenCookieUtil tokenCookieUtil;
 
+    /** 用字段注入，避免改变既有测试里的全参构造调用 */
+    @Autowired
+    private CaptchaService captchaService;
+
     @Value("${auth.internal-secret}")
     private String internalSecret;
 
@@ -111,10 +117,11 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     /** 管理员登录并签发令牌。 */
     @Override
-    public Map<String, Object> login(User user,
+    public Map<String, Object> login(AdminLoginRequest loginRequest,
                                      HttpServletRequest request,
                                      HttpServletResponse response) {
-        Map<String, String> tokens = adminLogin(user.getUsername(), user.getPassword());
+        captchaService.validate(loginRequest.getCaptchaId(), loginRequest.getCaptchaCode());
+        Map<String, String> tokens = adminLogin(loginRequest.getUsername(), loginRequest.getPassword());
         if (tokens == null) {
             throw new UnauthorizedException("控制台登录失败");
         }

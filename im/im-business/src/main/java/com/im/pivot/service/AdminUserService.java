@@ -1,6 +1,7 @@
 package com.im.pivot.service;
 
 import com.im.common.result.PageResult;
+import com.im.pivot.dto.AdminLoginRequest;
 import com.im.pivot.entity.User;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -18,7 +19,7 @@ public interface AdminUserService {
     /**
      * 管理员登录：校验密码与控制台管理员身份
      */
-    Map<String, Object> login(User user,
+    Map<String, Object> login(AdminLoginRequest loginRequest,
                                      HttpServletRequest request,
                                      HttpServletResponse response);
 
